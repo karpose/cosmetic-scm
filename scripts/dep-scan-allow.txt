@@ -1,3 +1,4 @@
-# 判断过不影响系统的漏洞。格式：漏洞编号 理由。升 Spring Boot 4 后这两条应该不再命中。
+# 判断过不影响系统的漏洞。格式：漏洞编号 理由。升级 Spring Framework 后复核这些条目。
 GHSA-j9f9-w8pj-32f8 Spring MVC SSE 片段渲染，系统没有用 SseEmitter / FragmentsRendering；修复只在 7.x
 GHSA-pc63-qcmh-9cmg Spring MVC XsltView，系统没有用 XSLT 视图；修复只在 7.x
+GHSA-549f-4rpc-3rw9 Spring EscapedErrors 的 HTML 字段错误渲染。GlobalExceptionHandler 读取普通 BindingResult 并返回 JSON，前端以文本显示错误。6.2.20 修复版仅企业支持渠道提供，公开修复版为 7.0.9。
