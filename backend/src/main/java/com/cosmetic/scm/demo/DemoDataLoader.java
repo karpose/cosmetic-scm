@@ -127,6 +127,8 @@ public class DemoDataLoader implements ApplicationRunner {
     private final ReturnService returns;
     private final ComplaintService complaints;
     private final OemPortalService oemPortal;
+    private final com.cosmetic.scm.oemqso.OemQsoService oemQsos;
+    private static final String OEM_QSO = "林清（示例）";
     private final DealerService dealers;
     private final IntegrationService integration;
     private final SerialService serials;
@@ -231,13 +233,19 @@ public class DemoDataLoader implements ApplicationRunner {
         as("qa1", () -> retainSites.create(new com.cosmetic.scm.qms.RetainSiteService.SiteReq("RS-HQ", "品质部留样室",
                 "（示例）上海市浦东新区张江路 100 号 3 楼", com.cosmetic.scm.domain.RetainSiteKind.DOMICILE, true, null, null, true, "公司住所（示例），放行时默认存放在这里")));
 
+        if (!users.existsByUsername("oem1")) {
+            userService.newUser("oem1", "禾川生物 · 生产计划（示例）", DEMO_PASSWORD, EnumSet.of(Role.OEM_PORTAL), a3.id(), false);
+        }
+        as("qa1", () -> oemQsos.register(a3.id(), new com.cosmetic.scm.oemqso.OemQsoService.RegisterReq(
+                OEM_QSO, t.minusDays(500), "禾川任命文件（示例）")));
+
         // ---------- 委托生产精华液：已放行并发货 ----------
         MoView mo1 = as("prod1", () -> production.create(new CreateMoReq(a3.id(), serum.getId(), new BigDecimal("10000"), t.minusDays(16))));
         as("prod1", () -> production.issue(mo1.id()));
-        MoView done1 = as("prod1", () -> production.complete(mo1.id(), new CompleteReq(new BigDecimal("9950"), t.minusDays(13),
+        MoView done1 = reportAndComplete(mo1.id(), new CompleteReq(new BigDecimal("9950"), t.minusDays(13),
                 "HC-A-01", main.id(), true, null, List.of(
                 new ExtMaterialReq(gly.getId(), "HC-GL-EXT-01", new BigDecimal("15")),
-                new ExtMaterialReq(phe.getId(), "YX-PE-EXT-08", new BigDecimal("2.4"))))));
+                new ExtMaterialReq(phe.getId(), "YX-PE-EXT-08", new BigDecimal("2.4")))));
         Long fg1 = inventory.batchByNo(done1.outBatchNo()).getId();
         as("qso1", () -> quality.marketRelease(fg1, new ReleaseReq(Decision.RELEASED, "QC-" + done1.outBatchNo(),
                 "受托厂放行记录及出厂检验报告已审核（示例）", true, true, true, true, 6, "品质部留样室 B-01", DEMO_PASSWORD), qso));
@@ -247,18 +255,18 @@ public class DemoDataLoader implements ApplicationRunner {
         // ---------- 第二批精华液：完工待上市放行 ----------
         MoView mo2 = as("prod1", () -> production.create(new CreateMoReq(a3.id(), serum.getId(), new BigDecimal("5000"), t.minusDays(4))));
         as("prod1", () -> production.issue(mo2.id()));
-        as("prod1", () -> production.complete(mo2.id(), new CompleteReq(new BigDecimal("4980"), t.minusDays(2),
+        reportAndComplete(mo2.id(), new CompleteReq(new BigDecimal("4980"), t.minusDays(2),
                 "HC-A-02", main.id(), true, null, List.of(
                 new ExtMaterialReq(gly.getId(), "HC-GL-EXT-01", new BigDecimal("7.5")),
-                new ExtMaterialReq(phe.getId(), "YX-PE-EXT-08", new BigDecimal("1.2"))))));
+                new ExtMaterialReq(phe.getId(), "YX-PE-EXT-08", new BigDecimal("1.2")))));
 
         // ---------- 一批 14 个月前生产的老精华液（剩余效期约 61%）：京东 ≥67% 会排除它，天猫 ≥50% 会优先用它 ----------
         MoView mo0 = as("prod1", () -> production.create(new CreateMoReq(a3.id(), serum.getId(), new BigDecimal("1000"), t.minusDays(425))));
         as("prod1", () -> production.issue(mo0.id()));
-        MoView done0 = as("prod1", () -> production.complete(mo0.id(), new CompleteReq(new BigDecimal("1000"), t.minusDays(420),
+        MoView done0 = reportAndComplete(mo0.id(), new CompleteReq(new BigDecimal("1000"), t.minusDays(420),
                 "HC-A-00", main.id(), true, null, List.of(
                 new ExtMaterialReq(gly.getId(), "HC-GL-EXT-00", new BigDecimal("1.5")),
-                new ExtMaterialReq(phe.getId(), "YX-PE-EXT-05", new BigDecimal("0.24"))))));
+                new ExtMaterialReq(phe.getId(), "YX-PE-EXT-05", new BigDecimal("0.24")))));
         Long fg0 = inventory.batchByNo(done0.outBatchNo()).getId();
         as("qso1", () -> quality.marketRelease(fg0, new ReleaseReq(Decision.RELEASED, "QC-" + done0.outBatchNo(),
                 "受托厂放行记录及出厂检验报告已审核（示例）", true, true, true, true, 6, "品质部留样室 B-02", DEMO_PASSWORD), qso));
@@ -285,9 +293,6 @@ public class DemoDataLoader implements ApplicationRunner {
 
         // ---------- 门户账号：禾川的代工厂门户、华东经销商的订货门户 ----------
         PartnerView hd = as("admin", () -> master.listPartners().stream().filter(p -> "CUS-HD".equals(p.code())).findFirst().orElseThrow());
-        if (!users.existsByUsername("oem1")) {
-            userService.newUser("oem1", "禾川生物 · 生产计划（示例）", DEMO_PASSWORD, EnumSet.of(Role.OEM_PORTAL), a3.id(), false);
-        }
         if (!users.existsByUsername("dealer1")) {
             userService.newUser("dealer1", "华东经销商 · 采购（示例）", DEMO_PASSWORD, EnumSet.of(Role.DEALER), hd.id(), false);
         }
@@ -490,6 +495,15 @@ public class DemoDataLoader implements ApplicationRunner {
     }
 
     // ---------- 小工具 ----------
+
+    private MoView reportAndComplete(Long id, CompleteReq req) {
+        var materials = req.extMaterials().stream().map(m -> new OemPortalService.MaterialReq(
+                m.itemId(), m.extBatchNo(), m.qty())).toList();
+        as("oem1", () -> oemPortal.submitReport(id, new OemPortalService.ReportReq(req.actualQty(), req.mfgDate(),
+                req.extBatchNo(), "QC-" + req.extBatchNo(), "王敏（示例）", req.balanceNote(),
+                true, OEM_QSO, req.mfgDate(), materials)));
+        return as("prod1", () -> production.complete(id, req));
+    }
 
     private void user(String username, String name, Role... roles) {
         if (!users.existsByUsername(username)) {

@@ -13,6 +13,9 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import com.cosmetic.scm.domain.rules.OemQsoRule;
+import com.cosmetic.scm.oemqso.OemQsoRepository;
+import com.cosmetic.scm.oemqso.OemQsoTerms;
 import com.cosmetic.scm.audit.AuditRepository;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.complaint.Complaint;
@@ -63,6 +66,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class GmpEvidenceService {
+    private final com.cosmetic.scm.oemportal.OemReportRepository oemReports;
+    private final OemQsoRepository oemQsos;
 
     /** 每项最多列几个例子。 */
     static final int MAX_DETAILS = 10;
@@ -645,18 +650,20 @@ public class GmpEvidenceService {
                 .filter(d -> d.getStage() == QcStage.MARKET_RELEASE && d.getDecision() == Decision.RELEASED).map(QualityDecision::getBatchId).collect(Collectors.toSet());
         fgOut.stream().filter(b -> !signed.contains(b.getId())).forEach(b -> problems.add(b.getBatchNo() + "：已放行，但没有上市放行签批记录"));
         // 委托生产的批次，放行时要有受托厂的出厂放行
-        Set<String> moNos = released.stream().filter(b -> b.getSourceType() == SourceType.MO).map(Batch::getSourceNo).filter(Objects::nonNull).collect(Collectors.toSet());
-        Set<String> oemMoNos = moNos.isEmpty() ? Set.of() : mfgOrders.findByMoNoIn(moNos).stream().filter(m -> m.getMoType() == MoType.OEM)
-                .map(MfgOrder::getMoNo).collect(Collectors.toSet());
-        released.stream().filter(b -> b.getSourceType() == SourceType.MO && oemMoNos.contains(b.getSourceNo()) && !b.isOemReleased())
-                .forEach(b -> problems.add(b.getBatchNo() + "：委托生产，上市放行时没有受托厂的出厂放行"));
+        var reviews = OemQsoTerms.forBatches(released, mfgOrders, oemReports, oemQsos);
+        for (Batch b : released) {
+            var review = reviews.get(b.getId());
+            if (review == null) continue;
+            if (!b.isOemReleased()) problems.add(b.getBatchNo() + "：委托生产，上市放行时没有受托厂的出厂放行");
+            if (review.status() != OemQsoRule.Status.OK) problems.add(b.getBatchNo() + "：" + review.description());
+        }
         Set<String> signers = c.decisionsInPeriod().stream().filter(d -> d.getStage() == QcStage.MARKET_RELEASE && d.getDecision() == Decision.RELEASED)
                 .map(QualityDecision::getSignedByName).filter(Objects::nonNull).collect(Collectors.toCollection(java.util.TreeSet::new));
         if (problems.isEmpty()) {
             return new Evidence(13, "OK", "期间内上市放行 " + released.size() + " 批，都有质量安全负责人签批" + (signers.isEmpty() ? "" : "（" + String.join("、", signers) + "）")
-                    + "，委托生产的都有受托厂出厂放行。", List.of());
+                    + "，委托生产的都有受托厂出厂放行，负责人审核声明与登记一致。", List.of());
         }
-        return new Evidence(13, "WARN", problems.size() + " 批放行要注意。", limit(problems));
+        return new Evidence(13, "WARN", problems.size() + " 项放行问题要注意。", limit(problems));
     }
 
     private Evidence certificates(Ctx c) {

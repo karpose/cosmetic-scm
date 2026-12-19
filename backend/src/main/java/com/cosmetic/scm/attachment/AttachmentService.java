@@ -90,6 +90,7 @@ public class AttachmentService {
     private final com.cosmetic.scm.plm.ArtworkProofRepository artworkProofs;
     private final com.cosmetic.scm.qms.QsoAppointmentRepository qsoAppointments;
     private final com.cosmetic.scm.oemcontract.OemContractRepository oemContracts;
+    private final com.cosmetic.scm.oemqso.OemQsoRepository oemQsos;
     private final com.cosmetic.scm.oemsupervision.OemSupervisionRepository oemSupervisions;
     private final com.cosmetic.scm.transport.TransportRecordRepository transportRecords;
     private final com.cosmetic.scm.qms.RetainSiteRepository retainSites;
@@ -386,6 +387,7 @@ public class AttachmentService {
             case PO_SHIPMENT_LINE -> shipmentLines;
             case QSO_APPOINTMENT -> qsoAppointments;
             case OEM_CONTRACT -> oemContracts;
+            case OEM_QSO -> oemQsos;
             case OEM_SUPERVISION -> oemSupervisions;
             case TRANSPORT_RECORD -> transportRecords;
             case RETAIN_SITE -> retainSites;

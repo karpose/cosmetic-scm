@@ -14,6 +14,8 @@ public interface OemReportRepository extends JpaRepository<OemReport, Long> {
 
     Optional<OemReport> findFirstByMoIdAndStatus(Long moId, OemReportStatus status);
 
+    List<OemReport> findByMoIdInAndStatus(Collection<Long> ids, OemReportStatus status);
+
     long countByStatus(OemReportStatus status);
 
     List<OemReport> findByStatus(OemReportStatus status);

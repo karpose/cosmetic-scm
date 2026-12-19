@@ -22,6 +22,7 @@ public enum OwnerType {
     PO_SHIPMENT_LINE("送货通知明细"),
     QSO_APPOINTMENT("质量安全负责人任职"),
     OEM_CONTRACT("委托生产合同"),
+    OEM_QSO("受托厂质量安全负责人"),
     OEM_SUPERVISION("受托生产监督"),
     TRANSPORT_RECORD("运输记录"),
     RETAIN_SITE("留样地点");

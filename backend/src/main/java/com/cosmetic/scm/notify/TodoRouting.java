@@ -39,6 +39,8 @@ final class TodoRouting {
             Map.entry("QSO_DELEGATION_EXPIRING", Set.of(Role.QSO)),
             Map.entry("SALES_RECORD_GAPS", Set.of(Role.SALES, Role.MASTER_DATA, Role.ADMIN)),
             Map.entry("QSO_UNAUTHORIZED", Set.of(Role.ADMIN, Role.QSO)),
+            Map.entry("OEM_QSO_MISSING", Set.of(Role.QA, Role.QSO)),
+            Map.entry("OEM_QSO_REVIEW", Set.of(Role.QA, Role.QSO)),
             Map.entry("OEM_CONTRACT_APPROVE", Set.of(Role.QSO)),
             Map.entry("OEM_CONTRACT_EXPIRING", Set.of(Role.PURCHASE, Role.PRODUCTION, Role.QSO)),
             Map.entry("OEM_CONTRACT_MISSING", Set.of(Role.PRODUCTION, Role.PURCHASE, Role.QSO)),

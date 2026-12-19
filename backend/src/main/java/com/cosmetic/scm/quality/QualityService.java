@@ -15,6 +15,9 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 
+import com.cosmetic.scm.domain.rules.OemQsoRule;
+import com.cosmetic.scm.oemqso.OemQsoRepository;
+import com.cosmetic.scm.oemqso.OemQsoTerms;
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.TimeProvider;
@@ -24,7 +27,6 @@ import com.cosmetic.scm.domain.Decision;
 import com.cosmetic.scm.domain.DeviationLevel;
 import com.cosmetic.scm.domain.FilingStatus;
 import com.cosmetic.scm.domain.ItemType;
-import com.cosmetic.scm.domain.MoType;
 import com.cosmetic.scm.domain.QcStage;
 import com.cosmetic.scm.domain.RetainStatus;
 import com.cosmetic.scm.domain.SourceType;
@@ -54,6 +56,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class QualityService {
+    private final com.cosmetic.scm.oemportal.OemReportRepository oemReports;
+    @org.springframework.beans.factory.annotation.Value("${scm.oem.require-qso-review-for-release:false}")
+    private boolean requireQsoReview;
+    private final com.cosmetic.scm.master.PartnerRepository partners;
+    private final OemQsoRepository oemQsos;
 
     @org.springframework.beans.factory.annotation.Value("${scm.compliance.require-docs-for-release:false}")
     private boolean requireComplianceDocs;
@@ -282,6 +289,10 @@ public class QualityService {
     @Transactional
     public BatchView marketRelease(Long batchId, ReleaseReq req, AppUser signer) {
         Batch b = lockBatch(batchId);
+        if (b.getStatus() == BatchStatus.PENDING_RELEASE && b.getSourceType() == SourceType.MO && b.getPartnerId() != null) {
+            // 两把锁都在普通查询之前，避免读取换任前的快照。
+            partners.lockById(b.getPartnerId()).orElseThrow(() -> BizException.notFound("生产方"));
+        }
         Item item = lookup.item(b.getItemId());
         if (item.getItemType() != ItemType.FG) {
             throw new BizException("只有成品批次需要上市放行");
@@ -289,8 +300,16 @@ public class QualityService {
         if (b.getStatus() != BatchStatus.PENDING_RELEASE) {
             throw new BizException("批次 " + b.getBatchNo() + " 当前为" + b.getStatus().getLabel() + "，不是待上市放行状态");
         }
-        boolean oem = b.getSourceType() == SourceType.MO && mfgOrders.findByMoNo(b.getSourceNo())
-                .map(m -> m.getMoType() == MoType.OEM).orElse(false);
+        var review = OemQsoTerms.forBatches(List.of(b), mfgOrders, oemReports, oemQsos).get(b.getId());
+        boolean oem = review != null;
+        if (oem && requireQsoReview && req.decision() == Decision.RELEASED && review.status() != OemQsoRule.Status.OK) {
+            String advice = switch (review.status()) {
+                case NOT_DECLARED -> "请联系质量部门核查缺失的审核声明，已采纳的申报不能直接补录";
+                case NO_QSO -> "请在主数据的往来单位按任命文件登记审核当日在任的负责人";
+                default -> "请对照申报和任命文件核实审核人，登记有误时在往来单位作废后重新登记";
+            };
+            throw new BizException(review.description() + "，不能上市放行。" + advice);
+        }
 
         QualityDecision d = newDecision(b, QcStage.MARKET_RELEASE, req.decision(), req.reportNo(), req.note(), signer);
         com.cosmetic.scm.qms.RetainSite site = null;
@@ -366,6 +385,7 @@ public class QualityService {
         String detail = item.getName() + (d.getReportNo() == null ? "" : "，报告 " + d.getReportNo())
                 + (d.getRetainQty() == null ? "" : "，留样 " + d.getRetainQty() + " 件存于 " + (site == null ? "" : site.getName() + " ") + d.getRetainLocation()
                 + "，保存至 " + d.getRetainUntil());
+        if (oem) detail += "，受托厂质量安全负责人审核 " + review.status() + "（" + review.description() + "）";
         audit.log(req.decision() == Decision.RELEASED ? "成品上市放行" : "成品不予放行", b.getBatchNo(), detail, req.note().trim());
         return single(b);
     }
