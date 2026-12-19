@@ -54,6 +54,8 @@ public class GlobalExceptionHandler {
             java.util.Map.entry("promisedDate", "交期"), java.util.Map.entry("shipDate", "发货日期"), java.util.Map.entry("extBatchNo", "批号"),
             java.util.Map.entry("qsoReviewed", "负责人审核声明"), java.util.Map.entry("qsoReviewer", "受托厂审核人"),
             java.util.Map.entry("qsoReviewedDate", "负责人审核日期"), java.util.Map.entry("effectiveFrom", "任职起始日"),
+            java.util.Map.entry("reviewer", "受托厂审核人"), java.util.Map.entry("reviewedDate", "负责人审核日期"),
+            java.util.Map.entry("evidence", "依据的记录"),
             java.util.Map.entry("mfgDate", "生产日期"), java.util.Map.entry("poLineId", "采购行"),
             java.util.Map.entry("code", "编码"), java.util.Map.entry("name", "名称"), java.util.Map.entry("username", "账号"),
             java.util.Map.entry("displayName", "姓名"), java.util.Map.entry("password", "密码"), java.util.Map.entry("unit", "单位"),

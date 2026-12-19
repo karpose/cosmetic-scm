@@ -72,6 +72,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class GmpEvidenceService {
     private final com.cosmetic.scm.oemportal.OemReportRepository oemReports;
     private final OemQsoRepository oemQsos;
+    private final com.cosmetic.scm.oemqso.OemQsoOfflineRepository oemQsoOfflines;
 
     /** 每项最多列几个例子。 */
     static final int MAX_DETAILS = 10;
@@ -673,21 +674,39 @@ public class GmpEvidenceService {
         Set<Long> signed = fgOut.isEmpty() ? Set.of() : decisions.findByBatchIdIn(fgOut.stream().map(Batch::getId).toList()).stream()
                 .filter(d -> d.getStage() == QcStage.MARKET_RELEASE && d.getDecision() == Decision.RELEASED).map(QualityDecision::getBatchId).collect(Collectors.toSet());
         fgOut.stream().filter(b -> !signed.contains(b.getId())).forEach(b -> problems.add(b.getBatchNo() + "：已放行，但没有上市放行签批记录"));
-        // 委托生产的批次，放行时要有受托厂的出厂放行
-        var reviews = OemQsoTerms.forBatches(released, mfgOrders, oemReports, oemQsos);
+        // 委托生产的批次，放行时要有受托厂的出厂放行；负责人审核按放行时记下的核对结果判断，
+        // 之后作废或补登任职记录不改变已放行批次的结论。没有记录的是系统能记录之前放行的，只提示人工核对。
+        var reviews = OemQsoTerms.forBatches(released, mfgOrders, oemReports, oemQsos, oemQsoOfflines);
+        Map<Long, String> recorded = new HashMap<>();
+        c.decisionsInPeriod().stream().filter(d -> d.getStage() == QcStage.MARKET_RELEASE && d.getDecision() == Decision.RELEASED
+                && d.getOemQsoStatus() != null).forEach(d -> recorded.put(d.getBatchId(), d.getOemQsoStatus()));
+        List<String> unrecorded = new ArrayList<>();
         for (Batch b : released) {
-            var review = reviews.get(b.getId());
-            if (review == null) continue;
+            if (!reviews.containsKey(b.getId())) continue;
             if (!b.isOemReleased()) problems.add(b.getBatchNo() + "：委托生产，上市放行时没有受托厂的出厂放行");
-            if (review.status() != OemQsoRule.Status.OK) problems.add(b.getBatchNo() + "：" + review.description());
+            String status = recorded.get(b.getId());
+            if (status == null) {
+                unrecorded.add(b.getBatchNo() + "：放行时系统还没有记录受托厂负责人审核的核对结果，请对照受托厂记录人工核对");
+            } else if (!OemQsoRule.Status.OK.name().equals(status)) {
+                problems.add(b.getBatchNo() + "：放行时" + java.util.Arrays.stream(OemQsoRule.Status.values())
+                        .filter(x -> x.name().equals(status)).map(OemQsoRule.Status::getLabel).findFirst().orElse(status));
+            }
         }
         Set<String> signers = c.decisionsInPeriod().stream().filter(d -> d.getStage() == QcStage.MARKET_RELEASE && d.getDecision() == Decision.RELEASED)
                 .map(QualityDecision::getSignedByName).filter(Objects::nonNull).collect(Collectors.toCollection(java.util.TreeSet::new));
-        if (problems.isEmpty()) {
-            return new Evidence(13, "OK", "期间内上市放行 " + released.size() + " 批，都有质量安全负责人签批" + (signers.isEmpty() ? "" : "（" + String.join("、", signers) + "）")
-                    + "，委托生产的都有受托厂出厂放行，负责人审核声明与登记一致。", List.of());
+        if (!problems.isEmpty()) {
+            List<String> details = new ArrayList<>(problems);
+            details.addAll(unrecorded);
+            return new Evidence(13, "WARN", problems.size() + " 项放行问题要注意。"
+                    + (unrecorded.isEmpty() ? "" : unrecorded.size() + " 批没有负责人审核核对记录，请人工核对。"), limit(details));
         }
-        return new Evidence(13, "WARN", problems.size() + " 项放行问题要注意。", limit(problems));
+        String summary = "期间内上市放行 " + released.size() + " 批，都有质量安全负责人签批" + (signers.isEmpty() ? "" : "（" + String.join("、", signers) + "）")
+                + "，委托生产的都有受托厂出厂放行";
+        if (!unrecorded.isEmpty()) {
+            return new Evidence(13, "INFO", summary + "。其中 " + unrecorded.size()
+                    + " 批委托生产在系统记录受托厂负责人审核核对结果之前放行，请对照受托厂记录人工核对。", limit(unrecorded));
+        }
+        return new Evidence(13, "OK", summary + "，负责人审核声明与登记一致。", List.of());
     }
 
     private Evidence certificates(Ctx c, List<Batch> released) {
@@ -699,7 +718,8 @@ public class GmpEvidenceService {
         Map<Long, String> products = released.stream().filter(b -> isFg(c, b))
                 .collect(Collectors.toMap(Batch::getId, Batch::getBatchNo));
         if (!products.isEmpty()) {
-            var gaps = genealogy.packagingGaps(List.copyOf(products.keySet()), com.cosmetic.scm.domain.ArtworkStatus.APPROVED);
+            var gaps = genealogy.packagingGaps(List.copyOf(products.keySet()),
+                    List.of(com.cosmetic.scm.domain.ArtworkStatus.APPROVED, com.cosmetic.scm.domain.ArtworkStatus.SUPERSEDED));
             for (var gap : gaps) {
                 problems.add("成品批次 " + products.get(gap.getChildId()) + " 使用的包材批次 " + gap.getBatchNo()
                         + " 有现行设计稿，放行时无设计稿核对记录");
@@ -787,14 +807,17 @@ public class GmpEvidenceService {
         return new Evidence(16, problems.isEmpty() && !sc.warn() ? "OK" : "WARN", head + sc.summary(), limit(details));
     }
 
+    /** 第 17 项不计入的审计动作：只说明有人用过系统，不说明业务操作留了痕。以“导出”开头的另在查询里排除。 */
+    static final List<String> NON_BUSINESS_AUDIT = List.of("登录", "登录失败", "登录锁定", "修改本人密码", "重置密码", "手工发送每日待办");
+
     private Evidence records(Ctx c) {
-        var counts = auditLogs.dailyCounts(c.start(), c.end());
+        var counts = auditLogs.businessDailyCounts(c.start(), c.end(), NON_BUSINESS_AUDIT);
         long logs = counts.stream().mapToLong(AuditRepository.DailyCount::getTotal).sum();
         Set<LocalDate> logged = counts.stream().map(AuditRepository.DailyCount::getLogDate).collect(Collectors.toSet());
         List<LocalDate> days = auditLogs.businessDays(c.start(), c.end());
         List<String> gaps = days.stream().filter(day -> !logged.contains(day)).sorted()
                 .map(day -> day + "：有业务单据但没有审计日志").toList();
-        return new Evidence(17, "INFO", "期间内审计日志 " + logs + " 条，检验放行和上市放行电子签批 "
+        return new Evidence(17, "INFO", "期间内业务审计日志 " + logs + " 条（不含登录、改密、导出），检验放行和上市放行电子签批 "
                 + c.decisionsInPeriod().size() + " 次。有业务单据的 " + days.size() + " 天中，审计日志断档 "
                 + gaps.size() + " 天。", gaps);
     }

@@ -31,7 +31,7 @@ class GmpEvidenceTest {
     // 先补齐示例库的制度，避免制度缺失掩盖业务核对的真实等级。
     @org.junit.jupiter.api.BeforeEach
     void establishProcedures() {
-        db.update("update controlled_doc set procedures = 'RESPONSIBILITY,QSO_DUTY,RETURN,ADVERSE,RECORDS' where doc_code = 'SOP-QA-001'");
+        db.update("update controlled_doc set procedures = 'RESPONSIBILITY,QSO_DUTY,RETURN,ADVERSE,RECORDS,RELEASE' where doc_code = 'SOP-QA-001'");
         db.update("update doc_revision set status = 'APPROVED', effective_date = ? where doc_id in "
                 + "(select id from controlled_doc where doc_code = 'SOP-QA-001')", time.today());
     }
@@ -82,13 +82,38 @@ class GmpEvidenceTest {
         LocalDate day = time.today();
         db.update("update label_artwork set pk_item_id = (select id from item where code = 'PK-BTL-001')");
         assertThat(item(14, day).level()).isEqualTo("OK");
-        db.update("update label_artwork set status = 'APPROVED'");
+        // 包材放行之后才批准的设计稿：放行时无稿可核，不算缺记录
+        db.update("update label_artwork set status = 'APPROVED', approved_at = ?", time.now().plusDays(1));
+        assertThat(item(14, day).level()).isEqualTo("OK");
+        db.update("update label_artwork set approved_at = ?", time.now().minusDays(30));
         var result = item(14, day);
         assertThat(result.level()).isEqualTo("WARN");
         assertThat(result.details().toString()).contains("成品批次", "包材批次", "无设计稿核对记录");
         assertThat(item(14, day.minusDays(1)).level()).isEqualTo("OK");
+        // 换版后旧版是“已替代”，放行时它是现行稿，仍要有核对记录
+        db.update("update label_artwork set status = 'SUPERSEDED'");
+        assertThat(item(14, day).level()).isEqualTo("WARN");
         db.update("update batch set artwork_id = (select min(id) from label_artwork) where item_id = (select id from item where code = 'PK-BTL-001')");
         assertThat(item(14, day).level()).isEqualTo("OK");
+        // 期初导入的包材不做设计稿核对
+        db.update("update batch set artwork_id = null, source_type = 'OPEN' where item_id = (select id from item where code = 'PK-BTL-001')");
+        assertThat(item(14, day).level()).isEqualTo("OK");
+    }
+
+    @Test
+    void oemQsoReviewUsesStatusRecordedAtRelease() {
+        LocalDate day = time.today();
+        assertThat(item(13, day).level()).isEqualTo("OK");
+        // 系统记录核对结果之前放行的：只提示人工核对，不算问题
+        db.update("update quality_decision set oem_qso_status = null where stage = 'MARKET_RELEASE'");
+        var legacy = item(13, day);
+        assertThat(legacy.level()).isEqualTo("INFO");
+        assertThat(legacy.details().toString()).contains("人工核对").doesNotContain("未声明");
+        // 放行时核对不一致的：之后补登任职记录也不改变结论
+        db.update("update quality_decision set oem_qso_status = 'MISMATCH' where stage = 'MARKET_RELEASE'");
+        var mismatch = item(13, day);
+        assertThat(mismatch.level()).isEqualTo("WARN");
+        assertThat(mismatch.details().toString()).contains("放行时申报审核人与审核当日在任的受托厂质量安全负责人不一致");
     }
 
     @Test
@@ -115,6 +140,11 @@ class GmpEvidenceTest {
         assertThat(gap.summary()).contains("审计日志 0 条", "断档 1 天");
         assertThat(gap.details()).contains(day + "：有业务单据但没有审计日志");
         assertThat(item(17, day.minusDays(1)).summary()).contains("断档 0 天");
+        // 登录、导出只说明有人用过系统，不能掩盖业务操作没留痕
+        String other = "insert into audit_log(created_at, username, action, money_related) values (?, 'qa1', ?, false)";
+        db.update(other, day.atStartOfDay().plusHours(9), "登录");
+        db.update(other, day.atStartOfDay().plusHours(10), "导出报表");
+        assertThat(item(17, day).summary()).contains("审计日志 0 条", "断档 1 天");
         db.update(insert, day.atStartOfDay());
         assertThat(item(17, day).summary()).contains("审计日志 1 条", "断档 0 天");
     }

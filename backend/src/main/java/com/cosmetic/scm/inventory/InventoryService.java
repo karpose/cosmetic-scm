@@ -47,6 +47,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class InventoryService {
     private final com.cosmetic.scm.oemportal.OemReportRepository oemReports;
     private final OemQsoRepository oemQsos;
+    private final com.cosmetic.scm.oemqso.OemQsoOfflineRepository oemQsoOfflines;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -307,7 +308,7 @@ public class InventoryService {
         }
         LocalDate today = time.today();
         var reviews = OemQsoTerms.forBatches(list.stream().filter(b -> b.getStatus() == BatchStatus.PENDING_RELEASE).toList(),
-                mfgOrders, oemReports, oemQsos);
+                mfgOrders, oemReports, oemQsos, oemQsoOfflines);
         return list.stream().map(b -> toView(b, im, pm, onHand.getOrDefault(b.getId(), BigDecimal.ZERO), today, reviews.get(b.getId()))).toList();
     }
 

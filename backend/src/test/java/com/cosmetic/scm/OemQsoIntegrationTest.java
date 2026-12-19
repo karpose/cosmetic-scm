@@ -35,6 +35,7 @@ abstract class OemQsoFixture {
     @Autowired DashboardService dashboard;
     @Autowired UserRepository users;
     @Autowired TimeProvider time;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate db;
 
     BatchView pending() {
         return quality.queue().pendingRelease().get(0);
@@ -115,5 +116,44 @@ class OemQsoStrictTest extends OemQsoFixture {
         var b = pending();
         assertThat(b.qsoReview().status()).isEqualTo(Status.OK);
         assertThat(release(b.id()).status()).isEqualTo(BatchStatus.RELEASED);
+        assertThat(db.queryForObject("select oem_qso_status from quality_decision where batch_id = ? and stage = 'MARKET_RELEASE'",
+                String.class, b.id())).isEqualTo("OK");
+    }
+
+    /** 不用门户、或 V59 以前的申报没有声明：质量部门按纸质记录登记后才能放行，不能卡死。 */
+    @Test
+    void undeclaredReportIsUnblockedByOfflineRegistration() {
+        db.update("update oem_report set qso_reviewed = false, qso_reviewer = null, qso_reviewed_date = null");
+        var b = pending();
+        String qso = records.list(b.partnerId()).get(0).getName();
+        assertThat(b.qsoReview().status()).isEqualTo(Status.NOT_DECLARED);
+        assertThatThrownBy(() -> release(b.id())).isInstanceOf(BizException.class).hasMessageContaining("登记线下审核");
+
+        var wrong = records.registerOffline(b.id(), new OemQsoService.OfflineReq("别人", b.mfgDate(), "批生产记录审核页"));
+        assertThat(pending().qsoReview().status()).isEqualTo(Status.MISMATCH);
+        assertThatThrownBy(() -> records.registerOffline(b.id(), new OemQsoService.OfflineReq(qso, b.mfgDate(), "批生产记录审核页")))
+                .isInstanceOf(BizException.class).hasMessageContaining("先作废");
+        records.voidOffline(b.id(), wrong.getId(), new OemQsoService.VoidReq("姓名录错"));
+
+        assertThatThrownBy(() -> records.registerOffline(b.id(), new OemQsoService.OfflineReq(qso, b.mfgDate().minusDays(1), "批生产记录审核页")))
+                .isInstanceOf(BizException.class).hasMessageContaining("不能早于生产日期");
+        var ok = records.registerOffline(b.id(), new OemQsoService.OfflineReq(qso, b.mfgDate(), "批生产记录审核页"));
+        var review = pending().qsoReview();
+        assertThat(review.status()).isEqualTo(Status.OK);
+        assertThat(review.offlineId()).isEqualTo(ok.getId());
+        assertThat(review.description()).contains("质量部门按受托厂审核记录登记");
+
+        assertThat(release(b.id()).status()).isEqualTo(BatchStatus.RELEASED);
+        assertThat(db.queryForObject("select oem_qso_status from quality_decision where batch_id = ? and stage = 'MARKET_RELEASE'",
+                String.class, b.id())).isEqualTo("OK");
+        assertThatThrownBy(() -> records.voidOffline(b.id(), ok.getId(), new OemQsoService.VoidReq("放行后")))
+                .isInstanceOf(BizException.class).hasMessageContaining("上市放行前");
+    }
+
+    @Test
+    void offlineRegistrationCannotOverrideFactoryDeclaration() {
+        var b = pending();
+        assertThatThrownBy(() -> records.registerOffline(b.id(), new OemQsoService.OfflineReq("别人", b.mfgDate(), "批生产记录审核页")))
+                .isInstanceOf(BizException.class).hasMessageContaining("不能另行登记");
     }
 }

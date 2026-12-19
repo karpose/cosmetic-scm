@@ -61,6 +61,7 @@ public class QualityService {
     private boolean requireQsoReview;
     private final com.cosmetic.scm.master.PartnerRepository partners;
     private final OemQsoRepository oemQsos;
+    private final com.cosmetic.scm.oemqso.OemQsoOfflineRepository oemQsoOfflines;
 
     @org.springframework.beans.factory.annotation.Value("${scm.compliance.require-docs-for-release:false}")
     private boolean requireComplianceDocs;
@@ -300,11 +301,11 @@ public class QualityService {
         if (b.getStatus() != BatchStatus.PENDING_RELEASE) {
             throw new BizException("批次 " + b.getBatchNo() + " 当前为" + b.getStatus().getLabel() + "，不是待上市放行状态");
         }
-        var review = OemQsoTerms.forBatches(List.of(b), mfgOrders, oemReports, oemQsos).get(b.getId());
+        var review = OemQsoTerms.forBatches(List.of(b), mfgOrders, oemReports, oemQsos, oemQsoOfflines).get(b.getId());
         boolean oem = review != null;
         if (oem && requireQsoReview && req.decision() == Decision.RELEASED && review.status() != OemQsoRule.Status.OK) {
             String advice = switch (review.status()) {
-                case NOT_DECLARED -> "请联系质量部门核查缺失的审核声明，已采纳的申报不能直接补录";
+                case NOT_DECLARED -> "请质量部门核对受托厂负责人的纸质审核记录，在放行弹窗“登记线下审核”后再放行";
                 case NO_QSO -> "请在主数据的往来单位按任命文件登记审核当日在任的负责人";
                 default -> "请对照申报和任命文件核实审核人，登记有误时在往来单位作废后重新登记";
             };
@@ -312,6 +313,8 @@ public class QualityService {
         }
 
         QualityDecision d = newDecision(b, QcStage.MARKET_RELEASE, req.decision(), req.reportNo(), req.note(), signer);
+        // 记下放行当时的核对结果：之后作废或补登任职记录，不改变已放行批次的结论（自查第 13 项按它核对）
+        d.setOemQsoStatus(oem ? review.status().name() : null);
         com.cosmetic.scm.qms.RetainSite site = null;
         if (req.decision() == Decision.RELEASED) {
             List<String> missing = new ArrayList<>();
