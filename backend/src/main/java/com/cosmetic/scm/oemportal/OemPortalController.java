@@ -30,6 +30,11 @@ public class OemPortalController {
     private final OemPortalService portal;
     private final SettlementService settlement;
 
+    @GetMapping("/qso")
+    public OemPortalService.CurrentQso qso() {
+        return portal.currentQso();
+    }
+
     @GetMapping("/orders")
     public List<OemOrderView> orders() {
         return portal.myOrders();

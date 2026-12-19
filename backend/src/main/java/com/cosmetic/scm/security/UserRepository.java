@@ -13,6 +13,9 @@ import org.springframework.data.repository.query.Param;
 
 public interface UserRepository extends JpaRepository<AppUser, Long> {
 
+    @Query("select distinct u from AppUser u join fetch u.roles where u.enabled = true and u.partnerId is null")
+    List<AppUser> enabledInternalCandidates();
+
     Optional<AppUser> findByUsername(String username);
 
     boolean existsByUsername(String username);

@@ -310,6 +310,8 @@
             </div>
             <div class="small">产量 <b class="mono">{{ fmtQty(r.actualQty) }}</b> · 生产日期 {{ r.mfgDate }} · 受托厂批号 <span class="mono">{{ r.extBatchNo }}</span></div>
             <div class="small">出厂检验报告 <span class="mono">{{ r.releaseReportNo }}</span> · 放行人 {{ r.releasedBy }}</div>
+            <div v-if="r.qsoReviewed" class="small">负责人 {{ r.qsoReviewer }} 于 {{ r.qsoReviewedDate }} 审核批准生产和质量记录</div>
+            <OemQsoReview :review="r.qsoReview" />
             <div v-for="m in r.materials" :key="m.itemId" class="small muted">代采 {{ m.itemName }}：批号 <span class="mono">{{ m.extBatchNo }}</span> · {{ fmtQty(m.qty) }} {{ m.unit }}</div>
             <div v-if="r.balanceNote" class="small">物料平衡说明：{{ r.balanceNote }}</div>
             <div v-if="r.reviewNote" class="small" style="color: var(--el-color-danger)">退回原因：{{ r.reviewNote }}（{{ r.reviewedBy }}）</div>
@@ -376,6 +378,7 @@
     <el-dialog v-model="done.visible" :title="`完工入库：${done.mo?.moNo || ''}`" width="720px">
       <el-alert v-if="done.report" type="success" :closable="false" show-icon style="margin-bottom:14px"
                 :title="`已按受托厂 ${fmtTime(done.report.submittedAt)} 的申报预填：出厂检验报告 ${done.report.releaseReportNo}，放行人 ${done.report.releasedBy}。请核对后入库。`" />
+      <OemQsoReview :review="done.report?.qsoReview" />
       <el-form label-position="top" @submit.prevent>
         <div class="form-grid">
           <el-form-item :label="`实际产量（计划 ${fmtQty(done.mo?.plannedQty)}）`"><el-input-number id="cp-qty" v-model="done.actualQty" :min="1" :precision="0" :controls="false" style="width:100%" /></el-form-item>
@@ -424,6 +427,7 @@
 </template>
 
 <script setup>
+import OemQsoReview from '../components/OemQsoReview.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'

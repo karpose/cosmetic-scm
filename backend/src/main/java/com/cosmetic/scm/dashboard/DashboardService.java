@@ -8,6 +8,9 @@ import java.util.Map;
 
 import lombok.RequiredArgsConstructor;
 
+import com.cosmetic.scm.domain.rules.OemQsoRule;
+import com.cosmetic.scm.oemqso.OemQsoRepository;
+import com.cosmetic.scm.oemqso.OemQsoTerms;
 import com.cosmetic.scm.audit.AuditLog;
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.TimeProvider;
@@ -56,6 +59,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class DashboardService {
+    private final OemQsoRepository oemQsos;
 
     /** 成品剩余效期低于此比例时列为临期。 */
     private static final double NEAR_EXPIRY_RATIO = 0.5;
@@ -506,6 +510,10 @@ public class DashboardService {
                     plain(b.qtyIn()) + " " + b.unit() + " · " + nullToDash(b.partnerName()), "/quality"));
         }
         for (BatchView b : inventory.listBatches(List.of(BatchStatus.PENDING_RELEASE), null)) {
+            if (b.qsoReview() != null && b.qsoReview().status() != OemQsoRule.Status.OK) {
+                todos.add(new Todo("OEM_QSO_REVIEW", "受托厂负责人审核待核对", "warn", b.itemName(), b.batchNo(),
+                        b.partnerName() + " · " + b.qsoReview().description(), "/quality"));
+            }
             todos.add(new Todo("RELEASE", "待上市放行", "info", b.itemName(), b.batchNo(),
                     plain(b.qtyIn()) + " · " + nullToDash(b.partnerName()), "/quality"));
         }
@@ -516,7 +524,14 @@ public class DashboardService {
                     im.get(m.getFgItemId()).getName() + " × " + plain(m.getPlannedQty()), m.getMoNo(),
                     "计划 " + m.getPlannedDate(), "/production"));
         }
+        var factoryIds = wip.stream().filter(m -> m.getMoType() == com.cosmetic.scm.domain.MoType.OEM)
+                .map(MfgOrder::getFactoryId).collect(java.util.stream.Collectors.toSet());
+        var terms = OemQsoTerms.load(oemQsos, factoryIds);
         for (PartnerView p : master.listPartners()) {
+            if (factoryIds.contains(p.id()) && OemQsoRule.on(terms.getOrDefault(p.id(), List.of()), today).isEmpty()) {
+                todos.add(new Todo("OEM_QSO_MISSING", "受托厂未登记在任质量安全负责人", "warn", p.name(),
+                        p.code(), "请按任命文件登记", "/master?tab=partners"));
+            }
             if (p.kind() == PartnerKind.CUSTOMER) {
                 continue;
             }
