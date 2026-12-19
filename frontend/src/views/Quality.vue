@@ -199,6 +199,7 @@
         <el-descriptions-item label="数量 / 效期">{{ fmtQty(rel.batch.qtyIn) }} · {{ fmtDate(rel.batch.mfgDate) }} 至 {{ fmtDate(rel.batch.expDate) }}</el-descriptions-item>
         <el-descriptions-item label="批次追溯"><BatchNo :no="rel.batch.batchNo" /> <span class="muted small">点击查看所用物料批次</span></el-descriptions-item>
       </el-descriptions>
+      <OemQsoReview :review="rel.batch?.qsoReview" />
       <InspectionPanel v-if="rel.batch" :batch-id="rel.batch.id" :batch-no="rel.batch.batchNo" :can-record="canQc" :can-void="canRelease" @loaded="onRelPanel" />
       <el-form label-position="top" style="margin-top:12px" @submit.prevent>
         <el-form-item label="放行检查">
@@ -260,6 +261,7 @@
 </template>
 
 <script setup>
+import OemQsoReview from '../components/OemQsoReview.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'

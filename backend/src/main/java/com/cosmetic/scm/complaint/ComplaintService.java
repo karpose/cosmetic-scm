@@ -22,6 +22,7 @@ import com.cosmetic.scm.domain.ComplaintCategory;
 import com.cosmetic.scm.domain.ItemType;
 import com.cosmetic.scm.domain.PartnerKind;
 import com.cosmetic.scm.domain.Severity;
+import com.cosmetic.scm.domain.rules.AdverseReportRule;
 import com.cosmetic.scm.inventory.Batch;
 import com.cosmetic.scm.inventory.BatchRepository;
 import com.cosmetic.scm.inventory.InventoryService;
@@ -44,9 +45,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class ComplaintService {
-
-    public static final int SERIOUS_REPORT_DAYS = 7;
-    public static final int NORMAL_REPORT_DAYS = 30;
 
     private final ComplaintRepository complaints;
     private final RecallRepository recalls;
@@ -193,7 +191,7 @@ public class ComplaintService {
         if (c.getCategory() != ComplaintCategory.ADVERSE) {
             return null;
         }
-        return c.getReceivedDate().plusDays(c.getSeverity() == Severity.SERIOUS ? SERIOUS_REPORT_DAYS : NORMAL_REPORT_DAYS);
+        return AdverseReportRule.deadline(c.getReceivedDate(), c.getSeverity());
     }
 
     private Complaint complaint(Long id) {

@@ -47,6 +47,8 @@ class PortalAndSecurityIntegrationTest {
     private static final String API_KEY = "test-integration-key";
 
     @Autowired
+    com.cosmetic.scm.common.TimeProvider time;
+    @Autowired
     MockMvc mvc;
     @Autowired
     ObjectMapper json;
@@ -76,6 +78,27 @@ class PortalAndSecurityIntegrationTest {
 
         mvc.perform(get("/api/portal/oem/orders").header("Authorization", "Bearer " + oem)).andExpect(status().isOk());
         mvc.perform(get("/api/portal/dealer/catalog").header("Authorization", "Bearer " + dealer)).andExpect(status().isOk());
+    }
+
+    @Test
+    void portalOnlyGetsOwnNameAndRequiresReviewFields() throws Exception {
+        String token = "Bearer " + login("oem1");
+        Long other = users.findByUsername("dealer1").orElseThrow().getPartnerId();
+        mvc.perform(get("/api/portal/oem/qso").param("partnerId", other.toString()).header("Authorization", token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("林清（示例）"))
+                .andExpect(jsonPath("$.partnerId").doesNotExist()).andExpect(jsonPath("$.note").doesNotExist());
+        mvc.perform(get("/api/partners/" + other + "/oem-qso").header("Authorization", token))
+                .andExpect(status().isForbidden());
+        for (String field : List.of("qsoReviewed", "qsoReviewer", "qsoReviewedDate")) {
+            var body = new java.util.HashMap<String, Object>(Map.of("actualQty", 100, "mfgDate", "2025-01-01",
+                    "extBatchNo", "A", "releaseReportNo", "R", "releasedBy", "甲", "qsoReviewed", true,
+                    "qsoReviewer", "乙", "qsoReviewedDate", "2025-01-02"));
+            body.remove(field);
+            mvc.perform(post("/api/portal/oem/orders/0/report").header("Authorization", token)
+                            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("负责人")));
+        }
     }
 
     @Test
@@ -117,15 +140,20 @@ class PortalAndSecurityIntegrationTest {
         assertThat(mo.stageLabel()).isEqualTo("已排产");
 
         // 缺少代采原料批号：和品牌方入库同样的口径，提交不了
-        OemPortalService.ReportReq missing = new OemPortalService.ReportReq(new BigDecimal("2990"), LocalDate.now().minusDays(1),
-                "HC-A-04", "QC-HC-04", "禾川 QA 张三", null, List.of());
+        OemPortalService.ReportReq missing = new OemPortalService.ReportReq(new BigDecimal("2990"), time.today().minusDays(1),
+                "HC-A-04", "QC-HC-04", "禾川 QA 张三", null, true, "林清（示例）", time.today().minusDays(1), List.of());
         assertThatThrownBy(() -> oemPortal.submitReport(mo.id(), missing)).hasMessageContaining("代采原料");
 
         List<OemPortalService.MaterialReq> mats = mo.requirements().stream()
                 .filter(r -> r.supplyMode() == SupplyMode.OEM)
                 .map(r -> new OemPortalService.MaterialReq(r.itemId(), "EXT-" + r.itemCode(), r.requiredQty())).toList();
-        OemPortalService.ReportReq ok = new OemPortalService.ReportReq(new BigDecimal("2990"), LocalDate.now().minusDays(1),
-                "HC-A-04", "QC-HC-04", "禾川 QA 张三", null, mats);
+        OemPortalService.ReportReq ok = new OemPortalService.ReportReq(new BigDecimal("2990"), time.today().minusDays(1),
+                "HC-A-04", "QC-HC-04", "禾川 QA 张三", null, true, "林清（示例）", time.today().minusDays(1), mats);
+        for (var date : List.of(time.today().minusDays(2), time.today().plusDays(1))) {
+            var invalid = new OemPortalService.ReportReq(ok.actualQty(), ok.mfgDate(), ok.extBatchNo(), ok.releaseReportNo(),
+                    ok.releasedBy(), null, true, ok.qsoReviewer(), date, mats);
+            assertThatThrownBy(() -> oemPortal.submitReport(mo.id(), invalid)).hasMessageContaining("审核日期");
+        }
         oemPortal.submitReport(mo.id(), ok);
         assertThatThrownBy(() -> oemPortal.submitReport(mo.id(), ok)).hasMessageContaining("重复");
 

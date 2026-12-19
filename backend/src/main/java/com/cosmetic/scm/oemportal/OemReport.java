@@ -43,6 +43,9 @@ public class OemReport {
     private String releaseReportNo;
 
     private String releasedBy;
+    private boolean qsoReviewed;
+    private String qsoReviewer;
+    private LocalDate qsoReviewedDate;
 
     private String balanceNote;
 

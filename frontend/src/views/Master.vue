@@ -108,7 +108,12 @@
               </template>
             </el-table-column>
             <el-table-column label="效期接收" width="90"><template #default="{ row }">{{ row.kind === 'CUSTOMER' ? `≥ ${row.minShelfPct}%` : '' }}</template></el-table-column>
-            <el-table-column v-if="canEdit" label="" width="80" fixed="right"><template #default="{ row }"><el-button size="small" text @click="openPartner(row)">编辑</el-button></template></el-table-column>
+            <el-table-column label="操作" width="198" fixed="right">
+              <template #default="{ row }">
+                <el-button v-if="canEdit" size="small" text @click="openPartner(row)">编辑</el-button>
+                <el-button v-if="['OEM', 'OWN_FACTORY'].includes(row.kind)" size="small" text @click="qsoFactory = row">质量安全负责人</el-button>
+              </template>
+            </el-table-column>
           </el-table>
           <ListPager v-model:page="pt.page.value" v-model:size="pt.size.value" :total="pt.total.value" />
         </el-tab-pane>
@@ -152,6 +157,7 @@
       </el-tabs>
     </el-card>
 
+    <OemQsoDialog v-if="qsoFactory" :key="qsoFactory.id" :factory="qsoFactory" @close="qsoFactory = null" />
     <ImportDialog v-model="importOpen" :kind="tab === 'partners' ? 'partners' : tab === 'boms' ? 'boms' : 'items'" @done="load" />
 
     <!-- 物料 -->
@@ -300,6 +306,8 @@
 </template>
 
 <script setup>
+import { useRoute } from 'vue-router'
+import OemQsoDialog from '../components/OemQsoDialog.vue'
 import { computed, defineComponent, h, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElTag } from 'element-plus'
 import http from '../api'
@@ -328,7 +336,8 @@ const CheckTag = defineComponent({
 
 const auth = useAuth()
 const rd = useRefData()
-const tab = ref('items')
+const tab = ref(useRoute().query.tab === 'partners' ? 'partners' : 'items')
+const qsoFactory = ref(null)
 const boms = ref([])
 const summary = ref(null)
 const canEdit = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA'))

@@ -1,5 +1,7 @@
 package com.cosmetic.scm.audit;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import org.springframework.data.domain.Pageable;
@@ -35,5 +37,41 @@ public interface AuditRepository extends JpaRepository<AuditLog, Long> {
             """)
     List<AuditLog> search(@Param("q") String q, @Param("canSeeMoney") boolean canSeeMoney, Pageable pageable);
 
-    long countByCreatedAtBetween(java.time.LocalDateTime from, java.time.LocalDateTime to);
+    interface DailyCount {
+        LocalDate getLogDate();
+        long getTotal();
+    }
+
+    @Query("""
+            select cast(a.createdAt as LocalDate) as logDate, count(a) as total from AuditLog a
+            where a.createdAt >= :start and a.createdAt < :end
+            group by cast(a.createdAt as LocalDate)
+            """)
+    List<DailyCount> dailyCounts(@Param("start") LocalDateTime start, @Param("end") LocalDateTime end);
+
+    /** 用实际建单、开案或签批时间，避免把补录的业务日期当作操作日。 */
+    @Query("""
+            select cast(x.createdAt as LocalDate) from PurchaseOrder x where x.createdAt >= :start and x.createdAt < :end
+            union
+            select cast(x.createdAt as LocalDate) from MfgOrder x where x.createdAt >= :start and x.createdAt < :end
+            union
+            select cast(x.createdAt as LocalDate) from SalesOrder x where x.createdAt >= :start and x.createdAt < :end
+            union
+            select cast(x.createdAt as LocalDate) from SalesReturn x where x.createdAt >= :start and x.createdAt < :end
+            union
+            select cast(x.createdAt as LocalDate) from SupplierReturn x where x.createdAt >= :start and x.createdAt < :end
+            union
+            select cast(x.createdAt as LocalDate) from StockTxn x where x.createdAt >= :start and x.createdAt < :end
+            union
+            select cast(x.createdAt as LocalDate) from Complaint x where x.createdAt >= :start and x.createdAt < :end
+            union
+            select cast(x.createdAt as LocalDate) from Deviation x where x.createdAt >= :start and x.createdAt < :end
+            union
+            select cast(x.createdAt as LocalDate) from Capa x where x.createdAt >= :start and x.createdAt < :end
+            union
+            select cast(x.openedAt as LocalDate) from Recall x where x.openedAt >= :start and x.openedAt < :end
+            union
+            select cast(x.signedAt as LocalDate) from QualityDecision x where x.signedAt >= :start and x.signedAt < :end
+            """)
+    List<LocalDate> businessDays(@Param("start") LocalDateTime start, @Param("end") LocalDateTime end);
 }

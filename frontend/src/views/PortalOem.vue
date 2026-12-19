@@ -207,6 +207,10 @@
           <el-form-item label="出厂检验报告编号"><el-input v-model="rp.releaseReportNo" maxlength="60" /></el-form-item>
           <el-form-item label="质量放行人"><el-input v-model="rp.releasedBy" maxlength="64" placeholder="本厂质量负责人姓名" /></el-form-item>
         </div>
+        <div class="form-grid">
+          <el-form-item label="审核人姓名" required><el-input v-model="rp.qsoReviewer" maxlength="64" placeholder="审核当天在任的质量安全负责人姓名" /></el-form-item>
+          <el-form-item label="负责人审核日期" required><el-date-picker v-model="rp.qsoReviewedDate" value-format="YYYY-MM-DD" /></el-form-item>
+        </div>
         <el-form-item v-if="rpOutOfRange" label="物料平衡说明（实际产量超出计划的 95%–102%）">
           <el-input v-model="rp.balanceNote" type="textarea" :rows="2" maxlength="300" placeholder="说明偏差原因，例如灌装损耗、取样量" />
         </el-form-item>
@@ -219,17 +223,19 @@
             </div>
           </div>
         </el-form-item>
+        <div><el-checkbox v-model="rp.qsoReviewed">本厂质量安全负责人已审核批准生产和质量记录</el-checkbox></div>
         <el-checkbox v-model="rp.confirm">本厂已完成出厂检验并合格，批生产记录已审核，同意放行</el-checkbox>
       </el-form>
       <template #footer>
         <el-button @click="rp.visible = false">取消</el-button>
-        <el-button type="primary" :loading="rp.saving" :disabled="!rp.confirm" @click="submitReport">提交申报</el-button>
+        <el-button type="primary" :loading="rp.saving" :disabled="!rp.confirm || !rp.qsoReviewed || !rp.qsoReviewer?.trim() || !rp.qsoReviewedDate" @click="submitReport">提交申报</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
+import { latestOnly } from '../utils/latest'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
@@ -310,10 +316,15 @@ const rpOutOfRange = computed(() => {
   return r < 0.95 || r > 1.02
 })
 
-function openReport(o) {
+const prefill = latestOnly()
+async function openReport(o) {
+  const current = prefill()
+  const qso = await http.get('/portal/oem/qso')
+  if (!current()) return
   const last = latestReport(o)
   Object.assign(rp, {
     visible: true, saving: false, order: o, confirm: false,
+    qsoReviewed: false, qsoReviewer: qso.name || '', qsoReviewedDate: today(),
     actualQty: Number(last?.actualQty ?? o.plannedQty), mfgDate: last?.mfgDate || today(), extBatchNo: last?.extBatchNo || '',
     releaseReportNo: last?.releaseReportNo || '', releasedBy: last?.releasedBy || '', balanceNote: last?.balanceNote || '',
     materials: o.requirements.filter((r) => r.supplyMode === 'OEM').map((r) => {
@@ -331,6 +342,7 @@ async function submitReport() {
     const { actualQty, mfgDate, extBatchNo, releaseReportNo, releasedBy, balanceNote } = rp
     await http.post(`/portal/oem/orders/${rp.order.id}/report`, {
       actualQty, mfgDate, extBatchNo, releaseReportNo, releasedBy, balanceNote,
+      qsoReviewed: rp.qsoReviewed, qsoReviewer: rp.qsoReviewer, qsoReviewedDate: rp.qsoReviewedDate,
       materials: rp.materials.map(({ itemId, extBatchNo: b, qty }) => ({ itemId, extBatchNo: b, qty }))
     })
     ElMessage.success('申报已提交，品牌方核对后入库')

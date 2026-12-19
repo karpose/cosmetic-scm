@@ -2,6 +2,7 @@ package com.cosmetic.scm.inventory;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -16,6 +17,8 @@ import java.util.stream.Collectors;
 
 import lombok.RequiredArgsConstructor;
 
+import com.cosmetic.scm.oemqso.OemQsoRepository;
+import com.cosmetic.scm.oemqso.OemQsoTerms;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.BatchStatus;
@@ -42,10 +45,13 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class InventoryService {
+    private final com.cosmetic.scm.oemportal.OemReportRepository oemReports;
+    private final OemQsoRepository oemQsos;
 
     @PersistenceContext
     private EntityManager entityManager;
 
+    private final com.cosmetic.scm.production.MfgOrderRepository mfgOrders;
     private final BatchRepository batches;
     private final StockRepository stocks;
     private final StockTxnRepository txns;
@@ -57,7 +63,8 @@ public class InventoryService {
                             String unit, LocalDate mfgDate, LocalDate expDate, Double shelfRatio,
                             BatchStatus status, String statusLabel, SourceType sourceType, String sourceNo,
                             Long partnerId, String partnerName, String extBatchNo, BigDecimal qtyIn,
-                            BigDecimal onHand, boolean oemReleased, String freezeReason, LocalDateTime createdAt) {
+                            BigDecimal onHand, boolean oemReleased, String freezeReason, LocalDateTime createdAt,
+                            OemQsoTerms.Review qsoReview) {
     }
 
     public record StockRow(Long stockId, Long batchId, String batchNo, Long itemId, String itemCode, String itemName,
@@ -299,10 +306,17 @@ public class InventoryService {
             }
         }
         LocalDate today = time.today();
-        return list.stream().map(b -> toView(b, im, pm, onHand.getOrDefault(b.getId(), BigDecimal.ZERO), today)).toList();
+        var reviews = OemQsoTerms.forBatches(list.stream().filter(b -> b.getStatus() == BatchStatus.PENDING_RELEASE).toList(),
+                mfgOrders, oemReports, oemQsos);
+        return list.stream().map(b -> toView(b, im, pm, onHand.getOrDefault(b.getId(), BigDecimal.ZERO), today, reviews.get(b.getId()))).toList();
     }
 
     public BatchView toView(Batch b, Map<Long, Item> im, Map<Long, Partner> pm, BigDecimal onHand, LocalDate today) {
+        return toView(b, im, pm, onHand, today, null);
+    }
+
+    private BatchView toView(Batch b, Map<Long, Item> im, Map<Long, Partner> pm, BigDecimal onHand,
+                             LocalDate today, OemQsoTerms.Review review) {
         Item i = im.get(b.getItemId());
         Partner p = b.getPartnerId() == null ? null : pm.get(b.getPartnerId());
         return new BatchView(b.getId(), b.getBatchNo(), i.getId(), i.getCode(), i.getName(), i.getItemType().name(),
@@ -310,7 +324,7 @@ public class InventoryService {
                 ShelfLife.remainingRatio(b.getMfgDate(), b.getExpDate(), today), b.getStatus(),
                 b.getStatus().getLabel(), b.getSourceType(), b.getSourceNo(), b.getPartnerId(),
                 p == null ? null : p.getName(), b.getExtBatchNo(), b.getQtyIn(), onHand, b.isOemReleased(),
-                b.getFreezeReason(), b.getCreatedAt());
+                b.getFreezeReason(), b.getCreatedAt(), review);
     }
 
     @Transactional(readOnly = true)

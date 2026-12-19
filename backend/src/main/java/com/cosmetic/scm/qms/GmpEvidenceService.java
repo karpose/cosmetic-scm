@@ -13,6 +13,9 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import com.cosmetic.scm.domain.rules.OemQsoRule;
+import com.cosmetic.scm.oemqso.OemQsoRepository;
+import com.cosmetic.scm.oemqso.OemQsoTerms;
 import com.cosmetic.scm.audit.AuditRepository;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.complaint.Complaint;
@@ -29,8 +32,10 @@ import com.cosmetic.scm.domain.MoStatus;
 import com.cosmetic.scm.domain.MoType;
 import com.cosmetic.scm.domain.PartnerKind;
 import com.cosmetic.scm.domain.QcStage;
+import com.cosmetic.scm.domain.ReturnDisposition;
 import com.cosmetic.scm.domain.Role;
 import com.cosmetic.scm.domain.SourceType;
+import com.cosmetic.scm.domain.rules.AdverseReportRule;
 import com.cosmetic.scm.inventory.Batch;
 import com.cosmetic.scm.inventory.BatchRepository;
 import com.cosmetic.scm.inventory.Stock;
@@ -47,6 +52,8 @@ import com.cosmetic.scm.production.MfgOrderRepository;
 import com.cosmetic.scm.quality.QualityDecision;
 import com.cosmetic.scm.quality.QualityDecisionRepository;
 import com.cosmetic.scm.recall.RecallRepository;
+import com.cosmetic.scm.salesreturn.SalesReturn;
+import com.cosmetic.scm.salesreturn.SalesReturnLineRepository;
 import com.cosmetic.scm.salesreturn.SalesReturnRepository;
 import com.cosmetic.scm.security.AppUser;
 import com.cosmetic.scm.security.UserRepository;
@@ -63,6 +70,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class GmpEvidenceService {
+    private final com.cosmetic.scm.oemportal.OemReportRepository oemReports;
+    private final OemQsoRepository oemQsos;
 
     /** 每项最多列几个例子。 */
     static final int MAX_DETAILS = 10;
@@ -81,6 +90,7 @@ public class GmpEvidenceService {
     private final QsoDelegationReviewRepository qsoReviews;
     private final QualityDecisionRepository decisions;
     private final BatchRepository batches;
+    private final com.cosmetic.scm.inventory.GenealogyRepository genealogy;
     private final RetainSampleRepository retains;
     private final RetainSiteRepository retainSites;
     private final com.cosmetic.scm.sales.SalesRecordService salesRecordService;
@@ -88,6 +98,7 @@ public class GmpEvidenceService {
     private final ComplaintRepository complaints;
     private final RecallRepository recalls;
     private final SalesReturnRepository returns;
+    private final SalesReturnLineRepository returnLines;
     private final AuditRepository auditLogs;
     private final ProductFilingRepository filings;
     private final com.cosmetic.scm.oemcontract.OemContractRepository oemContracts;
@@ -110,6 +121,9 @@ public class GmpEvidenceService {
     private final com.cosmetic.scm.transport.TransportRecordRepository transportRecords;
     private final com.cosmetic.scm.transport.TransportDocRepository transportDocs;
     private final TimeProvider time;
+
+    @org.springframework.beans.factory.annotation.Value("${scm.return.disposition-overdue-days:30}")
+    private int dispositionOverdueDays;
 
     /** 出库、完工后多少天内登记运输记录，和总览待办一致。 */
     @org.springframework.beans.factory.annotation.Value("${scm.transport.record-grace-days:3}")
@@ -145,11 +159,13 @@ public class GmpEvidenceService {
         mfgOrders.findByMoTypeAndCreatedAtGreaterThanEqualAndCreatedAtLessThan(MoType.OEM, start, end).forEach(m -> oem.put(m.getId(), m));
         mfgOrders.findByMoTypeAndCompletedAtGreaterThanEqualAndCompletedAtLessThan(MoType.OEM, start, end).forEach(m -> oem.put(m.getId(), m));
         Ctx c = new Ctx(from, to, start, end, time.today(), lookup.itemMap(), lookup.partnerMap(), List.copyOf(oem.values()),
-                decisions.findBySignedAtGreaterThanEqual(start).stream().filter(d -> d.getSignedAt().isBefore(end)).toList());
+                decisions.findBySignedAtGreaterThanEqualAndSignedAtLessThan(start, end));
         List<Evidence> out = new ArrayList<>();
+        List<AppUser> internal = users.enabledInternalCandidates().stream().filter(u -> !u.isPortal()).toList();
+        out.add(organization(internal));
         out.add(qualification(c));
-        out.add(qso());
-        out.add(qsoDelegation());
+        out.add(qso(internal));
+        out.add(qsoDelegation(internal));
         out.add(oemAudit(c));
         out.add(oemList(c));
         out.add(contracts(c));
@@ -161,7 +177,7 @@ public class GmpEvidenceService {
         out.add(suppliedMaterials(c));
         List<Batch> released = releasedFgBatches(c);
         out.add(marketRelease(c, released));
-        out.add(certificates(c));
+        out.add(certificates(c, released));
         out.add(retainLocations(c));
         StorageData storage = storageData(c);
         out.add(retainPerBatch(c, released, storage));
@@ -169,7 +185,7 @@ public class GmpEvidenceService {
         out.add(salesRecords(c));
         out.add(expiredStock(c, storage));
         out.add(salesReturns(c));
-        List<Complaint> cs = complaints.findByReceivedDateGreaterThanEqual(from).stream().filter(x -> !x.getReceivedDate().isAfter(to)).toList();
+        List<Complaint> cs = complaints.findByReceivedDateBetween(from, to);
         out.add(complaintsCheck(c, cs));
         out.add(adverse(cs));
         out.add(recallCheck(c));
@@ -272,11 +288,23 @@ public class GmpEvidenceService {
         return new Evidence(2, "WARN", problems.size() + " 处要注意。" + scope + manual, limit(problems));
     }
 
+    private Evidence organization(List<AppUser> internal) {
+        Set<Role> roles = internal.stream().flatMap(u -> u.getRoles().stream()).collect(Collectors.toSet());
+        List<String> missing = new ArrayList<>();
+        if (!roles.contains(Role.QSO) && !roles.contains(Role.MASTER_DATA)) missing.add("注册备案");
+        if (!roles.contains(Role.QA) && !roles.contains(Role.QSO)) missing.add("质量");
+        if (!roles.contains(Role.PRODUCTION) && !roles.contains(Role.PURCHASE)) missing.add("生产或采购");
+        if (!roles.contains(Role.SALES)) missing.add("销售");
+        return missing.isEmpty()
+                ? new Evidence(1, "OK", "四类岗位均有在用内部账号。实际分工请人工核对。", List.of())
+                : new Evidence(1, "WARN", "以下岗位缺在用内部账号：" + String.join("、", missing) + "。", missing);
+    }
+
     /** 第 4 项：现任质量安全负责人的任职档案；有质量安全负责人角色的账号要么是现任、要么有生效授权（第 5 项另列授权）。 */
-    private Evidence qso() {
+    private Evidence qso(List<AppUser> internal) {
         var cur = qsoAppointments.findFirstByStatus(com.cosmetic.scm.domain.AppointmentStatus.ACTIVE).orElse(null);
         List<String> details = new ArrayList<>();
-        List<String> problems = unauthorizedQso(cur);
+        List<String> problems = unauthorizedQso(cur, internal);
         if (cur == null) {
             details.addAll(problems);
             return new Evidence(4, "WARN", "还没有登记生效的质量安全负责人任职档案（专业、经验年限、任命文件）。", limit(details));
@@ -289,13 +317,14 @@ public class GmpEvidenceService {
     }
 
     /** 第 5 项：协助履职授权和监督记录。 */
-    private Evidence qsoDelegation() {
+    private Evidence qsoDelegation(List<AppUser> internal) {
         LocalDate today = time.today();
         var cur = qsoAppointments.findFirstByStatus(com.cosmetic.scm.domain.AppointmentStatus.ACTIVE).orElse(null);
         List<QsoDelegation> active = qsoDelegations.findByStatus(com.cosmetic.scm.domain.DelegationStatus.ACTIVE).stream()
                 .filter(d -> !today.isBefore(d.getValidFrom()) && !today.isAfter(d.getValidTo())).toList();
+        List<String> unauthorized = unauthorizedQso(cur, internal);
         if (active.isEmpty()) {
-            return new Evidence(5, cur == null ? "WARN" : "OK", cur == null ? "还没有现任质量安全负责人。" : "没有生效中的协助履职授权，质量安全负责人独立履职。", unauthorizedQso(cur));
+            return new Evidence(5, cur == null ? "WARN" : "OK", cur == null ? "还没有现任质量安全负责人。" : "没有生效中的协助履职授权，质量安全负责人独立履职。", unauthorized);
         }
         Map<Long, LocalDate> last = new HashMap<>();
         reviewsOf(active).forEach(r -> last.merge(r.getDelegationId(), r.getReviewDate(), (a, b) -> a.isAfter(b) ? a : b));
@@ -308,8 +337,8 @@ public class GmpEvidenceService {
             details.add(d.getDelegationNo() + " " + d.getDelegateUsername() + "，" + d.getValidFrom() + " 至 " + d.getValidTo()
                     + (last.containsKey(d.getId()) ? "，最近监督 " + last.get(d.getId()) : "，还没有监督记录") + (late ? "（超过 " + QsoService.REVIEW_MONTHS + " 个月没有监督）" : ""));
         }
-        details.addAll(unauthorizedQso(cur));
-        boolean warn = due > 0 || !unauthorizedQso(cur).isEmpty();
+        details.addAll(unauthorized);
+        boolean warn = due > 0 || !unauthorized.isEmpty();
         return new Evidence(5, warn ? "WARN" : "OK", "生效中的协助履职授权 " + active.size() + " 份" + (due > 0 ? "，" + due + " 份超过 " + QsoService.REVIEW_MONTHS + " 个月没有监督记录" : "，都有近期监督记录")
                 + "。", limit(details));
     }
@@ -319,11 +348,11 @@ public class GmpEvidenceService {
     }
 
     /** 有质量安全负责人角色、却不是现任也没有生效授权的账号。 */
-    private List<String> unauthorizedQso(QsoAppointment cur) {
+    private List<String> unauthorizedQso(QsoAppointment cur, List<AppUser> internal) {
         LocalDate today = time.today();
         java.util.Set<String> delegated = qsoDelegations.findByStatus(com.cosmetic.scm.domain.DelegationStatus.ACTIVE).stream()
                 .filter(d -> !today.isBefore(d.getValidFrom()) && !today.isAfter(d.getValidTo())).map(QsoDelegation::getDelegateUsername).collect(Collectors.toSet());
-        return users.findAll().stream().filter(u -> u.isEnabled() && !u.isPortal() && u.hasRole(Role.QSO))
+        return internal.stream().filter(u -> u.hasRole(Role.QSO))
                 .filter(u -> (cur == null || !cur.getUsername().equals(u.getUsername())) && !delegated.contains(u.getUsername()))
                 .map(u -> (u.getDisplayName() == null ? u.getUsername() : u.getDisplayName() + "（" + u.getUsername() + "）") + "：有质量安全负责人角色，但不是现任，也没有生效授权")
                 .sorted().toList();
@@ -645,27 +674,40 @@ public class GmpEvidenceService {
                 .filter(d -> d.getStage() == QcStage.MARKET_RELEASE && d.getDecision() == Decision.RELEASED).map(QualityDecision::getBatchId).collect(Collectors.toSet());
         fgOut.stream().filter(b -> !signed.contains(b.getId())).forEach(b -> problems.add(b.getBatchNo() + "：已放行，但没有上市放行签批记录"));
         // 委托生产的批次，放行时要有受托厂的出厂放行
-        Set<String> moNos = released.stream().filter(b -> b.getSourceType() == SourceType.MO).map(Batch::getSourceNo).filter(Objects::nonNull).collect(Collectors.toSet());
-        Set<String> oemMoNos = moNos.isEmpty() ? Set.of() : mfgOrders.findByMoNoIn(moNos).stream().filter(m -> m.getMoType() == MoType.OEM)
-                .map(MfgOrder::getMoNo).collect(Collectors.toSet());
-        released.stream().filter(b -> b.getSourceType() == SourceType.MO && oemMoNos.contains(b.getSourceNo()) && !b.isOemReleased())
-                .forEach(b -> problems.add(b.getBatchNo() + "：委托生产，上市放行时没有受托厂的出厂放行"));
+        var reviews = OemQsoTerms.forBatches(released, mfgOrders, oemReports, oemQsos);
+        for (Batch b : released) {
+            var review = reviews.get(b.getId());
+            if (review == null) continue;
+            if (!b.isOemReleased()) problems.add(b.getBatchNo() + "：委托生产，上市放行时没有受托厂的出厂放行");
+            if (review.status() != OemQsoRule.Status.OK) problems.add(b.getBatchNo() + "：" + review.description());
+        }
         Set<String> signers = c.decisionsInPeriod().stream().filter(d -> d.getStage() == QcStage.MARKET_RELEASE && d.getDecision() == Decision.RELEASED)
                 .map(QualityDecision::getSignedByName).filter(Objects::nonNull).collect(Collectors.toCollection(java.util.TreeSet::new));
         if (problems.isEmpty()) {
             return new Evidence(13, "OK", "期间内上市放行 " + released.size() + " 批，都有质量安全负责人签批" + (signers.isEmpty() ? "" : "（" + String.join("、", signers) + "）")
-                    + "，委托生产的都有受托厂出厂放行。", List.of());
+                    + "，委托生产的都有受托厂出厂放行，负责人审核声明与登记一致。", List.of());
         }
-        return new Evidence(13, "WARN", problems.size() + " 批放行要注意。", limit(problems));
+        return new Evidence(13, "WARN", problems.size() + " 项放行问题要注意。", limit(problems));
     }
 
-    private Evidence certificates(Ctx c) {
-        List<String> problems = c.decisionsInPeriod().stream().filter(d -> d.getStage() == QcStage.MARKET_RELEASE && d.getDecision() == Decision.RELEASED)
-                .filter(d -> d.getReportNo() == null || d.getReportNo().isBlank()).map(d -> "放行记录 " + d.getId() + "：没有出厂检验报告编号").toList();
-        long n = c.decisionsInPeriod().stream().filter(d -> d.getStage() == QcStage.MARKET_RELEASE && d.getDecision() == Decision.RELEASED).count();
-        return problems.isEmpty()
-                ? new Evidence(14, "OK", "期间内上市放行的 " + n + " 批都登记了出厂检验报告编号。标签是否符合规定请对照“标签设计稿”核对。", List.of())
-                : new Evidence(14, "WARN", problems.size() + " 批没有出厂检验报告编号。", limit(problems));
+    private Evidence certificates(Ctx c, List<Batch> released) {
+        List<String> problems = new ArrayList<>();
+        c.decisionsInPeriod().stream().filter(d -> d.getStage() == QcStage.MARKET_RELEASE && d.getDecision() == Decision.RELEASED)
+                .filter(d -> d.getReportNo() == null || d.getReportNo().isBlank())
+                .forEach(d -> problems.add("放行记录 " + d.getId() + "：没有出厂检验报告编号"));
+        int missingReports = problems.size();
+        Map<Long, String> products = released.stream().filter(b -> isFg(c, b))
+                .collect(Collectors.toMap(Batch::getId, Batch::getBatchNo));
+        if (!products.isEmpty()) {
+            var gaps = genealogy.packagingGaps(List.copyOf(products.keySet()), com.cosmetic.scm.domain.ArtworkStatus.APPROVED);
+            for (var gap : gaps) {
+                problems.add("成品批次 " + products.get(gap.getChildId()) + " 使用的包材批次 " + gap.getBatchNo()
+                        + " 有现行设计稿，放行时无设计稿核对记录");
+            }
+        }
+        return new Evidence(14, problems.isEmpty() ? "OK" : "WARN", "期间内上市放行 " + products.size()
+                + " 批，缺出厂检验报告编号 " + missingReports + " 条，缺包材设计稿核对记录 " + (problems.size() - missingReports)
+                + " 处。标签内容请人工核对。", limit(problems));
     }
 
     /**
@@ -746,9 +788,15 @@ public class GmpEvidenceService {
     }
 
     private Evidence records(Ctx c) {
-        long logs = auditLogs.countByCreatedAtBetween(c.start(), c.end());
-        long signed = c.decisionsInPeriod().size();
-        return new Evidence(17, "INFO", "期间内审计日志 " + logs + " 条，检验放行和上市放行电子签批 " + signed + " 次；系统有账号权限、审计追踪、签批密码和自动备份。", List.of());
+        var counts = auditLogs.dailyCounts(c.start(), c.end());
+        long logs = counts.stream().mapToLong(AuditRepository.DailyCount::getTotal).sum();
+        Set<LocalDate> logged = counts.stream().map(AuditRepository.DailyCount::getLogDate).collect(Collectors.toSet());
+        List<LocalDate> days = auditLogs.businessDays(c.start(), c.end());
+        List<String> gaps = days.stream().filter(day -> !logged.contains(day)).sorted()
+                .map(day -> day + "：有业务单据但没有审计日志").toList();
+        return new Evidence(17, "INFO", "期间内审计日志 " + logs + " 条，检验放行和上市放行电子签批 "
+                + c.decisionsInPeriod().size() + " 次。有业务单据的 " + days.size() + " 天中，审计日志断档 "
+                + gaps.size() + " 天。", gaps);
     }
 
     // ---- 销售、贮存、退货、投诉、不良反应、召回 ----
@@ -929,8 +977,27 @@ public class GmpEvidenceService {
     }
 
     private Evidence salesReturns(Ctx c) {
-        long n = returns.findByReturnDateGreaterThanEqual(c.from()).stream().filter(r -> !r.getReturnDate().isAfter(c.to())).count();
-        return new Evidence(21, "INFO", "期间内退货 " + n + " 单，退货单位、产品、批号、数量、原因和处置结果在“销售退货”里。", List.of());
+        List<SalesReturn> orders = returns.findByReturnDateBetween(c.from(), c.to());
+        List<String> problems = new ArrayList<>();
+        for (SalesReturn order : orders) {
+            if (order.getReason() == null || order.getReason().isBlank()) {
+                problems.add(order.getReturnNo() + "：缺退货原因");
+            }
+        }
+        int missing = problems.size();
+        Map<Long, SalesReturn> overdue = orders.stream()
+                .filter(r -> r.getReturnDate().plusDays(dispositionOverdueDays).isBefore(c.today()))
+                .collect(Collectors.toMap(SalesReturn::getId, Function.identity()));
+        if (!overdue.isEmpty()) {
+            for (var line : returnLines.findByReturnIdIn(overdue.keySet())) {
+                if (line.getDisposition() != ReturnDisposition.PENDING) continue;
+                SalesReturn order = overdue.get(line.getReturnId());
+                problems.add(order.getReturnNo() + "：退货行 " + line.getId() + "，" + order.getReturnDate()
+                        + " 退货，超过 " + dispositionOverdueDays + " 天还没处置");
+            }
+        }
+        return new Evidence(21, problems.isEmpty() ? "OK" : "WARN", "期间内退货 " + orders.size()
+                + " 单，缺退货原因 " + missing + " 单，逾期未处置 " + (problems.size() - missing) + " 行。", limit(problems));
     }
 
     private Evidence complaintsCheck(Ctx c, List<Complaint> cs) {
@@ -943,10 +1010,21 @@ public class GmpEvidenceService {
 
     private Evidence adverse(List<Complaint> cs) {
         List<Complaint> ad = cs.stream().filter(x -> x.getCategory() == ComplaintCategory.ADVERSE).toList();
-        List<String> pending = ad.stream().filter(x -> x.getReportedDate() == null).map(x -> x.getComplaintNo() + "：" + x.getReceivedDate() + " 收到，还没上报").toList();
-        return pending.isEmpty()
-                ? new Evidence(23, "OK", "期间内不良反应 " + ad.size() + " 件，都已上报。", List.of())
-                : new Evidence(23, "WARN", "期间内不良反应 " + ad.size() + " 件，" + pending.size() + " 件还没上报。", limit(pending));
+        List<String> problems = new ArrayList<>();
+        int pending = 0;
+        for (Complaint x : ad) {
+            LocalDate due = AdverseReportRule.deadline(x.getReceivedDate(), x.getSeverity());
+            if (x.getReportedDate() == null) {
+                pending++;
+                problems.add(x.getComplaintNo() + "：" + x.getReceivedDate() + " 收到，还没上报，截止日 " + due);
+            } else if (x.getReportedDate().isAfter(due)) {
+                problems.add(x.getComplaintNo() + "：迟报，截止日 " + due + "，上报日期 " + x.getReportedDate());
+            }
+        }
+        String summary = "期间内不良反应 " + ad.size() + " 件，";
+        return problems.isEmpty()
+                ? new Evidence(23, "OK", summary + "均按时上报。", List.of())
+                : new Evidence(23, "WARN", summary + pending + " 件还没上报，迟报 " + (problems.size() - pending) + " 件。", limit(problems));
     }
 
     /**

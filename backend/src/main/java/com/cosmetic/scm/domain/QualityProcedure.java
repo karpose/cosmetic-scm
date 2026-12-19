@@ -7,8 +7,8 @@ import java.util.List;
  * optional：只在特定情况下需要（向受托方提供物料时）。清单是按检查要点整理的默认值，要改在这里改。
  */
 public enum QualityProcedure {
-    RESPONSIBILITY("质量安全责任制", List.of(3), false),
-    QSO_DUTY("质量安全负责人履职和协助履职", List.of(4, 5), false),
+    RESPONSIBILITY("质量安全责任制", List.of(1, 3), false),
+    QSO_DUTY("质量安全负责人履职和协助履职", List.of(1, 4, 5), false),
     OEM_SELECTION("受托生产企业遴选和审核", List.of(6, 7), false),
     OEM_SUPERVISION("受托生产活动监督", List.of(9, 18), false),
     OEM_CHANGE("受托生产企业更换", List.of(10), false),
