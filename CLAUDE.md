@@ -114,6 +114,7 @@ cp .env.example .env && docker compose up -d --build
 - 金额 / 数量一律 `BigDecimal`，比较用 `compareTo`；数据库数量列 DECIMAL(18,4)，计算需求量时 `setScale(4, RoundingMode.UP)`。
 - 时间取 `TimeProvider.today()/now()`（Asia/Shanghai），不要直接 `LocalDate.now()`。
 - 前端文案用中文，按钮写清动作（“确认收货”“签批”），不要用“提交”“确定”这种泛词。
+- 开 PR 直接设为可评审，不开草稿（2026-12-19 用户要求）。main 上的 `.github/workflows/auto-merge.yml` 会给仓库所有者发起的可评审 PR 开启自动合并，四项必过检查通过就合并，中间没有人工审核，所以推送前要把测试跑够。这个工作流 12-19 起每次都是 startup_failure（原因还没查清），修好之前 PR 要手动合并。
 
 ## 当前状态（2026-11-24）
 
