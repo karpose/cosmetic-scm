@@ -1,0 +1,43 @@
+name: PR 自动合并
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: auto-merge-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  enable:
+    name: 启用自动合并
+    # 只自动合并仓库所有者在本仓库发起的正式 PR。
+    if: >-
+      ${{ !github.event.pull_request.draft &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # 使用目标分支的工作流和 GitHub API，无需检出或执行 PR 中的代码。
+      - name: 设置通过必过检查后合并
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          pr=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --json state,isDraft,baseRefName,headRefOid,autoMergeRequest)
+          if ! jq -e --arg sha "$PR_HEAD" '
+            .state == "OPEN" and (.isDraft | not) and
+            .baseRefName == "main" and .headRefOid == $sha and
+            .autoMergeRequest == null
+          ' <<< "$pr" > /dev/null; then
+            exit 0
+          fi
+          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --merge --auto --match-head-commit "$PR_HEAD"
