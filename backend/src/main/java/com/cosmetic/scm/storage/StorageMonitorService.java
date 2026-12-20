@@ -572,6 +572,11 @@ public class StorageMonitorService {
         if (r.getExcursionId() != null) {
             EnvExcursion e = excursions.findById(r.getExcursionId()).orElseThrow();
             List<EnvRecord> left = records.findByExcursionIdAndVoidedFalseOrderByRecordedAtAsc(e.getId());
+            e.setTempLow(null);
+            e.setTempHigh(null);
+            e.setRhLow(null);
+            e.setRhHigh(null);
+            e.setReadingCount(left.size());
             if (left.isEmpty()) {
                 e.setVoided(true);
                 Deviation d = e.getDeviationId() == null ? null : deviationRepo.findById(e.getDeviationId()).orElse(null);
@@ -580,11 +585,6 @@ public class StorageMonitorService {
             } else {
                 e.setStartedAt(null);
                 e.setLastAt(null);
-                e.setTempLow(null);
-                e.setTempHigh(null);
-                e.setRhLow(null);
-                e.setRhHigh(null);
-                e.setReadingCount(left.size());
                 widen(e, left);
                 extra = "；" + e.getExcursionNo() + " 剩 " + left.size() + " 条超限记录";
             }
@@ -754,7 +754,7 @@ public class StorageMonitorService {
             EnvRecord last = latest.get(e.getAreaId());
             boolean stillOut = !e.isVoided() && last != null && !last.isInRange() && Objects.equals(last.getExcursionId(), e.getId());
             return new ExcursionView(e.getId(), e.getExcursionNo(), e.getAreaId(), a.getCode(), a.getName(), a.getKind(), a.getKind().getLabel(),
-                    e.getStartedAt(), e.getLastAt(), e.getReadingCount(), peakText(e), a.limits().text(), d == null ? null : d.getId(),
+                    e.getStartedAt(), e.getLastAt(), e.isVoided() ? 0 : e.getReadingCount(), e.isVoided() ? "" : peakText(e), a.limits().text(), d == null ? null : d.getId(),
                     d == null ? null : d.getDeviationNo(), d == null ? null : d.getStatus(), d == null ? null : d.getStatus().getLabel(), stillOut,
                     e.isVoided(), e.getCreatedBy(), e.getCreatedAt());
         }).toList();
