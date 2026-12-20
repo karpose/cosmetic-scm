@@ -338,7 +338,7 @@ docker compose start backend
 | 召回时找到受影响客户 | GMP 第 63 条；《化妆品监督管理条例》召回规定 | 追溯页列出发往客户并可一键冻结；`RecallService`：只有 QSO 可发起 / 关闭，发起时冻结批次、按出库记录逐客户生成通知，全部通知后才能关闭，回收数量按关联召回的退货单统计；召回中不能解冻，回收进度按在外量算；期初批次上线前的发货不在系统里，页面提示核对旧系统（SOP-10 召回演练） |
 | 召回制度能执行：定期演练 | GMP 第 63 条；检查要点委托生产版第 24 项 | `RecallDrillService`：选已发货的成品批次演练，不冻结批次；按出库、退货和库存列出客户、受托厂和仓库，逐一登记联系结果和时间；`RecallDrillRule` 算用时（到最后一家联系完）、在外数量定位率和是否达标，没达标转 CAPA 才能提交，QSO 审核（不能是发起人或提交人）；超过 12 个月没有审核过的演练在总览提醒，自查第 24 项核对（SOP-10） |
 | 组织机构和岗位职责 | GMP 第 47 条，检查要点附 2 第 1 项 | `GmpEvidenceService.organization` 核对注册备案、质量、生产或采购、销售四类岗位的在用内部账号，并用 `ProcedureCoverage` 列出责任制和履职制度状态 |
-| 每年自查质量管理体系运行情况 | GMP 第 54 条（自查制度）；检查要点附 2（委托生产版） | `GmpSelfCheckService`：24 项逐项自查，`GmpJudgement` 按判定原则出结论，`GmpEvidenceService` 自动核对有数据的项目，问题转 CAPA，QSO 签批；`/self-check-report` 打印报告 |
+| 每年自查质量管理体系运行情况 | GMP 第 54 条（自查制度）；检查要点附 2（委托生产版） | `GmpSelfCheckService`：24 项逐项自查，`GmpJudgement` 按判定原则出结论，`GmpEvidenceService` 核对期间内的委托单、截至期末的召回演练及当前负责人授权等，问题转 CAPA，QSO 签批；`/self-check-report` 打印报告 |
 | 投诉处理，不良反应按时限上报 | 《化妆品不良反应监测管理办法》 | `ComplaintService`：不良反应类投诉按严重 7 日 / 一般 30 日计算上报截止日，总览提醒；未登记上报不能关闭；关闭须签批并写调查结论和 CAPA；自查第 23 项与投诉共用 `AdverseReportRule`，列出未报和迟报，截止日当天上报算按时 |
 | 退货单独存放，经质量评估后处置 | GMP 退货管理要求 | 退货先入“退货隔离区”（`WarehouseKind.RETURN`），`InventoryService.allocate` 永远不分配隔离区库存；`ReturnService` 由 QA / QSO 签批转可售（仅已放行、未过期、非召回）或报废；自查第 21 项按退货日期核对原因和待处置行，超过 `scm.return.disposition-overdue-days` 天（默认 30）仍待处置或缺原因时提示 |
 | 库存账实相符，报废有审批 | GMP 物料管理要求 | `StockOpsService`：调拨、盘点、报废都走 `InventoryService` 写流水；盘点锁行后按实盘数调整；报废须 QA / QSO 签批 |
