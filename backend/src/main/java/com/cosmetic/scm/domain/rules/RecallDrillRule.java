@@ -72,8 +72,10 @@ public final class RecallDrillRule {
                 gaps.add(label(l) + " 实盘 " + plain(l.confirmedQty()) + "，账面 " + plain(positive(l.expectedQty())));
             }
         }
-        if (minutes != null && minutes > targetHours * 60L) {
-            gaps.add("用时 " + hours(minutes) + " 小时，超过目标 " + targetHours + " 小时");
+        if (finished != null && finished.isAfter(startedAt.plusHours(targetHours))) {
+            long seconds = Duration.between(startedAt, finished).toSeconds() % 60;
+            String elapsed = seconds == 0 ? hours(minutes) + " 小时" : minutes + " 分 " + seconds + " 秒";
+            gaps.add("用时 " + elapsed + "，超过目标 " + targetHours + " 小时");
         }
         BigDecimal pct = total.signum() == 0 ? null : located.multiply(BigDecimal.valueOf(100)).divide(total, 1, RoundingMode.DOWN);
         return new Outcome(finished, minutes, pct, gaps.isEmpty(), List.copyOf(gaps));

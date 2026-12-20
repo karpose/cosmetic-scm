@@ -158,7 +158,8 @@ public class SalesRecordService {
                 Item item = itemMap.get(a.getItemId());
                 Batch b = batchMap.get(a.getBatchId());
                 SoLine l = lineOf.get(so.getId() + ":" + a.getItemId());
-                boolean snap = l != null && (l.getFilingNo() != null || l.getNetContent() != null);
+                // V50 同时引入购买者与出库行快照。两项产品信息均缺失时也应保留当时的缺口。
+                boolean snap = l != null && (so.getBuyerName() != null || l.getFilingNo() != null || l.getNetContent() != null);
                 String filingNo = snap ? l.getFilingNo() : item == null ? null : item.getFilingNo();
                 String net = snap ? l.getNetContent() : item == null ? null : netContentOf(item);
                 BigDecimal price = l == null ? null : l.getUnitPrice();

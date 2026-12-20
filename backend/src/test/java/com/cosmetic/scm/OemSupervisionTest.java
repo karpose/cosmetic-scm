@@ -222,6 +222,9 @@ class OemSupervisionTest {
         r = ok(call(qa, url + "/findings/" + majorId + "/capa", capa(today.plusDays(30))));
         String capaNo = findingOf(r, 2).get("capaNo").asText();
         assertThat(capaNo).startsWith("CA");
+        mvc.perform(put(url).header("Authorization", "Bearer " + qa).contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(record(own, null, "ON_SITE", today, List.of("PROCESS")))))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("不能更换受托厂")));
         call(qa, url + "/findings/" + majorId + "/capa", capa(today.plusDays(30))).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message", containsString("已经转过")));
         call(qa, url + "/findings/" + majorId + "/remove", Map.of()).andExpect(status().isBadRequest())
