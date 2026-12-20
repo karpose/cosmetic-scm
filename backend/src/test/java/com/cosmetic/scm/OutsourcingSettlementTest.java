@@ -49,7 +49,6 @@ import org.springframework.test.web.servlet.ResultActions;
 class OutsourcingSettlementTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
-    private static final String API_KEY = "test-integration-key";
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
@@ -183,7 +182,7 @@ class OutsourcingSettlementTest {
                 .andExpect(jsonPath("$.status").value("APPROVED"));
 
         JsonNode vouchers = body(mvc.perform(get("/api/integration/finance/vouchers")
-                        .header("X-Api-Key", API_KEY)
+                        .with(FinanceApi.signed())
                         .param("pendingOnly", "true"))
                 .andExpect(status().isOk()));
         JsonNode oemVoucher = null;

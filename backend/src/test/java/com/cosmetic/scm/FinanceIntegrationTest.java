@@ -48,7 +48,6 @@ import org.springframework.test.web.servlet.ResultActions;
 class FinanceIntegrationTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
-    private static final String API_KEY = "test-integration-key";
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
@@ -60,6 +59,7 @@ class FinanceIntegrationTest {
     @Autowired UserService userService;
     @Autowired IntegrationLogRepository integrationLogs;
     @Autowired TimeProvider time;
+    @Autowired com.cosmetic.scm.audit.AuditRepository audits;
 
     private LocalDate d(int n) {
         return time.today().plusDays(n);
@@ -151,12 +151,12 @@ class FinanceIntegrationTest {
 
     private ResultActions ack(String statementNo, Map<String, Object> request) throws Exception {
         return mvc.perform(post("/api/integration/finance/vouchers/" + statementNo + "/ack")
-                .header("X-Api-Key", API_KEY)
+                .with(FinanceApi.signed())
                 .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request)));
     }
 
     private ResultActions payCallback(Map<String, Object> request) throws Exception {
-        return mvc.perform(post("/api/integration/finance/payments").header("X-Api-Key", API_KEY)
+        return mvc.perform(post("/api/integration/finance/payments").with(FinanceApi.signed())
                 .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(request)));
     }
 
@@ -166,6 +166,43 @@ class FinanceIntegrationTest {
         mvc.perform(get("/api/integration/finance/vouchers").header("X-Api-Key", "wrong")).andExpect(status().isUnauthorized());
         // 内部用户 JWT 不能调用 /api/integration/**
         read(login("finance1"), "/api/integration/finance/vouchers").andExpect(status().isUnauthorized());
+
+        // 电商 ERP 的钥匙不能调财务接口，财务的钥匙也不能调电商接口
+        mvc.perform(get("/api/integration/finance/vouchers").header("X-Api-Key", "test-integration-key"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/integration/finance/payments").header("X-Api-Key", "test-integration-key")
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/integration/stock").header("X-Api-Key", FinanceApi.KEY).param("customerCode", "CUS-TM"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/integration/stock").with(FinanceApi.signed()).param("customerCode", "CUS-TM"))
+                .andExpect(status().isUnauthorized());
+
+        // 财务钥匙对了还要签名：没签、签错、密钥不对、时间戳过期都拒绝
+        mvc.perform(get("/api/integration/finance/vouchers").header("X-Api-Key", FinanceApi.KEY))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.message", containsString("X-Timestamp")));
+        long now = java.time.Instant.now().getEpochSecond();
+        mvc.perform(get("/api/integration/finance/vouchers").with(FinanceApi.signed(FinanceApi.KEY, "another-secret", now)))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.message", containsString("X-Signature")));
+        mvc.perform(get("/api/integration/finance/vouchers").with(FinanceApi.signed(FinanceApi.KEY, FinanceApi.HMAC_SECRET, now - 600)))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.message", containsString("300")));
+        mvc.perform(get("/api/integration/finance/vouchers").with(FinanceApi.signed()))
+                .andExpect(status().isOk());
+        // 签名覆盖查询串：签的是一个条件，发的是另一个，拒绝
+        mvc.perform(get("/api/integration/finance/vouchers?pendingOnly=true").with(request -> {
+                    FinanceApi.signed().postProcessRequest(request);
+                    request.setQueryString("pendingOnly=false");
+                    return request;
+                }))
+                .andExpect(status().isUnauthorized());
+        // 签名覆盖请求体：签完再改金额，拒绝
+        mvc.perform(post("/api/integration/finance/payments").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":1}").with(request -> {
+                            FinanceApi.signed().postProcessRequest(request);
+                            request.setContent("{\"amount\":999}".getBytes(StandardCharsets.UTF_8));
+                            return request;
+                        }))
+                .andExpect(status().isUnauthorized());
 
         // 内部导出接口仅财务与管理员可用
         read(login("qa1"), "/api/statements/finance-vouchers").andExpect(status().isForbidden());
@@ -181,7 +218,7 @@ class FinanceIntegrationTest {
 
         // 1. 外部财务系统拉取待制证应付凭证
         JsonNode pulled = body(mvc.perform(get("/api/integration/finance/vouchers")
-                        .header("X-Api-Key", API_KEY)
+                        .with(FinanceApi.signed())
                         .param("pendingOnly", "true"))
                 .andExpect(status().isOk()));
         JsonNode target = null;
@@ -208,7 +245,7 @@ class FinanceIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.financeSyncStatus").value("FAILED"))
                 .andExpect(jsonPath("$.financeSyncNote").value("ERP 科目未映射"));
-        assertThat(body(mvc.perform(get("/api/integration/finance/vouchers").header("X-Api-Key", API_KEY)
+        assertThat(body(mvc.perform(get("/api/integration/finance/vouchers").with(FinanceApi.signed())
                         .param("pendingOnly", "true")).andExpect(status().isOk())).findValuesAsText("statementNo")).contains(stNo);
 
         ack(stNo, Map.of("success", true, "extVoucherNo", "AP-2026-0039", "note", "已生成应付凭证"))
@@ -219,6 +256,13 @@ class FinanceIntegrationTest {
         String statementUrl = "/api/statements?statementNo=" + stNo;
         String syncedAt = body(read(fin, statementUrl).andExpect(status().isOk())).get(0).path("financeSyncedAt").asText();
         assertThat(syncedAt).isNotBlank();
+        // 审计记成财务系统，不再和电商对接混在一起
+        assertThat(audits.findAllByOrderByIdDesc(org.springframework.data.domain.PageRequest.of(0, 50)).stream()
+                .filter(a -> "财务凭证回执".equals(a.getAction()) && stNo.equals(a.getTarget())).findFirst())
+                .hasValueSatisfying(a -> {
+                    assertThat(a.getUsername()).isEqualTo("finance-api");
+                    assertThat(a.getDisplayName()).isEqualTo("财务系统对接");
+                });
 
         ack(stNo, Map.of("success", true, "extVoucherNo", " AP-2026-0039 ", "note", "重复投递"))
                 .andExpect(status().isOk())
@@ -234,7 +278,7 @@ class FinanceIntegrationTest {
                 .andExpect(jsonPath("$.message", containsString("已绑定外部凭证号")));
 
         JsonNode pendingAfterAck = body(mvc.perform(get("/api/integration/finance/vouchers")
-                        .header("X-Api-Key", API_KEY)
+                        .with(FinanceApi.signed())
                         .param("pendingOnly", "true"))
                 .andExpect(status().isOk()));
         assertThat(pendingAfterAck.findValuesAsText("statementNo")).doesNotContain(stNo).contains(otherStNo);
@@ -287,7 +331,7 @@ class FinanceIntegrationTest {
 
         // 同一 extPaymentNo 不能用于另一张对账单
         mvc.perform(post("/api/integration/finance/payments")
-                        .header("X-Api-Key", API_KEY)
+                        .with(FinanceApi.signed())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of(
                                 "statementNo", otherStNo,
@@ -299,7 +343,7 @@ class FinanceIntegrationTest {
 
         // 尾款回调核销后对账单自动结清（PAID）
         mvc.perform(post("/api/integration/finance/payments")
-                        .header("X-Api-Key", API_KEY)
+                        .with(FinanceApi.signed())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of(
                                 "statementNo", stNo,

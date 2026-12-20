@@ -13,4 +13,7 @@ scm:
   security:
     force-password-change: false   # 本地演示不强制改密
   integration:
-    api-key: dev-integration-key   # 仅本地开发用
+    # 仅本地开发用
+    ecommerce-api-keys: dev-integration-key
+    finance-api-keys: dev-finance-key
+    finance-hmac-secrets: dev-finance-hmac-secret

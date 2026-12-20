@@ -437,7 +437,7 @@ class SupplierReturnTest {
 
         var refundCallback = Map.of("statementNo", no, "extPaymentNo", "RS-BANK-REFUND-001", "payDate", today(), "amount", 5);
         for (boolean duplicate : new boolean[]{false, true}) {
-            mvc.perform(post("/api/integration/finance/payments").header("X-Api-Key", "test-integration-key")
+            mvc.perform(post("/api/integration/finance/payments").with(FinanceApi.signed())
                             .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(refundCallback)))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.duplicate").value(duplicate))
                     .andExpect(jsonPath("$.paymentType").value("REFUND"))
