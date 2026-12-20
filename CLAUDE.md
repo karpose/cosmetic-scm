@@ -45,7 +45,7 @@ cp .env.example .env && docker compose up -d --build
 
 - 批次信息更正（`batchfix`，V62）：申请、签批、退回、撤回的事务第一句锁批次，申请再查重，其余再按批次和申请 id 锁更正单；禁止先读实体。另一位 QSO 验密签批并核对原值后才能改外部批号、生产日期、有效期，效期变化再按 id 锁在库留样并重算保存期限。保留申请原值、新值和审计，不改系统批号、库存数量、批次状态、出库分配、发料或批次谱系。
 - 库存只能通过 `InventoryService.change/consume` 修改：行锁 + 不允许负数 + 每次写 `stock_txn` 流水。
-- 所有业务写操作在一个 `@Transactional` 方法里完成，并在同一事务里调用 `AuditService.log`。审计日志只增不改，不提供修改 / 删除接口。修改主数据和账号要记录修改前后的值（`common/FieldDiff`），只记“修改了物料”事后查不出改了什么。新字段记得加进 `itemFields` / `partnerFields` / `userFields`（物料 CAS 号、往来单位财务档案和信用额度已加）。
+- 所有业务写操作在一个 `@Transactional` 方法里完成，并在同一事务里调用 `AuditService.log`。审计日志只增不改，不提供修改 / 删除接口。审计日志的查询、导出（报表 `audit`）和总览“最近操作”只给 ADMIN、QA、QSO（`AuditService.VIEW_ROLES` / `viewAllowed()`，2026-12-20 用户确认），前端菜单和路由同步限制。修改主数据和账号要记录修改前后的值（`common/FieldDiff`），只记“修改了物料”事后查不出改了什么。新字段记得加进 `itemFields` / `partnerFields` / `userFields`（物料 CAS 号、往来单位财务档案和信用额度已加）。
 - 盘点只能调整该仓已有记录的批次（`InventoryService.adjustTo`），没有记录的不按账面 0 算盘盈，否则错仓提交会凭空多出库存。
 - 单号、批号由 `DocNoService.next(prefix, date)` 生成（必须在事务内）。
 - FEFO 分配只取 `RELEASED` 批次；出库时再次确认批次状态（防止分配后被冻结）。退货隔离区（`WarehouseKind.RETURN`）的库存永远不参与分配，只能走退货处置。
