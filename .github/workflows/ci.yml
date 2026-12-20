@@ -49,7 +49,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: maven
+      # e2e 单独一份 Maven 缓存：setup-java 的缓存按 pom.xml 算键、命中后不再保存，内容是后端测试存的，
+      # 没有 spring-boot:run 要用的插件，两个 e2e 任务每次都从 Maven Central 重新下载，12-20 被限流（429）。
+      # 这份缓存只在任务成功时保存，没有时先取后端测试那份打底，pom.xml 变了先取旧的一份。
+      - uses: actions/cache@v5
+        with:
+          path: ~/.m2/repository
+          key: maven-e2e-${{ runner.os }}-${{ hashFiles('backend/pom.xml') }}
+          restore-keys: |
+            maven-e2e-${{ runner.os }}-
+            setup-java-${{ runner.os }}-x64-maven-
       - uses: actions/setup-node@v6
         with:
           node-version: '20'
@@ -60,12 +69,12 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps chromium
-      - name: 预先编译后端并解析插件（-U 绕过缓存里下载失败的记录）
+      - name: 预先编译后端并加载 spring-boot 插件（-U 绕过缓存里下载失败的记录）
         working-directory: backend
         timeout-minutes: 10
-        # 插件写完整坐标（版本取 Spring Boot 父 POM 的管理版本）：写前缀 dependency: 要先联网取插件组的元数据，
-        # 加了 -U 每次都要取，12-20 main 上一次取不到，卡了 15 分钟后报“No plugin found for prefix”
-        run: mvn -B -q -U -DskipTests compile org.apache.maven.plugins:maven-dependency-plugin:resolve-plugins
+        # spring-boot:help 只加载 spring-boot:run 本来就要用的插件，解析失败在这一步报出，不等 Playwright 启动超时。
+        # 不用 dependency:resolve-plugins：它要多下载几十个文件，12-20 两次因 Maven Central 限流失败。
+        run: mvn -B -q -U -DskipTests compile spring-boot:help
       - name: playwright test
         working-directory: frontend
         run: npx playwright test
@@ -88,7 +97,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: maven
+      # e2e 单独一份 Maven 缓存：setup-java 的缓存按 pom.xml 算键、命中后不再保存，内容是后端测试存的，
+      # 没有 spring-boot:run 要用的插件，两个 e2e 任务每次都从 Maven Central 重新下载，12-20 被限流（429）。
+      # 这份缓存只在任务成功时保存，没有时先取后端测试那份打底，pom.xml 变了先取旧的一份。
+      - uses: actions/cache@v5
+        with:
+          path: ~/.m2/repository
+          key: maven-e2e-${{ runner.os }}-${{ hashFiles('backend/pom.xml') }}
+          restore-keys: |
+            maven-e2e-${{ runner.os }}-
+            setup-java-${{ runner.os }}-x64-maven-
       - uses: actions/setup-node@v6
         with:
           node-version: '20'
@@ -99,12 +117,12 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps chromium
-      - name: 预先编译后端并解析插件（-U 绕过缓存里下载失败的记录）
+      - name: 预先编译后端并加载 spring-boot 插件（-U 绕过缓存里下载失败的记录）
         working-directory: backend
         timeout-minutes: 10
-        # 插件写完整坐标（版本取 Spring Boot 父 POM 的管理版本）：写前缀 dependency: 要先联网取插件组的元数据，
-        # 加了 -U 每次都要取，12-20 main 上一次取不到，卡了 15 分钟后报“No plugin found for prefix”
-        run: mvn -B -q -U -DskipTests compile org.apache.maven.plugins:maven-dependency-plugin:resolve-plugins
+        # spring-boot:help 只加载 spring-boot:run 本来就要用的插件，解析失败在这一步报出，不等 Playwright 启动超时。
+        # 不用 dependency:resolve-plugins：它要多下载几十个文件，12-20 两次因 Maven Central 限流失败。
+        run: mvn -B -q -U -DskipTests compile spring-boot:help
       - name: playwright test
         working-directory: frontend
         run: npm run e2e:empty
