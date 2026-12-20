@@ -21,7 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class SalesController {
 
-    /** 销售单价的权限，和 SalesService.SALES_PRICE_ROLES 一致。 */
+    /** 销售单价的权限，和 PriceAccess.salesAllowed() 一致。 */
     private static final String PRICE = "hasAnyRole('ADMIN','SALES','FINANCE')";
 
     private final SalesService sales;
