@@ -297,6 +297,7 @@ test('受托厂在门户申报完工，品牌方按申报入库', async ({ page 
   for (const input of await d.getByPlaceholder('原料批号').all()) await input.fill('EXT-E2E')
   await expect(d.getByLabel('审核人姓名')).toHaveValue('林清（示例）')
   await expect(d.locator('.el-form-item').filter({ hasText: '负责人审核日期' }).locator('input').first()).not.toHaveValue('')
+  await d.locator('#rp-retain').fill('2')
   await d.getByText('本厂质量安全负责人已审核批准生产和质量记录').click()
   await d.getByText('本厂已完成出厂检验并合格').click()
   await d.getByRole('button', { name: '提交申报' }).click()
@@ -312,6 +313,8 @@ test('受托厂在门户申报完工，品牌方按申报入库', async ({ page 
   await row.getByRole('button', { name: '完工入库' }).click()
   const done = dialog(page, '完工入库')
   await expect(done.getByText('已按受托厂')).toBeVisible()
+  await expect(page.locator('#cp-received')).toHaveValue('2998')
+  await expect(page.locator('#cp-received-note')).toHaveValue('受托厂留样 2')
   await done.getByRole('button', { name: '确认入库' }).click()
   await toast(page, '已入库')
 })
@@ -637,7 +640,12 @@ test('自产批生产记录：清场、复核、过程检验超限生成偏差�
   await page.goto('/production')
   await page.locator('.el-table__row').filter({ hasText: '角鲨烷修护面霜' }).filter({ hasText: '已发料' }).getByRole('button', { name: '完工入库' }).click()
   const done = dialog(page, '完工入库')
-  await done.locator('.el-form-item').filter({ hasText: '实际产量' }).locator('input').fill('8000')
+  await done.locator('#cp-qty').fill('7999')
+  await done.locator('#cp-qty').press('Tab')
+  await expect(done.locator('#cp-received')).toHaveValue('7999')
+  await done.locator('#cp-qty').fill('8000')
+  await done.locator('#cp-qty').press('Tab')
+  await expect(done.locator('#cp-received')).toHaveValue('8000')
   await done.getByRole('button', { name: '确认入库' }).click()
   await toast(page, '已入库')
 
@@ -1358,7 +1366,8 @@ test('退货给供应商：质量签批扣库存，登记物流后供应商签�
   expect(Number(stock.qty)).toBe(5)
 
   await page.goto(`/trace?no=${batchNo}`)
-  const returnsCard = page.locator('.el-card').filter({ has: page.getByText('退回供应商', { exact: true }) })
+  // 只认卡片标题：库存流水表里的流水类型也叫“退回供应商”
+  const returnsCard = page.locator('.el-card').filter({ has: page.locator('.el-card__header').getByText('退回供应商', { exact: true }) })
   await expect(returnsCard).toBeVisible()
   await expect(returnsCard).toContainText('来料检验不合格')
 
@@ -1457,9 +1466,11 @@ test('退供线下签收：采购从待办进入凭回单代录，批次追溯�
   await expect(row).toContainText('POD-OFFLINE-E2E')
   await expect(row.getByRole('button', { name: '代录签收' })).toHaveCount(0)
   await page.goto(`/trace?no=${batchNo}`)
-  const trace = page.locator('.el-card').filter({ has: page.getByText('退回供应商', { exact: true }) })
+  const trace = page.locator('.el-card').filter({ has: page.locator('.el-card__header').getByText('退回供应商', { exact: true }) })
   await expect(trace).toContainText('采购代录')
   await trace.getByRole('link', { name: returnNo }).click()
+  // 追溯页的库存流水表也有这张退供单号：等跳到退供页再找行
+  await expect(page).toHaveURL(/supplier-returns/)
   await expect(row).toContainText('纸质回单数量无误')
 })
 

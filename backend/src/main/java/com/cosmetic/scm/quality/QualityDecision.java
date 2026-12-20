@@ -45,6 +45,8 @@ public class QualityDecision {
 
     private Integer retainQty;
 
+    private Long retainWarehouseId;
+
     private String retainLocation;
 
     private LocalDate retainUntil;

@@ -74,6 +74,18 @@ public class InventoryService {
                            Double shelfRatio) {
     }
 
+    public record RetainWarehouse(Long id, String name, BigDecimal qty) {
+    }
+
+    @Transactional(readOnly = true)
+    public List<RetainWarehouse> retainWarehouses(Long batchId) {
+        Map<Long, Warehouse> wm = lookup.warehouseMap();
+        return stocks.findByBatchId(batchId).stream()
+                .filter(s -> s.getQty().signum() > 0 && wm.get(s.getWarehouseId()).getKind() != WarehouseKind.RETURN)
+                .map(s -> new RetainWarehouse(s.getWarehouseId(), wm.get(s.getWarehouseId()).getName(), s.getQty()))
+                .toList();
+    }
+
     public record TxnView(Long id, String warehouseName, BigDecimal qtyDelta, String txnType, String refNo,
                           String operator, LocalDateTime createdAt) {
     }

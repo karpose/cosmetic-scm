@@ -277,4 +277,38 @@ class RetainSiteTest {
                 .andExpect(jsonPath("$.message", containsString("请选择这批留样存放在哪个地点")));
         ok(call(qso, "/api/quality/batches/" + b + "/market-release", release(site(qa, "RS-HQ").get("id").asLong())));
     }
+
+    @Test
+    @Order(10)
+    void releaseDeductsOnlyFromSelectedWarehouse() throws Exception {
+        String qso = login("qso1");
+        var date = time.today().minusDays(1).toString();
+        ok(call(qso, "/api/opening-stock", Map.of("dryRun", false, "password", PWD, "rows", List.of(
+                Map.of("itemCode", "FG-SER-001", "batchNo", "RS-D", "status", "PENDING_RELEASE", "warehouseCode", "WH-MAIN", "qty", 10, "mfgDate", date),
+                Map.of("itemCode", "FG-SER-001", "batchNo", "RS-D", "status", "PENDING_RELEASE", "warehouseCode", "WH-A3", "qty", 3, "mfgDate", date),
+                Map.of("itemCode", "FG-SER-001", "batchNo", "RS-E", "status", "PENDING_RELEASE", "warehouseCode", "WH-MAIN", "qty", 5, "mfgDate", date)))));
+        long id = batches.findByBatchNo("RS-D").orElseThrow().getId();
+        String url = "/api/quality/batches/" + id + "/market-release";
+        var req = release(site(qso, "RS-HQ").get("id").asLong());
+        long wh = jdbc.queryForObject("select id from warehouse where code='WH-A3'", Long.class);
+        call(qso, url, req).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("多个仓库")));
+        req.put("retainWarehouseId", jdbc.queryForObject("select id from warehouse where code='WH-RTN'", Long.class));
+        call(qso, url, req).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("退货隔离区")));
+        req.put("retainWarehouseId", wh);
+        req.put("retainQty", 4);
+        call(qso, url, req).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("库存不足")));
+        req.put("retainQty", 2);
+        ok(call(qso, url, req));
+        assertThat(jdbc.queryForObject("select retain_warehouse_id from quality_decision where batch_id=?", Long.class, id)).isEqualTo(wh);
+        assertThat(jdbc.queryForObject("select qty from stock where batch_id=? and warehouse_id=?", Integer.class, id, wh)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select qty from stock where batch_id=? and warehouse_id<>?", Integer.class, id, wh)).isEqualTo(10);
+        assertThat(jdbc.queryForObject("select qty_delta from stock_txn where batch_id=? and warehouse_id=? and txn_type='RETAIN' and ref_no='RS-D'",
+                Integer.class, id, wh)).isEqualTo(-2);
+
+        long rejected = batches.findByBatchNo("RS-E").orElseThrow().getId();
+        req.put("decision", "REJECTED");
+        ok(call(qso, "/api/quality/batches/" + rejected + "/market-release", req));
+        assertThat(jdbc.queryForObject("select qty from stock where batch_id=?", Integer.class, rejected)).isEqualTo(5);
+        assertThat(jdbc.queryForObject("select count(*) from stock_txn where batch_id=? and txn_type='RETAIN'", Integer.class, rejected)).isZero();
+    }
 }

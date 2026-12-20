@@ -120,7 +120,13 @@ public class ProductionService {
                               @NotNull Long warehouseId,
                               boolean oemReleased,
                               @Size(max = 300) String balanceNote,
-                              @Valid List<ExtMaterialReq> extMaterials) {
+                              @Valid List<ExtMaterialReq> extMaterials,
+                              @Qty BigDecimal receivedQty,
+                              @Size(max = 300) String receivedNote) {
+        public CompleteReq(BigDecimal actualQty, LocalDate mfgDate, String extBatchNo, Long warehouseId,
+                           boolean oemReleased, String balanceNote, List<ExtMaterialReq> extMaterials) {
+            this(actualQty, mfgDate, extBatchNo, warehouseId, oemReleased, balanceNote, extMaterials, null, null);
+        }
     }
 
     public record CancelReq(@NotBlank(message = "请填写取消原因") @Size(max = 300) String reason) {
@@ -189,6 +195,7 @@ public class ProductionService {
     public record MoView(Long id, String moNo, MoType moType, String moTypeLabel, Long factoryId, String factoryName,
                          Long fgItemId, String fgCode, String fgName, BigDecimal plannedQty, LocalDate plannedDate,
                          MoStatus status, String statusLabel, String outBatchNo, BigDecimal actualQty,
+                         BigDecimal receivedQty, String receivedNote,
                          BigDecimal yieldPct, BigDecimal processingUnitFee, BigDecimal processingTaxRate,
                          String createdBy, LocalDateTime createdAt,
                          String oemStageLabel, OemReportStatus oemReportStatus, String oemReportStatusLabel,
@@ -753,6 +760,15 @@ public class ProductionService {
             throw new BizException("生产日期不能晚于今天");
         }
 
+        BigDecimal received = req.receivedQty() == null ? req.actualQty() : req.receivedQty();
+        String receivedNote = blankToNull(req.receivedNote());
+        if (received.signum() <= 0 || received.compareTo(req.actualQty()) > 0) {
+            throw new BizException("入库数量必须大于 0 且不能超过实际产量，请核对实收数量");
+        }
+        if (received.compareTo(req.actualQty()) != 0 && receivedNote == null) {
+            throw new BizException("入库数量与实际产量不一致，请填写差额去向（例如受托厂留样 6）");
+        }
+
         BigDecimal ratio = req.actualQty().divide(mo.getPlannedQty(), 4, RoundingMode.HALF_UP);
         boolean outOfRange = ratio.compareTo(YIELD_MIN) < 0 || ratio.compareTo(YIELD_MAX) > 0;
         if (outOfRange && (req.balanceNote() == null || req.balanceNote().isBlank())) {
@@ -775,10 +791,10 @@ public class ProductionService {
         String batchNo = docNo.next(prefix, today);
         Batch out = inventory.createBatch(batchNo, fg, mfg, ShelfLife.expiryFrom(mfg, fg.getShelfMonths()),
                 BatchStatus.PENDING_RELEASE, SourceType.MO, mo.getMoNo(), factory.getId(),
-                blankToNull(req.extBatchNo()), req.actualQty());
+                blankToNull(req.extBatchNo()), received);
         out.setOemReleased(mo.getMoType() == MoType.OEM);
         batches.save(out);
-        inventory.change(out, wh.getId(), req.actualQty(), TxnType.PRODUCE, mo.getMoNo());
+        inventory.change(out, wh.getId(), received, TxnType.PRODUCE, mo.getMoNo());
 
         Map<Long, List<MfgIssue>> byBatch = issues.findByMoIdOrderByIdAsc(mo.getId()).stream()
                 .collect(Collectors.groupingBy(MfgIssue::getBatchId, LinkedHashMap::new, Collectors.toList()));
@@ -814,6 +830,8 @@ public class ProductionService {
         mo.setStatus(MoStatus.COMPLETED);
         mo.setOutBatchId(out.getId());
         mo.setActualQty(req.actualQty());
+        mo.setReceivedQty(received);
+        mo.setReceivedNote(receivedNote);
         mo.setCompletedAt(time.now());
         orders.save(mo);
         // 生产过程中的偏差此时才有批次可挂：重大偏差没关闭，这批不能上市放行
@@ -827,8 +845,9 @@ public class ProductionService {
             r.setReviewedAt(time.now());
             oemReports.save(r);
         });
-        audit.log("完工入库", batchNo, mo.getMoNo() + "，产量 " + plain(req.actualQty()) + "（计划 " + plain(mo.getPlannedQty())
-                + "），入 " + wh.getName(), outOfRange ? "物料平衡说明：" + req.balanceNote().trim() : null);
+        audit.log("完工入库", batchNo, mo.getMoNo() + "，实际产量 " + plain(req.actualQty()) + "（计划 " + plain(mo.getPlannedQty())
+                + "），入库数量 " + plain(received) + "，入 " + wh.getName()
+                + "，差额去向 " + (receivedNote == null ? "无" : receivedNote), outOfRange ? "物料平衡说明：" + req.balanceNote().trim() : null);
         return toView(mo, lookup.itemMap(), lookup.partnerMap(), Map.of(out.getId(), batchNo));
     }
 
@@ -904,7 +923,7 @@ public class ProductionService {
         return new MoView(m.getId(), m.getMoNo(), m.getMoType(), m.getMoType().getLabel(), m.getFactoryId(),
                 f == null ? null : f.getName(), m.getFgItemId(), fg.getCode(), fg.getName(), m.getPlannedQty(),
                 m.getPlannedDate(), m.getStatus(), m.getStatus().getLabel(),
-                m.getOutBatchId() == null ? null : outNos.get(m.getOutBatchId()), m.getActualQty(), yieldPct,
+                m.getOutBatchId() == null ? null : outNos.get(m.getOutBatchId()), m.getActualQty(), m.getReceivedQty(), m.getReceivedNote(), yieldPct,
                 showPrice ? m.getProcessingUnitFee() : null, showPrice ? m.getProcessingTaxRate() : null,
                 m.getCreatedBy(), m.getCreatedAt(), oemStage, oemReport, oemReport == null ? null : oemReport.getLabel(),
                 m.getCancelReason(), m.getCancelledBy(), m.getCancelledAt());

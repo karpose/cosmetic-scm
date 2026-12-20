@@ -141,9 +141,10 @@ class V58OemVarianceSettlementTest {
                         .header("Authorization", "Bearer " + prodToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of(
-                                "actualQty", 100, "mfgDate", today.toString(),
+                                "actualQty", 100, "receivedQty", 98, "receivedNote", "受托厂留样 2", "mfgDate", today.toString(),
                                 "warehouseId", ownWh, "oemReleased", true))))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        assertThat(completed.get("receivedQty").decimalValue()).isEqualByComparingTo("98");
         String outBatchNo = completed.get("outBatchNo").asText();
         Long outBatchId = batches.findByBatchNo(outBatchNo).orElseThrow().getId();
 
@@ -171,7 +172,7 @@ class V58OemVarianceSettlementTest {
         assertThat(finRow).isNotNull();
         assertThat(finRow.get("varianceCost").decimalValue()).isEqualByComparingTo("300.00");
 
-        // 4. 校验委外加工费对账预览联动超耗提示与建议扣款（货款 100 * 12 = 1200，建议扣款 300）
+        // 4. 校验委外加工费对账预览联动超耗提示与建议扣款（实收 98，仍按实产 100 * 12 = 1200，建议扣款 300）
         mvc.perform(get("/api/statements/preview")
                         .param("supplierId", String.valueOf(oemId))
                         .param("periodTo", today.toString())

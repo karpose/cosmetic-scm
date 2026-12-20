@@ -135,6 +135,17 @@
                         title="批次附件（COA、检验报告、批生产记录）" />
       </el-card>
 
+      <el-card v-if="t.txns.length" shadow="never" body-style="padding:0">
+        <template #header>本批次库存流水</template>
+        <el-table :data="t.txns" scrollbar-tabindex="0">
+          <el-table-column label="时间" width="165"><template #default="{ row }">{{ fmtTime(row.createdAt) }}</template></el-table-column>
+          <el-table-column prop="txnType" label="流水类型" min-width="110" />
+          <el-table-column prop="warehouseName" label="仓库" min-width="130" />
+          <el-table-column label="数量变化" align="right" width="120"><template #default="{ row }">{{ fmtQty(row.qtyDelta) }}</template></el-table-column>
+          <el-table-column prop="refNo" label="关联单号或批号" min-width="160" />
+        </el-table>
+      </el-card>
+
       <el-card v-if="t.supplierReturns?.length" shadow="never">
         <template #header><b>退回供应商</b></template>
         <el-table :data="t.supplierReturns" empty-text="没有退回">

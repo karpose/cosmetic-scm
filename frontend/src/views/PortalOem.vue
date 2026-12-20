@@ -201,8 +201,11 @@
     <el-dialog v-model="rp.visible" :title="`完工与出厂放行申报：${rp.order?.moNo || ''}`" width="700px" :close-on-click-modal="false">
       <el-form label-position="top" @submit.prevent>
         <div class="form-grid">
+          <el-form-item label="本厂留样数量" required>
+            <el-input-number id="rp-retain" placeholder="留在本厂，不随货发出" v-model="rp.oemRetainQty" :min="1" :precision="0" :controls="false" style="width:100%" />
+          </el-form-item>
           <el-form-item :label="`实际产量（计划 ${fmtQty(rp.order?.plannedQty)}）`"><el-input-number v-model="rp.actualQty" :min="1" :precision="0" :controls="false" style="width:100%" /></el-form-item>
-          <el-form-item label="生产日期"><el-date-picker v-model="rp.mfgDate" type="date" value-format="YYYY-MM-DD" :disabled-date="(d) => d > new Date()" style="width:100%" /></el-form-item>
+          <el-form-item label="生产日期"><el-date-picker v-model="rp.mfgDate" type="date" value-format="YYYY-MM-DD" :disabled-date="(d) => d > startOfBusinessDay()" style="width:100%" /></el-form-item>
           <el-form-item label="本厂成品批号"><el-input v-model="rp.extBatchNo" maxlength="60" /></el-form-item>
           <el-form-item label="出厂检验报告编号"><el-input v-model="rp.releaseReportNo" maxlength="60" /></el-form-item>
           <el-form-item label="质量放行人"><el-input v-model="rp.releasedBy" maxlength="64" placeholder="本厂质量负责人姓名" /></el-form-item>
@@ -228,7 +231,7 @@
       </el-form>
       <template #footer>
         <el-button @click="rp.visible = false">取消</el-button>
-        <el-button type="primary" :loading="rp.saving" :disabled="!rp.confirm || !rp.qsoReviewed || !rp.qsoReviewer?.trim() || !rp.qsoReviewedDate" @click="submitReport">提交申报</el-button>
+        <el-button type="primary" :loading="rp.saving" :disabled="!rp.oemRetainQty || !rp.confirm || !rp.qsoReviewed || !rp.qsoReviewer?.trim() || !rp.qsoReviewedDate" @click="submitReport">提交申报</el-button>
       </template>
     </el-dialog>
   </div>
@@ -309,7 +312,7 @@ async function submitProgress() {
 }
 
 // ---------- 申报完工 ----------
-const rp = reactive({ visible: false, saving: false, order: null, actualQty: null, mfgDate: today(), extBatchNo: '', releaseReportNo: '', releasedBy: '', balanceNote: '', materials: [], confirm: false })
+const rp = reactive({ visible: false, saving: false, order: null, oemRetainQty: null, actualQty: null, mfgDate: today(), extBatchNo: '', releaseReportNo: '', releasedBy: '', balanceNote: '', materials: [], confirm: false })
 const rpOutOfRange = computed(() => {
   if (!rp.order || !rp.actualQty) return false
   const r = rp.actualQty / Number(rp.order.plannedQty)
@@ -325,6 +328,7 @@ async function openReport(o) {
   Object.assign(rp, {
     visible: true, saving: false, order: o, confirm: false,
     qsoReviewed: false, qsoReviewer: qso.name || '', qsoReviewedDate: today(),
+    oemRetainQty: last?.oemRetainQty ?? null,
     actualQty: Number(last?.actualQty ?? o.plannedQty), mfgDate: last?.mfgDate || today(), extBatchNo: last?.extBatchNo || '',
     releaseReportNo: last?.releaseReportNo || '', releasedBy: last?.releasedBy || '', balanceNote: last?.balanceNote || '',
     materials: o.requirements.filter((r) => r.supplyMode === 'OEM').map((r) => {
@@ -341,7 +345,7 @@ async function submitReport() {
   try {
     const { actualQty, mfgDate, extBatchNo, releaseReportNo, releasedBy, balanceNote } = rp
     await http.post(`/portal/oem/orders/${rp.order.id}/report`, {
-      actualQty, mfgDate, extBatchNo, releaseReportNo, releasedBy, balanceNote,
+      actualQty, oemRetainQty: rp.oemRetainQty, mfgDate, extBatchNo, releaseReportNo, releasedBy, balanceNote,
       qsoReviewed: rp.qsoReviewed, qsoReviewer: rp.qsoReviewer, qsoReviewedDate: rp.qsoReviewedDate,
       materials: rp.materials.map(({ itemId, extBatchNo: b, qty }) => ({ itemId, extBatchNo: b, qty }))
     })

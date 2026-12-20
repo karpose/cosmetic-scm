@@ -127,7 +127,8 @@ class RecallDrillTest {
         assertThat(demo.get("status").asText()).isEqualTo("REVIEWED");
         assertThat(demo.get("met").asBoolean()).isTrue();
         assertThat(demo.get("locatedPct").decimalValue()).isEqualByComparingTo("100");
-        assertThat(demo.get("balance").asText()).contains("完工入库 +9950").contains("销售出库 -");
+        assertThat(demo.get("balance").asText()).contains("完工入库 +9948", "留样出库 -6", "销售出库 -3000", "退货入库 +20")
+                .endsWith("在库合计 6962");
         assertThat(ov.get("due").asBoolean()).isFalse();
         assertThat(ov.get("lastReviewed").asText()).isEqualTo(time.today().toString());
         String batchNo = demo.get("batchNo").asText();

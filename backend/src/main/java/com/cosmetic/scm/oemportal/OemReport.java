@@ -36,6 +36,8 @@ public class OemReport {
 
     private BigDecimal actualQty;
 
+    private Integer oemRetainQty;
+
     private LocalDate mfgDate;
 
     private String extBatchNo;

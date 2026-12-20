@@ -168,7 +168,7 @@ const SPECS = {
   },
   opening: {
     title: '期初库存', url: '/opening-stock', file: '期初库存导入模板.csv', sign: true, codeKey: 'batchNo', required: ['itemCode', 'batchNo', 'mfgDate', 'warehouseCode', 'qty', 'status'],
-    hint: '上线时录入仓库现有的批次，全成或全不成。同一批号在多个仓库就写多行。已放行的批次相当于一次放行决定，要填检验报告编号，成品还要填留样；导入时需要签批。',
+    hint: '上线时录入仓库现有的批次，全成或全不成。同一批号在多个仓库就写多行。库存数量不含已留样的成品，留样数量单独填在留样列，导入时不会再扣。已放行的批次相当于一次放行决定，要填检验报告编号，成品还要填留样；导入时需要签批。',
     columns: [
       { header: '物料编码', key: 'itemCode', conv: text, example: 'RM-GLY-010' },
       { header: '批号', key: 'batchNo', conv: text, example: 'R-260901-01' },

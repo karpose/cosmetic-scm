@@ -77,6 +77,8 @@ public class OemPortalService {
         return new CurrentQso(OemQsoRule.on(terms, time.today()).orElse(null));
     }
 
+    private static final String RETAIN_REQUIRED = "受托厂每批出厂产品都要留样，请填写本厂留样数量";
+
     public record ReportReq(@NotNull @Positive @Qty BigDecimal actualQty,
                             @NotNull(message = "请选择生产日期") LocalDate mfgDate,
                             @NotBlank(message = "请填写受托厂成品批号") @Size(max = 60) String extBatchNo,
@@ -86,7 +88,8 @@ public class OemPortalService {
                             @jakarta.validation.constraints.AssertTrue(message = "请确认本厂质量安全负责人已审核批准生产和质量记录") boolean qsoReviewed,
                             @NotBlank(message = "请填写本厂质量安全负责人姓名") @Size(max = 64) String qsoReviewer,
                             @NotNull(message = "请选择负责人审核日期") LocalDate qsoReviewedDate,
-                            @Valid List<MaterialReq> materials) {
+                            @Valid List<MaterialReq> materials,
+                            @NotNull(message = RETAIN_REQUIRED) @Positive(message = RETAIN_REQUIRED) Integer oemRetainQty) {
     }
 
     public record ReturnReq(@NotBlank(message = "请写明退回原因") @Size(max = 300) String note) {
@@ -99,7 +102,7 @@ public class OemPortalService {
     public record MaterialView(Long itemId, String itemName, String unit, String extBatchNo, BigDecimal qty) {
     }
 
-    public record ReportView(Long id, OemReportStatus status, String statusLabel, BigDecimal actualQty,
+    public record ReportView(Long id, OemReportStatus status, String statusLabel, BigDecimal actualQty, Integer oemRetainQty,
                              LocalDate mfgDate, String extBatchNo, String releaseReportNo, String releasedBy,
                              boolean qsoReviewed, String qsoReviewer, LocalDate qsoReviewedDate, OemQsoTerms.Review qsoReview,
                              String balanceNote, List<MaterialView> materials, String submittedBy,
@@ -204,6 +207,7 @@ public class OemPortalService {
         rep.setMoId(mo.getId());
         rep.setStatus(OemReportStatus.SUBMITTED);
         rep.setActualQty(req.actualQty());
+        rep.setOemRetainQty(req.oemRetainQty());
         rep.setMfgDate(req.mfgDate());
         rep.setExtBatchNo(req.extBatchNo().trim());
         rep.setReleaseReportNo(req.releaseReportNo().trim());
@@ -223,7 +227,8 @@ public class OemPortalService {
             rm.setQty(m.qty());
             reportMaterials.save(rm);
         }
-        audit.log("受托厂完工申报", mo.getMoNo(), "产量 " + plain(req.actualQty()) + "，成品批号 " + rep.getExtBatchNo()
+        audit.log("受托厂完工申报", mo.getMoNo(), "产量 " + plain(req.actualQty()) + "，本厂留样 " + req.oemRetainQty()
+                + "，成品批号 " + rep.getExtBatchNo()
                 + "，出厂报告 " + rep.getReleaseReportNo() + "，放行人 " + rep.getReleasedBy()
                 + "，生产和质量记录由本厂质量安全负责人 " + rep.getQsoReviewer() + " 于 " + rep.getQsoReviewedDate() + " 审核批准", rep.getBalanceNote());
         return single(mo);
@@ -301,7 +306,7 @@ public class OemPortalService {
                     return new MaterialView(i.getId(), i.getName(), i.getUnit(), m.getExtBatchNo(), m.getQty());
                 }, Collectors.toList())));
         return list.stream().collect(Collectors.groupingBy(OemReport::getMoId, Collectors.mapping(r -> new ReportView(
-                r.getId(), r.getStatus(), r.getStatus().getLabel(), r.getActualQty(), r.getMfgDate(), r.getExtBatchNo(),
+                r.getId(), r.getStatus(), r.getStatus().getLabel(), r.getActualQty(), r.getOemRetainQty(), r.getMfgDate(), r.getExtBatchNo(),
                 r.getReleaseReportNo(), r.getReleasedBy(), r.isQsoReviewed(), r.getQsoReviewer(), r.getQsoReviewedDate(),
                 terms == null ? null : OemQsoTerms.review(terms, r), r.getBalanceNote(), mm.getOrDefault(r.getId(), List.of()),
                 r.getSubmittedBy(), r.getSubmittedAt(), r.getReviewedBy(), r.getReviewedAt(), r.getReviewNote()),
