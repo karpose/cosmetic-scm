@@ -155,11 +155,8 @@ public class GmpEvidenceService {
     public List<Evidence> evidence(LocalDate from, LocalDate to) {
         LocalDateTime start = from.atStartOfDay();
         LocalDateTime end = to.plusDays(1).atStartOfDay();
-        Map<Long, MfgOrder> oem = new java.util.LinkedHashMap<>();
-        mfgOrders.findByMoTypeAndStatusIn(MoType.OEM, List.of(MoStatus.PLANNED, MoStatus.ISSUED)).forEach(m -> oem.put(m.getId(), m));
-        mfgOrders.findByMoTypeAndCreatedAtGreaterThanEqualAndCreatedAtLessThan(MoType.OEM, start, end).forEach(m -> oem.put(m.getId(), m));
-        mfgOrders.findByMoTypeAndCompletedAtGreaterThanEqualAndCompletedAtLessThan(MoType.OEM, start, end).forEach(m -> oem.put(m.getId(), m));
-        Ctx c = new Ctx(from, to, start, end, time.today(), lookup.itemMap(), lookup.partnerMap(), List.copyOf(oem.values()),
+        List<MfgOrder> oem = mfgOrders.overlappingOrders(MoType.OEM, MoStatus.CANCELLED, start, end);
+        Ctx c = new Ctx(from, to, start, end, time.today(), lookup.itemMap(), lookup.partnerMap(), oem,
                 decisions.findBySignedAtGreaterThanEqualAndSignedAtLessThan(start, end));
         List<Evidence> out = new ArrayList<>();
         List<AppUser> internal = users.enabledInternalCandidates().stream().filter(u -> !u.isPortal()).toList();
@@ -241,8 +238,7 @@ public class GmpEvidenceService {
 
     /** 期间内下过或在做委托单的受托厂。 */
     private Set<Long> activeFactories(Ctx c) {
-        return c.orders().stream().filter(m -> m.getMoType() == MoType.OEM && m.getStatus() != MoStatus.CANCELLED
-                        && (c.in(m.getCreatedAt()) || c.in(m.getCompletedAt()) || m.getStatus() == MoStatus.PLANNED || m.getStatus() == MoStatus.ISSUED))
+        return c.orders().stream()
                 .map(MfgOrder::getFactoryId).filter(Objects::nonNull).collect(Collectors.toSet());
     }
 
@@ -261,7 +257,7 @@ public class GmpEvidenceService {
         }
         // 期间内委托生产的成品要有已完成的备案或注册（委托方是注册人或备案人）
         Set<Long> filed = filings.findByStatus(FilingStatus.FILED).stream().map(ProductFiling::getFgItemId).collect(Collectors.toSet());
-        c.orders().stream().filter(m -> m.getMoType() == MoType.OEM && m.getStatus() != MoStatus.CANCELLED && (c.in(m.getCreatedAt()) || c.in(m.getCompletedAt())))
+        c.orders().stream()
                 .map(MfgOrder::getFgItemId).distinct().filter(fg -> !filed.contains(fg))
                 .forEach(fg -> problems.add(name(c, fg) + "：委托生产了，但系统里没有已完成的备案或注册"));
         // 眼部护肤类、儿童护肤类成品：受托厂许可项目要标注具备相应生产条件（按现在的主数据核对期间内的委托单）
@@ -325,22 +321,29 @@ public class GmpEvidenceService {
                 .filter(d -> !today.isBefore(d.getValidFrom()) && !today.isAfter(d.getValidTo())).toList();
         List<String> unauthorized = unauthorizedQso(cur, internal);
         if (active.isEmpty()) {
-            return new Evidence(5, cur == null ? "WARN" : "OK", cur == null ? "还没有现任质量安全负责人。" : "没有生效中的协助履职授权，质量安全负责人独立履职。", unauthorized);
+            if (cur == null) {
+                return new Evidence(5, "WARN", "还没有现任质量安全负责人。", unauthorized);
+            }
+            return unauthorized.isEmpty()
+                    ? new Evidence(5, "OK", "没有生效中的协助履职授权，质量安全负责人独立履职。", List.of())
+                    : new Evidence(5, "WARN", "没有生效中的协助履职授权，另有 " + unauthorized.size() + " 个负责人账号没有授权。", unauthorized);
         }
         Map<Long, LocalDate> last = new HashMap<>();
         reviewsOf(active).forEach(r -> last.merge(r.getDelegationId(), r.getReviewDate(), (a, b) -> a.isAfter(b) ? a : b));
         List<String> details = new ArrayList<>();
         int due = 0;
+        int unreviewed = 0;
         for (QsoDelegation d : active) {
             LocalDate since = last.getOrDefault(d.getId(), d.getValidFrom());
             boolean late = since.plusMonths(QsoService.REVIEW_MONTHS).isBefore(today);
             due += late ? 1 : 0;
+            if (!last.containsKey(d.getId())) unreviewed++;
             details.add(d.getDelegationNo() + " " + d.getDelegateUsername() + "，" + d.getValidFrom() + " 至 " + d.getValidTo()
                     + (last.containsKey(d.getId()) ? "，最近监督 " + last.get(d.getId()) : "，还没有监督记录") + (late ? "（超过 " + QsoService.REVIEW_MONTHS + " 个月没有监督）" : ""));
         }
         details.addAll(unauthorized);
         boolean warn = due > 0 || !unauthorized.isEmpty();
-        return new Evidence(5, warn ? "WARN" : "OK", "生效中的协助履职授权 " + active.size() + " 份" + (due > 0 ? "，" + due + " 份超过 " + QsoService.REVIEW_MONTHS + " 个月没有监督记录" : "，都有近期监督记录")
+        return new Evidence(5, warn ? "WARN" : "OK", "生效中的协助履职授权 " + active.size() + " 份" + (due > 0 ? "，" + due + " 份超过 " + QsoService.REVIEW_MONTHS + " 个月没有监督记录" : unreviewed > 0 ? "，" + unreviewed + " 份尚无监督记录，未超期" : "，都有近期监督记录")
                 + "。", limit(details));
     }
 
@@ -1057,6 +1060,7 @@ public class GmpEvidenceService {
     private Evidence recallCheck(Ctx c) {
         long inPeriod = recalls.countByOpenedAtGreaterThanEqualAndOpenedAtLessThan(c.start(), c.end());
         List<String> problems = new ArrayList<>(recalls.findByStatus(CaseStatus.OPEN).stream()
+                .filter(r -> r.getOpenedAt().isBefore(c.end()))
                 .map(r -> r.getRecallNo() + "：" + r.getOpenedAt().toLocalDate() + " 发起，还没关闭").toList());
         long openRecalls = problems.size();
         LocalDate windowFrom = c.to().plusDays(1).minusMonths(drillIntervalMonths);
@@ -1065,13 +1069,17 @@ public class GmpEvidenceService {
         }
         List<com.cosmetic.scm.recall.RecallDrill> ds = recallDrills.findByStatusInAndStartedAtGreaterThanEqualAndStartedAtLessThanOrderByStartedAtAsc(
                 List.of(com.cosmetic.scm.domain.DrillStatus.SUBMITTED, com.cosmetic.scm.domain.DrillStatus.REVIEWED), windowFrom.atStartOfDay(), c.end());
-        List<com.cosmetic.scm.recall.RecallDrill> reviewed = ds.stream().filter(d -> d.getStatus() == com.cosmetic.scm.domain.DrillStatus.REVIEWED).toList();
+        ds = ds.stream().filter(d -> d.getSubmittedAt() != null && d.getSubmittedAt().isBefore(c.end()))
+                .sorted(Comparator.comparing(com.cosmetic.scm.recall.RecallDrill::getStartedAt)
+                        .thenComparing(com.cosmetic.scm.recall.RecallDrill::getId)).toList();
+        List<com.cosmetic.scm.recall.RecallDrill> reviewed = ds.stream()
+                .filter(d -> d.getReviewedAt() != null && d.getReviewedAt().isBefore(c.end())).toList();
         long pending = ds.size() - reviewed.size();
         Map<Long, Batch> bm = ds.isEmpty() ? Map.of() : batches.findAllById(ds.stream().map(com.cosmetic.scm.recall.RecallDrill::getBatchId).distinct().toList())
                 .stream().collect(Collectors.toMap(Batch::getId, Function.identity()));
         Map<Long, Capa> cm = ds.isEmpty() ? Map.of() : capas.findAllById(ds.stream().map(com.cosmetic.scm.recall.RecallDrill::getCapaId).filter(Objects::nonNull)
                 .distinct().toList()).stream().collect(Collectors.toMap(Capa::getId, Function.identity()));
-        boolean shipped = soAllocations.count() > 0;
+        boolean shipped = soAllocations.hasShipmentThrough(c.to());
         String window = windowFrom + " 至 " + c.to();
         if (shipped && reviewed.isEmpty()) {
             problems.add(window + " 没有审核过的召回演练" + (pending > 0 ? "（" + pending + " 份待审核）" : ""));
@@ -1092,7 +1100,7 @@ public class GmpEvidenceService {
                     : com.cosmetic.scm.domain.rules.RecallDrillRule.hours(d.getElapsedMinutes())) + " 小时（目标 " + d.getTargetHours() + " 小时）"
                     + (d.getLocatedPct() == null ? "" : "，在外数量定位 " + d.getLocatedPct().stripTrailingZeros().toPlainString() + "%")
                     + (x == null ? "" : "，CAPA " + x.getCapaNo() + " " + x.getStatus().getLabel())
-                    + (d.getStatus() == com.cosmetic.scm.domain.DrillStatus.SUBMITTED ? "（待审核）" : ""));
+                    + ((d.getReviewedAt() == null || !d.getReviewedAt().isBefore(c.end())) ? "（待审核）" : ""));
         });
         String recallText = "期间内召回 " + inPeriod + " 次" + (openRecalls == 0 ? "，没有未关闭的召回。" : "，" + openRecalls + " 次还没关闭。");
         String drillText = reviewed.isEmpty()

@@ -37,6 +37,14 @@ public interface MfgOrderRepository extends JpaRepository<MfgOrder, Long> {
 
     List<MfgOrder> findByMoTypeAndCreatedAtGreaterThanEqualAndCreatedAtLessThan(MoType moType, java.time.LocalDateTime from, java.time.LocalDateTime to);
 
+    @Query("""
+            select m from MfgOrder m where m.moType = :type and m.status <> :cancelled
+              and m.createdAt < :end and (m.completedAt is null or m.completedAt >= :start)
+            order by m.id
+            """)
+    List<MfgOrder> overlappingOrders(@Param("type") MoType type, @Param("cancelled") MoStatus cancelled,
+                                     @Param("start") java.time.LocalDateTime start, @Param("end") java.time.LocalDateTime end);
+
     List<MfgOrder> findByMoTypeAndCompletedAtGreaterThanEqualAndCompletedAtLessThan(MoType moType, java.time.LocalDateTime from, java.time.LocalDateTime to);
 
     List<MfgOrder> findByMoNoIn(Collection<String> moNos);
