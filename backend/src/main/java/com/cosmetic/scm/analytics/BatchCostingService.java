@@ -94,11 +94,13 @@ public class BatchCostingService {
                 }
             }
             matCost = matCost.setScale(2, RoundingMode.HALF_UP);
+            // 加工费和单位成本按入库数量：受托厂留样不计加工费，成本摊到品牌方实际收到的数量上
+            BigDecimal received = m.getReceivedQty();
             BigDecimal procCost = (m.getMoType() == MoType.OEM && m.getProcessingUnitFee() != null)
-                    ? m.getProcessingUnitFee().multiply(m.getActualQty()).setScale(2, RoundingMode.HALF_UP)
+                    ? m.getProcessingUnitFee().multiply(received).setScale(2, RoundingMode.HALF_UP)
                     : BigDecimal.ZERO;
             BigDecimal total = matCost.add(procCost);
-            BigDecimal unit = total.divide(m.getActualQty(), 4, RoundingMode.HALF_UP);
+            BigDecimal unit = total.divide(received, 4, RoundingMode.HALF_UP);
             BigDecimal std = stdCosts.get(m.getFgItemId());
             BigDecimal varPct = (std != null && std.signum() > 0)
                     ? unit.subtract(std).multiply(BigDecimal.valueOf(100)).divide(std, 1, RoundingMode.HALF_UP)
@@ -107,7 +109,7 @@ public class BatchCostingService {
                     ? m.getActualQty().multiply(BigDecimal.valueOf(100)).divide(m.getPlannedQty(), 1, RoundingMode.HALF_UP)
                     : null;
             BigDecimal varAmount = (std != null && std.signum() > 0)
-                    ? total.subtract(std.multiply(m.getActualQty())).setScale(2, RoundingMode.HALF_UP)
+                    ? total.subtract(std.multiply(received)).setScale(2, RoundingMode.HALF_UP)
                     : null;
 
             String anomalyLevel;

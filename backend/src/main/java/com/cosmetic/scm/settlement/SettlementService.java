@@ -979,8 +979,10 @@ public class SettlementService {
                 continue;
             }
             BigDecimal rate = mo.getProcessingTaxRate() == null ? BigDecimal.ZERO : mo.getProcessingTaxRate();
-            BigDecimal amount = mo.getActualQty().multiply(mo.getProcessingUnitFee()).setScale(2, RoundingMode.HALF_UP);
-            priced.add(new Priced(outBatch, null, mo.getId(), mo.getMoNo(), mo.getActualQty(),
+            // 加工费按入库数量计：受托厂自己的留样不发给品牌方，不计加工费（V61 以前的单入库数量等于实际产量）
+            BigDecimal qty = mo.getReceivedQty();
+            BigDecimal amount = qty.multiply(mo.getProcessingUnitFee()).setScale(2, RoundingMode.HALF_UP);
+            priced.add(new Priced(outBatch, null, mo.getId(), mo.getMoNo(), qty,
                     mo.getProcessingUnitFee(), rate, amount, SettlementRule.taxIn(amount, rate), null, List.of()));
         }
         return new Unbilled(priced, missing);
