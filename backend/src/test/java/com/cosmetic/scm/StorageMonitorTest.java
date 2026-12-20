@@ -201,7 +201,10 @@ class StorageMonitorTest {
         call(qa, coldUrl + "/" + out4.get("id").asLong() + "/void", Map.of()).andExpect(status().isBadRequest());
         JsonNode voided = ok(call(qa, coldUrl + "/" + out4.get("id").asLong() + "/void", Map.of("reason", "温度计没放进柜子，读的是室外")));
         assertThat(voided.get("voided").asBoolean()).isTrue();
-        assertThat(excursion(qa, e3).get("voided").asBoolean()).isTrue();
+        JsonNode empty = excursion(qa, e3);
+        assertThat(empty.get("voided").asBoolean()).isTrue();
+        assertThat(empty.get("readingCount").asInt()).isZero();
+        assertThat(empty.get("peakText").asText()).isEmpty();
         call(qa, coldUrl + "/" + out4.get("id").asLong() + "/void", Map.of("reason", "再来")).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message", containsString("已经作废")));
         // 记录路径带区域 id：别的区域的记录当不存在

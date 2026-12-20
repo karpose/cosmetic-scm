@@ -134,14 +134,14 @@
           </el-radio-group>
         </el-form-item>
         <div v-if="cr.direction === 'OUTBOUND'" class="form-row">
-          <el-form-item label="出库日期"><el-date-picker id="tr-date" v-model="cr.date" type="date" value-format="YYYY-MM-DD" :clearable="false" style="width:100%" @change="loadCandidates" /></el-form-item>
+          <el-form-item label="出库日期"><el-date-picker id="tr-date" v-model="cr.date" type="date" value-format="YYYY-MM-DD" :clearable="false" style="width:100%" @change="loadCandidates()" /></el-form-item>
           <el-form-item label="出库仓库">
-            <el-select id="tr-wh" v-model="cr.warehouseId" placeholder="全部仓库" clearable style="width:100%" @change="loadCandidates">
+            <el-select id="tr-wh" v-model="cr.warehouseId" placeholder="全部仓库" clearable style="width:100%" @change="loadCandidates()">
               <el-option v-for="w in rd.stockWarehouses.value" :key="w.id" :value="w.id" :label="w.name" />
             </el-select>
           </el-form-item>
         </div>
-        <p v-else class="muted small hint">列出最近 120 天完工入库、还没有登记到仓运输的委托单。</p>
+        <p v-else class="muted small hint">{{ cr.inboundDate ? '列出 ' + cr.inboundDate + ' 完工入库的待登记委托单。' : '列出最近 120 天完工入库、还没有登记到仓运输的委托单。' }}</p>
 
         <div class="cand-head">
           <el-checkbox :model-value="allChecked" :indeterminate="cr.picked.length > 0 && !allChecked" :disabled="!cr.candidates.length" @change="toggleAll">全选</el-checkbox>
@@ -316,31 +316,34 @@ async function saveReq() {
 
 // ---------- 登记 ----------
 const nowText = () => new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).slice(0, 16).replace(' ', 'T') + ':00'
-const cr = reactive({ visible: false, saving: false, direction: 'OUTBOUND', date: '', warehouseId: null, candidates: [], candLoading: false, picked: [], mode: 'EXPRESS',
+const cr = reactive({ visible: false, saving: false, direction: 'OUTBOUND', date: '', inboundDate: null, warehouseId: null, candidates: [], candLoading: false, picked: [], mode: 'EXPRESS',
   carrier: '', waybillNo: '', shippedAt: '', deliveredAt: '', tempMonitored: false, tempLow: null, tempHigh: null, device: '', damaged: false, damageNote: '', note: '' })
 const candReq = latestOnly()
 async function openCreate(row) {
   await rd.ready()
   const inbound = row?.direction === 'INBOUND'
   Object.assign(cr, { visible: true, saving: false, direction: inbound ? 'INBOUND' : 'OUTBOUND', date: row && !inbound ? row.date : today(),
-    warehouseId: row && !inbound ? row.warehouseId : null, candidates: [], picked: [], mode: inbound ? 'VEHICLE' : 'EXPRESS', carrier: '', waybillNo: '',
+    inboundDate: inbound ? row.date : null, warehouseId: row && !inbound ? row.warehouseId : null, candidates: [], picked: [], mode: inbound ? 'VEHICLE' : 'EXPRESS', carrier: '', waybillNo: '',
     shippedAt: nowText(), deliveredAt: '', tempMonitored: false, tempLow: null, tempHigh: null, device: '', damaged: false, damageNote: '', note: '' })
-  await loadCandidates()
-  if (row?.docId) cr.picked = [row.docId]
-  else if (row) cr.picked = cr.candidates.filter((c) => c.required).map((c) => c.docId)
+  await loadCandidates(row)
 }
 function onDirection() {
+  cr.inboundDate = null
   cr.mode = cr.direction === 'INBOUND' ? 'VEHICLE' : 'EXPRESS'
   loadCandidates()
 }
-async function loadCandidates() {
+async function loadCandidates(row) {
   const current = candReq()
   cr.candLoading = true
+  cr.candidates = []
   cr.picked = []
   try {
-    const params = cr.direction === 'OUTBOUND' ? { direction: 'OUTBOUND', date: cr.date, warehouseId: cr.warehouseId || undefined } : { direction: 'INBOUND' }
+    const params = cr.direction === 'OUTBOUND' ? { direction: 'OUTBOUND', date: cr.date, warehouseId: cr.warehouseId || undefined } : { direction: 'INBOUND', date: cr.inboundDate || undefined }
     const list = await http.get('/transport/candidates', { params })
-    if (current()) cr.candidates = list
+    if (!current()) return
+    cr.candidates = list
+    if (row?.docId) cr.picked = list.filter((c) => c.docId === row.docId).map((c) => c.docId)
+    else if (row?.direction === 'OUTBOUND') cr.picked = list.filter((c) => c.required).map((c) => c.docId)
   } finally {
     if (current()) cr.candLoading = false
   }
