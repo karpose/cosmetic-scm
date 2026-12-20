@@ -4,7 +4,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -169,7 +168,7 @@ public class OemSupplyService {
     @Transactional(readOnly = true)
     public List<PortalRow> mine() {
         Long factoryId = currentUser.portalPartnerId();
-        return portalRows(factoryId, orders.findByFactoryIdAndMoTypeOrderByIdDesc(factoryId, MoType.OEM).stream().filter(m -> OPEN.contains(m.getStatus())).toList());
+        return portalRows(factoryId, orders.findByFactoryIdAndMoTypeAndStatusIn(factoryId, MoType.OEM, OPEN));
     }
 
     /**
@@ -181,7 +180,7 @@ public class OemSupplyService {
         QualitySpec s = specs.lockById(specId).orElseThrow(() -> BizException.notFound("物料验收标准"));
         AppUser u = currentUser.get();
         Long factoryId = currentUser.portalPartnerId();
-        List<MfgOrder> mine = orders.findByFactoryIdAndMoTypeOrderByIdDesc(factoryId, MoType.OEM).stream().filter(m -> OPEN.contains(m.getStatus())).toList();
+        List<MfgOrder> mine = orders.findByFactoryIdAndMoTypeAndStatusIn(factoryId, MoType.OEM, OPEN);
         boolean needed = SuppliedMaterials.of(mine, formulaLines, boms, bomLines).stream().anyMatch(n -> n.itemId().equals(s.getItemId()));
         if (!needed) {
             throw BizException.notFound("物料验收标准");
@@ -236,13 +235,14 @@ public class OemSupplyService {
         }
         Set<Long> itemIds = needs.stream().map(SuppliedMaterials.Need::itemId).collect(Collectors.toSet());
         Set<Long> factoryIds = needs.stream().map(SuppliedMaterials.Need::factoryId).collect(Collectors.toSet());
-        Map<Long, QualitySpec> current = SuppliedMaterials.current(specs.findByItemIdIn(itemIds));
+        List<QualitySpec> versions = specs.findByItemIdIn(itemIds);
+        Map<Long, QualitySpec> current = SuppliedMaterials.current(versions);
         Map<String, List<OemSpecAck>> byPair = acks.findByFactoryIdInAndItemIdIn(factoryIds, itemIds).stream()
                 .collect(Collectors.groupingBy(a -> SuppliedMaterials.key(a.getFactoryId(), a.getItemId())));
         Map<Long, Item> im = lookup.itemMap();
         Map<Long, Partner> pm = lookup.partnerMap();
-        Map<Long, QualitySpec> specById = new HashMap<>();
-        current.values().forEach(s -> specById.put(s.getId(), s));
+        // 上次确认可能是已被替代的版本。
+        Map<Long, QualitySpec> specById = versions.stream().collect(Collectors.toMap(QualitySpec::getId, s -> s));
         List<Row> out = new ArrayList<>();
         for (SuppliedMaterials.Need n : needs) {
             Item i = im.get(n.itemId());
@@ -256,7 +256,7 @@ public class OemSupplyService {
             OemSpecAck last = got.stream().max(Comparator.comparing(OemSpecAck::getSpecVersion).thenComparing(OemSpecAck::getId)).orElse(null);
             out.add(new Row(f.getId(), f.getCode(), f.getName(), i.getId(), i.getCode(), i.getName(), i.getItemType().getLabel(), i.getInci(), i.getCasNo(),
                     SupplySpecRule.compositionMissing(i.getItemType() == ItemType.RM, i.getInci()), s == null ? null : s.getId(), s == null ? null : s.getSpecNo(),
-                    s == null ? null : s.getVersionNo(), st, st.getLabel(), last == null ? null : ackView(last, im, pm, Map.of()),
+                    s == null ? null : s.getVersionNo(), st, st.getLabel(), last == null ? null : ackView(last, im, pm, specById),
                     n.orders().stream().map(MfgOrder::getMoNo).toList()));
         }
         out.sort(Comparator.comparing(Row::factoryName).thenComparing(Row::itemCode));
