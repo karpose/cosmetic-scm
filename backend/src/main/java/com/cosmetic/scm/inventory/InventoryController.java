@@ -40,6 +40,11 @@ public class InventoryController {
         return inventory.listBatches(status, q);
     }
 
+    @GetMapping("/batches/{id}/retain-warehouses")
+    public List<InventoryService.RetainWarehouse> retainWarehouses(@PathVariable Long id) {
+        return inventory.retainWarehouses(id);
+    }
+
     @GetMapping("/batches/{batchNo}/txns")
     public List<TxnView> txns(@PathVariable String batchNo) {
         return inventory.txnsOfBatch(inventory.batchByNo(batchNo).getId());

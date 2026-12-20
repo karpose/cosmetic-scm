@@ -540,5 +540,6 @@ class ConcurrencyIntegrationTest {
                 com.cosmetic.scm.domain.Decision.RELEASED, "RPT-" + i, "同时放行", true, true, true, true, 2, "留样柜", null), user("qso1")));
         assertThat(ok).isEqualTo(1);
         assertThat(samples.count()).isEqualTo(before + 1);
+        assertThat(qtyIn(fg, mainWarehouse2())).isEqualByComparingTo("48");
     }
 }

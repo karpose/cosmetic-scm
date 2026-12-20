@@ -299,10 +299,10 @@ def draw(theme):
     cv.node(col[0], yB, CW, "自产单 / 委托单", "按生效配方版本", key="prod")
     cv.node(col[1], yB, CW, "按 FEFO 发料", "只发已放行批次", key="prod")
     cv.node(col[3], yB, CW, "完工入库", "物料平衡 95%–102%", key="prod")
-    cv.node(col[4], yB, CW, "成品上市放行", "仅 QSO · 登记留样", "gate", "prod")
+    cv.node(col[4], yB, CW, "成品上市放行", "仅 QSO · 留样出库", "gate", "prod")
 
     cv.node(col[0], yC, CW, "委托生产合同", "签批生效才算依据", "entity", "prod")
-    cv.node(col[2], yC, CW, "受托厂完工申报", "委托 · 出厂放行", key="prod")
+    cv.node(col[2], yC, CW, "受托厂完工申报", "出厂放行 · 本厂留样", key="prod")
     cv.chip(col[3], yC + 22, "成品批次 · 待放行")
     cv.node(col[2], yD, CW, "受托厂", "门户 · 驻厂监督", "entity", "prod")
 

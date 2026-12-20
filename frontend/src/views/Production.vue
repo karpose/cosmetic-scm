@@ -231,6 +231,8 @@
           <el-descriptions-item label="状态">{{ detail.data.mo.statusLabel }}</el-descriptions-item>
           <el-descriptions-item label="配方版本">V{{ detail.data.formulaVersionNo ?? '—' }}</el-descriptions-item>
           <el-descriptions-item v-if="detail.data.oemWarehouseName" label="委外寄存仓">{{ detail.data.oemWarehouseName }}</el-descriptions-item>
+          <el-descriptions-item v-if="detail.data.mo.actualQty" label="入库数量">{{ fmtQty(detail.data.mo.receivedQty) }}</el-descriptions-item>
+          <el-descriptions-item v-if="detail.data.mo.receivedNote" label="差额去向">{{ detail.data.mo.receivedNote }}</el-descriptions-item>
           <el-descriptions-item v-if="detail.data.mo.actualQty" label="实际产量">{{ fmtQty(detail.data.mo.actualQty) }}（收率 {{ detail.data.mo.yieldPct }}%）</el-descriptions-item>
           <el-descriptions-item v-if="detail.data.mo.outBatchNo" label="产出批次"><BatchNo :no="detail.data.mo.outBatchNo" /></el-descriptions-item>
         </el-descriptions>
@@ -308,7 +310,7 @@
               <b>完工申报</b> <StatusTag :status="r.status" :label="r.statusLabel" />
               <span class="muted small">{{ r.submittedBy }} · {{ fmtTime(r.submittedAt) }}</span>
             </div>
-            <div class="small">产量 <b class="mono">{{ fmtQty(r.actualQty) }}</b> · 生产日期 {{ r.mfgDate }} · 受托厂批号 <span class="mono">{{ r.extBatchNo }}</span></div>
+            <div class="small">产量 <b class="mono">{{ fmtQty(r.actualQty) }}</b> · 受托厂留样数量 {{ r.oemRetainQty ?? '未填写' }} · 生产日期 {{ fmtDate(r.mfgDate) }} · 受托厂批号 <span class="mono">{{ r.extBatchNo }}</span></div>
             <div class="small">出厂检验报告 <span class="mono">{{ r.releaseReportNo }}</span> · 放行人 {{ r.releasedBy }}</div>
             <div v-if="r.qsoReviewed" class="small">负责人 {{ r.qsoReviewer }} 于 {{ r.qsoReviewedDate }} 审核批准生产和质量记录</div>
             <OemQsoReview :review="r.qsoReview" />
@@ -377,11 +379,14 @@
     <!-- 完工入库 -->
     <el-dialog v-model="done.visible" :title="`完工入库：${done.mo?.moNo || ''}`" width="720px">
       <el-alert v-if="done.report" type="success" :closable="false" show-icon style="margin-bottom:14px"
-                :title="`已按受托厂 ${fmtTime(done.report.submittedAt)} 的申报预填：出厂检验报告 ${done.report.releaseReportNo}，放行人 ${done.report.releasedBy}。请核对后入库。`" />
+                :title="`已按受托厂 ${fmtTime(done.report.submittedAt)} 的申报预填：出厂检验报告 ${done.report.releaseReportNo}，放行人 ${done.report.releasedBy}，受托厂留样 ${done.report.oemRetainQty ?? '未填写'}。请核对后入库。`" />
       <OemQsoReview :review="done.report?.qsoReview" />
       <el-form label-position="top" @submit.prevent>
         <div class="form-grid">
           <el-form-item :label="`实际产量（计划 ${fmtQty(done.mo?.plannedQty)}）`"><el-input-number id="cp-qty" v-model="done.actualQty" :min="1" :precision="0" :controls="false" style="width:100%" /></el-form-item>
+          <el-form-item label="入库数量">
+            <el-input-number id="cp-received" v-model="receivedQty" :controls="false" placeholder="留空按实际产量入库" style="width:100%" />
+          </el-form-item>
           <el-form-item label="生产日期"><el-date-picker id="cp-mfg" v-model="done.mfgDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
           <el-form-item :label="done.mo?.moType === 'OEM' ? '受托厂批号' : '车间批号'"><el-input id="cp-ext" v-model="done.extBatchNo" placeholder="选填" /></el-form-item>
           <el-form-item label="入库仓">
@@ -390,6 +395,9 @@
             </el-select>
           </el-form-item>
         </div>
+        <el-form-item label="差额去向" :required="receivedQty != null && receivedQty !== done.actualQty">
+          <el-input id="cp-received-note" v-model="done.receivedNote" maxlength="300" placeholder="入库数量与实际产量不同时必填，例如受托厂留样 6" />
+        </el-form-item>
         <el-form-item v-if="outOfRange" label="物料平衡说明（实际产量超出计划的 95%–102%）">
           <el-input id="cp-balance" v-model="done.balanceNote" type="textarea" :rows="2" placeholder="说明偏差原因，例如灌装损耗、取样量" />
         </el-form-item>
@@ -443,7 +451,7 @@ import ListCapHint from '../components/ListCapHint.vue'
 import { useAuth } from '../stores/auth'
 import { useRefData } from '../utils/refdata'
 import { textMatch, usePaged } from '../utils/table'
-import { fmtQty, fmtTime, today } from '../utils/format'
+import { fmtDate, fmtQty, fmtTime, today } from '../utils/format'
 import { latestOnly } from '../utils/latest'
 
 const auth = useAuth()
@@ -488,7 +496,7 @@ const detail = reactive({ visible: false, saving: false, mode: 'view', data: nul
 const sup = reactive({ visible: false, saving: false, moId: null, moNo: '', items: [], itemId: null, qty: null, reason: '' })
 const ret = reactive({ visible: false, saving: false, moId: null, moNo: '', picks: [], pickKey: '', batchId: null, warehouseId: null, maxQty: null, qty: null, reason: '' })
 const done = reactive({
-  visible: false, saving: false, mo: null, report: null, actualQty: null, mfgDate: today(), extBatchNo: '',
+  visible: false, saving: false, mo: null, report: null, receivedQty: undefined, receivedNote: '', actualQty: null, mfgDate: today(), extBatchNo: '',
   warehouseId: null, oemReleased: false, balanceNote: '', ext: []
 })
 
@@ -518,6 +526,11 @@ watch(() => [create.visible, create.factoryId, create.fgItemId], async ([visible
   }
 })
 const shortage = computed(() => (detail.data?.requirements || []).some((r) => Number(r.shortQty) > 0))
+// 没有申报留样时，入库数量随实际产量变化，直到用户手工修改。
+const receivedQty = computed({
+  get: () => done.receivedQty === undefined ? done.actualQty : done.receivedQty,
+  set: (value) => { done.receivedQty = value ?? null }
+})
 const doneWarehouses = computed(() => rd.s.warehouses.filter((w) => w.kind === 'OWN' || (w.kind === 'OEM' && w.partnerId === done.mo?.factoryId)))
 const outOfRange = computed(() => {
   if (!done.mo || !done.actualQty) return false
@@ -583,9 +596,14 @@ async function cancelOrder(row) {
   load()
 }
 
+const detailReq = latestOnly()
 async function openDetail(row, mode = 'view') {
+  const current = detailReq()
   Object.assign(detail, { visible: true, mode, data: null, trail: null })
-  const [d, trail] = await Promise.all([http.get(`/mfg-orders/${row.id}`), row.moType === 'OEM' ? http.get(`/mfg-orders/${row.id}/oem`) : null])
+  const [d, trail] = await Promise.all([
+    http.get(`/mfg-orders/${row.id}`), row.moType === 'OEM' ? http.get(`/mfg-orders/${row.id}/oem`) : null, rd.ready()
+  ])
+  if (!current()) return
   detail.data = d
   detail.trail = trail
 }
@@ -712,7 +730,9 @@ const completeReq = latestOnly()
 
 async function openComplete(row) {
   const current = completeReq()
-  const [d, trail] = await Promise.all([http.get(`/mfg-orders/${row.id}`), row.moType === 'OEM' ? http.get(`/mfg-orders/${row.id}/oem`) : null])
+  const [d, trail] = await Promise.all([
+    http.get(`/mfg-orders/${row.id}`), row.moType === 'OEM' ? http.get(`/mfg-orders/${row.id}/oem`) : null, rd.ready()
+  ])
   // 弹窗是响应回来才打开的，这之前可能又点了另一张单：以最后点的为准
   if (!current()) return
   const own = rd.s.warehouses.find((w) => w.kind === 'OWN')
@@ -721,6 +741,8 @@ async function openComplete(row) {
   const extOf = (itemId) => rep?.materials.find((m) => m.itemId === itemId)
   Object.assign(done, {
     visible: true, mo: d.mo, report: rep,
+    receivedQty: rep?.oemRetainQty == null ? undefined : Number(rep.actualQty) - rep.oemRetainQty,
+    receivedNote: rep?.oemRetainQty == null ? '' : `受托厂留样 ${rep.oemRetainQty}`,
     actualQty: Number(rep?.actualQty ?? d.mo.plannedQty), mfgDate: rep?.mfgDate || today(), extBatchNo: rep?.extBatchNo || '',
     warehouseId: own?.id || null, oemReleased: !!rep, balanceNote: rep?.balanceNote || '',
     ext: d.requirements.filter((r) => r.supplyMode === 'OEM').map((r) => ({
@@ -737,6 +759,7 @@ async function submitComplete() {
   done.saving = true
   try {
     const mo = await http.post(`/mfg-orders/${done.mo.id}/complete`, {
+      receivedQty: receivedQty.value, receivedNote: done.receivedNote,
       actualQty: done.actualQty, mfgDate: done.mfgDate, extBatchNo: done.extBatchNo, warehouseId: done.warehouseId,
       oemReleased: done.oemReleased, balanceNote: done.balanceNote,
       extMaterials: done.ext.map(({ itemId, extBatchNo, qty }) => ({ itemId, extBatchNo, qty }))

@@ -102,8 +102,8 @@ class MainLineIntegrationTest {
         assertThat(s.counts().pendingReturns()).isEqualTo(1);
 
         Batch released = firstSerumBatch();
-        // 9950 入库 - 3000 出库 + 天猫退回隔离区的 20
-        assertThat(inventory.onHand(released.getId())).isEqualByComparingTo("6970");
+        // 9950 实产 - 2 受托厂留样 - 6 品牌方留样 - 3000 出库 + 天猫退回隔离区的 20
+        assertThat(inventory.onHand(released.getId())).isEqualByComparingTo("6962");
 
         TraceService.TraceView t = trace.trace(released.getBatchNo());
         assertThat(t.shipments()).hasSize(2);
@@ -122,7 +122,7 @@ class MainLineIntegrationTest {
 
         SalesService.AllocLineView jd = sales.preview(new SalesService.SoReq(
                 partners.findByCode("CUS-JD").orElseThrow().getId(), main, lines)).lines().get(0);
-        assertThat(jd.excludedQty()).isEqualByComparingTo("1000");
+        assertThat(jd.excludedQty()).isEqualByComparingTo("992");
         assertThat(jd.picks()).noneMatch(p -> p.batchNo().equals(old.getBatchNo()));
 
         SalesService.AllocLineView tm = sales.preview(new SalesService.SoReq(

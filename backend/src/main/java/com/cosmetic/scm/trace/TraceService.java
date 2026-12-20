@@ -102,7 +102,7 @@ public class TraceService {
                             List<DownstreamMoView> downstreamOrders, List<BatchView> finishedBatches,
                             List<ShipmentView> shipments, List<StockAt> stock, List<DecisionView> decisions,
                             List<String> affectedBatchNos, List<ReturnTraceView> returns, List<RecallBrief> recalls,
-                            long elapsedMs,
+                            long elapsedMs, List<InventoryService.TxnView> txns,
                             List<com.cosmetic.scm.supplierreturn.SupplierReturnService.ReturnView> supplierReturns) {
     }
 
@@ -258,9 +258,10 @@ public class TraceService {
         }
 
         BatchView self = inventory.toViews(List.of(b)).get(0);
+        var txns = inventory.txnsOfBatch(b.getId());
         long ms = (System.nanoTime() - start) / 1_000_000;
         return new TraceView(self, item.getFilingNo(), source, upstream, downstream, finishedViews, shipments, stock,
-                quality.decisionsOf(b.getId()), affected, returnViews, recallViews, ms,
+                quality.decisionsOf(b.getId()), affected, returnViews, recallViews, ms, txns,
                 supplierReturns.ofBatch(self.id()));
     }
 
@@ -274,6 +275,10 @@ public class TraceService {
         rows.add(row("批次概览", t.batch().itemName(), t.batch().batchNo(), t.source().partnerName(),
                 t.batch().onHand(), t.batch().statusLabel(),
                 (t.batch().mfgDate() == null ? "" : t.batch().mfgDate()) + " ~ " + (t.batch().expDate() == null ? "" : t.batch().expDate())));
+        for (var txn : t.txns()) {
+            rows.add(row("库存流水", txn.warehouseName(), t.batch().batchNo(), null, txn.qtyDelta(),
+                    txn.txnType(), txn.createdAt() + " · " + txn.refNo()));
+        }
         for (UpstreamView u : t.upstream()) {
             rows.add(row("向上原料", u.itemName(), u.batchNo() != null ? u.batchNo() : u.extBatchNo(),
                     u.supplierName(), u.qty(), u.supplyLabel(), u.sourceNo()));

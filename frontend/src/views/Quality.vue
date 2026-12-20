@@ -216,6 +216,12 @@
         <div class="form-grid">
           <el-form-item label="出厂检验报告编号"><el-input id="rel-report" v-model="rel.reportNo" /></el-form-item>
           <el-form-item label="留样数量"><el-input-number id="rel-rq" v-model="rel.retainQty" :min="0" :precision="0" :controls="false" style="width:100%" /></el-form-item>
+          <el-form-item v-if="rel.decision === 'RELEASED'" label="留样从哪个仓扣" required>
+            <el-select id="rel-wh" v-model="rel.retainWarehouseId" style="width:100%"
+                       :placeholder="rel.warehouses.length ? '请选择留样扣减仓库' : '暂无可扣库存'">
+              <el-option v-for="w in rel.warehouses" :key="w.id" :value="w.id" :label="`${w.name}（库存 ${fmtQty(w.qty)}）`" />
+            </el-select>
+          </el-form-item>
           <el-form-item v-if="rel.sites.length" label="留样地点">
             <el-select id="rel-site" v-model="rel.retainSiteId" style="width:100%">
               <el-option v-for="x in rel.sites" :key="x.id" :value="x.id" :label="`${x.name}（${x.kindLabel}）`" />
@@ -238,7 +244,7 @@
       </el-form>
       <template #footer>
         <el-button @click="rel.visible = false">取消</el-button>
-        <el-button type="primary" :loading="rel.saving" :disabled="!rel.panel || (rel.decision === 'RELEASED' && !!rel.panel.blocker)" @click="submitRelease">签批</el-button>
+        <el-button type="primary" :loading="rel.saving" :disabled="!rel.panel || (rel.decision === 'RELEASED' && (!!rel.panel.blocker || !rel.retainWarehouseId))" @click="submitRelease">签批</el-button>
       </template>
     </el-dialog>
 
@@ -322,7 +328,7 @@ async function loadArtwork(batch) {
 const rel = reactive({
   visible: false, saving: false, batch: null, panel: null, decision: 'RELEASED', reportNo: '', note: '', password: '',
   oemReleaseReviewed: false, inspectionPassed: false, recordsComplete: false, consistentWithFiling: false,
-  retainQty: null, retainLocation: '', retainSiteId: null, sites: []
+  retainQty: null, retainLocation: '', retainSiteId: null, sites: [], retainWarehouseId: null, warehouses: []
 })
 const relSite = computed(() => rel.sites.find((x) => x.id === rel.retainSiteId))
 const unf = reactive({ visible: false, saving: false, batch: null, reason: '', password: '' })
@@ -385,26 +391,30 @@ async function submitQc() {
   }
 }
 
-function openRelease(batch) {
+const releaseReq = latestOnly()
+async function openRelease(batch) {
+  const current = releaseReq()
+  const [warehouses, sites] = await Promise.all([
+    http.get(`/batches/${batch.id}/retain-warehouses`),
+    // 留样地点读不到时照样能放行：不选地点由后端按默认地点处理
+    http.get('/qms/retain-sites', { silent: true }).catch(() => [])
+  ])
+  if (!current()) return
+  const active = sites.filter((x) => x.active)
+  const def = active.find((x) => x.defaultSite) || (active.length === 1 ? active[0] : null)
   Object.assign(rel, {
     visible: true, batch, panel: null, decision: 'RELEASED', reportNo: '', note: '', password: '',
     oemReleaseReviewed: false, inspectionPassed: false, recordsComplete: false, consistentWithFiling: false,
-    retainQty: null, retainLocation: '', retainSiteId: null, sites: []
+    retainQty: null, retainLocation: '', retainSiteId: def?.id ?? null, sites: active,
+    retainWarehouseId: warehouses.length === 1 ? warehouses[0].id : null, warehouses
   })
-  // 留样地点（检查要点第 15 项）：不选的话后端用默认地点；没有登记地点的只填存放位置
-  http.get('/qms/retain-sites', { silent: true }).then((list) => {
-    if (rel.batch?.id !== batch.id) return
-    rel.sites = list.filter((x) => x.active)
-    const def = rel.sites.find((x) => x.defaultSite) || (rel.sites.length === 1 ? rel.sites[0] : null)
-    rel.retainSiteId = def ? def.id : null
-  }).catch(() => {})
 }
 
 async function submitRelease() {
   if (!rel.note.trim() || !rel.password) return ElMessage.warning('请填写签批说明和签批密码')
   rel.saving = true
   try {
-    const { visible, saving, batch, panel, sites, ...body } = rel
+    const { visible, saving, batch, panel, sites, warehouses, ...body } = rel
     await http.post(`/quality/batches/${rel.batch.id}/market-release`, body)
     ElMessage.success(rel.decision === 'RELEASED' ? '已上市放行，可以出库' : '已判定不予放行')
     rel.visible = false

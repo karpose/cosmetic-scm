@@ -5,6 +5,7 @@ public enum TxnType {
     RECEIPT("采购入库"),
     ISSUE("生产发料"),
     PRODUCE("完工入库"),
+    RETAIN("留样出库"),
     SHIP("销售出库"),
     TRANSFER("仓间调拨"),
     ADJUST("盘点调整"),
