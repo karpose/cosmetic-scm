@@ -202,7 +202,11 @@ class SoLinePriceFillTest {
         assertThat(read(sales, "/api/dashboard").toString()).doesNotContain("/sales?tab=unpriced&customerId=" + c1 + "\"");
         String audit = read(admin, "/api/audit?q=" + so1No).toString();
         assertThat(audit).contains("补录出库单价").contains("未定价").contains("200");
-        // 审计里的金额只有采购、财务、管理员能看
+        String purchase = login("purchase1", PWD);
+        assertThat(read(purchase, "/api/audit?q=" + so1No).toString()).contains("含金额").doesNotContain("→ ¥200");
+        assertThat(read(sales, "/api/audit?q=" + so1No).toString()).contains("→ ¥200");
+        assertThat(read(purchase, "/api/audit?q=未定价").toString()).doesNotContain(so1No);
+        assertThat(read(sales, "/api/audit?q=未定价").toString()).contains(so1No);
         assertThat(read(qa, "/api/audit?q=" + so1No).toString()).doesNotContain("→ ¥200");
 
         // 更正已有单价：要写原因；没变化的不保存

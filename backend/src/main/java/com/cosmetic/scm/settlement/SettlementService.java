@@ -235,7 +235,7 @@ public class SettlementService {
             Integer arOpenCount, Integer arOverdueCount, BigDecimal arOpenAmount, BigDecimal arOverdueAmount) {
     }
 
-    /** 销售侧单价和客户应收的岗位，和 SalesService.SALES_PRICE_ROLES、ReportService.arReportAllowed 一致，改角色三处一起改。 */
+    /** 销售侧单价和客户应收的岗位，和 PriceAccess.salesAllowed()、ReportService.arReportAllowed 一致，改角色三处一起改。 */
     private static final Set<String> AR_ROLES = Set.of("ROLE_ADMIN", "ROLE_SALES", "ROLE_FINANCE");
 
     public static boolean arAllowed() {
