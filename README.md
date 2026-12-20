@@ -136,7 +136,7 @@ npm run dev
 22. **供应商门户**：用 `sup1` 登录只能看到下给华澄的采购单。确认订单并回复交期（改交期要写原因），发送货通知，上传 COA。再用 `purchase1` 打开这张单收货，批号和日期已带入。准时率和综合评分在“质量体系 → 供应商审核”。
 23. **经销商门户**：用 `dealer1` 登录，可订数量已按该经销商的效期标准算好；下单后用 `sales1` 在“经销商订单”审核，通过即按先到期先出出库，经销商在“我的订单”里能看到发货批号。召回涉及该经销商时，门户会提示确认。门户里还能查本客户的应收对账单和回款进度。
 24. **电商对接**：示例里天猫 ERP 推来一单面霜，当时没有面霜库存，在“电商对接”里显示“出库失败”和原因。走完第 2、3 步把面霜放行后点“重试出库”即可。接口说明在该页“接入说明”。失败和要重试的订单在“异常重试监控”页签汇总，可以在那里直接重试出库。
-25. **财务系统对接**：`.env` 设了 `SCM_INTEGRATION_API_KEY` 后，财务系统用请求头 `X-Api-Key` 拉取已审批的应付、应收凭证，回写凭证号，按外部单号回调付款和回款（`/api/integration/finance/**`）。同一单号重复回调不会重复核销，内容不一致返回 409。同步状态在“对账结算”里可以筛选，失败的可以补录凭证号或重置后重拉。规则见 `docs/SRM-默认规则.md`。
+25. **财务系统对接**：`.env` 设了 `SCM_FINANCE_API_KEYS` 和 `SCM_FINANCE_HMAC_SECRETS` 后，财务系统用自己的钥匙（请求头 `X-Api-Key`）加请求签名拉取已审批的应付、应收凭证，回写凭证号，按外部单号回调付款和回款（`/api/integration/finance/**`）。同一单号重复回调不会重复核销，内容不一致返回 409。同步状态在“对账结算”里可以筛选，失败的可以补录凭证号或重置后重拉。规则见 `docs/SRM-默认规则.md`。
 26. **补货建议**：用 `prod1` 打开“补货建议”，系统按近 90 天出库算日均需求和再订货点；勾选成品、填计划数量后点“计算物料需求”，会按 BOM 展开并扣掉在库、待检、在途和已计划占用，再一键生成生产单或按供应商生成采购单。
 27. **一物一码**：示例里第一批精华液已生成 20 个防伪码。在“一物一码”导出 CSV（交给印刷厂做二维码），把其中一个码打开 `http://localhost:5173/v/码` 就是消费者看到的扫码页；对这批发起召回后再扫，会提示“该批次已暂停销售”。
 28. **经营看板**：库存、临期、呆滞、退货隔离区的金额（按标准成本估值，成品没填时按 BOM 物料成本估算），以及效期分布、可售天数、生产方准时率与收率、放行周期、投诉趋势和追溯响应时间。另有供应商绩效台账、生产效率、效期风险和退货分析；毛利、现金流预测、批次实际成本、盘点和报废损益、库存 ABC 只给采购、财务、管理员看。
@@ -169,12 +169,29 @@ docker compose up -d --build
 - 数据库表结构由 Flyway 在后端启动时自动创建和升级（`backend/src/main/resources/db/migration`）。现在到 V50（V29、V30 空缺），以后改表按顺序新增 `V{n}__xxx.sql`，**不要修改已执行过的脚本**。升级前先备份（见下文）。
 - 生产环境默认不写示例数据。测试环境想要示例数据，把 `.env` 里 `SCM_DEMO_DATA` 设为 `true`。示例账号同样会被创建，正式上线前务必关掉。
 - 账号安全：连续输错 5 次密码锁定 15 分钟；密码至少 8 位、四类字符至少三类；生产环境下管理员新建 / 重置的账号首次登录必须改密，密码 90 天过期（`application.yml` 的 `scm.security.*`，本地开发默认不强制改密）。
-- 电商和财务对接：在 `.env` 里设置 `SCM_INTEGRATION_API_KEY` 后，电商 ERP 和财务系统用请求头 `X-Api-Key` 调用 `/api/integration/**`（财务凭证和收付款回调在 `/api/integration/finance/**`）；不设置则对接接口关闭。
+- 电商和财务对接：电商 ERP 和财务系统各用各的钥匙（请求头 `X-Api-Key`），只能调自己那一段接口，电商的钥匙回调不了付款、回款。
+  - 电商 ERP：`SCM_ECOMMERCE_API_KEYS`，调 `/api/integration/**`（财务除外）。以前的 `SCM_INTEGRATION_API_KEY` 仍当电商钥匙用，启动日志会提示改名；**它不再能调财务接口**，财务要另配下面两项。
+  - 财务系统：`SCM_FINANCE_API_KEYS` 加签名密钥 `SCM_FINANCE_HMAC_SECRETS`，调 `/api/integration/finance/**`（凭证拉取、回执、付款和回款回调）。只配钥匙不配签名密钥，后端拒绝启动。
+  - 每个都用 `openssl rand -hex 32` 另外生成，不能相同；没配的那一段接口关闭。正式环境里少于 32 字节或像开发、测试配置的值（`dev-`、`e2e-`、`test-` 开头）拒绝启动。
+  - 轮换：在变量里用英文逗号把新值加在后面（如 `SCM_FINANCE_API_KEYS=旧,新`），重启后新旧都能用；对方切换完再删掉旧的，再重启一次。签名密钥同样。
+  - 财务请求签名：每个请求另带 `X-Timestamp`（Unix 秒，和服务器时间相差不超过 300 秒）和 `X-Signature`。待签字符串是五行，用 `\n` 连接：请求方法（大写）、路径（如 `/api/integration/finance/payments`，按实际发送的编码）、查询串（问号后面原样的部分，没有就空着）、时间戳、请求体的 SHA-256（小写十六进制，GET 也要算空串的）；签名是用签名密钥对它做 HMAC-SHA256 的小写十六进制。示例（Python）：
+
+    ```python
+    import hashlib, hmac, time
+    body = b'{"statementNo":"ST-1","extPaymentNo":"BANK-1","payDate":"2026-12-20","amount":100}'
+    ts = str(int(time.time()))
+    msg = "\n".join(["POST", "/api/integration/finance/payments", "", ts, hashlib.sha256(body).hexdigest()])
+    sig = hmac.new(SECRET.encode(), msg.encode(), hashlib.sha256).hexdigest()
+    # 请求头：X-Api-Key、X-Timestamp: ts、X-Signature: sig、Content-Type: application/json；请求体原样发送 body
+    ```
+
+    签名只防篡改和过期重放。300 秒内原样重放同一请求，回调按外部单号幂等，不会重复核销。
 - 一物一码：`SCM_VERIFY_URL_PREFIX` 设成正式域名加 `/v/`（如 `https://scm.example.com/v/`），导出的扫码链接会用它。
 - `SCM_JWT_SECRET` 用随机长字符串并妥善保管。正式环境如果还是 `.env.example` 的占位符或开发默认值，后端会拒绝启动并说明要改哪一项。
 - 配方变更开关：`SCM_REQUIRE_CHANGE_FOR_FORMULA=true` 后，发起配方变更要先关联一项已批准的变更。默认关闭。
 - 设计稿改版开关：`SCM_REQUIRE_CHANGE_FOR_ARTWORK=true` 后，标签设计稿改版（第 2 版起）要先关联一项已批准的标签、包材或配方变更。默认关闭。
 - 合规资料放行开关：`SCM_COMPLIANCE_REQUIRE_DOCS=true` 后，安全评估和标签没签批的不能上市放行。默认关闭，资料补齐后再打开。规则见 `docs/PLM-默认规则.md`。
+- 质量管控参数：受托生产（合同、验收标准确认、受托方质量安全负责人审核三个开关和监督周期）、召回演练周期、退货处置超期天数、温湿度超限合并间隔和偏差等级、运输登记期限和偏差等级，都在 `.env` 里（`SCM_OEM_*`、`SCM_RECALL_*`、`SCM_RETURN_*`、`SCM_STORAGE_ENV_*`、`SCM_TRANSPORT_*`，说明见 `.env.example`），清单在 `backend/.../golive/ControlParam.java`。取值不合法时后端拒绝启动并说明哪一项不对；生效值在“上线检查”页只读显示，并印在签字确认表上；每次启动时生效值有变化写一条审计（操作“管控参数生效值”，操作人“系统”）。系统里没有修改入口，改之前要质量部确认，改完重启。
 - 供应商提醒：每日提醒开启且配置了 SMTP 时，填了邮箱的供应商门户账号按同一时间收到本单位的待确认采购单、3 天内的交期和资质到期，没有事项不发。
 - 每日提醒：设置 `SCM_NOTIFY_ENABLED=true` 和时间 `SCM_NOTIFY_CRON`（默认每天 8:30），再配置企业微信群机器人 `SCM_NOTIFY_WECOM_WEBHOOK`，或邮件 `SCM_SMTP_*` 和收件人 `SCM_NOTIFY_MAIL_TO`（见 `.env.example`）。只推送总览里警告和紧急的待办；今天没事就不发。账号填了邮箱的只收自己岗位的事项，配置的收件人和企业微信群收全部。配好后用 `admin` 在“消息提醒”点“立即发送一次”验证。
 - 附件文件存在 `files-data` 卷（后端的 `/app/files`），数据库只存元数据和 SHA-256。上传限制分三层：前端和 `AttachmentService` 按 20 MB，nginx 按 25 MB，Spring 解析上限 30 MB。**Spring 的上限必须高于 nginx**：否则后端没读完请求体就回错误，和 nginx 互相等待直到超时。
@@ -378,7 +395,8 @@ scripts/               依赖漏洞扫描（dep-scan.py）、业务流程架构�
 | 询价比价 `/api/rfqs`、对账结算 `/api/statements`、采购单价 | 仅 ADMIN、PURCHASE、FINANCE，其它岗位看不到价格（审计里的金额也遮盖）。例外：汇总 `/api/statements/summary` 销售也能取，只返回应收几项；账龄 `/api/statements/aging` 的应付给 ADMIN、PURCHASE、FINANCE，应收给 ADMIN、SALES、FINANCE |
 | 供应商门户 `/api/portal/supplier/**` | 仅 SUPPLIER_PORTAL，且只看本单位的采购单和本单位账号上传的文件 |
 | 经销商门户 `/api/portal/dealer/**` | 仅 DEALER，且只看所属客户的订单、召回通知和应收对账单 |
-| 电商和财务对接 `/api/integration/**` | 只认 `X-Api-Key`，不接受用户令牌 |
+| 电商对接 `/api/integration/**`（财务除外） | 只认电商 ERP 的钥匙（`SCM_ECOMMERCE_API_KEYS`），不接受用户令牌 |
+| 财务对接 `/api/integration/finance/**` | 只认财务系统的钥匙（`SCM_FINANCE_API_KEYS`）加 HMAC 签名，不接受电商钥匙和用户令牌 |
 
 门户账号只能有一个门户角色、必须绑定对应类型的往来单位，访问任何内部接口都会被拒绝。
 
@@ -389,6 +407,7 @@ scripts/               依赖漏洞扫描（dep-scan.py）、业务流程架构�
 ```bash
 cd backend
 mvn test
+mvn test -Dgroups=mysql -Dscm.test.mysql=true   # 并发用例换到 MySQL 8 上再跑一遍，要 Docker
 ```
 
 - `FefoAllocatorTest`、`ShelfLifeAndFormulaTest`：先到期先出、客户效期门槛、过期排除、限用原料浓度等规则。
@@ -399,7 +418,8 @@ mvn test
 - `CostAttachmentScanTest`：成品成本按 BOM 卷算并进入看板金额；附件校验（假文件、文件被改动、文件丢失）；受托厂只能传本厂未完工的单子；扫码卡片标出不可用批次、核对结果写审计。
 - `QmsPlmMesReportTest`：配方只能走签批变更、原料变化先备案、已发料单保留版本、注册证过期拦放行；重大偏差挡放行直到 CAPA 验证有效；审核不合格移出名录；留样未到期不能销毁；批记录的顺序、复核、清场和超限偏差；各岗位权限；Excel 内容转义且不产生公式；每张报表可导出并写审计；提醒只含警告和紧急，渠道失败有记录。
 - 同一个类还覆盖：期初库存（全成或全不成、按行报错、跨仓合并、仅 QSO）；设备校准（过期和停用不能用、不合格生成偏差）；写错地址返回 4xx 而不是 500；导出超过页面 300 条时数据完整；审计导出按日期范围；生产单取消和退料（含开工后拒绝）；采购单取消和关闭；预测接入补货建议；个人邮件只含本岗位事项。
-- `ConcurrencyIntegrationTest`：同一操作同时发 8 次（完工、取消、发料和取消、收货、留样领用、跨批次出库），业务结果只生效一次，不超卖，库存够时都能出。
+- `ConcurrencyIntegrationTest`：同一操作同时发 8 次（完工、取消、发料和取消、收货、留样领用、跨批次出库、信用额度只够几张时同时出库），业务结果只生效一次，不超卖，库存够时都能出。
+- MySQL 并发测试：H2 和 MySQL 的锁和快照行为不同，`ConcurrencyIntegrationTest`、`QsoHandoverRaceTest`（换质量安全负责人的同时签授权）、`IsolationLevelTest`（所有环境都是读已提交）标了 `@Tag("mysql")`，平时跑在 H2 上，加 `-Dscm.test.mysql=true` 时用 Testcontainers 起 MySQL 8 再跑，CI 的“MySQL 并发测试”任务就是这样跑的。
 - `TokenSecurityTest`：账号停用和角色调整立即生效；改密后旧令牌失效；管理员不能改自己的角色；伪造请求头绕不过扫码限流。
 - `QmsPlmMesReportTest` 还覆盖配方批量导入（按行报错、已有配方拒绝）和上线检查（缺配方、缺备案、没有质量安全负责人时提示）。
 - `DemandForecastTest`：移动平均、同比（增长率封顶）、季节指数（旺季、近期水平、最多看 3 年）。
@@ -410,7 +430,7 @@ mvn test
 - 委托生产和 GMP 自查：`OemContractTest`、`ContractCoverageTest`（合同依据）、`LicenseScopeTest`（眼部、儿童护肤类许可标注）、`OemSupervisionTest`、`SupervisionRuleTest`、`OemSupplySpecTest`、`SupplySpecRuleTest`（委托方提供物料的验收标准）、`OemQsoIntegrationTest`（含开关打开后的 `OemQsoStrictTest`）、`OemQsoRuleTest`（受托方质量安全负责人审核和线下登记）、`QsoAppointmentTest`、`GmpEvidenceTest`（自查各项的系统核对）。
 - 贮存、运输、留样和召回演练：`StorageMonitorTest`、`StorageConditionTest`、`TransportRecordTest`、`TransportRuleTest`、`RetainSiteTest`、`RetainSiteRuleTest`、`RecallDrillTest`、`RecallDrillRuleTest`；销售记录和补单价：`SalesRecordTest`、`SoLinePriceFillTest`。
 - `V44…Test` 到 `V77…Test` 以开发时的迭代编号命名（和迁移版本不一一对应），各覆盖一组看板、导出和闭环功能，比如 `V57OemConsignmentIssueOpsTest`（寄存仓补料和退库）、`V66BatchCostAnomalyTest`（成本异常和价格权限）、`V77IntegrationExceptionBoardTest`（电商异常重试）。
-- 一共 100 个测试文件、401 个用例，共用一个内存库；断言示例数据初始状态、或会留下影响全局检查的数据的类，用 `@TestPropertySource` 换单独的库。改测试后按逆序和随机顺序各跑一遍：`mvn test -Dsurefire.runOrder=reversealphabetical`、`mvn test -Dsurefire.runOrder=random`。
+- 一共 102 个测试文件、406 个用例，共用一个内存库；断言示例数据初始状态、或会留下影响全局检查的数据的类，用 `@TestPropertySource` 换单独的库。改测试后按逆序和随机顺序各跑一遍：`mvn test -Dsurefire.runOrder=reversealphabetical`、`mvn test -Dsurefire.runOrder=random`。
 
 ### 冒烟测试（Playwright）
 

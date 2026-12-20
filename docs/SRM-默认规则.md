@@ -21,7 +21,7 @@
 - **红字冲减对账单与供应商退款（V28 新增）**：当结算后退货冲减超过当期新入库货款（`totalAmount < 0`）时，支持勾选“允许生成红字冲减对账单”，由供应商登记红字发票，财务审批后通过 `POST /api/statements/{id}/refund` 登记供应商退款（`SettlementService.refund`）
 - **审批人**：不能是制单人，要输入签批密码（`SettlementService.approve`）
 - **外部财务系统对接（V39 新增）**：
-  - 凭证拉取/导出：外部财务系统可通过 `GET /api/integration/finance/vouchers`（`X-Api-Key` 认证，支持 `syncStatus`、`pendingOnly` 过滤）拉取已审批/已结清对账单（含往来单位税号、开户行、财务客商编码、分税率汇总、发票与批次明细）；内部财务也可在结算页通过 `GET /api/statements/finance-vouchers` 导出凭证 JSON。
+  - 凭证拉取/导出：外部财务系统可通过 `GET /api/integration/finance/vouchers`（财务系统自己的钥匙 `X-Api-Key` 加 HMAC 签名认证，电商 ERP 的钥匙调不了，支持 `syncStatus`、`pendingOnly` 过滤）拉取已审批/已结清对账单（含往来单位税号、开户行、财务客商编码、分税率汇总、发票与批次明细）；内部财务也可在结算页通过 `GET /api/statements/finance-vouchers` 导出凭证 JSON。
   - 凭证回执：`POST /api/integration/finance/vouchers/{statementNo}/ack` 回写外部凭证号与同步状态（`SYNCED` / `FAILED`）。失败单仍可通过 `pendingOnly=true` 拉取重试。首次成功后保留原凭证号、时间和备注，同号重试或迟到的失败回执均返回当前已同步状态。成功回执带不同凭证号时返回 HTTP 409，需在财务系统核对。
   - 付款水单回调核销：`POST /api/integration/finance/payments` 按外部付款单号（`extPaymentNo`）幂等核销付款或红字退款。同一对账单、收付类型、日期和金额的重试返回原水单与当前余额，参考号可省略。已登记的单号收到不同的收付类型、日期、金额或明确不同的参考号时返回 HTTP 409，保留原核销记录。两张对账单同时用同一个新付款单号时，后到的撞唯一约束，返回 HTTP 409 并写对接日志。
 - **发票退回与更正**：财务可在审批前签批退回并填写供应商可见的原因。原对账单和批次保留，退回的发票及原因留档。供应商或采购在原单重提后，财务须审核最新提交。采购和供应商的每日提醒包含待更正事项。

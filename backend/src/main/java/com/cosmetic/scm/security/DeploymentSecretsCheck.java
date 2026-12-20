@@ -1,5 +1,6 @@
 package com.cosmetic.scm.security;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -26,9 +27,19 @@ public class DeploymentSecretsCheck {
     @Value("${scm.bootstrap-admin.password:}")
     private String adminPassword;
 
+    @Value("${scm.integration.ecommerce-api-keys:}")
+    private String ecommerceKeys;
+
+    @Value("${scm.integration.finance-api-keys:}")
+    private String financeKeys;
+
+    @Value("${scm.integration.finance-hmac-secrets:}")
+    private String financeHmacSecrets;
+
     @PostConstruct
     void check() {
         List<String> bad = problems(jwtSecret, dbPassword, adminPassword);
+        bad.addAll(integrationProblems(ecommerceKeys, financeKeys, financeHmacSecrets));
         if (!bad.isEmpty()) {
             throw new IllegalStateException("这些配置还是默认值或占位符，请在 .env 里改掉后再启动：" + String.join("、", bad));
         }
@@ -47,6 +58,29 @@ public class DeploymentSecretsCheck {
         }
         return bad;
     }
+
+    /** 对接钥匙和签名密钥：配了的每一个都要至少 32 字节，且不是开发、测试配置里的值（openssl rand -hex 32 生成的是 64 个字符）。 */
+    static List<String> integrationProblems(String ecommerceKeys, String financeKeys, String financeHmacSecrets) {
+        List<String> bad = new ArrayList<>();
+        if (weak(ecommerceKeys)) {
+            bad.add("SCM_ECOMMERCE_API_KEYS（或旧的 SCM_INTEGRATION_API_KEY）");
+        }
+        if (weak(financeKeys)) {
+            bad.add("SCM_FINANCE_API_KEYS");
+        }
+        if (weak(financeHmacSecrets)) {
+            bad.add("SCM_FINANCE_HMAC_SECRETS");
+        }
+        return bad;
+    }
+
+    private static boolean weak(String list) {
+        return IntegrationKeys.split(list).stream().anyMatch(k -> placeholder(k)
+                || k.getBytes(StandardCharsets.UTF_8).length < MIN_INTEGRATION_SECRET_BYTES
+                || k.startsWith("dev-") || k.startsWith("e2e-") || k.startsWith("test-"));
+    }
+
+    static final int MIN_INTEGRATION_SECRET_BYTES = 32;
 
     private static boolean placeholder(String v) {
         return v != null && v.contains("请改成");

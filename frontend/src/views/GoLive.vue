@@ -30,6 +30,36 @@
         </div>
       </el-card>
     </template>
+
+    <el-card v-if="controls.length" shadow="never" class="controls">
+      <template #header>
+        <b>质量管控参数</b>
+        <div class="small muted">受托生产、召回、贮存和运输的开关和周期，系统里不能改：要改由质量部决定后改部署配置（.env）并重启。每次启动时生效值有变化会写一条审计（操作“管控参数生效值”）。</div>
+      </template>
+      <el-table :data="controls" size="small" scrollbar-tabindex="0">
+        <el-table-column label="参数" min-width="210">
+          <template #default="{ row }">
+            <div><b>{{ row.label }}</b></div>
+            <div class="small muted">{{ row.group }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="生效值" width="150">
+          <template #default="{ row }">
+            <span>{{ row.display }}</span>
+            <el-tag v-if="!row.isDefault" type="warning" size="small" disable-transitions class="tag">已调整</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="默认值" width="110">
+          <template #default="{ row }">{{ row.defaultDisplay }}</template>
+        </el-table-column>
+        <el-table-column label="说明" min-width="300">
+          <template #default="{ row }">
+            <div class="small">{{ row.effect }}<span v-if="row.range">（可设 {{ row.range }}）</span></div>
+            <div class="small muted mono">{{ row.env }}</div>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
   </div>
 </template>
 
@@ -51,8 +81,12 @@ const groups = computed(() => {
   }
   return [...map.entries()].map(([name, checks]) => ({ name, checks }))
 })
+const controls = ref([])
 const loader = useLoader(async () => {
-  data.value = await http.get('/golive')
+  // 管控参数只是展示，取不到不影响检查结果
+  const [list, ctl] = await Promise.all([http.get('/golive'), http.get('/golive/controls', { silent: true }).catch(() => [])])
+  data.value = list
+  controls.value = ctl
 })
 const load = () => loader.run()
 onMounted(load)
@@ -67,4 +101,7 @@ onMounted(load)
 .ic.BLOCK { color: var(--el-color-danger); }
 .body { flex: 1; min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
 .t { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.controls { margin-top: 12px; }
+.tag { margin-left: 6px; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
 </style>

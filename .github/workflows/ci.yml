@@ -24,6 +24,26 @@ jobs:
         working-directory: backend
         run: mvn -B test
 
+  mysql:
+    name: MySQL 并发测试
+    runs-on: ubuntu-latest
+    # 并发、锁和快照的问题 H2 测不全。这里用 Testcontainers 起 MySQL 8（和 docker-compose.yml 同一镜像和字符集），
+    # 只跑标了 @Tag("mysql") 的类：隔离级别、ConcurrencyIntegrationTest 的连点和超卖、QSO 换人和授权同时进行。
+    # 不在 auto-merge 等的四项必过检查里，失败时要看，不能当偶发忽略。
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: 拉取 MySQL 镜像
+        run: docker pull mysql:8.0
+      - name: mvn test（MySQL）
+        working-directory: backend
+        timeout-minutes: 20
+        run: mvn -B test -Dgroups=mysql -Dscm.test.mysql=true
+
   frontend:
     name: 前端构建
     runs-on: ubuntu-latest

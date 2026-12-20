@@ -88,6 +88,12 @@
             <artifactId>spring-security-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- 只在 MySQL 并发测试（-Dscm.test.mysql=true -Dgroups=mysql）时起容器，平时的 mvn test 不需要 Docker -->
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>mysql</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>

@@ -13,6 +13,9 @@ public interface AuditRepository extends JpaRepository<AuditLog, Long> {
 
     List<AuditLog> findAllByOrderByIdDesc(Pageable pageable);
 
+    /** 某类操作的最近一条，启动时比对管控参数生效值用。 */
+    java.util.Optional<AuditLog> findFirstByActionOrderByIdDesc(String action);
+
     /** 按时间范围查，q 为空串时不过滤关键字。 */
     @Query("""
             select a from AuditLog a
