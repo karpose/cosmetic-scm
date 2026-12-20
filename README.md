@@ -175,6 +175,7 @@ docker compose up -d --build
 - 配方变更开关：`SCM_REQUIRE_CHANGE_FOR_FORMULA=true` 后，发起配方变更要先关联一项已批准的变更。默认关闭。
 - 设计稿改版开关：`SCM_REQUIRE_CHANGE_FOR_ARTWORK=true` 后，标签设计稿改版（第 2 版起）要先关联一项已批准的标签、包材或配方变更。默认关闭。
 - 合规资料放行开关：`SCM_COMPLIANCE_REQUIRE_DOCS=true` 后，安全评估和标签没签批的不能上市放行。默认关闭，资料补齐后再打开。规则见 `docs/PLM-默认规则.md`。
+- 质量管控参数：受托生产（合同、验收标准确认、受托方质量安全负责人审核三个开关和监督周期）、召回演练周期、退货处置超期天数、温湿度超限合并间隔和偏差等级、运输登记期限和偏差等级，都在 `.env` 里（`SCM_OEM_*`、`SCM_RECALL_*`、`SCM_RETURN_*`、`SCM_STORAGE_ENV_*`、`SCM_TRANSPORT_*`，说明见 `.env.example`），清单在 `backend/.../golive/ControlParam.java`。取值不合法时后端拒绝启动并说明哪一项不对；生效值在“上线检查”页只读显示，并印在签字确认表上；每次启动时生效值有变化写一条审计（操作“管控参数生效值”，操作人“系统”）。系统里没有修改入口，改之前要质量部确认，改完重启。
 - 供应商提醒：每日提醒开启且配置了 SMTP 时，填了邮箱的供应商门户账号按同一时间收到本单位的待确认采购单、3 天内的交期和资质到期，没有事项不发。
 - 每日提醒：设置 `SCM_NOTIFY_ENABLED=true` 和时间 `SCM_NOTIFY_CRON`（默认每天 8:30），再配置企业微信群机器人 `SCM_NOTIFY_WECOM_WEBHOOK`，或邮件 `SCM_SMTP_*` 和收件人 `SCM_NOTIFY_MAIL_TO`（见 `.env.example`）。只推送总览里警告和紧急的待办；今天没事就不发。账号填了邮箱的只收自己岗位的事项，配置的收件人和企业微信群收全部。配好后用 `admin` 在“消息提醒”点“立即发送一次”验证。
 - 附件文件存在 `files-data` 卷（后端的 `/app/files`），数据库只存元数据和 SHA-256。上传限制分三层：前端和 `AttachmentService` 按 20 MB，nginx 按 25 MB，Spring 解析上限 30 MB。**Spring 的上限必须高于 nginx**：否则后端没读完请求体就回错误，和 nginx 互相等待直到超时。
