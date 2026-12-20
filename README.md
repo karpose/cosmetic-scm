@@ -407,6 +407,7 @@ scripts/               依赖漏洞扫描（dep-scan.py）、业务流程架构�
 ```bash
 cd backend
 mvn test
+mvn test -Dgroups=mysql -Dscm.test.mysql=true   # 并发用例换到 MySQL 8 上再跑一遍，要 Docker
 ```
 
 - `FefoAllocatorTest`、`ShelfLifeAndFormulaTest`：先到期先出、客户效期门槛、过期排除、限用原料浓度等规则。
@@ -417,7 +418,8 @@ mvn test
 - `CostAttachmentScanTest`：成品成本按 BOM 卷算并进入看板金额；附件校验（假文件、文件被改动、文件丢失）；受托厂只能传本厂未完工的单子；扫码卡片标出不可用批次、核对结果写审计。
 - `QmsPlmMesReportTest`：配方只能走签批变更、原料变化先备案、已发料单保留版本、注册证过期拦放行；重大偏差挡放行直到 CAPA 验证有效；审核不合格移出名录；留样未到期不能销毁；批记录的顺序、复核、清场和超限偏差；各岗位权限；Excel 内容转义且不产生公式；每张报表可导出并写审计；提醒只含警告和紧急，渠道失败有记录。
 - 同一个类还覆盖：期初库存（全成或全不成、按行报错、跨仓合并、仅 QSO）；设备校准（过期和停用不能用、不合格生成偏差）；写错地址返回 4xx 而不是 500；导出超过页面 300 条时数据完整；审计导出按日期范围；生产单取消和退料（含开工后拒绝）；采购单取消和关闭；预测接入补货建议；个人邮件只含本岗位事项。
-- `ConcurrencyIntegrationTest`：同一操作同时发 8 次（完工、取消、发料和取消、收货、留样领用、跨批次出库），业务结果只生效一次，不超卖，库存够时都能出。
+- `ConcurrencyIntegrationTest`：同一操作同时发 8 次（完工、取消、发料和取消、收货、留样领用、跨批次出库、信用额度只够几张时同时出库），业务结果只生效一次，不超卖，库存够时都能出。
+- MySQL 并发测试：H2 和 MySQL 的锁和快照行为不同，`ConcurrencyIntegrationTest`、`QsoHandoverRaceTest`（换质量安全负责人的同时签授权）、`IsolationLevelTest`（所有环境都是读已提交）标了 `@Tag("mysql")`，平时跑在 H2 上，加 `-Dscm.test.mysql=true` 时用 Testcontainers 起 MySQL 8 再跑，CI 的“MySQL 并发测试”任务就是这样跑的。
 - `TokenSecurityTest`：账号停用和角色调整立即生效；改密后旧令牌失效；管理员不能改自己的角色；伪造请求头绕不过扫码限流。
 - `QmsPlmMesReportTest` 还覆盖配方批量导入（按行报错、已有配方拒绝）和上线检查（缺配方、缺备案、没有质量安全负责人时提示）。
 - `DemandForecastTest`：移动平均、同比（增长率封顶）、季节指数（旺季、近期水平、最多看 3 年）。
@@ -428,7 +430,7 @@ mvn test
 - 委托生产和 GMP 自查：`OemContractTest`、`ContractCoverageTest`（合同依据）、`LicenseScopeTest`（眼部、儿童护肤类许可标注）、`OemSupervisionTest`、`SupervisionRuleTest`、`OemSupplySpecTest`、`SupplySpecRuleTest`（委托方提供物料的验收标准）、`OemQsoIntegrationTest`（含开关打开后的 `OemQsoStrictTest`）、`OemQsoRuleTest`（受托方质量安全负责人审核和线下登记）、`QsoAppointmentTest`、`GmpEvidenceTest`（自查各项的系统核对）。
 - 贮存、运输、留样和召回演练：`StorageMonitorTest`、`StorageConditionTest`、`TransportRecordTest`、`TransportRuleTest`、`RetainSiteTest`、`RetainSiteRuleTest`、`RecallDrillTest`、`RecallDrillRuleTest`；销售记录和补单价：`SalesRecordTest`、`SoLinePriceFillTest`。
 - `V44…Test` 到 `V77…Test` 以开发时的迭代编号命名（和迁移版本不一一对应），各覆盖一组看板、导出和闭环功能，比如 `V57OemConsignmentIssueOpsTest`（寄存仓补料和退库）、`V66BatchCostAnomalyTest`（成本异常和价格权限）、`V77IntegrationExceptionBoardTest`（电商异常重试）。
-- 一共 100 个测试文件、401 个用例，共用一个内存库；断言示例数据初始状态、或会留下影响全局检查的数据的类，用 `@TestPropertySource` 换单独的库。改测试后按逆序和随机顺序各跑一遍：`mvn test -Dsurefire.runOrder=reversealphabetical`、`mvn test -Dsurefire.runOrder=random`。
+- 一共 102 个测试文件、406 个用例，共用一个内存库；断言示例数据初始状态、或会留下影响全局检查的数据的类，用 `@TestPropertySource` 换单独的库。改测试后按逆序和随机顺序各跑一遍：`mvn test -Dsurefire.runOrder=reversealphabetical`、`mvn test -Dsurefire.runOrder=random`。
 
 ### 冒烟测试（Playwright）
 
