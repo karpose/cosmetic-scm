@@ -136,7 +136,7 @@ npm run dev
 22. **供应商门户**：用 `sup1` 登录只能看到下给华澄的采购单。确认订单并回复交期（改交期要写原因），发送货通知，上传 COA。再用 `purchase1` 打开这张单收货，批号和日期已带入。准时率和综合评分在“质量体系 → 供应商审核”。
 23. **经销商门户**：用 `dealer1` 登录，可订数量已按该经销商的效期标准算好；下单后用 `sales1` 在“经销商订单”审核，通过即按先到期先出出库，经销商在“我的订单”里能看到发货批号。召回涉及该经销商时，门户会提示确认。门户里还能查本客户的应收对账单和回款进度。
 24. **电商对接**：示例里天猫 ERP 推来一单面霜，当时没有面霜库存，在“电商对接”里显示“出库失败”和原因。走完第 2、3 步把面霜放行后点“重试出库”即可。接口说明在该页“接入说明”。失败和要重试的订单在“异常重试监控”页签汇总，可以在那里直接重试出库。
-25. **财务系统对接**：`.env` 设了 `SCM_INTEGRATION_API_KEY` 后，财务系统用请求头 `X-Api-Key` 拉取已审批的应付、应收凭证，回写凭证号，按外部单号回调付款和回款（`/api/integration/finance/**`）。同一单号重复回调不会重复核销，内容不一致返回 409。同步状态在“对账结算”里可以筛选，失败的可以补录凭证号或重置后重拉。规则见 `docs/SRM-默认规则.md`。
+25. **财务系统对接**：`.env` 设了 `SCM_FINANCE_API_KEYS` 和 `SCM_FINANCE_HMAC_SECRETS` 后，财务系统用自己的钥匙（请求头 `X-Api-Key`）加请求签名拉取已审批的应付、应收凭证，回写凭证号，按外部单号回调付款和回款（`/api/integration/finance/**`）。同一单号重复回调不会重复核销，内容不一致返回 409。同步状态在“对账结算”里可以筛选，失败的可以补录凭证号或重置后重拉。规则见 `docs/SRM-默认规则.md`。
 26. **补货建议**：用 `prod1` 打开“补货建议”，系统按近 90 天出库算日均需求和再订货点；勾选成品、填计划数量后点“计算物料需求”，会按 BOM 展开并扣掉在库、待检、在途和已计划占用，再一键生成生产单或按供应商生成采购单。
 27. **一物一码**：示例里第一批精华液已生成 20 个防伪码。在“一物一码”导出 CSV（交给印刷厂做二维码），把其中一个码打开 `http://localhost:5173/v/码` 就是消费者看到的扫码页；对这批发起召回后再扫，会提示“该批次已暂停销售”。
 28. **经营看板**：库存、临期、呆滞、退货隔离区的金额（按标准成本估值，成品没填时按 BOM 物料成本估算），以及效期分布、可售天数、生产方准时率与收率、放行周期、投诉趋势和追溯响应时间。另有供应商绩效台账、生产效率、效期风险和退货分析；毛利、现金流预测、批次实际成本、盘点和报废损益、库存 ABC 只给采购、财务、管理员看。
@@ -169,7 +169,23 @@ docker compose up -d --build
 - 数据库表结构由 Flyway 在后端启动时自动创建和升级（`backend/src/main/resources/db/migration`）。现在到 V50（V29、V30 空缺），以后改表按顺序新增 `V{n}__xxx.sql`，**不要修改已执行过的脚本**。升级前先备份（见下文）。
 - 生产环境默认不写示例数据。测试环境想要示例数据，把 `.env` 里 `SCM_DEMO_DATA` 设为 `true`。示例账号同样会被创建，正式上线前务必关掉。
 - 账号安全：连续输错 5 次密码锁定 15 分钟；密码至少 8 位、四类字符至少三类；生产环境下管理员新建 / 重置的账号首次登录必须改密，密码 90 天过期（`application.yml` 的 `scm.security.*`，本地开发默认不强制改密）。
-- 电商和财务对接：在 `.env` 里设置 `SCM_INTEGRATION_API_KEY` 后，电商 ERP 和财务系统用请求头 `X-Api-Key` 调用 `/api/integration/**`（财务凭证和收付款回调在 `/api/integration/finance/**`）；不设置则对接接口关闭。
+- 电商和财务对接：电商 ERP 和财务系统各用各的钥匙（请求头 `X-Api-Key`），只能调自己那一段接口，电商的钥匙回调不了付款、回款。
+  - 电商 ERP：`SCM_ECOMMERCE_API_KEYS`，调 `/api/integration/**`（财务除外）。以前的 `SCM_INTEGRATION_API_KEY` 仍当电商钥匙用，启动日志会提示改名；**它不再能调财务接口**，财务要另配下面两项。
+  - 财务系统：`SCM_FINANCE_API_KEYS` 加签名密钥 `SCM_FINANCE_HMAC_SECRETS`，调 `/api/integration/finance/**`（凭证拉取、回执、付款和回款回调）。只配钥匙不配签名密钥，后端拒绝启动。
+  - 每个都用 `openssl rand -hex 32` 另外生成，不能相同；没配的那一段接口关闭。正式环境里少于 32 字节或像开发、测试配置的值（`dev-`、`e2e-`、`test-` 开头）拒绝启动。
+  - 轮换：在变量里用英文逗号把新值加在后面（如 `SCM_FINANCE_API_KEYS=旧,新`），重启后新旧都能用；对方切换完再删掉旧的，再重启一次。签名密钥同样。
+  - 财务请求签名：每个请求另带 `X-Timestamp`（Unix 秒，和服务器时间相差不超过 300 秒）和 `X-Signature`。待签字符串是五行，用 `\n` 连接：请求方法（大写）、路径（如 `/api/integration/finance/payments`，按实际发送的编码）、查询串（问号后面原样的部分，没有就空着）、时间戳、请求体的 SHA-256（小写十六进制，GET 也要算空串的）；签名是用签名密钥对它做 HMAC-SHA256 的小写十六进制。示例（Python）：
+
+    ```python
+    import hashlib, hmac, time
+    body = b'{"statementNo":"ST-1","extPaymentNo":"BANK-1","payDate":"2026-12-20","amount":100}'
+    ts = str(int(time.time()))
+    msg = "\n".join(["POST", "/api/integration/finance/payments", "", ts, hashlib.sha256(body).hexdigest()])
+    sig = hmac.new(SECRET.encode(), msg.encode(), hashlib.sha256).hexdigest()
+    # 请求头：X-Api-Key、X-Timestamp: ts、X-Signature: sig、Content-Type: application/json；请求体原样发送 body
+    ```
+
+    签名只防篡改和过期重放。300 秒内原样重放同一请求，回调按外部单号幂等，不会重复核销。
 - 一物一码：`SCM_VERIFY_URL_PREFIX` 设成正式域名加 `/v/`（如 `https://scm.example.com/v/`），导出的扫码链接会用它。
 - `SCM_JWT_SECRET` 用随机长字符串并妥善保管。正式环境如果还是 `.env.example` 的占位符或开发默认值，后端会拒绝启动并说明要改哪一项。
 - 配方变更开关：`SCM_REQUIRE_CHANGE_FOR_FORMULA=true` 后，发起配方变更要先关联一项已批准的变更。默认关闭。
@@ -377,7 +393,8 @@ scripts/               依赖漏洞扫描（dep-scan.py）、业务流程架构�
 | 询价比价 `/api/rfqs`、对账结算 `/api/statements`、采购单价 | 仅 ADMIN、PURCHASE、FINANCE，其它岗位看不到价格（审计里的金额也遮盖）。例外：汇总 `/api/statements/summary` 销售也能取，只返回应收几项；账龄 `/api/statements/aging` 的应付给 ADMIN、PURCHASE、FINANCE，应收给 ADMIN、SALES、FINANCE |
 | 供应商门户 `/api/portal/supplier/**` | 仅 SUPPLIER_PORTAL，且只看本单位的采购单和本单位账号上传的文件 |
 | 经销商门户 `/api/portal/dealer/**` | 仅 DEALER，且只看所属客户的订单、召回通知和应收对账单 |
-| 电商和财务对接 `/api/integration/**` | 只认 `X-Api-Key`，不接受用户令牌 |
+| 电商对接 `/api/integration/**`（财务除外） | 只认电商 ERP 的钥匙（`SCM_ECOMMERCE_API_KEYS`），不接受用户令牌 |
+| 财务对接 `/api/integration/finance/**` | 只认财务系统的钥匙（`SCM_FINANCE_API_KEYS`）加 HMAC 签名，不接受电商钥匙和用户令牌 |
 
 门户账号只能有一个门户角色、必须绑定对应类型的往来单位，访问任何内部接口都会被拒绝。
 

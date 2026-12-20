@@ -61,8 +61,13 @@ scm:
     # 管理员新建 / 重置的账号首次登录必须改密，密码过期后必须改密
     force-password-change: ${SCM_FORCE_PASSWORD_CHANGE:true}
   integration:
-    # 电商 ERP 调用 /api/integration/** 时在请求头 X-Api-Key 里带上；留空则关闭对接接口
-    api-key: ${SCM_INTEGRATION_API_KEY:}
+    # 电商 ERP 和财务系统各用各的钥匙（请求头 X-Api-Key），只能调自己那一段接口；留空则关闭那一段接口。
+    # 多把钥匙用英文逗号隔开：轮换时先加新的，对方切换完再删旧的。旧变量 SCM_INTEGRATION_API_KEY 只当电商钥匙用
+    ecommerce-api-keys: ${SCM_ECOMMERCE_API_KEYS:${SCM_INTEGRATION_API_KEY:}}
+    # 财务系统：/api/integration/finance/**（凭证拉取、回执、付款和回款回调）
+    finance-api-keys: ${SCM_FINANCE_API_KEYS:}
+    # 财务请求的 HMAC-SHA256 签名密钥（X-Timestamp、X-Signature），开了财务接口就必须配；同样可以逗号隔开轮换
+    finance-hmac-secrets: ${SCM_FINANCE_HMAC_SECRETS:}
   storage:
     # 附件文件目录；Docker 部署时是一个卷（见 docker-compose.yml），备份容器会一起打包
     dir: ${SCM_STORAGE_DIR:./data/files}

@@ -212,7 +212,8 @@
     <div v-else class="docs">
       <section class="glass doc">
         <h3>认证</h3>
-        <p>所有对接接口都在 <code>{{ base }}</code> 下，请求头带 <code>X-Api-Key</code>。密钥在服务器环境变量 <code>SCM_INTEGRATION_API_KEY</code> 里配置，不在页面显示；未配置时对接接口整体关闭。</p>
+        <p>所有对接接口都在 <code>{{ base }}</code> 下，请求头带 <code>X-Api-Key</code>。电商 ERP 和财务系统各用各的钥匙，只能调自己那一段：电商用服务器环境变量 <code>SCM_ECOMMERCE_API_KEYS</code>，财务（<code>/finance/**</code>）用 <code>SCM_FINANCE_API_KEYS</code>。钥匙不在页面显示；没配的那一段接口关闭。</p>
+        <p>财务接口另要签名：请求头带 <code>X-Timestamp</code>（Unix 秒，和服务器时间相差不超过 300 秒）和 <code>X-Signature</code>。待签字符串是五行，用换行连接：请求方法（大写）、路径（如 <code>/api/integration/finance/payments</code>）、查询串（问号后面原样的部分，没有就空着）、时间戳、请求体的 SHA-256（小写十六进制，没有请求体也要算）；签名是用 <code>SCM_FINANCE_HMAC_SECRETS</code> 对它做 HMAC-SHA256 的小写十六进制。完整示例见 README“部署”一节。</p>
       </section>
       <section class="glass doc">
         <h3>推送订单 <code>POST /orders</code></h3>
@@ -327,7 +328,7 @@ const pushExample = `{
     }
   ]
 }`
-const curlExample = `curl -H "X-Api-Key: $SCM_INTEGRATION_API_KEY" \\
+const curlExample = `curl -H "X-Api-Key: $SCM_ECOMMERCE_API_KEYS" \\
   "${base}/stock?customerCode=CUS-TM"`
 
 async function retry(row) {
