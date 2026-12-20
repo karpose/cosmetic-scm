@@ -10,6 +10,13 @@ spring:
     name: cosmetic-scm
   profiles:
     default: dev
+  datasource:
+    hikari:
+      # 所有环境统一用读已提交（2026-12-20 架构评审第 1 条）。MySQL 默认是可重复读、H2 默认是读已提交，
+      # 以前两边不一样：生产上事务里第一条普通查询定下快照，等锁后的普通查询看不到别人刚提交的数据，
+      # 这类并发问题 H2 测试测不出来。导出（ReportService.export）单独标了可重复读，要一致快照。
+      # 不要在单个 profile 里改掉它；并发用例在 MySQL 上的跑法见 CLAUDE.md。
+      transaction-isolation: TRANSACTION_READ_COMMITTED
   jpa:
     open-in-view: false
     hibernate:
