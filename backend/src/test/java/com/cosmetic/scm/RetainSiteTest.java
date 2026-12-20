@@ -226,6 +226,9 @@ class RetainSiteTest {
         assertThat(e.level()).isEqualTo("WARN");
         assertThat(e.summary()).startsWith("1 处要注意");
         assertThat(String.join("\n", e.details())).contains("嘉定分仓留样柜").contains("逾期未报告").contains("华东主仓留样柜");
+        assertThat(late.get("fixed").asBoolean()).isTrue();
+        update(qa, BASE + "/" + late.get("id").asLong(), siteReq("RS-OLD", "嘉定分仓留样柜", "新地址",
+                "OTHER_PREMISES", true, today.minusDays(60), true, false)).andExpect(status().isBadRequest());
         // 逾期后报告：仍标出来（逾期后报告）
         JsonNode lateReported = ok(call(qa, BASE + "/" + late.get("id").asLong() + "/report", Map.of("reportDate", today.toString(), "authority", "嘉定区市场监督管理局")));
         assertThat(lateReported.get("state").asText()).isEqualTo("REPORTED_LATE");
