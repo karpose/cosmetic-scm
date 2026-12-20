@@ -19,7 +19,13 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class AuditService {
 
-    private static final String MASKED = "（含金额，采购和财务可见）";
+    private static final String MASKED = "（含金额，当前岗位不可见）";
+
+    // 历史记录只有金额标记，按操作名区分销售与采购，检索与展示使用同一份清单。
+    private static final java.util.Set<String> SALES_ACTIONS = java.util.Set.of(
+            "维护客户协议价", "启用客户协议价", "停用客户协议价", "更正出库单价", "补录出库单价",
+            "生成客户应收对账单", "作废客户应收对账单", "登记销项发票", "审批客户应收对账单",
+            "登记客户回款", "应收凭证回执", "应收凭证同步失败");
 
     private final AuditRepository repository;
     private final CurrentUser currentUser;
@@ -35,7 +41,7 @@ public class AuditService {
         write(action, target, detail, reason, false);
     }
 
-    /** 内容里有价格或金额时用它：照常完整记录，读取时只有采购、财务、管理员能看到原文。 */
+    /** 内容里有价格或金额时用它：照常完整记录，读取时按销售或采购权限显示原文。 */
     @Transactional
     public void logMoney(String action, String target, String detail) {
         write(action, target, detail, null, true);
@@ -82,7 +88,7 @@ public class AuditService {
         if (q == null || q.isBlank()) {
             return visible(repository.findAllByOrderByIdDesc(page));
         }
-        return visible(repository.search(q.trim(), PriceAccess.allowed(), page));
+        return visible(repository.search(q.trim(), PriceAccess.allowed(), PriceAccess.salesAllowed(), SALES_ACTIONS, page));
     }
 
     /** 按日期范围（含首尾两天）查询，任何一端为空表示不限。limit 由调用方决定，不做 1000 条的截断。 */
@@ -90,7 +96,8 @@ public class AuditService {
     public List<AuditLog> search(java.time.LocalDate from, java.time.LocalDate to, String q, int limit) {
         java.time.LocalDateTime start = from == null ? java.time.LocalDate.of(2000, 1, 1).atStartOfDay() : from.atStartOfDay();
         java.time.LocalDateTime end = to == null ? java.time.LocalDate.of(2999, 1, 1).atStartOfDay() : to.plusDays(1).atStartOfDay();
-        return visible(repository.searchRange(start, end, q == null ? "" : q.trim(), PriceAccess.allowed(), PageRequest.of(0, Math.max(1, limit))));
+        return visible(repository.searchRange(start, end, q == null ? "" : q.trim(), PriceAccess.allowed(),
+                PriceAccess.salesAllowed(), SALES_ACTIONS, PageRequest.of(0, Math.max(1, limit))));
     }
 
     /**
@@ -98,11 +105,13 @@ public class AuditService {
      * 搜索也不匹配被遮盖的内容，否则能靠搜数字反推金额。
      */
     private static List<AuditLog> visible(List<AuditLog> rows) {
-        if (PriceAccess.allowed()) {
+        boolean purchase = PriceAccess.allowed();
+        boolean sales = PriceAccess.salesAllowed();
+        if (purchase && sales) {
             return rows;
         }
         return rows.stream().map(a -> {
-            if (!a.isMoneyRelated()) {
+            if (!a.isMoneyRelated() || (SALES_ACTIONS.contains(a.getAction()) ? sales : purchase)) {
                 return a;
             }
             AuditLog c = new AuditLog();

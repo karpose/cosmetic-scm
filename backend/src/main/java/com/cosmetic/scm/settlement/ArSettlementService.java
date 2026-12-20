@@ -714,7 +714,7 @@ public class ArSettlementService {
                 if (existing.isPresent()) {
                     CustomerReceipt r = existing.get();
                     if (!r.getStatementId().equals(st.getId())) {
-                        throw new BizException("外部回款单号 " + extNo + " 已关联其他应收对账单");
+                        throw new BizException(HttpStatus.CONFLICT, "外部回款单号 " + extNo + " 已关联其他应收对账单");
                     }
                     boolean referenceChanged = reference != null && !reference.equals(r.getReferenceNo());
                     if (!req.receiptDate().equals(r.getReceiptDate()) || req.amount().compareTo(r.getAmount()) != 0 || referenceChanged) {
