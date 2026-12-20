@@ -13,6 +13,8 @@ import org.springframework.data.repository.query.Param;
 
 public interface OemSupervisionFindingRepository extends JpaRepository<OemSupervisionFinding, Long> {
 
+    boolean existsBySupervisionIdAndCapaIdIsNotNull(Long supervisionId);
+
     List<OemSupervisionFinding> findBySupervisionIdOrderBySeq(Long supervisionId);
 
     List<OemSupervisionFinding> findBySupervisionIdInOrderBySupervisionIdAscSeqAsc(Collection<Long> supervisionIds);

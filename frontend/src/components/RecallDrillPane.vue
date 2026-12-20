@@ -127,7 +127,7 @@
           </template>
         </el-table-column>
         <el-table-column v-if="editable" label="" :width="narrow ? 64 : 90">
-          <template #default="{ row }"><el-button v-if="canRecord" size="small" text type="primary" @click="openRecord(row)">{{ row.result ? '改' : '登记' }}</el-button></template>
+          <template #default="{ row }"><el-button v-if="canRecord(row)" size="small" text type="primary" @click="openRecord(row)">{{ row.result ? '改' : '登记' }}</el-button></template>
         </el-table-column>
       </el-table>
 
@@ -230,7 +230,9 @@ const STATUS_TAG = { IN_PROGRESS: 'warning', SUBMITTED: 'primary', REVIEWED: 'su
 
 const auth = useAuth()
 const canStart = computed(() => auth.hasAny('QA', 'QSO'))
-const canRecord = computed(() => auth.hasAny('QA', 'QSO', 'SALES', 'WAREHOUSE'))
+const canRecord = (row) => auth.hasAny('QA', 'QSO')
+  || (row.target === 'CUSTOMER' && auth.hasAny('SALES'))
+  || (row.target === 'WAREHOUSE' && auth.hasAny('WAREHOUSE'))
 const isQso = computed(() => auth.hasAny('QSO'))
 const startOfToday = startOfBusinessDay()
 const narrow = ref(window.innerWidth <= 768)
