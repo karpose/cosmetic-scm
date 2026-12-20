@@ -73,8 +73,6 @@ public class SalesService {
     private final CurrentUser currentUser;
     private final SalesRecordService salesRecords;
 
-    private static final Set<String> SALES_PRICE_ROLES = Set.of("ROLE_ADMIN", "ROLE_SALES", "ROLE_FINANCE");
-
     /** 缺单价页面一次最多列出的行数；行数合计按全部算。 */
     public static final int UNPRICED_ROWS = 300;
 
@@ -567,8 +565,7 @@ public class SalesService {
     }
 
     private static boolean salesPriceAllowed() {
-        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
-        return auth != null && auth.getAuthorities().stream().anyMatch(a -> SALES_PRICE_ROLES.contains(a.getAuthority()));
+        return com.cosmetic.scm.security.PriceAccess.salesAllowed();
     }
 
     /** forUpdate：真正出库时锁库存行再分配；预览只读，不加锁。 */
