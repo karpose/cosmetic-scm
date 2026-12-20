@@ -25,6 +25,7 @@ import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.dashboard.DashboardService;
 import com.cosmetic.scm.dashboard.DashboardService.Todo;
+import com.cosmetic.scm.dashboard.TodoProvider;
 import com.cosmetic.scm.security.AppUser;
 import com.cosmetic.scm.security.CurrentUser;
 import com.cosmetic.scm.security.UserRepository;
@@ -61,6 +62,7 @@ public class NotifyService {
     private static final int SUPPLIER_DUE_WARN_DAYS = 3;
 
     private final DashboardService dashboard;
+    private final List<TodoProvider> todoProviders;
     private final NotificationLogRepository logs;
     private final UserRepository users;
     private final ObjectProvider<JavaMailSender> mailSender;
@@ -131,7 +133,7 @@ public class NotifyService {
             if (!u.isEnabled() || u.isPortal() || u.getEmail() == null || full.contains(u.getEmail().toLowerCase())) {
                 continue;
             }
-            List<Todo> mine = items.stream().filter(t -> TodoRouting.concerns(t.kind(), u.getRoles())).toList();
+            List<Todo> mine = items.stream().filter(t -> TodoRouting.concerns(t.kind(), u.getRoles(), todoProviders)).toList();
             if (!mine.isEmpty()) {
                 out.put(u, mine);
             }

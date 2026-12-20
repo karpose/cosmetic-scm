@@ -1,11 +1,13 @@
 package com.cosmetic.scm.notify;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.cosmetic.scm.dashboard.TodoProvider;
 import com.cosmetic.scm.domain.Role;
 
-/** 总览待办由哪些岗位处理。个人邮件只收自己岗位的事项；新增待办类型记得在这里加一行，否则只进全量摘要。 */
+/** 总览待办由哪些岗位处理。个人邮件只收自己岗位的事项；岗位由这里和各模块的 TodoProvider 指定。 */
 final class TodoRouting {
 
     private static final Set<Role> QUALITY = Set.of(Role.QA, Role.QSO);
@@ -48,10 +50,6 @@ final class TodoRouting {
             Map.entry("OEM_SUPERVISION_REVIEW", Set.of(Role.QSO)),
             Map.entry("OEM_SPEC_ACK", Set.of(Role.QA, Role.QSO)),
             Map.entry("OEM_SUPERVISION_DUE", Set.of(Role.QA, Role.QSO, Role.PRODUCTION)),
-            Map.entry("STORAGE_EXCURSION", Set.of(Role.WAREHOUSE, Role.QA, Role.QSO)),
-            Map.entry("STORAGE_RECORD_MISSING", Set.of(Role.WAREHOUSE, Role.QA)),
-            Map.entry("TRANSPORT_NONCONFORM", Set.of(Role.WAREHOUSE, Role.QA, Role.QSO)),
-            Map.entry("TRANSPORT_RECORD_MISSING", Set.of(Role.WAREHOUSE, Role.SALES, Role.PRODUCTION, Role.QA)),
             Map.entry("BATCH_CORRECTION", Set.of(Role.QSO)),
             Map.entry("RETAIN_SITE_REPORT", Set.of(Role.QA, Role.QSO)),
             Map.entry("RETAIN_SITE_UNASSIGNED", Set.of(Role.QA)),
@@ -97,6 +95,23 @@ final class TodoRouting {
             Map.entry("FILING", Set.of(Role.QA, Role.QSO, Role.MASTER_DATA)));
 
     private TodoRouting() {
+    }
+
+    static Set<String> kinds() {
+        return ROUTES.keySet();
+    }
+
+    static boolean concerns(String kind, Set<Role> roles, List<TodoProvider> providers) {
+        if (concerns(kind, roles)) {
+            return true;
+        }
+        for (TodoProvider provider : providers) {
+            Set<Role> target = provider.routes().get(kind);
+            if (target != null && roles.stream().anyMatch(target::contains)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static boolean concerns(String kind, Set<Role> roles) {

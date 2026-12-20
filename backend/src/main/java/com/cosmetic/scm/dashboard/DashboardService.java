@@ -109,8 +109,7 @@ public class DashboardService {
     private final com.cosmetic.scm.qms.QsoService qso;
     private final com.cosmetic.scm.oemcontract.OemContractService oemContracts;
     private final com.cosmetic.scm.oemsupervision.OemSupervisionService oemSupervision;
-    private final com.cosmetic.scm.storage.StorageMonitorService storageMonitor;
-    private final com.cosmetic.scm.transport.TransportService transport;
+    private final List<TodoProvider> todoProviders;
     private final com.cosmetic.scm.batchfix.BatchCorrectionRepository batchCorrections;
     private final com.cosmetic.scm.qms.RetainSiteService retainSites;
     private final com.cosmetic.scm.oemsupply.OemSupplyService oemSupply;
@@ -316,18 +315,8 @@ public class DashboardService {
                     "受托厂 " + r.factoryName() + "，现行第 " + r.specVersion() + " 版" + (r.state() == com.cosmetic.scm.domain.rules.SupplySpecRule.State.OUTDATED
                             ? "，确认的还是第 " + r.lastAck().specVersion() + " 版" : "") + "，委托单 " + String.join("、", r.moNos()), "/specs?tab=oem"));
         }
-        // 贮存区域温湿度（检查要点第 16、20 项）：仍超限的、昨天漏记的
-        for (com.cosmetic.scm.storage.StorageMonitorService.TodoRow r : storageMonitor.todos()) {
-            boolean out = "OUT".equals(r.kind());
-            todos.add(new Todo(out ? "STORAGE_EXCURSION" : "STORAGE_RECORD_MISSING", out ? "贮存区域温湿度超限" : "温湿度漏记", out ? "bad" : "warn",
-                    r.areaName(), r.areaCode(), r.detail(), out ? "/storage-env?tab=excursions" : "/storage-env"));
-        }
-        // 运输条件（检查要点第 20 项）：设了运输条件的成品出库或完工超过期限没登记运输记录、运输不符合且偏差没关
-        for (com.cosmetic.scm.transport.TransportService.TodoRow r : transport.todos()) {
-            boolean bad = "NONCONFORM".equals(r.kind());
-            todos.add(new Todo(bad ? "TRANSPORT_NONCONFORM" : "TRANSPORT_RECORD_MISSING", bad ? "运输条件不符合" : "运输记录未登记", bad ? "bad" : "warn",
-                    r.title(), r.ref(), r.detail(), "/storage-env?tab=transport"));
-        }
+        // 各模块的 TodoProvider，按 @Order 排：贮存区域温湿度（检查要点第 16、20 项）、运输条件（第 20 项）
+        todoProviders.forEach(p -> todos.addAll(p.todos()));
         for (var row : batchCorrections.byStatus(com.cosmetic.scm.batchfix.BatchCorrection.Status.PENDING)) {
             var c = row.getCorrection();
             todos.add(new Todo("BATCH_CORRECTION", "批次更正待审批", "warn", row.getBatchNo(), c.getCorrectionNo(),
