@@ -270,7 +270,7 @@ class NumbersGroundTruthTest {
      * 成品 T，单耗 M 0 个（只用代采料，不占品牌库存）。受托厂 F 两张单：
      * 单 1 计划 10 天前、今天完工，迟到 → 产量 100/100；单 2 计划今天、今天完工，准时 → 产量 98/100。
      * 放行后出库 90，其中普通退货 9：净出库 81。
-     * 准时率 50%、平均收率 99%；可用 198 - 90 = 108；近 90 天日均 81/90 = 0.9；可售 120 天；周转 0.9 × 365 / 108 = 3.0。
+     * 准时率 50%、平均收率 99%；可用 198 - 两批各留样 2 - 90 = 104；近 90 天日均 81/90 = 0.9；可售 115 天；周转 0.9 × 365 / 104 = 3.2。
      */
     @Test
     void factoryDeliveryAndSupplyMatchHandCalculation() {
@@ -313,12 +313,12 @@ class NumbersGroundTruthTest {
         assertThat(f.avgYieldPct()).isEqualTo(99.0);
 
         var plan = planning.finishedGoods(new PlanningService.PlanParams(90, 30, 15, 60)).stream().filter(r -> r.code().equals("T")).findFirst().orElseThrow();
-        assertThat(plan.available()).isEqualByComparingTo("108");
+        assertThat(plan.available()).isEqualByComparingTo("104");
         assertThat(plan.shipped()).isEqualByComparingTo("90");
         assertThat(plan.dailyDemand()).isEqualByComparingTo("0.9");
         var supply = kpi.supply().stream().filter(x -> x.itemName().equals("成品 T")).findFirst().orElseThrow();
-        assertThat(supply.daysOfSupply()).isEqualTo(120);
-        assertThat(supply.turnsPerYear()).isEqualByComparingTo("3.0");
+        assertThat(supply.daysOfSupply()).isEqualTo(115);
+        assertThat(supply.turnsPerYear()).isEqualByComparingTo("3.2");
     }
 
     @Test

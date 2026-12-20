@@ -29,6 +29,9 @@ public interface StockRepository extends JpaRepository<Stock, Long> {
     /** 一个仓库现有的库存（温湿度超限时列出可能受影响的批次）。 */
     List<Stock> findByWarehouseIdAndQtyGreaterThan(Long warehouseId, BigDecimal qty);
 
+    @Query("select s.warehouseId from Stock s where s.batchId = :batchId and s.qty > 0")
+    List<Long> positiveWarehouseIds(@Param("batchId") Long batchId);
+
     List<Stock> findByBatchId(Long batchId);
 
     List<Stock> findByBatchIdIn(Collection<Long> batchIds);

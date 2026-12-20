@@ -50,6 +50,14 @@ public class MfgOrder {
 
     private BigDecimal actualQty;
 
+    private BigDecimal receivedQty;
+
+    private String receivedNote;
+
+    public BigDecimal getReceivedQty() {
+        return receivedQty == null ? actualQty : receivedQty;
+    }
+
     private String createdBy;
 
     private LocalDateTime createdAt;

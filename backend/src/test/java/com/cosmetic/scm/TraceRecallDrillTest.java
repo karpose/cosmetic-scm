@@ -55,7 +55,7 @@ import org.springframework.test.context.TestPropertySource;
  * 原料 A1（供应商批号 SUP-A1，0.6 kg，先到期）、A2（SUP-A2，5 kg）；工厂代采原料批号 OEM-LOT-9。
  * MO1 → F1（用 A1 0.6 + A2 0.4）；MO2 → F2（只用 A2）；MO3 已发料未完工（只用 A2）。
  * F1 发货：经销商审核 40 给 C1，销售 30 给 C2，电商 5 给 C3；C2 退 10 转可售后再发 10 给 C3。
- * 所以 F1 在外 = 40 + 20 + 15 = 75，账上发出合计 85，库存 25。F2 没有发货。
+ * 所以 F1 在外 = 40 + 20 + 15 = 75，账上发出合计 85，扣留样 2 后库存 23。F2 没有发货。
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -73,6 +73,7 @@ class TraceRecallDrillTest {
     @Autowired IntegrationService integration;
     @Autowired ReturnService returns;
     @Autowired RecallService recalls;
+    @Autowired com.cosmetic.scm.recall.RecallDrillService drills;
     @Autowired TraceService trace;
     @Autowired BatchRepository batches;
     @Autowired ItemRepository items;
@@ -188,6 +189,15 @@ class TraceRecallDrillTest {
         mo3 = issued();
     }
 
+    @Test
+    void retainIsAnOutflowInTraceAndDrillBalance() {
+        var traced = trace.trace(f1);
+        assertThat(traced.batch().onHand()).isEqualByComparingTo("23");
+        assertThat(traced.txns()).filteredOn(t -> t.txnType().equals("留样出库")).singleElement()
+                .satisfies(t -> assertThat(t.qtyDelta()).isEqualByComparingTo("-2"));
+        assertThat(drills.preview(f1).balance()).contains("留样出库 -2").endsWith("在库合计 23");
+    }
+
     private Map<String, BigDecimal> shippedTo(TraceService.TraceView t) {
         return t.shipments().stream().collect(Collectors.toMap(TraceService.ShipmentView::customerName, TraceService.ShipmentView::qty, BigDecimal::add));
     }
@@ -267,8 +277,8 @@ class TraceRecallDrillTest {
         assertThat(view.openingBatch()).isFalse();
         assertThat(batches.findByBatchNo(f1).orElseThrow().getStatus()).isEqualTo(BatchStatus.FROZEN);
 
-        // 这时只有 F2 能卖，超过 F2 的量就不够了，绝不能出 F1
-        assertThatThrownBy(() -> sell(c1, 101)).isInstanceOf(BizException.class);
+        // 这时只有 F2 扣留样后的 98 件能卖，买 99 件就不够了，绝不能出 F1
+        assertThatThrownBy(() -> sell(c1, 99)).isInstanceOf(BizException.class);
         // 召回没结束不能解冻，否则已召回的批次又能发货
         assertThatThrownBy(() -> as("qso1", () -> quality.unfreeze(batchId(f1), new QualityService.UnfreezeReq("误操作", null), user("qso1"))))
                 .isInstanceOf(BizException.class).hasMessageContaining("召回");

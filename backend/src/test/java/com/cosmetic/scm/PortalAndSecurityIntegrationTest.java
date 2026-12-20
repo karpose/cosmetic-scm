@@ -64,6 +64,47 @@ class PortalAndSecurityIntegrationTest {
     DealerService dealers;
     @Autowired
     WarehouseRepository warehouses;
+    @Autowired
+    com.cosmetic.scm.inventory.InventoryService inventory;
+
+    @Test
+    @Transactional
+    @WithMockUser(username = "oem1")
+    void receivedQuantityControlsStockButNotYieldOrBalance() {
+        var mo = oemPortal.myOrders().stream().filter(o -> o.status() == MoStatus.ISSUED).findFirst().orElseThrow();
+        var ext = mo.requirements().stream().filter(r -> r.supplyMode() == SupplyMode.OEM)
+                .map(r -> new ProductionService.ExtMaterialReq(r.itemId(), "EXT", r.requiredQty())).toList();
+        var wh = mainWarehouseId();
+        java.util.function.BiFunction<String, String, ProductionService.CompleteReq> req = (qty, note) ->
+                new ProductionService.CompleteReq(mo.plannedQty(), time.today(), "LOT", wh, true, null,
+                        ext, new BigDecimal(qty), note);
+        for (String qty : List.of("0", "-1", "3001")) {
+            assertThatThrownBy(() -> production.complete(mo.id(), req.apply(qty, "说明"))).hasMessageContaining("入库数量必须");
+        }
+        assertThatThrownBy(() -> production.complete(mo.id(), req.apply("2800", "  "))).hasMessageContaining("差额去向");
+        // 入库量在限度内也不能掩盖超产。
+        var over = new ProductionService.CompleteReq(new BigDecimal("3100"), time.today(), "LOT", wh,
+                true, null, ext, mo.plannedQty(), "受托厂留样 100");
+        assertThatThrownBy(() -> production.complete(mo.id(), over)).hasMessageContaining("物料平衡说明");
+        var done = production.complete(mo.id(), req.apply("2800", "受托厂留样 200"));
+        assertThat(done.actualQty()).isEqualByComparingTo("3000");
+        assertThat(done.yieldPct()).isEqualByComparingTo("100");
+        assertThat(done.receivedQty()).isEqualByComparingTo("2800");
+        assertThat(done.receivedNote()).isEqualTo("受托厂留样 200");
+        var batch = inventory.batchByNo(done.outBatchNo());
+        assertThat(batch.getQtyIn()).isEqualByComparingTo("2800");
+        assertThat(inventory.txnsOfBatch(batch.getId())).singleElement().satisfies(t -> {
+            assertThat(t.txnType()).isEqualTo("完工入库");
+            assertThat(t.qtyDelta()).isEqualByComparingTo("2800");
+        });
+    }
+
+    @Test
+    void legacyOrderFallsBackToActualQuantity() {
+        var order = new com.cosmetic.scm.production.MfgOrder();
+        order.setActualQty(new BigDecimal("75"));
+        assertThat(order.getReceivedQty()).isEqualByComparingTo("75");
+    }
 
     @Test
     void portalAccountsOnlyReachTheirOwnPortal() throws Exception {
@@ -89,15 +130,16 @@ class PortalAndSecurityIntegrationTest {
                 .andExpect(jsonPath("$.partnerId").doesNotExist()).andExpect(jsonPath("$.note").doesNotExist());
         mvc.perform(get("/api/partners/" + other + "/oem-qso").header("Authorization", token))
                 .andExpect(status().isForbidden());
-        for (String field : List.of("qsoReviewed", "qsoReviewer", "qsoReviewedDate")) {
+        for (String field : List.of("qsoReviewed", "qsoReviewer", "qsoReviewedDate", "oemRetainQty")) {
             var body = new java.util.HashMap<String, Object>(Map.of("actualQty", 100, "mfgDate", "2025-01-01",
                     "extBatchNo", "A", "releaseReportNo", "R", "releasedBy", "甲", "qsoReviewed", true,
-                    "qsoReviewer", "乙", "qsoReviewedDate", "2025-01-02"));
+                    "oemRetainQty", 2, "qsoReviewer", "乙", "qsoReviewedDate", "2025-01-02"));
             body.remove(field);
             mvc.perform(post("/api/portal/oem/orders/0/report").header("Authorization", token)
                             .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)))
                     .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("负责人")));
+                    .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString(field.equals("oemRetainQty")
+                            ? "受托厂每批出厂产品都要留样，请填写本厂留样数量" : "负责人")));
         }
     }
 
@@ -141,25 +183,27 @@ class PortalAndSecurityIntegrationTest {
 
         // 缺少代采原料批号：和品牌方入库同样的口径，提交不了
         OemPortalService.ReportReq missing = new OemPortalService.ReportReq(new BigDecimal("2990"), time.today().minusDays(1),
-                "HC-A-04", "QC-HC-04", "禾川 QA 张三", null, true, "林清（示例）", time.today().minusDays(1), List.of());
+                "HC-A-04", "QC-HC-04", "禾川 QA 张三", null, true, "林清（示例）", time.today().minusDays(1), List.of(), 2);
         assertThatThrownBy(() -> oemPortal.submitReport(mo.id(), missing)).hasMessageContaining("代采原料");
 
         List<OemPortalService.MaterialReq> mats = mo.requirements().stream()
                 .filter(r -> r.supplyMode() == SupplyMode.OEM)
                 .map(r -> new OemPortalService.MaterialReq(r.itemId(), "EXT-" + r.itemCode(), r.requiredQty())).toList();
         OemPortalService.ReportReq ok = new OemPortalService.ReportReq(new BigDecimal("2990"), time.today().minusDays(1),
-                "HC-A-04", "QC-HC-04", "禾川 QA 张三", null, true, "林清（示例）", time.today().minusDays(1), mats);
+                "HC-A-04", "QC-HC-04", "禾川 QA 张三", null, true, "林清（示例）", time.today().minusDays(1), mats, 2);
         for (var date : List.of(time.today().minusDays(2), time.today().plusDays(1))) {
             var invalid = new OemPortalService.ReportReq(ok.actualQty(), ok.mfgDate(), ok.extBatchNo(), ok.releaseReportNo(),
-                    ok.releasedBy(), null, true, ok.qsoReviewer(), date, mats);
+                    ok.releasedBy(), null, true, ok.qsoReviewer(), date, mats, 2);
             assertThatThrownBy(() -> oemPortal.submitReport(mo.id(), invalid)).hasMessageContaining("审核日期");
         }
         oemPortal.submitReport(mo.id(), ok);
         assertThatThrownBy(() -> oemPortal.submitReport(mo.id(), ok)).hasMessageContaining("重复");
 
-        production.complete(mo.id(), new ProductionService.CompleteReq(new BigDecimal("2990"), LocalDate.now().minusDays(1),
+        assertThat(oemPortal.trail(mo.id()).reports().get(0).oemRetainQty()).isEqualTo(2);
+        var completed = production.complete(mo.id(), new ProductionService.CompleteReq(new BigDecimal("2990"), time.today().minusDays(1),
                 "HC-A-04", mainWarehouseId(), true, null, mats.stream()
                 .map(m -> new ProductionService.ExtMaterialReq(m.itemId(), m.extBatchNo(), m.qty())).toList()));
+        assertThat(completed.receivedQty()).isEqualByComparingTo("2990");
         assertThat(oemPortal.trail(mo.id()).reports()).singleElement()
                 .extracting(OemPortalService.ReportView::status).isEqualTo(OemReportStatus.ACCEPTED);
     }

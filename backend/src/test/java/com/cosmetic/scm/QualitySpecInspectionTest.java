@@ -261,7 +261,12 @@ class QualitySpecInspectionTest {
         String qso = login("qso1");
         long f = item(admin, "QS-FG1", "FG");
         JsonNode spec = effectiveSpec(qa, admin, qso, f);
-        Batch b = batch(f, "QS-FG-B1", BatchStatus.PENDING_RELEASE);
+        // 上市放行会从结存扣留样，先通过期初导入建立待放行库存。
+        call(qso, "/api/opening-stock", Map.of("dryRun", false, "password", PWD, "rows", List.of(
+                Map.of("itemCode", "QS-FG1", "batchNo", "QS-FG-B1", "status", "PENDING_RELEASE",
+                        "warehouseCode", "WH-MAIN", "qty", 10, "mfgDate", time.today().minusDays(10).toString()))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.applied").value(true));
+        Batch b = batches.findByBatchNo("QS-FG-B1").orElseThrow();
         String base = "/api/quality/batches/" + b.getId();
         Map<String, Object> rel = new HashMap<>(Map.of("decision", "RELEASED", "reportNo", "R-1", "note", "测试", "inspectionPassed", true, "recordsComplete", true,
                 "consistentWithFiling", true, "retainQty", 2, "retainLocation", "留样室", "password", PWD));

@@ -35,7 +35,7 @@ cp .env.example .env && docker compose up -d --build
 - 后端 `backend/src/main/java/com/cosmetic/scm/`，按业务模块分包：master、purchase、inventory（含库存作业 StockOps、扫码 ScanService）、production（含受托厂寄存仓料账、补料和余料退库）、quality、sales（含客户协议价）、salesreturn、complaint、recall（含召回演练）、oemportal、oemcontract、oemsupervision、oemsupply（向受托厂提供品牌供料验收标准）、transport（成品运输条件和运输记录）、storage（贮存区域和温湿度记录）、supplierportal、sourcing（含供应商协议价）、settlement（应付、委外加工费、客户应收 AR、账龄）、supplierreturn、dealer、integration（电商订单和财务凭证接口）、planning、serial、analytics（看板、批次成本、毛利和现金流、PQR、各类闭环看板）、attachment、plm、qms、mes、golive、report、notify、trace、dashboard、audit、security、demo。跨模块只通过 Repository 读写，服务之间不互相注入，避免循环依赖。
 - `domain/rules/` 是纯 Java 业务规则（FefoAllocator、ShelfLife、FormulaCompliance、FormulaDiff、Replenishment、DemandForecast、SpecLimit、CasNumber、GmpJudgement、SettlementRule、SupplierScore、SerialCodes、PasswordPolicy、ContractCoverage、SupervisionRule、StorageCondition、LicenseScope、RecallDrillRule、SupplySpecRule、TransportRule），不依赖框架，有单元测试。新的计算规则优先放这里。
 - 实体之间只用 Long 外键字段，不用 JPA 关联映射；列表视图通过 `MasterLookup` 一次载入主数据 Map 再组装 record 视图。
-- 表结构只由 Flyway 管理（`ddl-auto: none`）。改表新增 `V{n}__xxx.sql`，**绝不修改已有迁移脚本**。SQL 需同时兼容 MySQL 8 和 H2 MySQL 模式。main 上迁移到 V60（V29、V30 一直空缺），新迁移从 V61 起；并行的分支先看一眼 open PR 用了哪个号。PR 和提交标题里的“V46”到“V77”、SRM / PLM 默认规则里的“V45 新增”“V46 新增”“V47 新增”是当时的迭代编号，不是迁移版本，和迁移 V46–V48（培训考核、GMP 自查、制度覆盖）无关。本文件写“V{n} 迁移”或带表名的都指迁移脚本。
+- 表结构只由 Flyway 管理（`ddl-auto: none`）。改表新增 `V{n}__xxx.sql`，**绝不修改已有迁移脚本**。SQL 需同时兼容 MySQL 8 和 H2 MySQL 模式。main 上迁移到 V61（V29、V30 一直空缺），新迁移从 V62 起；并行的分支先看一眼 open PR 用了哪个号。PR 和提交标题里的“V46”到“V77”、SRM / PLM 默认规则里的“V45 新增”“V46 新增”“V47 新增”是当时的迭代编号，不是迁移版本，和迁移 V46–V48（培训考核、GMP 自查、制度覆盖）无关。本文件写“V{n} 迁移”或带表名的都指迁移脚本。
 - 前端 `frontend/src/`：Vue 3 `<script setup>` + Element Plus，JavaScript（非 TS）。接口统一走 `src/api.js`（自动带 JWT，错误统一 `ElMessage` 提示，`{ silent: true }` 可静默）。主数据下拉用 `utils/refdata.js` 的 `useRefData()`；弹窗要用它设默认值时先 `await rd.ready()`，否则网络慢时默认值一直是空的。查询条件会变的请求（切换仓库、单据、批号）用 `utils/latest.js` 的 `latestOnly()`，先发的请求可能晚回来：盘点表曾因此显示 A 仓、提交成 B 仓。弹窗打开后才异步带出的数据（如可退批次）到手之前，提交按钮要禁用，否则点了只提示“请至少填一行”，响应回来又自动填上。带 `:loading` 的提交按钮加载中是禁用的，浏览器这时不响应回车，要在输入框上处理 `@keydown.enter.prevent`。上传、下载和导入用 `LONG_TIMEOUT`，默认 30 秒传不完大附件。`router.onError` 处理升级后旧页面懒加载失败（自动刷新一次）。列表筛选 + 分页统一用 `utils/table.js` 的 `usePaged()` 和 `components/ListPager.vue`，加载失败用 `LoadError.vue`。打印页（`/batch-record`、`/stability-report`、`/self-check-report`、`/statement-print`、`/pif-report`、`/pqr-print`、`/golive-print`）在 `router.js` 顶层注册、不套主布局，新打印页照 `BatchRecordPrint.vue` 写。总览待办用 `?tab=` 直达页签，新页签要在页面里读 `route.query.tab`。
 - 样式是 Liquid Glass：设计变量和 Element Plus 换皮都在 `src/styles.css`（`--lg-*` 变量、`.glass` 原语）。新页面直接用 `el-card` / `.glass`，不要写死背景色；颜色用变量，深浅色都要能看。
 - 无障碍：冒烟测试用 axe 查 WCAG A/AA，新页面要能过。不在带 label 的 `el-form-item` 里的 `el-select`、`el-input-number`、`el-progress` 要写 `aria-label`（占位文字不算名称）；表格可能滚动又没有可聚焦内容时加 `scrollbar-tabindex="0"`。文字色用 `--el-text-color-*` 和 `--el-color-*`（浅色已调到 4.5:1），不要写死 Element 默认色。axe 判断不了半透明和渐变背景，改颜色时要另外算。侧栏是 `<nav>` + 真实链接，不是 `el-menu`。
@@ -87,7 +87,7 @@ cp .env.example .env && docker compose up -d --build
 - 金额是标准成本估值：`MasterService.unitCosts()` 优先用标准成本，成品退回 BOM 物料成本；没成本的物料不计入，并显示数量提示。不要当账面成本用。批次“实际成本”（`BatchCostingService`）= 净领料量 × 物料标准成本 + 委外加工费，不是按采购价算的；毛利的销售成本优先用它，没有再用标准成本。这两个也不是账面成本。
 - 配方：`bom` / `bom_line` 永远是当前生效版本的内容，其它模块照常读。生效配方不能直接改（`MasterService.saveBom` 只接受首版），要走 `FormulaService`：草稿 → 提交 → QSO 签批，发起人不能批自己的；原料变化必须有该版本 FILED 的 `product_filing`。生产单 `formula_version_id`：未发料跟随生效版本，发料后锁定，用量按版本读（`MasterService.versionLines`）。
 - 备案编号：首次可在主数据或 CSV 里填（同时生成一条 FILED 记录，便于上线初始化）；有已完成的记录后只能走 `FilingService`，`MasterService.updateItem` 拒绝直接修改。
-- 放行的前置检查在 `QualityService`：批次有未关闭的重大及以上偏差、注册证过期、用到的物料批次被冻结或判定不合格，都不能放行。放行时写 `retain_sample`，这是留样台账的唯一入口。
+- 放行的前置检查在 `QualityService`：批次有未关闭的重大及以上偏差、注册证过期、用到的物料批次被冻结或判定不合格，都不能放行。放行时写 `retain_sample`，这是留样台账的唯一入口，并按留样数量从所选仓扣库存（流水 `RETAIN`）。期初导入已放行成品时库存不含留样，不再扣减。
 - 批记录（`MesService`）只对自产且发料时有工艺路线的单子生效，在发料事务里固化。`ProductionService.complete` 先查 `mes.missing()`，并把这张单的偏差挂到产出批次。工序记录提交后不提供修改接口。过程检验超限不阻止生产，但必须自动生成偏差。
 - 签批、复核、验证类操作的执行人不能是操作人本身（CAPA 完成人、工序操作人、配方发起人），规则写在服务层，不靠界面隐藏。
 - 导出在服务端生成（`ReportService` + `common/XlsxWriter`），每次写审计。单元格文本只写内联字符串，不写公式。新增报表在 `registry()` 里加一项。预测规则在 `domain/rules/DemandForecast`，历史按首次出库到上个完整月。
@@ -98,7 +98,7 @@ cp .env.example .env && docker compose up -d --build
 - 工序勾了“须记录设备”时，`MesService.recordStep` 用 `EquipmentService.unusableReason` 校验；校准不合格的处理在 `EquipmentService.calibrate`，设备停用并生成偏差。
 - 导出（`ReportService`）必须用 `listAll` 类查询，不能用页面的 Top300 查询；超过 `MAX_ROWS` 报错，不截断。页面列表到上限时用 `ListCapHint` 提示。
 - 登录失败计数要落库，`LoginService.login` 对 BizException 不回滚；密码规则统一走 `PasswordPolicy`（BCrypt 只认 72 字节，字符上限不够，汉字要算字节）。账号不存在也要算一次密码（否则响应时间能试出账号），同一来源每分钟失败 20 次限流（`ClientRateLimiter`，只认 nginx 覆盖的 `X-Real-IP`，后端端口不能对外）。`DeploymentSecretsCheck` 让 prod 配置拒绝用占位符和默认值启动，`.env.example` 改占位符时要同步。 登录成功、失败和锁定都写审计，这时还没有登录身份，用 `AuditService.logAs`。
-- 委托生产完工前必须确认受托厂已出厂放行；实际产量超出计划 95%–102% 必须填物料平衡说明；上市放行必须登记留样，保存期 = 有效期 + 6 个月。
+- 委托生产完工前必须确认受托厂已出厂放行；实际产量（含受托厂留样）用于物料平衡、收率、超耗、加工费和批次成本，超出计划 95%–102% 必须填物料平衡说明；入库数量按实收登记，用于批次和入库流水，留空按实际产量，有差额要写去向；上市放行必须登记留样，保存期 = 有效期 + 6 个月。
 - 供应商 / 受托厂不在合格名录或资质过期，不能下单；禁用原料不能采购、不能进 BOM；限用原料按净含量校验浓度上限。
 - 追溯有标准答案的回归在 `TraceRecallDrillTest`，改流向相关的逻辑（发料、完工、出库、退货、召回）要跑它。供应商和受托厂只给得出自己的批号，追溯页查不到系统批号时走 `TraceService.search`。
 - 示例数据只通过业务服务写入（`DemoDataLoader`），日期相对“今天”生成，名称带“（示例）”。

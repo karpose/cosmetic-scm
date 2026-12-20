@@ -1,5 +1,6 @@
 package com.cosmetic.scm.quality;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -30,6 +31,10 @@ import com.cosmetic.scm.domain.ItemType;
 import com.cosmetic.scm.domain.QcStage;
 import com.cosmetic.scm.domain.RetainStatus;
 import com.cosmetic.scm.domain.SourceType;
+import com.cosmetic.scm.domain.TxnType;
+import com.cosmetic.scm.domain.WarehouseKind;
+import com.cosmetic.scm.inventory.StockRepository;
+import com.cosmetic.scm.master.Warehouse;
 import com.cosmetic.scm.domain.rules.ShelfLife;
 import com.cosmetic.scm.inventory.Batch;
 import com.cosmetic.scm.inventory.BatchRepository;
@@ -76,6 +81,7 @@ public class QualityService {
     private final com.cosmetic.scm.recall.RecallRepository recalls;
     private final BatchRepository batches;
     private final InventoryService inventory;
+    private final StockRepository stocks;
     private final MfgOrderRepository mfgOrders;
     private final DeviationRepository deviations;
     private final com.cosmetic.scm.supplierreturn.SupplierReturnRepository supplierReturns;
@@ -106,12 +112,12 @@ public class QualityService {
                              @Min(0) Integer retainQty,
                              @Size(max = 100) String retainLocation,
                              @NotBlank(message = "请输入签批密码") String password,
-                             Long retainSiteId) {
+                             Long retainSiteId, Long retainWarehouseId) {
 
         /** 不选留样地点：只登记了一个在用地点时用它，没有登记地点时留空。 */
         public ReleaseReq(Decision decision, String reportNo, String note, boolean oemReleaseReviewed, boolean inspectionPassed,
                           boolean recordsComplete, boolean consistentWithFiling, Integer retainQty, String retainLocation, String password) {
-            this(decision, reportNo, note, oemReleaseReviewed, inspectionPassed, recordsComplete, consistentWithFiling, retainQty, retainLocation, password, null);
+            this(decision, reportNo, note, oemReleaseReviewed, inspectionPassed, recordsComplete, consistentWithFiling, retainQty, retainLocation, password, null, null);
         }
     }
 
@@ -126,7 +132,7 @@ public class QualityService {
 
     public record DecisionView(Long id, Long batchId, String batchNo, String itemName, QcStage stage, String stageLabel,
                                Decision decision, String decisionLabel, String reportNo, String note, String checklist,
-                               Integer retainQty, String retainLocation, LocalDate retainUntil,
+                               Integer retainQty, Long retainWarehouseId, String retainLocation, LocalDate retainUntil,
                                String signedByName, LocalDateTime signedAt) {
     }
 
@@ -315,6 +321,7 @@ public class QualityService {
         QualityDecision d = newDecision(b, QcStage.MARKET_RELEASE, req.decision(), req.reportNo(), req.note(), signer);
         // 记下放行当时的核对结果：之后作废或补登任职记录，不改变已放行批次的结论（自查第 13 项按它核对）
         d.setOemQsoStatus(oem ? review.status().name() : null);
+        Warehouse retainWarehouse = null;
         com.cosmetic.scm.qms.RetainSite site = null;
         if (req.decision() == Decision.RELEASED) {
             List<String> missing = new ArrayList<>();
@@ -364,6 +371,20 @@ public class QualityService {
             }
             // 留样地点（检查要点第 15 项）：批次已锁，再锁地点，和修改地点地址互斥
             site = com.cosmetic.scm.qms.RetainSites.pick(retainSites, req.retainSiteId());
+            // 只查仓库 ID，不预载库存实体。库存由 change 锁定并按最新结存扣减。
+            Long warehouseId = req.retainWarehouseId();
+            if (warehouseId == null) {
+                List<Long> ids = stocks.positiveWarehouseIds(b.getId());
+                if (ids.isEmpty()) throw new BizException("库存不足，请核对该批次的入库记录");
+                if (ids.size() > 1) throw new BizException("该批次在多个仓库有库存，请选择留样从哪个仓扣");
+                warehouseId = ids.get(0);
+            }
+            retainWarehouse = lookup.warehouse(warehouseId);
+            if (retainWarehouse.getKind() == WarehouseKind.RETURN) {
+                throw new BizException("退货隔离区不能用于留样，请选择其他仓库");
+            }
+            inventory.change(b, warehouseId, BigDecimal.valueOf(req.retainQty()).negate(), TxnType.RETAIN, b.getBatchNo());
+            d.setRetainWarehouseId(warehouseId);
             d.setChecklist((oem ? "受托厂放行已审核；" : "") + "出厂检验合格；批记录完整；与备案一致");
             d.setRetainQty(req.retainQty());
             d.setRetainLocation(req.retainLocation().trim());
@@ -387,7 +408,7 @@ public class QualityService {
         decisions.save(d);
         String detail = item.getName() + (d.getReportNo() == null ? "" : "，报告 " + d.getReportNo())
                 + (d.getRetainQty() == null ? "" : "，留样 " + d.getRetainQty() + " 件存于 " + (site == null ? "" : site.getName() + " ") + d.getRetainLocation()
-                + "，保存至 " + d.getRetainUntil());
+                + "，扣减仓库 " + retainWarehouse.getName() + "，保存至 " + d.getRetainUntil());
         if (oem) detail += "，受托厂质量安全负责人审核 " + review.status() + "（" + review.description() + "）";
         audit.log(req.decision() == Decision.RELEASED ? "成品上市放行" : "成品不予放行", b.getBatchNo(), detail, req.note().trim());
         return single(b);
@@ -493,7 +514,7 @@ public class QualityService {
             Item i = im.get(b.getItemId());
             return new DecisionView(d.getId(), b.getId(), b.getBatchNo(), i.getName(), d.getStage(), d.getStage().getLabel(),
                     d.getDecision(), d.getDecision().getLabel(), d.getReportNo(), d.getNote(), d.getChecklist(),
-                    d.getRetainQty(), d.getRetainLocation(), d.getRetainUntil(), d.getSignedByName(), d.getSignedAt());
+                    d.getRetainQty(), d.getRetainWarehouseId(), d.getRetainLocation(), d.getRetainUntil(), d.getSignedByName(), d.getSignedAt());
         }).toList();
     }
 }

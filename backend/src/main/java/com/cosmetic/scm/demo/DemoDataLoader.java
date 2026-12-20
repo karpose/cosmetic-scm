@@ -497,12 +497,15 @@ public class DemoDataLoader implements ApplicationRunner {
     // ---------- 小工具 ----------
 
     private MoView reportAndComplete(Long id, CompleteReq req) {
+        int oemRetainQty = 2;
         var materials = req.extMaterials().stream().map(m -> new OemPortalService.MaterialReq(
                 m.itemId(), m.extBatchNo(), m.qty())).toList();
         as("oem1", () -> oemPortal.submitReport(id, new OemPortalService.ReportReq(req.actualQty(), req.mfgDate(),
                 req.extBatchNo(), "QC-" + req.extBatchNo(), "王敏（示例）", req.balanceNote(),
-                true, OEM_QSO, req.mfgDate(), materials)));
-        return as("prod1", () -> production.complete(id, req));
+                true, OEM_QSO, req.mfgDate(), materials, oemRetainQty)));
+        return as("prod1", () -> production.complete(id, new CompleteReq(req.actualQty(), req.mfgDate(),
+                req.extBatchNo(), req.warehouseId(), req.oemReleased(), req.balanceNote(), req.extMaterials(),
+                req.actualQty().subtract(BigDecimal.valueOf(oemRetainQty)), "受托厂留样 " + oemRetainQty)));
     }
 
     private void user(String username, String name, Role... roles) {
