@@ -10,6 +10,13 @@ spring:
     name: cosmetic-scm
   profiles:
     default: dev
+  datasource:
+    hikari:
+      # 所有环境统一用读已提交（2026-12-20 架构评审第 1 条）。MySQL 默认是可重复读、H2 默认是读已提交，
+      # 以前两边不一样：生产上事务里第一条普通查询定下快照，等锁后的普通查询看不到别人刚提交的数据，
+      # 这类并发问题 H2 测试测不出来。导出（ReportService.export）单独标了可重复读，要一致快照。
+      # 不要在单个 profile 里改掉它；并发用例在 MySQL 上的跑法见 CLAUDE.md。
+      transaction-isolation: TRANSACTION_READ_COMMITTED
   jpa:
     open-in-view: false
     hibernate:
@@ -61,8 +68,13 @@ scm:
     # 管理员新建 / 重置的账号首次登录必须改密，密码过期后必须改密
     force-password-change: ${SCM_FORCE_PASSWORD_CHANGE:true}
   integration:
-    # 电商 ERP 调用 /api/integration/** 时在请求头 X-Api-Key 里带上；留空则关闭对接接口
-    api-key: ${SCM_INTEGRATION_API_KEY:}
+    # 电商 ERP 和财务系统各用各的钥匙（请求头 X-Api-Key），只能调自己那一段接口；留空则关闭那一段接口。
+    # 多把钥匙用英文逗号隔开：轮换时先加新的，对方切换完再删旧的。旧变量 SCM_INTEGRATION_API_KEY 只当电商钥匙用
+    ecommerce-api-keys: ${SCM_ECOMMERCE_API_KEYS:${SCM_INTEGRATION_API_KEY:}}
+    # 财务系统：/api/integration/finance/**（凭证拉取、回执、付款和回款回调）
+    finance-api-keys: ${SCM_FINANCE_API_KEYS:}
+    # 财务请求的 HMAC-SHA256 签名密钥（X-Timestamp、X-Signature），开了财务接口就必须配；同样可以逗号隔开轮换
+    finance-hmac-secrets: ${SCM_FINANCE_HMAC_SECRETS:}
   storage:
     # 附件文件目录；Docker 部署时是一个卷（见 docker-compose.yml），备份容器会一起打包
     dir: ${SCM_STORAGE_DIR:./data/files}
@@ -75,6 +87,33 @@ scm:
     require-for-formula: ${SCM_REQUIRE_CHANGE_FOR_FORMULA:false}
     # 打开后，标签设计稿改版（第 2 版起）要先关联一项已批准的标签、包材或配方变更
     require-for-artwork: ${SCM_REQUIRE_CHANGE_FOR_ARTWORK:false}
+  # ---- 质量管控参数：清单和取值范围在 golive/ControlParam.java，启动时校验，生效值在“上线检查”页只读显示，
+  # ---- 每次变化在启动时写审计（操作“管控参数生效值”）。改了要同步 docker-compose.yml 和 .env.example
+  oem:
+    # 打开后，没有已签批、覆盖受托厂和成品的委托生产合同不能下委托单。默认只提醒
+    require-contract-for-order: ${SCM_OEM_REQUIRE_CONTRACT_FOR_ORDER:false}
+    # 打开后，委托单首次发料前，品牌供料的物料都要有现行质量标准且受托厂确认过这一版。默认只提醒
+    require-spec-ack-for-issue: ${SCM_OEM_REQUIRE_SPEC_ACK_FOR_ISSUE:false}
+    # 打开后，委托生产的批次要有受托方质量安全负责人审核记录才能上市放行（自产和期初不查）。默认只显示核对结果
+    require-qso-review-for-release: ${SCM_OEM_REQUIRE_QSO_REVIEW_FOR_RELEASE:false}
+    # 有在做的委托单、超过这么多天没有监督记录的受托厂进总览待办（1–3650）
+    supervision-interval-days: ${SCM_OEM_SUPERVISION_INTERVAL_DAYS:90}
+  recall:
+    # 有过出库、超过这么多个月没有审核过的召回演练进总览待办，GMP 自查第 24 项同一周期（1–120）
+    drill-interval-months: ${SCM_RECALL_DRILL_INTERVAL_MONTHS:12}
+  return:
+    # GMP 自查第 21 项列出超过这么多天还没处置的退货行（1–3650）
+    disposition-overdue-days: ${SCM_RETURN_DISPOSITION_OVERDUE_DAYS:30}
+  storage-env:
+    # 同一区域、偏差没关、相隔不超过这么多小时的温湿度超限并进同一次（1–720）
+    excursion-merge-hours: ${SCM_STORAGE_ENV_EXCURSION_MERGE_HOURS:24}
+    # 温湿度超限自动生成的偏差等级：MINOR 微小、MAJOR 重大、CRITICAL 严重
+    excursion-deviation-level: ${SCM_STORAGE_ENV_EXCURSION_DEVIATION_LEVEL:MINOR}
+  transport:
+    # 设了运输条件的成品出库或完工后超过这么多天没登记运输记录进总览待办，GMP 自查第 20 项同一期限（0–365）
+    record-grace-days: ${SCM_TRANSPORT_RECORD_GRACE_DAYS:3}
+    # 运输不符合自动生成的偏差等级：MINOR 微小、MAJOR 重大、CRITICAL 严重
+    deviation-level: ${SCM_TRANSPORT_DEVIATION_LEVEL:MINOR}
   notify:
     # 每日待办摘要。enabled=false 时不启动定时任务，管理员仍可在“消息提醒”页手工发送
     enabled: ${SCM_NOTIFY_ENABLED:false}

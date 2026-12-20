@@ -49,8 +49,12 @@ class SupplierPriceTest {
     }
 
     private String login(String u) throws Exception {
+        return login(u, PWD);
+    }
+
+    private String login(String u, String password) throws Exception {
         return json.readTree(mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("username", u, "password", PWD))))
+                        .content(json.writeValueAsString(Map.of("username", u, "password", password))))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("token").asText();
     }
 
@@ -125,7 +129,9 @@ class SupplierPriceTest {
                 "lines", List.of(Map.of("itemId", itemId, "qty", 5, "unitPrice", new BigDecimal("21.00"), "taxRate", new BigDecimal("9.00")))
         )).andExpect(status().isOk()));
         String devPoNo = devPo.get("poNo").asText();
-        String auditText = read(finance, "/api/audit?q=" + devPoNo).andExpect(status().isOk())
+        // 审计日志只给管理员、质量检验和质量安全负责人，管理员能看到金额原文
+        read(finance, "/api/audit?q=" + devPoNo).andExpect(status().isForbidden());
+        String auditText = read(login("admin", "Admin@123456"), "/api/audit?q=" + devPoNo).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
         assertThat(auditText).contains("采购单偏离协议价").contains("18.5").contains("21");
 

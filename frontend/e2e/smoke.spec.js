@@ -745,6 +745,14 @@ test('审计日志按日期查询，补货建议显示预测', async ({ page }) 
   await page.locator('.params .el-switch').click()
   await expect(page.locator('.el-table__row').first()).toBeVisible()
 
+  // 审计日志只给管理员、质量检验和质量安全负责人：生产计划看不到入口，直接打开也回到总览，总览不显示最近操作
+  await expect(page.locator('nav').getByRole('link', { name: '审计日志' })).toHaveCount(0)
+  await page.goto('/audit')
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.getByText('最近操作')).toHaveCount(0)
+
+  await login(page, 'qa1')
+  await expect(page.getByText('最近操作')).toBeVisible()
   await page.goto('/audit')
   const inputs = page.locator('.el-date-editor input')
   await inputs.nth(0).fill('2020-01-01')
@@ -3034,6 +3042,12 @@ test('上线准备：批量导入首版配方，上线检查列出还缺什么',
 
   await page.goto('/golive')
   await expect(page.locator('.row').filter({ hasText: '成品配方' }).getByText('都已录入')).toBeVisible()
+  // 管控参数只读显示生效值和环境变量，没有修改入口
+  const controls = page.locator('.controls')
+  const sup = controls.locator('tr').filter({ hasText: '受托生产监督周期' })
+  await expect(sup.getByText('90 天').first()).toBeVisible()
+  await expect(sup.getByText('SCM_OEM_SUPERVISION_INTERVAL_DAYS')).toBeVisible()
+  await expect(controls.getByRole('button')).toHaveCount(0)
 })
 
 test('导入选错文件时说清楚：错表头、Excel 工作簿；分号分隔和 UTF-16 能读', async ({ page }) => {

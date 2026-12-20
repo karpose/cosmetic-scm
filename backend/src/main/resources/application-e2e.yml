@@ -16,6 +16,8 @@ scm:
   security:
     force-password-change: false
   integration:
-    api-key: e2e-integration-key
+    ecommerce-api-keys: e2e-integration-key
+    finance-api-keys: e2e-finance-key
+    finance-hmac-secrets: e2e-finance-hmac-secret
   storage:
     dir: ${java.io.tmpdir}/scm-e2e-files

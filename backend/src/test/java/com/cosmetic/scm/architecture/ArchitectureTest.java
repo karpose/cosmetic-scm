@@ -67,7 +67,7 @@ class ArchitectureTest {
     @Test
     void domainDependsOnlyOnJdk() {
         classes().that().resideInAPackage(ROOT + ".domain..")
-                .should().onlyDependOnClassesThat().resideInAnyPackage("java..", "lombok..", ROOT + ".domain..")
+                .should().onlyDependOnClassesThat().resideInAnyPackage("java..", "javax.crypto..", "lombok..", ROOT + ".domain..")
                 .because("domain 和 domain.rules 是纯 Java，不依赖 Spring、JPA 或业务模块（CLAUDE.md“架构”）")
                 .check(MAIN);
     }

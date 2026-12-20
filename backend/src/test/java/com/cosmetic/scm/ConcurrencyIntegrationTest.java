@@ -29,25 +29,36 @@ import com.cosmetic.scm.purchase.PurchaseService;
 import com.cosmetic.scm.qms.RetainSampleRepository;
 import com.cosmetic.scm.qms.RetainService;
 import com.cosmetic.scm.sales.SalesService;
+import com.cosmetic.scm.support.MySqlTestDb;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.TestPropertySource;
 
 /**
  * 同一操作同时发多次：按钮连点、网络重试都会造成。业务结果必须只生效一次。
  * 这些用例不能回滚，用独立的内存库，不影响其它测试类依赖的示例数据。
+ * CI 的“MySQL 并发测试”任务把这个类换到 MySQL 8 上再跑一遍（{@link MySqlTestDb}）。
  */
+@Tag("mysql")
 @SpringBootTest
 @ActiveProfiles("test")
 @TestPropertySource(properties = "spring.datasource.url=jdbc:h2:mem:scm-race;MODE=MySQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=20000")
 class ConcurrencyIntegrationTest {
 
     private static final int THREADS = 8;
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        MySqlTestDb.register(registry, "scm_race");
+    }
 
     @Autowired ProductionService production;
     @Autowired PurchaseService purchases;
@@ -85,13 +96,19 @@ class ConcurrencyIntegrationTest {
 
     /** 同时跑 THREADS 次，返回成功次数；业务拒绝和并发冲突都算失败，其它异常直接让测试失败。 */
     private int race(String user, java.util.function.IntFunction<Object> action) throws Exception {
+        return race(user, List.of(), action);
+    }
+
+    /** 同上，带角色（如要录销售单价的出库）。 */
+    private int race(String user, List<String> roles, java.util.function.IntFunction<Object> action) throws Exception {
+        var authorities = roles.stream().map(org.springframework.security.core.authority.SimpleGrantedAuthority::new).toList();
         ExecutorService pool = Executors.newFixedThreadPool(THREADS);
         CountDownLatch start = new CountDownLatch(1);
         List<Future<Boolean>> results = new ArrayList<>();
         for (int i = 0; i < THREADS; i++) {
             int n = i;
             Callable<Boolean> task = () -> {
-                SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(user, null, List.of()));
+                SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(user, null, authorities));
                 start.await();
                 try {
                     action.apply(n);
@@ -529,6 +546,26 @@ class ConcurrencyIntegrationTest {
         assertThat(race("prod1", i -> deviations.finishCapa(capa[0].id(), new com.cosmetic.scm.qms.DeviationService.CapaDoneReq("已完成")))).isEqualTo(1);
         assertThat(race("qa1", i -> deviations.verifyCapa(capa[0].id(), new com.cosmetic.scm.qms.DeviationService.CapaVerifyReq(true, "有效", null), user("qa1")))).isEqualTo(1);
         assertThat(race("qa1", i -> deviations.close(dev[0].id(), new com.cosmetic.scm.qms.DeviationService.CloseReq("关闭", null), user("qa1")))).isEqualTo(1);
+    }
+
+    @Test
+    void creditLimitHoldsWhenShipmentsRace() throws Exception {
+        Item fg = newReleased("CREDIT", 50);
+        Partner base = customer();
+        Partner c = new Partner();
+        c.setCode("CUS-CR-" + System.nanoTime() % 100000 + seq.incrementAndGet());
+        c.setName("并发授信客户");
+        c.setKind(PartnerKind.CUSTOMER);
+        c.setChannel(base.getChannel());
+        c.setCreditLimit(new BigDecimal("500"));
+        partners.save(c);
+        Long wh = mainWarehouse2();
+        BigDecimal before = qtyIn(fg, wh);
+        // 每张 100 元，额度只够 5 张：额度是算出来的，靠出库先锁客户行排队（MySQL 上第一版 6 张全过）
+        int ok = race("sales1", List.of("ROLE_SALES"), i -> sales.create(new SalesService.SoReq(c.getId(), wh,
+                List.of(new SalesService.SoLineReq(fg.getId(), BigDecimal.ONE, new BigDecimal("100"), null)))));
+        assertThat(ok).isEqualTo(5);
+        assertThat(qtyIn(fg, wh)).isEqualByComparingTo(before.subtract(BigDecimal.valueOf(5)));
     }
 
     @Test

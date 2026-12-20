@@ -26,6 +26,7 @@ import com.cosmetic.scm.qms.SupplierAuditService;
 import com.cosmetic.scm.sales.SalesService;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -199,12 +200,16 @@ public class ReportService {
         return m;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
     public Export export(String key, LocalDate from, LocalDate to) {
         return export(key, from, to, null, null);
     }
 
-    @Transactional
+    /**
+     * 连接池默认读已提交；导出要分好几次查询拼一张表，用可重复读让整张表来自同一个快照，
+     * 不会出现明细和合计对不上（只读，加上写审计，不加锁，不会因此多等锁）。
+     */
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
     public Export export(String key, LocalDate from, LocalDate to, String q, String action) {
         // 金额只给采购和财务看，应收报表给销售、财务和管理员看，上线检查仅限管理员/主数据/质量导出，其它报表所有内部岗位都能导
         if (("statements".equals(key) || "ap-aging".equals(key) || "invoice-ledger".equals(key) || "supplier-prices".equals(key) || "rfqs".equals(key) || "rfq-closure".equals(key) || "batch-costs".equals(key) || "margins".equals(key) || "cashflow-forecast".equals(key) || "inventory-variance".equals(key) || "inventory-abc".equals(key)) && !com.cosmetic.scm.security.PriceAccess.allowed()) {
@@ -215,6 +220,9 @@ public class ReportService {
         }
         if ("golive-checklist".equals(key) && !goliveReportAllowed()) {
             throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "没有权限导出上线检查报告");
+        }
+        if ("audit".equals(key) && !AuditService.viewAllowed()) {
+            throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "审计日志只有系统管理员、质量检验和质量安全负责人可以导出");
         }
         if (("users".equals(key) || "notification-logs".equals(key)) && !adminReportAllowed()) {
             throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "仅系统管理员可导出该管理台账");

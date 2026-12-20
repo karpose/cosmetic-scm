@@ -811,7 +811,7 @@ public class GmpEvidenceService {
     }
 
     /** 第 17 项不计入的审计动作：只说明有人用过系统，不说明业务操作留了痕。以“导出”开头的另在查询里排除。 */
-    static final List<String> NON_BUSINESS_AUDIT = List.of("登录", "登录失败", "登录锁定", "修改本人密码", "重置密码", "手工发送每日待办");
+    static final List<String> NON_BUSINESS_AUDIT = List.of("登录", "登录失败", "登录锁定", "修改本人密码", "重置密码", "手工发送每日待办", com.cosmetic.scm.golive.ControlSettingsAudit.ACTION);
 
     private Evidence records(Ctx c) {
         var counts = auditLogs.businessDailyCounts(c.start(), c.end(), NON_BUSINESS_AUDIT);

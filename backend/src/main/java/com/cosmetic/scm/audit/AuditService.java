@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.security.AppUser;
 import com.cosmetic.scm.security.CurrentUser;
+import com.cosmetic.scm.security.IntegrationSystem;
 import com.cosmetic.scm.security.PriceAccess;
 
 import org.springframework.data.domain.PageRequest;
@@ -20,6 +21,16 @@ import org.springframework.transaction.annotation.Transactional;
 public class AuditService {
 
     private static final String MASKED = "（含金额，当前岗位不可见）";
+
+    /** 审计日志（查询、总览“最近操作”、导出）只给管理员、质量检验和质量安全负责人看，2026-12-20 用户确认。 */
+    public static final String VIEW_ROLES = "hasAnyRole('ADMIN','QA','QSO')";
+
+    private static final java.util.Set<String> VIEW_AUTHORITIES = java.util.Set.of("ROLE_ADMIN", "ROLE_QA", "ROLE_QSO");
+
+    public static boolean viewAllowed() {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.getAuthorities().stream().anyMatch(a -> VIEW_AUTHORITIES.contains(a.getAuthority()));
+    }
 
     // 历史记录只有金额标记，按操作名区分销售与采购，检索与展示使用同一份清单。
     private static final java.util.Set<String> SALES_ACTIONS = java.util.Set.of(
@@ -58,9 +69,9 @@ public class AuditService {
         a.setCreatedAt(time.now());
         Optional<AppUser> user = currentUser.find();
         a.setUserId(user.map(AppUser::getId).orElse(null));
-        boolean integration = user.isEmpty() && currentUser.isIntegration();
-        a.setUsername(user.map(AppUser::getUsername).orElse(integration ? "integration" : "system"));
-        a.setDisplayName(user.map(AppUser::getDisplayName).orElse(integration ? "电商对接" : "系统"));
+        Optional<IntegrationSystem> integration = user.isPresent() ? Optional.empty() : currentUser.integrationSystem();
+        a.setUsername(user.map(AppUser::getUsername).orElse(integration.map(IntegrationSystem::username).orElse("system")));
+        a.setDisplayName(user.map(AppUser::getDisplayName).orElse(integration.map(IntegrationSystem::displayName).orElse("系统")));
         a.setAction(action);
         a.setTarget(truncate(target, 200));
         a.setDetail(truncate(detail, 1000));

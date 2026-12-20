@@ -46,7 +46,6 @@ import org.springframework.test.web.servlet.ResultActions;
 class ArSettlementTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
-    private static final String API_KEY = "test-integration-key";
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
@@ -79,7 +78,7 @@ class ArSettlementTest {
 
     private ResultActions ackAr(String statementNo, Map<String, Object> body) throws Exception {
         return mvc.perform(post("/api/integration/finance/ar-vouchers/" + statementNo + "/ack")
-                .header("X-Api-Key", API_KEY).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)));
+                .with(FinanceApi.signed()).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body)));
     }
 
     private JsonNode body(ResultActions r) throws Exception {
@@ -143,12 +142,12 @@ class ArSettlementTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"));
 
         JsonNode vouchers = body(mvc.perform(get("/api/integration/finance/ar-vouchers")
-                        .header("X-Api-Key", API_KEY).param("pendingOnly", "true"))
+                        .with(FinanceApi.signed()).param("pendingOnly", "true"))
                 .andExpect(status().isOk()));
         assertThat(vouchers.findValuesAsText("statementNo")).contains(arNo);
 
         mvc.perform(post("/api/integration/finance/ar-vouchers/" + arNo + "/ack")
-                        .header("X-Api-Key", API_KEY).contentType(MediaType.APPLICATION_JSON)
+                        .with(FinanceApi.signed()).contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("success", true, "extVoucherNo", "AR-VOUCH-042"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.financeSyncStatus").value("SYNCED"))
@@ -161,7 +160,7 @@ class ArSettlementTest {
                 "amount", new BigDecimal("1130.00")
         );
         mvc.perform(post("/api/integration/finance/receipts")
-                        .header("X-Api-Key", API_KEY).contentType(MediaType.APPLICATION_JSON)
+                        .with(FinanceApi.signed()).contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(cb)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.duplicate").value(false))
@@ -169,7 +168,7 @@ class ArSettlementTest {
                 .andExpect(jsonPath("$.unreceived").value(0.0));
 
         mvc.perform(post("/api/integration/finance/receipts")
-                        .header("X-Api-Key", API_KEY).contentType(MediaType.APPLICATION_JSON)
+                        .with(FinanceApi.signed()).contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(cb)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.duplicate").value(true));
@@ -178,14 +177,14 @@ class ArSettlementTest {
         Map<String, Object> changed = new java.util.HashMap<>(cb);
         changed.put("amount", new BigDecimal("1000.00"));
         mvc.perform(post("/api/integration/finance/receipts")
-                        .header("X-Api-Key", API_KEY).contentType(MediaType.APPLICATION_JSON)
+                        .with(FinanceApi.signed()).contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(changed)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message", org.hamcrest.Matchers.containsString("与已登记的回款信息不一致")));
         Map<String, Object> otherDate = new java.util.HashMap<>(cb);
         otherDate.put("receiptDate", d(-1).toString());
         mvc.perform(post("/api/integration/finance/receipts")
-                        .header("X-Api-Key", API_KEY).contentType(MediaType.APPLICATION_JSON)
+                        .with(FinanceApi.signed()).contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(otherDate)))
                 .andExpect(status().isConflict());
 
@@ -211,13 +210,13 @@ class ArSettlementTest {
         var reused = new java.util.HashMap<>(cb);
         reused.put("statementNo", other.get("statementNo").asText());
         mvc.perform(post("/api/integration/finance/receipts")
-                        .header("X-Api-Key", API_KEY).contentType(MediaType.APPLICATION_JSON)
+                        .with(FinanceApi.signed()).contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(reused)))
                 .andExpect(status().isConflict());
 
         // 失败的回调也写接口日志（业务事务回滚了，日志另开事务）
         mvc.perform(post("/api/integration/finance/receipts")
-                        .header("X-Api-Key", API_KEY).contentType(MediaType.APPLICATION_JSON)
+                        .with(FinanceApi.signed()).contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("statementNo", "AR-NOT-EXIST", "extReceiptNo", "REC-NONE",
                                 "receiptDate", d(0).toString(), "amount", new BigDecimal("1.00")))))
                 .andExpect(status().isNotFound());

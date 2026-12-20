@@ -27,18 +27,36 @@ public class CurrentUser {
         if (auth == null || !auth.isAuthenticated() || auth.getName() == null) {
             return Optional.empty();
         }
+        // 对接调用不是账号：即使有人建了同名账号（integration、finance-api），也不能借它的岗位权限
+        if (integrationSystem(auth).isPresent()) {
+            return Optional.empty();
+        }
         return users.findByUsername(auth.getName()).filter(AppUser::isEnabled);
     }
 
-    /** 记录在单据上的操作人；电商对接调用记为 integration；没有登录上下文时（如系统初始化）记为 system。 */
+    /** 记录在单据上的操作人；对接调用记为对应系统（电商 integration、财务 finance-api）；没有登录上下文时（如系统初始化）记为 system。 */
     public String usernameOrSystem() {
-        return find().map(AppUser::getUsername).orElseGet(() -> isIntegration() ? IntegrationKeyFilter.PRINCIPAL : "system");
+        return find().map(AppUser::getUsername)
+                .orElseGet(() -> integrationSystem().map(IntegrationSystem::username).orElse("system"));
     }
 
     public boolean isIntegration() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        return auth != null && IntegrationKeyFilter.PRINCIPAL.equals(auth.getName())
-                && auth.getAuthorities().stream().anyMatch(a -> "ROLE_INTEGRATION".equals(a.getAuthority()));
+        return integrationSystem().isPresent();
+    }
+
+    /** 当前请求是哪个外部系统用钥匙调用的；不是对接调用返回空。 */
+    public Optional<IntegrationSystem> integrationSystem() {
+        return integrationSystem(SecurityContextHolder.getContext().getAuthentication());
+    }
+
+    private static Optional<IntegrationSystem> integrationSystem(Authentication auth) {
+        if (auth == null || auth.getName() == null) {
+            return Optional.empty();
+        }
+        return auth.getAuthorities().stream()
+                .map(a -> IntegrationSystem.fromAuthority(a.getAuthority()))
+                .filter(s -> s != null && s.username().equals(auth.getName()))
+                .findFirst();
     }
 
     /** 门户账号所属单位 ID。门户服务的每个查询都按它过滤，保证外部账号只看到本单位的数据。 */
