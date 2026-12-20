@@ -1466,7 +1466,7 @@ test('退供线下签收：采购从待办进入凭回单代录，批次追溯�
   await expect(row).toContainText('POD-OFFLINE-E2E')
   await expect(row.getByRole('button', { name: '代录签收' })).toHaveCount(0)
   await page.goto(`/trace?no=${batchNo}`)
-  const trace = page.locator('.el-card').filter({ has: page.getByText('退回供应商', { exact: true }) })
+  const trace = page.locator('.el-card').filter({ has: page.locator('.el-card__header').getByText('退回供应商', { exact: true }) })
   await expect(trace).toContainText('采购代录')
   await trace.getByRole('link', { name: returnNo }).click()
   await expect(row).toContainText('纸质回单数量无误')
