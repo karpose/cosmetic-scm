@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.FieldDiff;
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.RetainSiteKind;
 import com.cosmetic.scm.domain.RetainStatus;
@@ -128,6 +129,7 @@ public class RetainSiteService {
         return views(List.of(s)).get(0);
     }
 
+    @LocksFirst
     @Transactional
     public SiteView update(Long id, SiteReq req) {
         RetainSite s = sites.lockById(id).orElseThrow(() -> BizException.notFound("留样地点"));
@@ -192,6 +194,7 @@ public class RetainSiteService {
     }
 
     /** 登记向药品监督管理部门的报告。只有其他经营场所要报告；登记后不能改，录错的先作废。 */
+    @LocksFirst
     @Transactional
     public SiteView report(Long id, ReportReq req) {
         RetainSite s = sites.lockById(id).orElseThrow(() -> BizException.notFound("留样地点"));
@@ -219,6 +222,7 @@ public class RetainSiteService {
         return v;
     }
 
+    @LocksFirst
     @Transactional
     public SiteView voidReport(Long id, VoidReportReq req) {
         RetainSite s = sites.lockById(id).orElseThrow(() -> BizException.notFound("留样地点"));
@@ -244,6 +248,7 @@ public class RetainSiteService {
      * 给还没有地点的留样（V58 以前的、登记地点之前的）指定地点。已经有地点的不能改。
      * 先锁地点（事务第一句），再按 id 顺序锁留样。
      */
+    @LocksFirst
     @Transactional
     public SiteView assign(Long id, AssignReq req) {
         RetainSite s = sites.lockById(id).orElseThrow(() -> BizException.notFound("留样地点"));
