@@ -51,7 +51,7 @@
 - **财务对接运维闭环**：结算页支持按同步状态（`PENDING` / `SYNCED` / `FAILED`）筛选、手工补录外部凭证号或重置为 `PENDING`（`POST /api/statements/{id}/finance-sync`）；集成中心对接日志按价格权限隔离展示 `FINANCE` 调用记录。
 - **进项发票台账与税号核验**：`GET /api/statements/invoice-ledger` 与 Excel 导出（`invoice-ledger`）按开票月份和税率汇总所有有效蓝/红字进项发票；登记发票时支持传入销方税号（`sellerTaxId`）与供应商档案税号自动比对拦截。
 - **供应商协议价 / 价目表（V40）**：通过 `/api/supplier-prices` 按“供应商 + 物料”维护含税协议价、税率与有效期；下采购单留空单价时自动带入当日有效协议价，手工单价偏离协议价时在前端预警并写入金额审计日志。
-- **委外加工费对账结算（V41）**：委托生产单支持由采购/财务/管理员维护含税单位加工费与税率（`POST /api/mfg-orders/{id}/processing-fee`）；完工且成品批次上市放行后可按受托生产企业生成 `OUTSOURCING` 委外对账单，走内部确认、发票登记、财务审批、应付凭证拉取与付款核销全流程。
+- **委外加工费对账结算（V41）**：委托生产单支持由采购/财务/管理员维护含税单位加工费与税率（`POST /api/mfg-orders/{id}/processing-fee`）；完工且成品批次上市放行后可按受托生产企业生成 `OUTSOURCING` 委外对账单，金额 = 入库数量 × 单位加工费（受托厂留样不计加工费，2026-12-20 确认；V61 以前的单入库数量等于实际产量），走内部确认、发票登记、财务审批、应付凭证拉取与付款核销全流程。
 
 ## 受托厂门户协同、协议价闭环、客户应收（AR）与供应商绩效（V42 新增）
 - **受托厂门户（OEM Portal）委外对账协同**：受托生产企业账号可在门户查看本单位委外对账单（`GET /api/portal/oem/statements`），支持在线确认对账（`confirm`）、提交异议（`dispute`）及登记/更正委外加工费发票（`invoices`），与内部采购/财务审批流完全打通。
@@ -71,7 +71,7 @@
 - **客户退货自动冲减应收（V44）**：`customer_statement_line` 关联 `sales_return_id` / `sales_return_line_id`；生成客户应收对账单时自动带入截止日前未冲减的客户退货行生成负数冲减行，避免重复冲减。
 - **客户应收作废与销项发票台账**：草稿/已开票状态的客户应收单支持作废重算（`POST /api/ar-statements/{id}/cancel`），自动释放关联出库行与退货行；`GET /api/ar-statements/invoice-ledger` 与 `ar-invoice-ledger` Excel 导出按开票月份汇总销项含税/不含税/销项税额。
 - **客户授信使用率概览**：`GET /api/ar-statements/credit-summary` 与 `customer-credit` Excel 导出汇总各客户授信额度、未结应收、逾期应收、已出库未对账、可用余额及使用率%。可用余额、使用率和是否超额按“未结应收 + 已出库未对账”算，和出库时的校验一致。
-- **生产批次实际成本核算**：`GET /api/analytics/batch-costs` 与 `batch-costs` Excel 导出（严格按价格权限隔离）按完工生产单汇总实际领料成本与委外加工费，核算实际单位成本及与标准成本的偏差率。
+- **生产批次实际成本核算**：`GET /api/analytics/batch-costs` 与 `batch-costs` Excel 导出（严格按价格权限隔离）按完工生产单汇总实际领料成本与委外加工费，核算实际单位成本及与标准成本的偏差率；加工费和单位成本按入库数量算，收率仍按实际产量。
 
 ## 毛利分析、现金流预测、库存损益估值与对账单打印（V45 新增）
 - **成品与客户毛利分析**：`GET /api/analytics/margins` 与 `margins` Excel 导出按成品与客户双维度汇总含税销售额、销售成本（优先采用完工批次实际单位成本，缺省回落标准成本）、毛利额与毛利率%，仅限价格权限角色访问。

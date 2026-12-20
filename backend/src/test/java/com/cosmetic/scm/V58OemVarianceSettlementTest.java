@@ -172,13 +172,13 @@ class V58OemVarianceSettlementTest {
         assertThat(finRow).isNotNull();
         assertThat(finRow.get("varianceCost").decimalValue()).isEqualByComparingTo("300.00");
 
-        // 4. 校验委外加工费对账预览联动超耗提示与建议扣款（实收 98，仍按实产 100 * 12 = 1200，建议扣款 300）
+        // 4. 校验委外加工费对账预览联动超耗提示与建议扣款（加工费按入库 98 * 12 = 1176，受托厂留样 2 件不计；建议扣款 300）
         mvc.perform(get("/api/statements/preview")
                         .param("supplierId", String.valueOf(oemId))
                         .param("periodTo", today.toString())
                         .header("Authorization", "Bearer " + login("purchase1")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.goodsAmount").value(1200))
+                .andExpect(jsonPath("$.goodsAmount").value(1176))
                 .andExpect(jsonPath("$.oemOveruses.length()").value(1))
                 .andExpect(jsonPath("$.oemOveruses[0].moNo").value(moNo))
                 .andExpect(jsonPath("$.oemOveruses[0].overuseQty").value(1.5))

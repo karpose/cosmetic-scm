@@ -85,7 +85,7 @@ cp .env.example .env && docker compose up -d --build
 - 产品销售记录（`sales/SalesRecordService`，V50）：只读，只依赖仓库接口，报表、总览、上线检查、自查第 19 项都用它。出库时在 `sales_order`、`so_line` 记购买者和备案编号、净含量快照；V50 之前的出库快照为空，按当前主数据显示。价格取出库单价，没有就取没作废的对账单行单价；价格只给 `PRICE_ROLES`（管理员、销售、财务）。一次最多查一年，不要整表读出库单。
 - 附件只增不删，存储用 `CREATE_NEW` 不覆盖；上传校验白名单扩展名和文件头，记录 SHA-256，下载时重新核对。文件在 `scm.storage.dir`（Docker 里是 `files-data` 卷），数据库只存元数据。受托厂上传走 `/api/portal/oem/orders/{moId}/attachments`，只能传本厂未完工的单子。受托厂能看到内部传到本单的附件，这是用户确认过的，不是漏洞。
 - `spring.servlet.multipart` 的上限必须高于 nginx 的 `client_max_body_size`（现在 30 MB 对 25 MB）。业务上限（20 MB）在 `AttachmentService` 判断。反过来配置会让后端没读完请求体就回错误，和 nginx 互相等待到超时。
-- 金额是标准成本估值：`MasterService.unitCosts()` 优先用标准成本，成品退回 BOM 物料成本；没成本的物料不计入，并显示数量提示。不要当账面成本用。批次“实际成本”（`BatchCostingService`）= 净领料量 × 物料标准成本 + 委外加工费，不是按采购价算的；毛利的销售成本优先用它，没有再用标准成本。这两个也不是账面成本。
+- 金额是标准成本估值：`MasterService.unitCosts()` 优先用标准成本，成品退回 BOM 物料成本；没成本的物料不计入，并显示数量提示。不要当账面成本用。批次“实际成本”（`BatchCostingService`）= 净领料量 × 物料标准成本 + 委外加工费（单位加工费 × 入库数量），单位成本按入库数量摊，不是按采购价算的；毛利的销售成本优先用它，没有再用标准成本。这两个也不是账面成本。
 - 配方：`bom` / `bom_line` 永远是当前生效版本的内容，其它模块照常读。生效配方不能直接改（`MasterService.saveBom` 只接受首版），要走 `FormulaService`：草稿 → 提交 → QSO 签批，发起人不能批自己的；原料变化必须有该版本 FILED 的 `product_filing`。生产单 `formula_version_id`：未发料跟随生效版本，发料后锁定，用量按版本读（`MasterService.versionLines`）。
 - 备案编号：首次可在主数据或 CSV 里填（同时生成一条 FILED 记录，便于上线初始化）；有已完成的记录后只能走 `FilingService`，`MasterService.updateItem` 拒绝直接修改。
 - 放行的前置检查在 `QualityService`：批次有未关闭的重大及以上偏差、注册证过期、用到的物料批次被冻结或判定不合格，都不能放行。放行时写 `retain_sample`，这是留样台账的唯一入口，并按留样数量从所选仓扣库存（流水 `RETAIN`）。期初导入已放行成品时库存不含留样，不再扣减。
@@ -99,7 +99,7 @@ cp .env.example .env && docker compose up -d --build
 - 工序勾了“须记录设备”时，`MesService.recordStep` 用 `EquipmentService.unusableReason` 校验；校准不合格的处理在 `EquipmentService.calibrate`，设备停用并生成偏差。
 - 导出（`ReportService`）必须用 `listAll` 类查询，不能用页面的 Top300 查询；超过 `MAX_ROWS` 报错，不截断。页面列表到上限时用 `ListCapHint` 提示。
 - 登录失败计数要落库，`LoginService.login` 对 BizException 不回滚；密码规则统一走 `PasswordPolicy`（BCrypt 只认 72 字节，字符上限不够，汉字要算字节）。账号不存在也要算一次密码（否则响应时间能试出账号），同一来源每分钟失败 20 次限流（`ClientRateLimiter`，只认 nginx 覆盖的 `X-Real-IP`，后端端口不能对外）。`DeploymentSecretsCheck` 让 prod 配置拒绝用占位符和默认值启动，`.env.example` 改占位符时要同步。 登录成功、失败和锁定都写审计，这时还没有登录身份，用 `AuditService.logAs`。
-- 委托生产完工前必须确认受托厂已出厂放行；实际产量（含受托厂留样）用于物料平衡、收率、超耗、加工费和批次成本，超出计划 95%–102% 必须填物料平衡说明；入库数量按实收登记，用于批次和入库流水，留空按实际产量，有差额要写去向；上市放行必须登记留样，保存期 = 有效期 + 6 个月。
+- 委托生产完工前必须确认受托厂已出厂放行；实际产量（含受托厂留样）用于物料平衡、收率和超耗；委外加工费和批次单位成本按入库数量算（受托厂留样不计加工费，2026-12-20 用户确认），超出计划 95%–102% 必须填物料平衡说明；入库数量按实收登记，用于批次和入库流水，留空按实际产量，有差额要写去向；上市放行必须登记留样，保存期 = 有效期 + 6 个月。
 - 供应商 / 受托厂不在合格名录或资质过期，不能下单；禁用原料不能采购、不能进 BOM；限用原料按净含量校验浓度上限。
 - 追溯有标准答案的回归在 `TraceRecallDrillTest`，改流向相关的逻辑（发料、完工、出库、退货、召回）要跑它。供应商和受托厂只给得出自己的批号，追溯页查不到系统批号时走 `TraceService.search`。
 - 示例数据只通过业务服务写入（`DemoDataLoader`），日期相对“今天”生成，名称带“（示例）”。
