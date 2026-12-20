@@ -204,7 +204,14 @@ class QsoAppointmentTest {
 
         // 离任：管理员写原因
         call(admin, "/api/qso/appointments/" + a2id + "/end", Map.of("note", " ")).andExpect(status().isBadRequest());
-        ok(call(admin, "/api/qso/appointments/" + a2id + "/end", Map.of("note", "调岗")));
+        JsonNode delegated = ok(call(qso2, "/api/qso/delegations",
+                delegate("qa1", List.of("RELEASE"), today, today.plusMonths(1), QSO2_PWD)));
+        String reason = "调岗".repeat(150);
+        ok(call(admin, "/api/qso/appointments/" + a2id + "/end", Map.of("note", reason)));
+        JsonNode revoked = read(qa, "/api/qso").get("delegations").findParents("delegationNo").stream()
+                .filter(d -> d.get("id").equals(delegated.get("id"))).findFirst().orElseThrow();
+        assertThat(revoked.get("state").asText()).isEqualTo("REVOKED");
+        assertThat(revoked.get("revokeReason").asText()).isEqualTo(reason);
         assertThat(read(qa, "/api/qso").get("current").isNull()).isTrue();
         call(qso2, "/api/qso/delegations", delegate("qa1", List.of("REVIEW"), today, today.plusMonths(1), QSO2_PWD)).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message", containsString("还没有生效的质量安全负责人任职")));

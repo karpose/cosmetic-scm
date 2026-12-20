@@ -166,8 +166,10 @@ class SalesRecordTest {
 
         // V50 之前的出库没有快照：按当前主数据显示
         long so3id = so3.get("id").asLong();
-        jdbc.update("update sales_order set buyer_name = null, buyer_address = null, buyer_contact = null where id = ?", so3id);
         jdbc.update("update so_line set filing_no = null, net_content = null where so_id = ?", so3id);
+        JsonNode missing = rowOf(read(sales, "/api/sales-orders/records"), so3.get("soNo").asText());
+        assertThat(missing.get("gaps").toString()).contains("没有净含量", "没有注册证或备案编号");
+        jdbc.update("update sales_order set buyer_name = null, buyer_address = null, buyer_contact = null where id = ?", so3id);
         JsonNode old = rowOf(read(sales, "/api/sales-orders/records"), so3.get("soNo").asText());
         assertThat(old.get("buyerContact").asText()).isEqualTo("李经理 13900000002");
         assertThat(old.get("netContent").asText()).isEqualTo("30mL");
