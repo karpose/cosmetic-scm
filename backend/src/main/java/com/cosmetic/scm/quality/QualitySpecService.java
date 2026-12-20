@@ -15,6 +15,7 @@ import java.util.stream.Collectors;
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.DocNoService;
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.BatchStatus;
 import com.cosmetic.scm.attachment.AttachmentRepository;
@@ -197,6 +198,7 @@ public class QualitySpecService {
         return specs.findByStatusIn(List.of(SpecStatus.EFFECTIVE)).stream().map(QualitySpec::getItemId).collect(Collectors.toSet());
     }
 
+    @LocksFirst
     @Transactional
     public SpecView create(CreateReq req) {
         // 同一物料只能有一个待签批的版本：要先锁物料，而且是事务第一句

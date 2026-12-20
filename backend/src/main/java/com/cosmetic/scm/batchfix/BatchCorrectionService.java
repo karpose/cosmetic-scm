@@ -11,6 +11,7 @@ import com.cosmetic.scm.batchfix.BatchCorrection.Status;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.DocNoService;
 import com.cosmetic.scm.common.FieldDiff;
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.CaseStatus;
 import com.cosmetic.scm.domain.RetainStatus;
@@ -73,6 +74,7 @@ public class BatchCorrectionService {
                 corrections.production(batchId), corrections.holdings(batchId));
     }
 
+    @LocksFirst
     @Transactional
     public BatchCorrection submit(Long batchId, Request req) {
         Batch b = lock(batchId);
@@ -122,6 +124,7 @@ public class BatchCorrectionService {
         if (actor.equals(c.getRequestedBy())) throw new BizException("申请人不能审批本人的更正申请");
     }
 
+    @LocksFirst
     @Transactional
     public BatchCorrection approve(Long batchId, Long id, Approval req) {
         Batch b = lock(batchId);
@@ -153,6 +156,7 @@ public class BatchCorrectionService {
         return values;
     }
 
+    @LocksFirst
     @Transactional
     public BatchCorrection reject(Long batchId, Long id, Rejection req) {
         Batch b = lock(batchId);
@@ -162,6 +166,7 @@ public class BatchCorrectionService {
         return finish(c, b, Status.REJECTED, actor, req.note().strip(), "");
     }
 
+    @LocksFirst
     @Transactional
     public BatchCorrection withdraw(Long batchId, Long id) {
         Batch b = lock(batchId);

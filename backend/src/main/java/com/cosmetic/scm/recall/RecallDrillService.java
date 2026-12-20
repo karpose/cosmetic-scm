@@ -17,6 +17,7 @@ import java.util.stream.Collectors;
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.DocNoService;
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.Qty;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.CapaSource;
@@ -254,6 +255,7 @@ public class RecallDrillService {
     }
 
     /** 登记一个对象的联系结果，进行中可以重新登记（审计记修改前的）。联系时间不能早于发起、不能晚于现在。 */
+    @LocksFirst
     @Transactional
     public DrillView record(Long id, Long lineId, RecordReq req) {
         RecallDrill d = lockInProgress(id, "登记联系结果");
@@ -297,6 +299,7 @@ public class RecallDrillService {
     }
 
     /** 没达标转 CAPA，来源记“召回演练”。每次演练一个。 */
+    @LocksFirst
     @Transactional
     public DrillView createCapa(Long id, CapaReq req) {
         RecallDrill d = lockInProgress(id, "转 CAPA");
@@ -316,6 +319,7 @@ public class RecallDrillService {
     }
 
     /** 提交审核：每个对象都登记了结果；没达标的要先转 CAPA。存下用时、定位率和是否达标。 */
+    @LocksFirst
     @Transactional
     public DrillView submit(Long id, SubmitReq req) {
         RecallDrill d = lockInProgress(id, "提交审核");
@@ -346,6 +350,7 @@ public class RecallDrillService {
     }
 
     /** 质量安全负责人审核：输入密码，不能是发起人或提交人。 */
+    @LocksFirst
     @Transactional
     public DrillView review(Long id, ReviewReq req) {
         RecallDrill d = lock(id);

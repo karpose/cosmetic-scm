@@ -11,6 +11,7 @@ import java.util.Optional;
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.DocNoService;
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.CapaSource;
 import com.cosmetic.scm.domain.CapaType;
@@ -126,6 +127,7 @@ public class GmpSelfCheckService {
         return !checks.findByStatusInOrderById(List.of(SelfCheckStatus.DRAFT, SelfCheckStatus.SUBMITTED)).isEmpty();
     }
 
+    @LocksFirst
     @Transactional
     public CheckDetail create(CreateReq req) {
         // 先取单号：锁住当天“ZC”的流水行，而且是事务第一句，同时发起的会排队，之后的查询能看到刚提交的自查

@@ -19,6 +19,7 @@ import com.cosmetic.scm.attachment.AttachmentRepository;
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.DocNoService;
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.CapaSource;
 import com.cosmetic.scm.domain.CapaType;
@@ -263,6 +264,7 @@ public class OemSupervisionService {
     }
 
     /** 修改登记中（含退回的）的监督记录。先锁监督记录（事务第一句）。 */
+    @LocksFirst
     @Transactional
     public RecordView update(Long id, SaveReq req) {
         OemSupervision s = lockDraft(id, "修改");
@@ -279,6 +281,7 @@ public class OemSupervisionService {
         return views(List.of(s)).get(0);
     }
 
+    @LocksFirst
     @Transactional
     public RecordView addFinding(Long id, FindingReq req) {
         OemSupervision s = lockDraft(id, "登记问题");
@@ -297,6 +300,7 @@ public class OemSupervisionService {
     }
 
     /** 一般问题补写当场纠正的情况。 */
+    @LocksFirst
     @Transactional
     public RecordView correct(Long id, Long findingId, CorrectionReq req) {
         OemSupervision s = lockDraft(id, "登记纠正情况");
@@ -312,6 +316,7 @@ public class OemSupervisionService {
     }
 
     /** 删掉登记错的问题（登记中、还没转 CAPA 的才能删），后面的序号不变。 */
+    @LocksFirst
     @Transactional
     public RecordView removeFinding(Long id, Long findingId) {
         OemSupervision s = lockDraft(id, "删除问题");
@@ -326,6 +331,7 @@ public class OemSupervisionService {
     }
 
     /** 问题转 CAPA，来源记“受托生产监督”。 */
+    @LocksFirst
     @Transactional
     public RecordView createCapa(Long id, Long findingId, CapaReq req) {
         OemSupervision s = lockDraft(id, "转 CAPA");
@@ -346,6 +352,7 @@ public class OemSupervisionService {
     }
 
     /** 提交审核：发现的问题都处理了（重大问题转了 CAPA，一般问题当场纠正或转了 CAPA）。 */
+    @LocksFirst
     @Transactional
     public RecordView submit(Long id) {
         OemSupervision s = lockDraft(id, "提交审核");
@@ -368,6 +375,7 @@ public class OemSupervisionService {
     }
 
     /** 质量安全负责人审核：输入密码，不能是登记人或提交人。 */
+    @LocksFirst
     @Transactional
     public RecordView confirm(Long id, ConfirmReq req) {
         OemSupervision s = lock(id);

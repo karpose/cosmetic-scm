@@ -1,5 +1,6 @@
 package com.cosmetic.scm.sales;
 
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.Qty;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -282,6 +283,7 @@ public class SalesService {
         partners.lockById(customerId).orElseThrow(() -> BizException.notFound("客户"));
     }
 
+    @LocksFirst
     @Transactional
     public SoView create(SoReq req) {
         lockCustomer(req.customerId());
@@ -476,6 +478,7 @@ public class SalesService {
      * 可结算的出库行和信用额度都是算出来的，所以和生成应收对账单、出库一样先锁客户行，而且是事务第一句。
      * 补价后超出授信也照样保存（货已经发出去，应收要记上），返回超额提示，之后的出库会被额度校验拦下。
      */
+    @LocksFirst
     @Transactional
     public LinePriceResult setLinePrices(Long customerId, LinePriceReq req) {
         requirePriceRole();
