@@ -4,6 +4,8 @@
 
 **状态**：都还没有经过质量部确认。
 
+**开关和周期在哪里改**：下文提到的 `scm.oem.*`、`scm.recall.drill-interval-months`、`scm.return.disposition-overdue-days`、`scm.storage-env.*`、`scm.transport.*`、`scm.compliance.*`、`scm.change.*` 都对应 `.env` 里的一个环境变量（`application.yml` 和 `.env.example` 里写了对应关系和取值范围）。系统里没有修改入口：生效值在“上线检查”页只读显示，取值不合法拒绝启动，重启后有变化写审计“管控参数生效值”。以后可能改成在系统里由质量安全负责人签批修改（还没做）。
+
 ## 法规目录内容不是系统提供的
 
 **系统不内置任何法规内容。** 目录要由质量或法规人员按官方发布的版本导入，并写明来源。示例数据里的条目只是为了演示功能，来源写着“示例数据，不是法规原文”，**上线前要停用**。

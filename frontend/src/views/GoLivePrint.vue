@@ -46,12 +46,37 @@
         </tbody>
       </table>
 
-      <h2>二、上线前人工复核项（线下核对后勾选）</h2>
+      <template v-if="controls.length">
+        <h2>二、质量管控参数生效值（部署配置，系统内不能修改）</h2>
+        <table>
+          <thead>
+            <tr>
+              <th style="width:12%">分组</th>
+              <th style="width:26%">参数</th>
+              <th style="width:14%">生效值</th>
+              <th style="width:12%">默认值</th>
+              <th>环境变量</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="c in controls" :key="c.code">
+              <td>{{ c.group }}</td>
+              <td>{{ c.label }}</td>
+              <td><b>{{ c.display }}</b><span v-if="!c.isDefault">（已调整）</span></td>
+              <td>{{ c.defaultDisplay }}</td>
+              <td class="mono">{{ c.env }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </template>
+
+      <h2>{{ controls.length ? '三' : '二' }}、上线前人工复核项（线下核对后勾选）</h2>
       <table>
         <thead><tr><th style="width:6%">核对</th><th style="width:24%">复核事项</th><th>核对要点</th></tr></thead>
         <tbody>
           <tr><td class="c">☐</td><td>期初实物盘点一致</td><td>各仓在库批次数量、批号与效期与财务盘点表核对一致</td></tr>
           <tr><td class="c">☐</td><td>生产与备案资料归档</td><td>全量成品备案/注册证、安全评估、标签样稿与稳定性依据已完成线下归档</td></tr>
+          <tr v-if="controls.length"><td class="c">☐</td><td>管控参数经质量部确认</td><td>上表各开关和周期已由质量部门确认，与部署配置（.env）一致</td></tr>
           <tr><td class="c">☐</td><td>正式环境隔离与备份</td><td>示例数据已关闭，数据库每日自动备份与恢复演练已确认</td></tr>
         </tbody>
       </table>
@@ -74,6 +99,7 @@ import { Printer } from '@element-plus/icons-vue'
 import http from '../api'
 
 const data = ref(null)
+const controls = ref([])
 const error = ref('')
 const printedAt = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).slice(0, 16)
 const okCount = computed(() => (data.value?.checks || []).filter((c) => c.state === 'OK').length)
@@ -86,7 +112,10 @@ const print = () => window.print()
 
 onMounted(async () => {
   try {
-    data.value = await http.get('/golive', { silent: true })
+    const [list, ctl] = await Promise.all([http.get('/golive', { silent: true }),
+      http.get('/golive/controls', { silent: true }).catch(() => [])])
+    controls.value = ctl
+    data.value = list
   } catch (e) {
     error.value = e.message
   }
@@ -105,6 +134,7 @@ th, td { border: 1px solid #999; padding: 5px 7px; text-align: left; vertical-al
 th { background: #f3f3f3; font-weight: 600; }
 .meta th { width: 14%; }
 .c { text-align: center; }
+.mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px; overflow-wrap: anywhere; }
 .st { font-weight: 600; }
 .st.BLOCK { color: #c00; }
 .st.WARN { color: #b26a00; }

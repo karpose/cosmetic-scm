@@ -28,6 +28,7 @@ import com.cosmetic.scm.sales.SalesService;
 import com.cosmetic.scm.security.Capability;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -239,12 +240,16 @@ public class ReportService {
         return m;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
     public Export export(String key, LocalDate from, LocalDate to) {
         return export(key, from, to, null, null);
     }
 
-    @Transactional
+    /**
+     * 连接池默认读已提交；导出要分好几次查询拼一张表，用可重复读让整张表来自同一个快照，
+     * 不会出现明细和合计对不上（只读，加上写审计，不加锁，不会因此多等锁）。
+     */
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
     public Export export(String key, LocalDate from, LocalDate to, String q, String action) {
         // 导出权限在 REPORT_CAPABILITY 里声明，新增带金额的报表也要加进去。
         Capability cap = key == null ? null : REPORT_CAPABILITY.get(key);
