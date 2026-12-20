@@ -19,6 +19,7 @@ import com.cosmetic.scm.attachment.AttachmentRepository;
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.DocNoService;
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.ContractStatus;
 import com.cosmetic.scm.domain.ContractSupply;
@@ -276,6 +277,7 @@ public class OemContractService {
     }
 
     /** 修改草稿（含退回的）。先锁合同行（事务第一句）。 */
+    @LocksFirst
     @Transactional
     public ContractView update(Long id, SaveReq req) {
         OemContract c = lock(id);
@@ -292,6 +294,7 @@ public class OemContractService {
         return views(List.of(c)).get(0);
     }
 
+    @LocksFirst
     @Transactional
     public ContractView submit(Long id) {
         OemContract c = lock(id);
@@ -309,6 +312,7 @@ public class OemContractService {
      * 质量安全负责人签批：不是登记人或提交人，约定事项全部确认，有扫描件，受托厂在合格名录内且生产许可证有效，
      * 合同里的眼部护肤类、儿童护肤类成品，受托厂许可项目标注了相应生产条件。
      */
+    @LocksFirst
     @Transactional
     public ContractView approve(Long id, ApproveReq req) {
         OemContract c = lock(id);
@@ -354,6 +358,7 @@ public class OemContractService {
     }
 
     /** 提前终止（更换受托厂、解除合作）。终止前已下的委托单仍按这份合同执行，之后下的单不再有依据。 */
+    @LocksFirst
     @Transactional
     public ContractView terminate(Long id, NoteReq req) {
         OemContract c = lock(id);

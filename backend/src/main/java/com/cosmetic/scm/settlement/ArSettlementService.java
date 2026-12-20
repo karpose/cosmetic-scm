@@ -16,6 +16,7 @@ import java.util.stream.Collectors;
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.DocNoService;
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.FinanceSyncStatus;
 import com.cosmetic.scm.domain.PartnerKind;
@@ -239,6 +240,7 @@ public class ArSettlementService {
         return views(statements.findByCustomerIdOrderByIdDesc(customerId));
     }
 
+    @LocksFirst
     @Transactional
     public ArStatementView create(ArCreateReq req) {
         Partner customer = partners.lockById(req.customerId()).orElseThrow(() -> BizException.notFound("客户"));

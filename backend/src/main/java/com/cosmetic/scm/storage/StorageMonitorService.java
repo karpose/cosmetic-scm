@@ -26,6 +26,7 @@ import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.DocNoService;
 import com.cosmetic.scm.common.FieldDiff;
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.CaseStatus;
 import com.cosmetic.scm.domain.DeviationLevel;
@@ -231,6 +232,7 @@ public class StorageMonitorService {
         return areaViews(List.of(a)).get(0);
     }
 
+    @LocksFirst
     @Transactional
     public AreaView updateArea(Long id, AreaReq req) {
         StorageArea a = areas.lockById(id).orElseThrow(() -> BizException.notFound("贮存区域"));
@@ -327,6 +329,7 @@ public class StorageMonitorService {
 
     // ---------- 录入和导入 ----------
 
+    @LocksFirst
     @Transactional
     public RecordView record(Long areaId, RecordReq req) {
         StorageArea a = areas.lockById(areaId).orElseThrow(() -> BizException.notFound("贮存区域"));
@@ -355,6 +358,7 @@ public class StorageMonitorService {
         return recordViews(List.of(r)).get(0);
     }
 
+    @LocksFirst
     @Transactional
     public ImportResult importRows(Long areaId, ImportReq req) {
         StorageArea a = areas.lockById(areaId).orElseThrow(() -> BizException.notFound("贮存区域"));
@@ -555,6 +559,7 @@ public class StorageMonitorService {
 
     // ---------- 作废 ----------
 
+    @LocksFirst
     @Transactional
     public RecordView voidRecord(Long areaId, Long recordId, VoidReq req) {
         StorageArea a = areas.lockById(areaId).orElseThrow(() -> BizException.notFound("贮存区域"));
