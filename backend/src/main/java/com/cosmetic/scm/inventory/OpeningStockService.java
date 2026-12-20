@@ -100,6 +100,8 @@ public class OpeningStockService {
     /** 同一批号的多行合并后的结果。 */
     private static final class Plan {
         OpeningRow first;
+        int firstLine;
+        OpeningRow retain;
         Item item;
         LocalDate exp;
         Long partnerId;
@@ -131,11 +133,17 @@ public class OpeningStockService {
                 errors.add(new RowError(line, no, violations.stream().map(ConstraintViolation::getMessage).sorted().collect(Collectors.joining("；"))));
                 continue;
             }
-            String problem = check(r, no, im, wm, pm, existing, plans);
+            String problem = check(r, no, line, im, wm, pm, existing, plans);
             if (problem != null) {
                 errors.add(new RowError(line, no, problem));
             }
         }
+        plans.forEach((no, plan) -> {
+            if (plan.item.getItemType() == ItemType.FG && plan.first.status() == BatchStatus.RELEASED && plan.retain == null) {
+                errors.add(new RowError(plan.firstLine, no, "已放行的成品请填写留样数量和留样地点（同一批号填在任意一行）"));
+            }
+        });
+        errors.sort(java.util.Comparator.comparingInt(RowError::line));
         boolean apply = errors.isEmpty() && !req.dryRun();
         if (apply) {
             apply(plans, signer);
@@ -144,7 +152,7 @@ public class OpeningStockService {
     }
 
     /** 校验一行并并入计划；有问题返回原因。 */
-    private String check(OpeningRow r, String no, Map<String, Item> im, Map<String, Warehouse> wm, Map<String, Partner> pm,
+    private String check(OpeningRow r, String no, int line, Map<String, Item> im, Map<String, Warehouse> wm, Map<String, Partner> pm,
                          Set<String> existing, Map<String, Plan> plans) {
         LocalDate today = time.today();
         Item item = im.get(r.itemCode().trim());
@@ -187,8 +195,8 @@ public class OpeningStockService {
                 if (item.getFilingNo() == null) {
                     return item.getName() + " 没有备案编号，不能按已放行导入";
                 }
-                if (r.retainQty() == null || r.retainLocation() == null || r.retainLocation().isBlank()) {
-                    return "已放行的成品请填写留样数量和留样地点（同一批号填在任意一行）";
+                if ((r.retainQty() == null) != (r.retainLocation() == null || r.retainLocation().isBlank())) {
+                    return "留样数量和留样地点请填在同一行";
                 }
             }
         }
@@ -204,6 +212,7 @@ public class OpeningStockService {
         if (plan == null) {
             plan = new Plan();
             plan.first = r;
+            plan.firstLine = line;
             plan.item = item;
             plan.exp = exp;
             plan.partnerId = partnerId;
@@ -217,6 +226,18 @@ public class OpeningStockService {
             }
             if (plan.stock.containsKey(wh.getId())) {
                 return "同一批号在 " + wh.getName() + " 重复，请合并成一行";
+            }
+        }
+        if (st == BatchStatus.RELEASED) {
+            if (!plan.first.reportNo().trim().equals(r.reportNo().trim())) {
+                return "同一批号的检验报告编号不一致";
+            }
+            if (fg && r.retainQty() != null) {
+                if (plan.retain != null && (!plan.retain.retainQty().equals(r.retainQty())
+                        || !plan.retain.retainLocation().trim().equals(r.retainLocation().trim()))) {
+                    return "同一批号的留样数量或地点不一致";
+                }
+                plan.retain = r;
             }
         }
         plan.stock.put(wh.getId(), r.qty());
@@ -240,7 +261,7 @@ public class OpeningStockService {
                 inventory.change(b, s.getKey(), s.getValue(), TxnType.OPENING, docNoValue);
             }
             if (r.status() == BatchStatus.RELEASED) {
-                recordRelease(b, p, r, signer, site);
+                recordRelease(b, p, p.retain == null ? r : p.retain, signer, site);
             }
             counts.merge(r.status(), 1, Integer::sum);
         }
