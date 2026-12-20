@@ -60,9 +60,9 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps chromium
-      - name: 预先编译后端（让测试启动更快）
+      - name: 预先编译后端并解析插件（-U 绕过缓存里下载失败的记录）
         working-directory: backend
-        run: mvn -B -q -DskipTests compile
+        run: mvn -B -q -U -DskipTests compile dependency:resolve-plugins
       - name: playwright test
         working-directory: frontend
         run: npx playwright test
@@ -96,9 +96,9 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps chromium
-      - name: 预先编译后端（让测试启动更快）
+      - name: 预先编译后端并解析插件（-U 绕过缓存里下载失败的记录）
         working-directory: backend
-        run: mvn -B -q -DskipTests compile
+        run: mvn -B -q -U -DskipTests compile dependency:resolve-plugins
       - name: playwright test
         working-directory: frontend
         run: npm run e2e:empty
