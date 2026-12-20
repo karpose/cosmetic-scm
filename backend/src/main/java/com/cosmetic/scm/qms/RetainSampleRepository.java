@@ -17,6 +17,10 @@ public interface RetainSampleRepository extends JpaRepository<RetainSample, Long
 
     List<RetainSample> findAllByOrderByRetainUntilAsc();
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from RetainSample r where r.batchId = :batch and r.status = :status order by r.id")
+    List<RetainSample> lockForCorrection(@Param("batch") Long batchId, @Param("status") RetainStatus status);
+
     List<RetainSample> findByStatus(RetainStatus status);
 
     /**

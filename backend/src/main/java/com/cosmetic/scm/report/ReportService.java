@@ -82,6 +82,7 @@ public class ReportService {
     private final com.cosmetic.scm.recall.RecallDrillService recallDrills;
     private final com.cosmetic.scm.oemsupply.OemSupplyService oemSupply;
     private final RetainService retains;
+    private final com.cosmetic.scm.batchfix.BatchCorrectionRepository batchCorrections;
     private final com.cosmetic.scm.qms.RetainSiteService retainSites;
     private final PurchaseService purchases;
     private final com.cosmetic.scm.settlement.SettlementService settlement;
@@ -126,6 +127,7 @@ public class ReportService {
         m.put("transport-records", () -> transportRecordsReport(from, to));
         m.put("partner-compliance", this::partnerComplianceReport);
         m.put("retains", this::retainSamples);
+        m.put("batch-corrections", this::batchCorrectionsReport);
         m.put("retain-sites", this::retainSitesReport);
         m.put("equipment", this::equipmentList);
         m.put("audit", () -> auditLogs(from, to, q, action));
@@ -744,6 +746,18 @@ public class ReportService {
         List<List<Object>> rows = new ArrayList<>();
         retains.listAll().forEach(s -> rows.add(row(s.batchNo(), s.itemName(), s.qty(), s.remainingQty(), s.siteName(), s.location(), s.retainUntil(), s.statusLabel())));
         return new Table("留样台账", List.of("批号", "产品", "留样数量", "剩余数量", "留样地点", "存放位置", "保存至", "状态"), rows);
+    }
+
+    private Table batchCorrectionsReport() {
+        List<List<Object>> rows = new ArrayList<>();
+        for (var r : batchCorrections.listAll()) {
+            var c = r.getCorrection();
+            rows.add(row(c.getCorrectionNo(), r.getBatchNo(), c.getStatus().getLabel(), c.getOldExtBatchNo(), c.getNewExtBatchNo(),
+                    c.getOldMfgDate(), c.getNewMfgDate(), c.getOldExpDate(), c.getNewExpDate(), c.getReason(),
+                    c.getRequestedBy(), c.getRequestedAt(), c.getDecidedBy(), c.getDecidedAt(), c.getDecisionNote()));
+        }
+        return new Table("批次信息更正", List.of("更正单号", "系统批号", "状态", "原外部批号", "拟改外部批号", "原生产日期",
+                "拟改生产日期", "原有效期", "拟改有效期", "更正原因", "申请人", "申请时间", "处理人", "处理时间", "处理意见"), rows);
     }
 
     private Table retainSitesReport() {
