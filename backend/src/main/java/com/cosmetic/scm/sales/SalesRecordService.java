@@ -26,9 +26,9 @@ import com.cosmetic.scm.master.Partner;
 import com.cosmetic.scm.master.PartnerRepository;
 import com.cosmetic.scm.master.Warehouse;
 import com.cosmetic.scm.master.WarehouseRepository;
+import com.cosmetic.scm.security.Capability;
 import com.cosmetic.scm.settlement.CustomerStatementLineRepository;
 
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -50,8 +50,6 @@ public class SalesRecordService {
 
     /** 页面默认查最近多少天。 */
     public static final int DEFAULT_DAYS = 30;
-
-    static final Set<String> PRICE_ROLES = Set.of("ROLE_ADMIN", "ROLE_SALES", "ROLE_FINANCE");
 
     private final SalesOrderRepository orders;
     private final SoLineRepository lines;
@@ -89,8 +87,7 @@ public class SalesRecordService {
     }
 
     public static boolean priceAllowed() {
-        var auth = SecurityContextHolder.getContext().getAuthentication();
-        return auth != null && auth.getAuthorities().stream().anyMatch(a -> PRICE_ROLES.contains(a.getAuthority()));
+        return Capability.VIEW_SALES_PRICE.granted();
     }
 
     /** 不传日期默认最近 30 天；区间最长一年。 */
