@@ -473,6 +473,9 @@ test('自有工厂：工艺路线、设备、批记录，复核后入库', async
   await page.goto('/quality')
   await page.getByRole('button', { name: '上市放行' }).first().click()
   const r = dialog(page)
+  // 放行弹窗要等可扣留样的仓库读回来才打开：先等弹窗内容出来再勾检查项，否则 all() 拿到的是空列表
+  await expect(r.locator('.checks .el-checkbox').first()).toBeVisible()
+  await expect(selectOf(page, 'rel-wh')).toContainText('（库存 ')
   for (const box of await r.locator('.checks .el-checkbox').all()) await box.click()
   await page.locator('#rel-report').fill('QC-002')
   await page.locator('#rel-rq').fill('6')

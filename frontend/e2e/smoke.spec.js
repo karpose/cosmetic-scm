@@ -1366,7 +1366,8 @@ test('退货给供应商：质量签批扣库存，登记物流后供应商签�
   expect(Number(stock.qty)).toBe(5)
 
   await page.goto(`/trace?no=${batchNo}`)
-  const returnsCard = page.locator('.el-card').filter({ has: page.getByText('退回供应商', { exact: true }) })
+  // 只认卡片标题：库存流水表里的流水类型也叫“退回供应商”
+  const returnsCard = page.locator('.el-card').filter({ has: page.locator('.el-card__header').getByText('退回供应商', { exact: true }) })
   await expect(returnsCard).toBeVisible()
   await expect(returnsCard).toContainText('来料检验不合格')
 
