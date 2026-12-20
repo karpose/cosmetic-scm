@@ -44,6 +44,23 @@ class RecallDrillTest {
     @Autowired ObjectMapper json;
     @Autowired TimeProvider time;
     @Autowired RecallDrillService service;
+    @Autowired com.cosmetic.scm.qms.GmpEvidenceService evidenceService;
+    @Autowired com.cosmetic.scm.recall.RecallDrillRepository drills;
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void historicalEvidenceExcludesLaterOrdersAndReviews() {
+        var end = time.today().minusYears(10);
+        var drill = drills.findFirstByStatusOrderByStartedAtDescIdDesc(com.cosmetic.scm.domain.DrillStatus.REVIEWED).orElseThrow();
+        drill.setStartedAt(end.minusDays(1).atStartOfDay());
+        drill.setSubmittedAt(end.atStartOfDay());
+        drills.saveAndFlush(drill);
+        var rows = evidenceService.evidence(end.minusMonths(1), end).stream()
+                .collect(java.util.stream.Collectors.toMap(com.cosmetic.scm.qms.GmpEvidenceService.Evidence::itemNo, x -> x));
+        assertThat(rows.get(12).summary()).contains("没有品牌供料");
+        assertThat(rows.get(24).summary()).contains("还没有成品出库");
+        assertThat(rows.get(24).details().toString()).contains("待审核");
+    }
 
     private String login(String u) throws Exception {
         return json.readTree(mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
