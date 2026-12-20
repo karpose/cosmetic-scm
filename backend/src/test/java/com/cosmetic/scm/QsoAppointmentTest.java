@@ -171,6 +171,8 @@ class QsoAppointmentTest {
         assertThat(byNo.get(5).get("summary").asText()).contains("生效中的协助履职授权 2 份");
         assertThat(byNo.get(5).get("details").toString()).contains(d1.get("delegationNo").asText()).contains("最近监督");
 
+        assertThat(byNo.get(5).get("summary").asText()).contains("1 份尚无监督记录");
+
         // 撤销
         ok(call(qso1, "/api/qso/delegations/" + d2.get("id").asLong() + "/revoke", Map.of("note", "工作调整")));
         call(qso1, "/api/qso/delegations/" + d2.get("id").asLong() + "/revoke", Map.of("note", "再撤销")).andExpect(status().isBadRequest());
@@ -194,6 +196,11 @@ class QsoAppointmentTest {
         }
         assertThat(userCheck(o, "qso1").get("ok").asBoolean()).isFalse();
         assertThat(todos(admin)).contains("质量安全负责人角色没有任职或授权").contains("qso1");
+
+        read(qa, "/api/qms/self-checks/" + check.get("check").get("id").asLong() + "/evidence")
+                .forEach(e -> byNo.put(e.get("itemNo").asInt(), e));
+        assertThat(byNo.get(5).path("level").asText()).isEqualTo("WARN");
+        assertThat(byNo.get(5).path("summary").asText()).contains("没有授权");
 
         // 离任：管理员写原因
         call(admin, "/api/qso/appointments/" + a2id + "/end", Map.of("note", " ")).andExpect(status().isBadRequest());
