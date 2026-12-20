@@ -92,6 +92,8 @@
         </el-descriptions>
       </el-card>
 
+      <BatchCorrections :key="t.batch.id" :batch="t.batch" />
+
       <div class="grid2">
         <section>
           <h4 class="col-h">向上追溯（来源）</h4>
@@ -228,6 +230,7 @@
 </template>
 
 <script setup>
+import BatchCorrections from '../components/BatchCorrections.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'

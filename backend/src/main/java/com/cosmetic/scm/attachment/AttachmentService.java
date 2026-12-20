@@ -93,6 +93,7 @@ public class AttachmentService {
     private final com.cosmetic.scm.oemqso.OemQsoRepository oemQsos;
     private final com.cosmetic.scm.oemsupervision.OemSupervisionRepository oemSupervisions;
     private final com.cosmetic.scm.transport.TransportRecordRepository transportRecords;
+    private final com.cosmetic.scm.batchfix.BatchCorrectionRepository batchCorrections;
     private final com.cosmetic.scm.qms.RetainSiteRepository retainSites;
 
     @Value("${scm.storage.max-file-mb:20}")
@@ -390,6 +391,7 @@ public class AttachmentService {
             case OEM_QSO -> oemQsos;
             case OEM_SUPERVISION -> oemSupervisions;
             case TRANSPORT_RECORD -> transportRecords;
+            case BATCH_CORRECTION -> batchCorrections;
             case RETAIN_SITE -> retainSites;
         };
     }
