@@ -266,6 +266,9 @@ public class OemSupervisionService {
     @Transactional
     public RecordView update(Long id, SaveReq req) {
         OemSupervision s = lockDraft(id, "修改");
+        if (!s.getFactoryId().equals(req.factoryId()) && findings.existsBySupervisionIdAndCapaIdIsNotNull(id)) {
+            throw new BizException("监督问题已转 CAPA，不能更换受托厂。登记有误请作废监督记录并核对原 CAPA");
+        }
         String before = describe(s, lookup.partner(s.getFactoryId()));
         String beforeContent = s.getContent();
         Partner f = validate(req);
