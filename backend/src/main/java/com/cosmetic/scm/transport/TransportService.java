@@ -290,8 +290,10 @@ public class TransportService {
             List<SalesOrder> list = docs.unrecordedSos(d, warehouseId, TransportDocType.SO, PageRequest.of(0, MAX_DOCS));
             return soCandidates(list, names());
         }
-        LocalDateTime now = time.now();
-        List<MfgOrder> list = docs.unrecordedOemOrders(now.minusDays(INBOUND_LOOKBACK_DAYS), now.plusDays(1), false, MoType.OEM, MoStatus.COMPLETED, TransportDocType.MO);
+        LocalDate day = date == null ? time.today() : date;
+        LocalDate from = date == null ? day.minusDays(INBOUND_LOOKBACK_DAYS - 1L) : day;
+        List<MfgOrder> list = docs.unrecordedOemOrders(from.atStartOfDay(), day.plusDays(1).atStartOfDay(), false,
+                MoType.OEM, MoStatus.COMPLETED, TransportDocType.MO);
         return moCandidates(list, names());
     }
 
@@ -461,13 +463,9 @@ public class TransportService {
         Names n = names();
         DocInfo info = outbound ? soInfo(sos, n) : moInfo(mos, n);
         List<TransportRule.Requirement> all = new ArrayList<>();
-        Set<String> seen = new java.util.HashSet<>();
+        // 同名成品可能有不同的温控要求。
         for (Long id : ids) {
-            for (TransportRule.Requirement r : info.reqs().getOrDefault(id, List.of())) {
-                if (seen.add(r.itemName())) {
-                    all.add(r);
-                }
-            }
+            all.addAll(info.reqs().getOrDefault(id, List.of()));
         }
         TransportRule.Combined c = TransportRule.combine(all);
         boolean pickup = req.mode() == TransportMode.PICKUP;

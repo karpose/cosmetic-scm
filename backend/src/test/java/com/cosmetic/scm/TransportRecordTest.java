@@ -51,6 +51,8 @@ class TransportRecordTest {
     @Autowired ObjectMapper json;
     @Autowired TimeProvider time;
     @Autowired TransportService transport;
+    @Autowired com.cosmetic.scm.master.ItemRepository items;
+    @Autowired com.cosmetic.scm.sales.SoLineRepository lines;
     @Autowired GmpEvidenceService evidence;
 
     private String login(String u) throws Exception {
@@ -222,6 +224,9 @@ class TransportRecordTest {
         JsonNode ins = read(prod, BASE + "/candidates?direction=INBOUND");
         assertThat(ins.size()).isGreaterThanOrEqualTo(2);
         JsonNode in1 = ins.get(0);
+        assertThat(read(prod, BASE + "/candidates?direction=INBOUND&date=" + today.minusYears(10)).size()).isZero();
+        assertThat(candidate(read(prod, BASE + "/candidates?direction=INBOUND&date=" + in1.get("date").asText()),
+                in1.get("docNo").asText())).isNotNull();
         assertThat(in1.get("partyName").asText()).isEqualTo("禾川生物（示例）");
         assertThat(in1.get("required").asBoolean()).isTrue();
         call(prod, BASE + "/records", rec("INBOUND", List.of(in1.get("docId").asLong()), "PICKUP", null, shipped, false, null, null))
@@ -267,6 +272,17 @@ class TransportRecordTest {
                 .contains("不符合 1 条，其中 1 条的偏差还没关闭").doesNotContain("运输条件请人工核对");
         assertThat(e20.get("details").toString()).contains("出库的 1 张单据有设了运输条件的成品，没有运输记录").contains("完工入库，没有到仓运输记录")
                 .contains(cold.get("recordNo").asText());
+
+        var other = items.findById(cream).orElseThrow();
+        other.setName(items.findById(id(qa, "/api/items", "FG-SER-001")).orElseThrow().getName());
+        items.save(other);
+        var extra = new com.cosmetic.scm.sales.SoLine();
+        extra.setSoId(tmId);
+        extra.setItemId(cream);
+        extra.setQty(java.math.BigDecimal.ONE);
+        lines.save(extra);
+        JsonNode combined = ok(call(sales, BASE + "/records", rec("OUTBOUND", List.of(tmId), "EXPRESS", "中通快递", shipped, true, "4", "29")));
+        assertThat(combined.get("problem").asText()).contains("低于下限 5℃", "高于上限 28℃");
 
         // 导出
         mvc.perform(get("/api/reports/transport-records?from=" + today.minusDays(30) + "&to=" + today).header("Authorization", "Bearer " + viewer))
