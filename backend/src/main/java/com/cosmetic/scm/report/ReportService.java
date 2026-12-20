@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 
 import lombok.RequiredArgsConstructor;
@@ -24,6 +25,7 @@ import com.cosmetic.scm.qms.DeviationService;
 import com.cosmetic.scm.qms.RetainService;
 import com.cosmetic.scm.qms.SupplierAuditService;
 import com.cosmetic.scm.sales.SalesService;
+import com.cosmetic.scm.security.Capability;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -40,6 +42,36 @@ public class ReportService {
 
     /** 单次导出的行数上限：再多生成的文件 Excel 也很难用，审计日志可以按日期范围分批导。 */
     static final int MAX_ROWS = 200_000;
+
+    /** 需要特定权限才能导出的报表（key → 能力），没列的所有内部岗位都能导；新增带金额的报表要加进来。 */
+    private static final Map<String, Capability> REPORT_CAPABILITY = Map.ofEntries(
+            Map.entry("statements", Capability.VIEW_PURCHASE_PRICE),
+            Map.entry("ap-aging", Capability.VIEW_PURCHASE_PRICE),
+            Map.entry("invoice-ledger", Capability.VIEW_PURCHASE_PRICE),
+            Map.entry("supplier-prices", Capability.VIEW_PURCHASE_PRICE),
+            Map.entry("rfqs", Capability.VIEW_PURCHASE_PRICE),
+            Map.entry("rfq-closure", Capability.VIEW_PURCHASE_PRICE),
+            Map.entry("batch-costs", Capability.VIEW_PURCHASE_PRICE),
+            Map.entry("margins", Capability.VIEW_PURCHASE_PRICE),
+            Map.entry("cashflow-forecast", Capability.VIEW_PURCHASE_PRICE),
+            Map.entry("inventory-variance", Capability.VIEW_PURCHASE_PRICE),
+            Map.entry("inventory-abc", Capability.VIEW_PURCHASE_PRICE),
+            Map.entry("ar-statements", Capability.VIEW_SALES_PRICE),
+            Map.entry("ar-aging", Capability.VIEW_SALES_PRICE),
+            Map.entry("ar-invoice-ledger", Capability.VIEW_SALES_PRICE),
+            Map.entry("customer-credit", Capability.VIEW_SALES_PRICE),
+            Map.entry("ar-collection", Capability.VIEW_SALES_PRICE),
+            Map.entry("customer-prices", Capability.VIEW_SALES_PRICE),
+            Map.entry("golive-checklist", Capability.EXPORT_GOLIVE),
+            Map.entry("users", Capability.ADMIN_LEDGER),
+            Map.entry("notification-logs", Capability.ADMIN_LEDGER));
+
+    /** 没权限时的提示，REPORT_CAPABILITY 里用到的每种能力都要有一条（ReportCapabilityTest 核对）。 */
+    static final Map<Capability, String> DENIED_MESSAGES = Map.of(
+            Capability.VIEW_PURCHASE_PRICE, "没有权限导出财务对账与成本数据",
+            Capability.VIEW_SALES_PRICE, "没有权限导出客户应收对账数据",
+            Capability.EXPORT_GOLIVE, "没有权限导出上线检查报告",
+            Capability.ADMIN_LEDGER, "仅系统管理员可导出该管理台账");
 
     private final InventoryService inventory;
     private final MasterService master;
@@ -103,6 +135,14 @@ public class ReportService {
     }
 
     private record Table(String title, List<String> headers, List<List<Object>> rows) {
+    }
+
+    static Map<String, Capability> reportCapabilities() {
+        return REPORT_CAPABILITY;
+    }
+
+    Set<String> registeredReportKeys() {
+        return registry(null, null, null, null).keySet();
     }
 
     private Map<String, Supplier<Table>> registry(LocalDate from, LocalDate to, String q, String action) {
@@ -211,21 +251,14 @@ public class ReportService {
      */
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public Export export(String key, LocalDate from, LocalDate to, String q, String action) {
-        // 金额只给采购和财务看，应收报表给销售、财务和管理员看，上线检查仅限管理员/主数据/质量导出，其它报表所有内部岗位都能导
-        if (("statements".equals(key) || "ap-aging".equals(key) || "invoice-ledger".equals(key) || "supplier-prices".equals(key) || "rfqs".equals(key) || "rfq-closure".equals(key) || "batch-costs".equals(key) || "margins".equals(key) || "cashflow-forecast".equals(key) || "inventory-variance".equals(key) || "inventory-abc".equals(key)) && !com.cosmetic.scm.security.PriceAccess.allowed()) {
-            throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "没有权限导出财务对账与成本数据");
+        // 导出权限在 REPORT_CAPABILITY 里声明，新增带金额的报表也要加进去。
+        Capability cap = key == null ? null : REPORT_CAPABILITY.get(key);
+        if (cap != null && !cap.granted()) {
+            throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, DENIED_MESSAGES.get(cap));
         }
-        if (("ar-statements".equals(key) || "ar-aging".equals(key) || "ar-invoice-ledger".equals(key) || "customer-credit".equals(key) || "ar-collection".equals(key) || "customer-prices".equals(key)) && !arReportAllowed()) {
-            throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "没有权限导出客户应收对账数据");
-        }
-        if ("golive-checklist".equals(key) && !goliveReportAllowed()) {
-            throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "没有权限导出上线检查报告");
-        }
+        // 待 #97 合并后把 audit 并入 REPORT_CAPABILITY。
         if ("audit".equals(key) && !AuditService.viewAllowed()) {
             throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "审计日志只有系统管理员、质量检验和质量安全负责人可以导出");
-        }
-        if (("users".equals(key) || "notification-logs".equals(key)) && !adminReportAllowed()) {
-            throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "仅系统管理员可导出该管理台账");
         }
         Supplier<Table> source = registry(from, to, q, action).get(key);
         if (source == null) {
@@ -237,18 +270,6 @@ public class ReportService {
         }
         audit.log("导出报表", t.title(), t.rows().size() + " 行" + (from == null && to == null ? "" : "，范围 " + (from == null ? "不限" : from) + " 至 " + (to == null ? "不限" : to)));
         return new Export(t.title() + "-" + time.today() + ".xlsx", XlsxWriter.write(t.title(), t.headers(), t.rows()));
-    }
-
-    private static boolean goliveReportAllowed() {
-        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
-        return auth != null && auth.getAuthorities().stream().anyMatch(a ->
-                "ROLE_ADMIN".equals(a.getAuthority()) || "ROLE_MASTER_DATA".equals(a.getAuthority())
-                        || "ROLE_QA".equals(a.getAuthority()) || "ROLE_QSO".equals(a.getAuthority()));
-    }
-
-    private static boolean adminReportAllowed() {
-        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
-        return auth != null && auth.getAuthorities().stream().anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
     }
 
     private Table supplierReturns() {
@@ -275,9 +296,7 @@ public class ReportService {
     }
 
     private static boolean arReportAllowed() {
-        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
-        return auth != null && auth.getAuthorities().stream().anyMatch(a ->
-                "ROLE_ADMIN".equals(a.getAuthority()) || "ROLE_SALES".equals(a.getAuthority()) || "ROLE_FINANCE".equals(a.getAuthority()));
+        return Capability.VIEW_SALES_PRICE.granted();
     }
 
     private Table statements() {

@@ -1,0 +1,40 @@
+package com.cosmetic.scm.security;
+
+import java.util.Set;
+
+import org.springframework.security.core.context.SecurityContextHolder;
+
+/** 按当前用户的角色判断业务权限。 */
+public enum Capability {
+    /** 管理员、采购、财务可查看采购侧单价和金额，包括应付和成本报表。 */
+    VIEW_PURCHASE_PRICE("ROLE_ADMIN", "ROLE_PURCHASE", "ROLE_FINANCE"),
+
+    /** 管理员、销售、财务可查看销售单价、客户协议价和客户应收，用于销售记录、结算和报表。 */
+    VIEW_SALES_PRICE("ROLE_ADMIN", "ROLE_SALES", "ROLE_FINANCE"),
+
+    /** 管理员、质量检验、质量安全负责人可查看和导出审计日志。AuditService 还有一份判断，待 #97 合并后改为调用这里。 */
+    VIEW_AUDIT("ROLE_ADMIN", "ROLE_QA", "ROLE_QSO"),
+
+    /** 管理员、主数据管理、质量检验、质量安全负责人可导出上线检查报告。 */
+    EXPORT_GOLIVE("ROLE_ADMIN", "ROLE_MASTER_DATA", "ROLE_QA", "ROLE_QSO"),
+
+    /** 只有管理员可导出账号、提醒发送记录等管理台账。 */
+    ADMIN_LEDGER("ROLE_ADMIN");
+
+    private final Set<String> roles;
+
+    Capability(String... roles) {
+        this.roles = Set.of(roles);
+    }
+
+    /** 当前用户具有任一允许的角色即通过，未登录时返回 false。 */
+    public boolean granted() {
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.getAuthorities().stream().anyMatch(a -> roles.contains(a.getAuthority()));
+    }
+
+    /** 返回允许的权限名（含 ROLE_ 前缀）的不可变集合。 */
+    public Set<String> roles() {
+        return roles;
+    }
+}

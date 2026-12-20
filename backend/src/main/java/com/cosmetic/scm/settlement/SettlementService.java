@@ -18,6 +18,7 @@ import java.util.stream.Collectors;
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.DocNoService;
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.BatchStatus;
 import com.cosmetic.scm.domain.PartnerKind;
@@ -41,6 +42,7 @@ import com.cosmetic.scm.purchase.PoShipmentRepository;
 import com.cosmetic.scm.purchase.PurchaseOrder;
 import com.cosmetic.scm.purchase.PurchaseOrderRepository;
 import com.cosmetic.scm.security.AppUser;
+import com.cosmetic.scm.security.Capability;
 import com.cosmetic.scm.security.CurrentUser;
 import com.cosmetic.scm.security.SignatureService;
 import com.cosmetic.scm.supplierreturn.SupplierReturn;
@@ -235,12 +237,9 @@ public class SettlementService {
             Integer arOpenCount, Integer arOverdueCount, BigDecimal arOpenAmount, BigDecimal arOverdueAmount) {
     }
 
-    /** 销售侧单价和客户应收的岗位，和 PriceAccess.salesAllowed()、ReportService.arReportAllowed 一致，改角色三处一起改。 */
-    private static final Set<String> AR_ROLES = Set.of("ROLE_ADMIN", "ROLE_SALES", "ROLE_FINANCE");
-
+    /** 客户应收和销售侧单价使用同一权限。 */
     public static boolean arAllowed() {
-        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
-        return auth != null && auth.getAuthorities().stream().anyMatch(a -> AR_ROLES.contains(a.getAuthority()));
+        return Capability.VIEW_SALES_PRICE.granted();
     }
 
     @Transactional(readOnly = true)
@@ -431,6 +430,7 @@ public class SettlementService {
      * 生成对账单。先锁供应商：可结算批次是算出来的，没有单据可锁，两个人同时生成会把同一批次结算两次。
      * 必须是事务第一句，否则 MySQL 可重复读下看不到别人刚提交的对账单。
      */
+    @LocksFirst
     @Transactional
     public StatementView create(CreateReq req) {
         Partner s = partners.lockById(req.supplierId()).orElseThrow(() -> BizException.notFound("往来单位"));

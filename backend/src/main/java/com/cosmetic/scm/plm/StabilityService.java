@@ -15,6 +15,7 @@ import java.util.stream.Collectors;
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.DocNoService;
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.CaseStatus;
 import com.cosmetic.scm.domain.CorrectionStatus;
@@ -451,6 +452,7 @@ public class StabilityService {
         return versions.findFirstByFgItemIdAndStatus(fg.getId(), FormulaStatus.EFFECTIVE).orElseThrow(() -> new BizException(fg.getName() + " 还没有生效配方，请先录入配方"));
     }
 
+    @LocksFirst
     @Transactional
     public StudyDetail record(Long studyId, Long pullId, RecordReq req) {
         StabilityStudy s = lockActive(studyId, "录入结果");
@@ -536,6 +538,7 @@ public class StabilityService {
     }
 
     /** 样品没了、仪器坏了，这个时间点做不了。记下原因，结论时要说明。 */
+    @LocksFirst
     @Transactional
     public StudyDetail skip(Long studyId, Long pullId, NoteReq req) {
         StabilityStudy s = lockActive(studyId, "登记未取样");
@@ -549,6 +552,7 @@ public class StabilityService {
         return detailOf(s);
     }
 
+    @LocksFirst
     @Transactional
     public StudyDetail conclude(Long id, ConcludeReq req) {
         StabilityStudy s = lockActive(id, "提交结论");
@@ -574,6 +578,7 @@ public class StabilityService {
         return detailOf(s);
     }
 
+    @LocksFirst
     @Transactional
     public StudyDetail approve(Long id, ApproveReq req) {
         StabilityStudy s = lock(id);
@@ -625,6 +630,7 @@ public class StabilityService {
     }
 
     /** 已签批的结论出了问题时用，保质期依据随之失效。记录留着。 */
+    @LocksFirst
     @Transactional
     public StudyDetail voidStudy(Long id, NoteReq req) {
         StabilityStudy s = lock(id);

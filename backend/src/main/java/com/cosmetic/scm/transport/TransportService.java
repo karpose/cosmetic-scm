@@ -27,6 +27,7 @@ import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.DocNoService;
 import com.cosmetic.scm.common.FieldDiff;
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.CaseStatus;
 import com.cosmetic.scm.domain.DeviationLevel;
@@ -390,6 +391,7 @@ public class TransportService {
 
     // ---------- 登记 ----------
 
+    @LocksFirst
     @Transactional
     public RecordView create(CreateReq req) {
         boolean outbound = req.direction() == TransportDirection.OUTBOUND;
@@ -532,6 +534,7 @@ public class TransportService {
 
     // ---------- 作废 ----------
 
+    @LocksFirst
     @Transactional
     public RecordView voidRecord(Long id, VoidReq req) {
         TransportRecord r = records.lockById(id).orElseThrow(() -> BizException.notFound("运输记录"));
