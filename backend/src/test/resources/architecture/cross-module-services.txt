@@ -56,9 +56,7 @@ dashboard.DashboardService -> sales.SalesRecordService
 dashboard.DashboardService -> salesreturn.ReturnService
 dashboard.DashboardService -> serial.SerialService
 dashboard.DashboardService -> sourcing.SupplierPriceService
-dashboard.DashboardService -> storage.StorageMonitorService
 dashboard.DashboardService -> supplierreturn.SupplierReturnService
-dashboard.DashboardService -> transport.TransportService
 dealer.DealerPortalController -> settlement.ArSettlementService
 dealer.DealerService -> sales.SalesService
 golive.GoLiveService -> master.RegulatoryService

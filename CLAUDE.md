@@ -96,7 +96,7 @@ cp .env.example .env && docker compose up -d --build
 - 批记录（`MesService`）只对自产且发料时有工艺路线的单子生效，在发料事务里固化。`ProductionService.complete` 先查 `mes.missing()`，并把这张单的偏差挂到产出批次。工序记录提交后不提供修改接口。过程检验超限不阻止生产，但必须自动生成偏差。
 - 签批、复核、验证类操作的执行人不能是操作人本身（CAPA 完成人、工序操作人、配方发起人），规则写在服务层，不靠界面隐藏。
 - 导出在服务端生成（`ReportService` + `common/XlsxWriter`），每次写审计。单元格文本只写内联字符串，不写公式。新增报表在 `registry()` 里加一项。预测规则在 `domain/rules/DemandForecast`，历史按首次出库到上个完整月。
-- 提醒内容直接取 `DashboardService.summary()` 的待办（全部），总览页面经 `forDisplay` 每类最多显示 30 条，`todoTotal` 是全部数量。总览没有缓存（放行后待办要立刻消失），新加的待办不要把整张表读出来再过滤。新的到期规则加到总览待办就会进提醒，新的待办类型要在 `TodoRouting` 里指定岗位，否则不进个人邮件。错误信息写库前要去掉 webhook 地址（含密钥）。
+- 提醒内容直接取 `DashboardService.summary()` 的待办（全部），总览页面经 `forDisplay` 每类最多显示 30 条，`todoTotal` 是全部数量。总览没有缓存（放行后待办要立刻消失），新加的待办不要把整张表读出来再过滤。新的到期规则加到总览待办就会进提醒，待办没指定岗位就不进个人邮件。错误信息写库前要去掉 webhook 地址（含密钥）。新增待办类型优先在本模块实现 `TodoProvider` Bean，在 `routes()` 里指定岗位（见贮存的 `StorageTodoProvider` 和运输的 `TransportTodoProvider`）；已有类型仍可沿用在 `DashboardService` 加待办、在 `TodoRouting` 指定岗位的写法。
 - 生产单取消（`ProductionService.cancel`）：未发料直接取消；已发料未开工退料并删除 `mfg_issue`（否则追溯会显示批次流向这张单，流水和审计保留）；开工后（`mes.started`）或受托厂已回传生产中、已申报的不能取消。新增读生产单状态的代码要想到 CANCELLED。采购单：没收货 CANCELLED，部分收货 CLOSED。
 - 主数据导入：已存在的编码，留空的格和文件里没有的列都保留原值（曾因留空把禁用原料悄悄解禁、清空标准成本），要清空到主数据页面改；预检列出每一处修改。是否类的格认不出就报错，不当成“否”。模板里新加列时，`/items`、`/partners` 的返回要有同名字段，否则留空还是会被清空；新列放在模板最后，已经下载过旧模板的人原有各列位置不变（导入按表头名对应，旧模板照样能导），空库走查会核对模板表头，要同步改。
 - 现有库存只能走期初导入（`OpeningStockService`，来源 `SourceType.OPEN`，流水 `OPENING`），不要造采购单或生产单。已放行的批次写放行记录，成品写留样，所以只给 QSO 并要签批。行上不加 `@Valid`，缺字段要按 Excel 行号报。
