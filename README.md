@@ -486,12 +486,14 @@ mvn test
 - 回归和边界：`TraceRecallDrillTest`（追溯和召回的标准答案）、`NumbersGroundTruthTest`（看板和补货的手算结果，关掉示例数据）、`InputBoundaryTest`、`AuditTrailTest`、`DeploymentSecretsCheckTest`。
 - 供应商协同和财务：`SupplierPortalTest`、`SupplierNotifyTest`、`SourcingSettlementTest`、`SupplierReturnTest`、`SupplierPriceTest`、`OutsourcingSettlementTest`、`ArSettlementTest`、`CustomerPriceCreditAndPlanningTest`、`AgingAndDealerPortalTest`、`FinanceIntegrationTest`、`SupplierPerformanceTest`。其中 `SourcingSettlementTest.pricesAndAmountsDoNotLeakToOtherInternalRoles` 扫一遍所有不带路径参数的 GET 接口，确认只读、质量、生产、销售账号看不到采购价格和金额。
 - 研发和质量体系：`ComplianceRegulatoryTest`、`ComplianceReleaseGateTest`、`StabilityStudyFlowTest`、`QualitySpecInspectionTest`、`NpdFlowTest`、`DocChangeControlTest`、`ChangeFormulaLinkTest`、`ChangeArtworkLinkTest`、`ArtworkFlowTest`、`GmpSelfCheckTest`、`PlmInsightsTest`；纯规则 `CasNumberTest`、`SpecLimitTest`、`SettlementRuleTest`、`SupplierScoreTest`、`GmpJudgementTest`。
+- 委托生产和 GMP 自查：`OemContractTest`、`ContractCoverageTest`（合同依据）、`LicenseScopeTest`（眼部、儿童护肤类许可标注）、`OemSupervisionTest`、`SupervisionRuleTest`、`OemSupplySpecTest`、`SupplySpecRuleTest`（委托方提供物料的验收标准）、`OemQsoIntegrationTest`（含开关打开后的 `OemQsoStrictTest`）、`OemQsoRuleTest`（受托方质量安全负责人审核和线下登记）、`QsoAppointmentTest`、`GmpEvidenceTest`（自查各项的系统核对）。
+- 贮存、运输、留样和召回演练：`StorageMonitorTest`、`StorageConditionTest`、`TransportRecordTest`、`TransportRuleTest`、`RetainSiteTest`、`RetainSiteRuleTest`、`RecallDrillTest`、`RecallDrillRuleTest`；销售记录和补单价：`SalesRecordTest`、`SoLinePriceFillTest`。
 - `V44…Test` 到 `V77…Test` 以开发时的迭代编号命名（和迁移版本不一一对应），各覆盖一组看板、导出和闭环功能，比如 `V57OemConsignmentIssueOpsTest`（寄存仓补料和退库）、`V66BatchCostAnomalyTest`（成本异常和价格权限）、`V77IntegrationExceptionBoardTest`（电商异常重试）。
-- 一共 82 个测试类、288 个用例，共用一个内存库；断言示例数据初始状态、或会留下影响全局检查的数据的类，用 `@TestPropertySource` 换单独的库。改测试后按逆序和随机顺序各跑一遍：`mvn test -Dsurefire.runOrder=reversealphabetical`、`mvn test -Dsurefire.runOrder=random`。
+- 一共 100 个测试文件、401 个用例，共用一个内存库；断言示例数据初始状态、或会留下影响全局检查的数据的类，用 `@TestPropertySource` 换单独的库。改测试后按逆序和随机顺序各跑一遍：`mvn test -Dsurefire.runOrder=reversealphabetical`、`mvn test -Dsurefire.runOrder=random`。
 
 ### 冒烟测试（Playwright）
 
-共 81 项（`smoke.spec.js` 79 项，`verify-camera.spec.js` 2 项检查验真页扫码后关闭摄像头）。其中一项用 axe 查全部页面的 WCAG A/AA（深色抽查常用页面）。axe 判断不了半透明和渐变背景上的对比度，改颜色时要另外算。
+共 88 项（`smoke.spec.js` 86 项，`verify-camera.spec.js` 2 项检查验真页扫码后关闭摄像头）。其中一项用 axe 查全部页面的 WCAG A/AA（深色抽查常用页面）。axe 判断不了半透明和渐变背景上的对比度，改颜色时要另外算。
 
 ```bash
 cd frontend
@@ -499,13 +501,17 @@ npx playwright install chromium   # 首次运行前装浏览器
 npm run e2e
 ```
 
-自动起一个内存库后端（8090 端口，`e2e` 配置，每次全新的示例数据）和一个前端开发服务器（5174 端口），不碰本地开发库。按顺序走：物料放行 → 受托厂门户上传报告并申报 → 品牌方查看附件、按申报入库 → 经销商下单 → 销售审核发货 → 从投诉发起召回 → 电商失败订单 → 经营看板与补货建议 → 消费者扫码（召回批次提示停用）→ 打印批次标签 → 发料扫码核对（扫错被拦、记入审计）→ 附件上传下载（假文件被拒、下载被拒时显示原因、只读账号不能上传）→ 配方变更（备案未完成被拒、完成后签批）→ 偏差与 CAPA → 自产批记录（清场、复核、超限偏差、入库）→ 导出 Excel 和消息提醒页 → 取消生产单退料、关闭采购单 → 审计按日期查询、补货预测 → 期初库存导入 → 设备校准不合格 → 配方批量导入和上线检查 → 门户访问内部页被挡 → 输错 5 次锁定。中间还穿插网络抖动和升级后旧页面、主数据导入的各种坏文件、供应商门户和询价到付款、退供、合规资料、稳定性、质量标准和检验、新品立项、受控文件（纸质副本、培训考核、制度覆盖）、GMP 自查、变更控制、标签设计稿和包材放行、手机宽度、登录过期不丢表单，以及催货看板和偏差闭环看板、出库后补单价和改价（含销售在对账结算只看到客户应收）。客户应收、协议价、财务接口和大部分看板目前只有后端测试。
+自动起一个内存库后端（8090 端口，`e2e` 配置，每次全新的示例数据）和一个前端开发服务器（5174 端口），不碰本地开发库。按顺序走：物料放行 → 受托厂门户上传报告并申报 → 品牌方查看附件、按申报入库 → 经销商下单 → 销售审核发货 → 从投诉发起召回 → 电商失败订单 → 经营看板与补货建议 → 消费者扫码（召回批次提示停用）→ 打印批次标签 → 发料扫码核对（扫错被拦、记入审计）→ 附件上传下载（假文件被拒、下载被拒时显示原因、只读账号不能上传）→ 配方变更（备案未完成被拒、完成后签批）→ 偏差与 CAPA → 自产批记录（清场、复核、超限偏差、入库）→ 导出 Excel 和消息提醒页 → 取消生产单退料、关闭采购单 → 审计按日期查询、补货预测 → 期初库存导入 → 设备校准不合格 → 配方批量导入和上线检查 → 门户访问内部页被挡 → 输错 5 次锁定。中间还穿插网络抖动和升级后旧页面、主数据导入的各种坏文件、供应商门户和询价到付款、退供、合规资料、稳定性、质量标准和检验、新品立项、受控文件（纸质副本、培训考核、制度覆盖）、GMP 自查、变更控制、标签设计稿和包材放行、手机宽度、登录过期不丢表单，以及催货看板和偏差闭环看板、出库后补单价和改价（含销售在对账结算只看到客户应收）。财务接口目前只有后端测试。
 
-空库走查（`npm run e2e:empty`，8091 / 5175 端口）不写示例数据、开启强制改密，只用页面从建账号、导入主数据和期初库存一路走到采购、生产、销售、退货和召回，共 15 项，用例之间依赖前面留下的数据。
+空库走查（`npm run e2e:empty`，8091 / 5175 端口）不写示例数据、开启强制改密，只用页面从建账号、导入主数据和期初库存一路走到采购、生产、销售、退货和召回，再走客户协议价、信用额度和客户应收（生成、审批、回款）、受托厂寄存仓（补料、余料退库、寄售料账和物料超耗），最后把各类看板打开一遍，共 19 项，用例之间依赖前面留下的数据。
 
 ### 持续集成
 
-`.github/workflows/ci.yml`：推送到 main 和每个 PR 都会并行跑后端测试、前端构建、冒烟测试和空库走查；Playwright 失败时上传报告。`.github/workflows/dep-scan.yml` 每周扫一次依赖漏洞（不是 PR 检查）。
+`.github/workflows/ci.yml`：推送到 main 和每个 PR 都会并行跑后端测试、前端构建、冒烟测试和空库走查；Playwright 失败时上传报告。这四项是 main 分支保护的必过检查，PR 要先和 main 同步才能合并。两个 Playwright 任务用单独的 Maven 缓存（`maven-e2e-*`，任务成功才保存），不用每次从 Maven Central 下载 `spring-boot:run` 要用的插件：12-20 曾因 Central 限流（429）在预编译失败。
+
+- `.github/workflows/auto-merge.yml`：给仓库所有者发起的可评审 PR 开启自动合并，四项必过检查通过就合并，中间没有人工审核。目前每次都启动失败（startup_failure），PR 要手动合并。
+- 多个 PR 排队合并时，用 `python3 scripts/sync-next-pr.py 82 83 84`（编号按合并顺序）预览，加 `--apply` 只同步队首一个 PR，不批量同步，详见 `AGENTS.md`。
+- `.github/workflows/dep-scan.yml` 每周扫一次依赖漏洞（不是 PR 检查）。
 
 ---
 

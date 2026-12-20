@@ -728,3 +728,184 @@ test('退货和处置，投诉和召回，回收后关闭', async ({ page }) => 
   await page.goto('/audit')
   await expect(page.locator('main')).toContainText('关闭召回')
 })
+
+test('客户协议价和信用额度：出库带入协议价、超额拦下，生成客户应收单，财务审批和登记回款', async ({ page }) => {
+  await login(page, 'admin')
+  await page.goto('/users')
+  await page.getByRole('button', { name: '新增账号' }).click()
+  await page.locator('#us-username').fill('fin_wu')
+  await page.locator('#us-name').fill('吴财务')
+  await page.locator('#us-password').fill(INITIAL)
+  await dialog(page).getByText('财务', { exact: true }).click()
+  await dialog(page).getByRole('button', { name: '保存账号' }).click()
+  await expect(row(page, 'fin_wu')).toBeVisible()
+
+  // 主数据：新客户，默认税率 13%，信用额度 600 元
+  await login(page, 'md_zhou')
+  await page.goto('/master?tab=partners')
+  await page.getByRole('button', { name: '新增往来单位' }).click()
+  await page.locator('#pt-code').fill('CUS-3')
+  await page.locator('#pt-name').fill('华南客户')
+  await choose(page, selectOf(page, 'pt-kind'), '客户渠道')
+  await page.locator('#pt-contact').fill('林经理 020-12345678')
+  await page.locator('#pt-addr').fill('广州')
+  await page.locator('#pt-taxrate').fill('13')
+  await page.locator('#pt-credit-limit').fill('600')
+  await dialog(page).getByRole('button', { name: '保存', exact: true }).click()
+  await expect(row(page, 'CUS-3')).toBeVisible()
+
+  // 销售：维护客户协议价，出库时单价留空带入协议价
+  await login(page, 'sale_sun')
+  await page.goto('/sales')
+  await page.getByRole('tab', { name: '客户协议价' }).click()
+  await page.getByRole('button', { name: '新增客户协议价' }).click()
+  const cp = dialog(page)
+  await choose(page, field(cp, '客户').first().locator('.el-select'), '华南客户')
+  await choose(page, field(cp, '成品').locator('.el-select'), 'FG-A')
+  await field(cp, '含税供货价').locator('input').fill('100')
+  await cp.getByRole('button', { name: '保存', exact: true }).click()
+  await toast(page, '客户协议价已保存')
+  await expect(row(page, '华南客户')).toContainText('精华液A')
+
+  const ship = async (qty) => {
+    await page.goto('/sales')
+    await page.getByRole('button', { name: '新建出库单' }).click()
+    await choose(page, selectOf(page, 'so-customer'), '华南客户')
+    await choose(page, selectOf(page, 'so-wh'), '主仓')
+    await choose(page, selectOf(page, 'so-item-0'), 'FG-A')
+    await page.locator('#so-qty-0').fill(String(qty))
+    await page.locator('#so-qty-0').press('Tab')
+    await expect(dialog(page).locator('.preview')).toContainText('HC')
+    await dialog(page).getByRole('button', { name: '确认出库' }).click()
+  }
+  await ship(5)
+  await toast(page, '已完成')
+  const shipped = (await api(page, '/sales-orders')).find((o) => o.customerName === '华南客户')
+  expect(Number(shipped.lines[0].unitPrice)).toBe(100)
+  // 已出库未对账 500 + 本次 200 超过额度 600：拦下，提示里写出已出库未对账多少
+  await ship(2)
+  await toast(page, '信用额度不足')
+  await dialog(page).getByRole('button', { name: '取消' }).click()
+
+  // 销售进对账结算只看到客户应收：授信概览和出库时同一口径，然后生成应收单
+  await page.goto('/settlement')
+  await expect(page.getByRole('tab', { name: '对账单' })).toHaveCount(0)
+  await page.getByRole('button', { name: '客户授信概览' }).click()
+  const cs = page.getByRole('dialog', { name: '客户授信额度使用概览' })
+  await expect(cs.locator('.el-table__row').filter({ hasText: '华南客户' })).toContainText('¥500.00')
+  await cs.locator('.el-dialog__headerbtn').click()
+  await page.getByRole('button', { name: '生成客户应收单' }).click()
+  const ar = page.getByRole('dialog', { name: '生成客户应收对账单' })
+  await choose(page, field(ar, '客户').first().locator('.el-select'), '华南客户')
+  await ar.getByRole('button', { name: '生成应收单' }).click()
+  await toast(page, '已生成')
+  await expect(row(page, '华南客户')).toContainText('¥500.00')
+
+  // 财务：登记销项票，审批（不是生成人），看账龄，登记回款
+  await login(page, 'fin_wu')
+  await page.goto('/settlement?tab=ar')
+  const box = page.locator('.el-message-box')
+  await row(page, '华南客户').getByRole('button', { name: '登记销项票' }).click()
+  await box.locator('input').fill('XS-2026-0001')
+  await box.getByRole('button').last().click()
+  await toast(page, '销项发票已登记')
+  await row(page, '华南客户').getByRole('button', { name: '审批' }).click()
+  await box.locator('input').fill(SIGN)
+  await box.getByRole('button').last().click()
+  await toast(page, '应收对账单已审批')
+  await page.getByRole('tab', { name: '账龄分析' }).click()
+  await page.getByRole('radio', { name: '应收账龄（客户）' }).or(page.locator('.el-radio-button').filter({ hasText: '应收账龄（客户）' })).first().click()
+  await expect(row(page, '华南客户')).toBeVisible()
+  await page.getByRole('tab', { name: '客户应收对账' }).click()
+  await row(page, '华南客户').getByRole('button', { name: '登记回款' }).click()
+  await box.getByRole('button').last().click()
+  await toast(page, '回款已登记')
+  await expect(row(page, '华南客户')).toContainText('已回款')
+
+  // 回款后额度释放，刚才被拦下的出库能出了
+  await login(page, 'sale_sun')
+  await ship(2)
+  await toast(page, '已完成')
+})
+
+test('受托厂寄存仓：发料记入寄存仓，补料和余料退库，委外寄售料账和物料超耗', async ({ page }) => {
+  await login(page, 'admin')
+  await page.goto('/master')
+  await page.getByRole('tab', { name: '仓库' }).click()
+  await page.getByRole('button', { name: '新增仓库' }).click()
+  await page.locator('#wh-code').fill('WH-HC')
+  await page.locator('#wh-name').fill('禾川寄存仓')
+  await choose(page, selectOf(page, 'wh-kind'), '代工厂寄存仓')
+  await choose(page, selectOf(page, 'wh-partner'), '禾川')
+  await dialog(page).getByRole('button', { name: '保存', exact: true }).click()
+  await expect(row(page, 'WH-HC')).toContainText('禾川受托')
+
+  await login(page, 'prod_zhao')
+  await page.goto('/production')
+  await page.getByRole('button', { name: /新建生产/ }).click()
+  await choose(page, selectOf(page, 'mo-factory'), '禾川')
+  await choose(page, selectOf(page, 'mo-fg'), 'FG-A')
+  await page.locator('#mo-qty').fill('100')
+  await dialog(page).locator('.el-dialog__footer button').last().click()
+  await toast(page, '已保存')
+  const mo = page.locator('main .el-table__row').first()
+  await mo.getByRole('button', { name: '发料', exact: true }).click()
+  await page.getByRole('button', { name: '确认发料' }).click()
+  await toast(page, '已按先到期先出发料')
+
+  // 烟酰胺多领 0.2 kg，瓶子退回 10 个
+  await mo.getByRole('button', { name: '补料' }).click()
+  const s = dialog(page)
+  await choose(page, field(s, '品牌供料物料').locator('.el-select'), 'RM-NIA')
+  await field(s, '补料数量').locator('input').fill('0.2')
+  await s.locator('textarea').fill('灌装调试损耗')
+  await s.getByRole('button', { name: '确认补料' }).click()
+  await toast(page, '补料已完成')
+  await mo.getByRole('button', { name: '退库' }).click()
+  const r = dialog(page)
+  await choose(page, field(r, '已发物料批次').locator('.el-select'), '30ml瓶')
+  await field(r, '退库数量').locator('input').fill('10')
+  await r.locator('textarea').fill('包材未开箱退回')
+  await r.getByRole('button', { name: '确认退库' }).click()
+  await toast(page, '余料已退回原仓')
+
+  await page.getByRole('tab', { name: /委外寄售料账/ }).click()
+  await expect(row(page, '烟酰胺')).toContainText('禾川寄存仓')
+  await expect(row(page, '烟酰胺')).toContainText('1.2 kg')
+  await expect(row(page, '30ml瓶')).toContainText('90 个')
+  await page.getByRole('tab', { name: /物料超耗与平衡/ }).click()
+  await expect(row(page, '烟酰胺')).toContainText('+0.2 kg')
+  await expect(row(page, '烟酰胺')).toContainText('超耗')
+})
+
+test('各类看板：都能打开，没有加载失败，能导出', async ({ page }) => {
+  await login(page, 'admin')
+  const boards = [
+    ['/purchase', /在途催货看板/], ['/planning', /齐套预检/],
+    ['/production', /委外寄售料账/], ['/production', /物料超耗与平衡/], ['/production', /工厂收率对比/],
+    ['/quality', /不合格品处置闭环/], ['/qms', /闭环升级监控/], ['/qms', /供应商审核/],
+    ['/quality-events', /合规闭环监控/], ['/quality-events', /客诉与召回分析/],
+    ['/docs', /合规闭环监控/], ['/changes', /闭环监控/], ['/artworks', /合规闭环监控/],
+    ['/npd', /上市风险监控/], ['/stability', /取样与覆盖预警/],
+    ['/sourcing', /寻源监控/], ['/supplier-returns', /闭环监控/], ['/returns', /退货处置复盘/],
+    ['/integration', /异常重试监控/], ['/integration', /健康度与失败复盘/],
+    ['/settlement', /应收催收看板/], ['/settlement', /账龄分析/], ['/formulas', /原料反查/]
+  ]
+  for (const [path, tab] of boards) {
+    await page.goto(path)
+    await page.getByRole('tab', { name: tab }).click()
+    await page.waitForLoadState('networkidle')
+    await expect(page.locator('.load-error'), `${path} ${tab}`).toHaveCount(0)
+    await expect(page.locator('.el-message--error'), `${path} ${tab}`).toHaveCount(0)
+  }
+  for (const path of ['/analytics', '/stock']) {
+    await page.goto(path)
+    await page.waitForLoadState('networkidle')
+    await expect(page.locator('.load-error'), path).toHaveCount(0)
+    await expect(page.locator('.el-message--error'), path).toHaveCount(0)
+  }
+  await page.goto('/production')
+  await page.getByRole('tab', { name: /物料超耗与平衡/ }).click()
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: '导出超耗台账' }).click()])
+  expect(download.suggestedFilename()).toMatch(/\.xlsx$/)
+})
