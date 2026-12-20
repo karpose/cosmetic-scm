@@ -111,6 +111,7 @@ public class DashboardService {
     private final com.cosmetic.scm.oemsupervision.OemSupervisionService oemSupervision;
     private final com.cosmetic.scm.storage.StorageMonitorService storageMonitor;
     private final com.cosmetic.scm.transport.TransportService transport;
+    private final com.cosmetic.scm.batchfix.BatchCorrectionRepository batchCorrections;
     private final com.cosmetic.scm.qms.RetainSiteService retainSites;
     private final com.cosmetic.scm.oemsupply.OemSupplyService oemSupply;
     private final com.cosmetic.scm.recall.RecallDrillService recallDrills;
@@ -326,6 +327,11 @@ public class DashboardService {
             boolean bad = "NONCONFORM".equals(r.kind());
             todos.add(new Todo(bad ? "TRANSPORT_NONCONFORM" : "TRANSPORT_RECORD_MISSING", bad ? "运输条件不符合" : "运输记录未登记", bad ? "bad" : "warn",
                     r.title(), r.ref(), r.detail(), "/storage-env?tab=transport"));
+        }
+        for (var row : batchCorrections.byStatus(com.cosmetic.scm.batchfix.BatchCorrection.Status.PENDING)) {
+            var c = row.getCorrection();
+            todos.add(new Todo("BATCH_CORRECTION", "批次更正待审批", "warn", row.getBatchNo(), c.getCorrectionNo(),
+                    "申请人 " + c.getRequestedBy(), "/quality?tab=corrections"));
         }
         // 留样地点（检查要点第 15 项）：其他经营场所首次留样后 20 个工作日内要报告；在库留样没有指定地点
         for (com.cosmetic.scm.qms.RetainSiteService.TodoRow r : retainSites.todos()) {

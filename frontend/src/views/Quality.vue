@@ -7,8 +7,9 @@
       </div>
       <div class="toolbar">
         <ExportButton v-if="tab === 'ncr'" report="ncr-disposition" label="导出不合格品处置台账" />
+        <ExportButton v-else-if="tab === 'corrections'" report="batch-corrections" label="导出批次更正" />
         <ExportButton v-else report="release-decisions" label="导出签批台账" />
-        <el-button :loading="loading" @click="load">刷新</el-button>
+        <el-button :loading="loading" @click="tab === 'corrections' ? corrections?.load() : load()">刷新</el-button>
       </div>
     </div>
 
@@ -34,9 +35,11 @@
     <el-tabs v-model="tab" class="seg">
       <el-tab-pane label="检验与放行队列" name="queue" />
       <el-tab-pane :label="`不合格品处置闭环（${pendingNcrCount}）`" name="ncr" />
+      <el-tab-pane label="批次更正" name="corrections" />
     </el-tabs>
 
-    <el-card v-if="tab === 'ncr'" shadow="never" body-style="padding:0 0 8px">
+    <BatchCorrections v-if="tab === 'corrections'" ref="corrections" @changed="load" />
+    <el-card v-else-if="tab === 'ncr'" shadow="never" body-style="padding:0 0 8px">
       <template #header>
         <div class="filters">
           <el-input v-model="ncrKeyword" placeholder="搜索批号、物料、往来单位、原因" clearable />
@@ -269,7 +272,8 @@
 
 <script setup>
 import OemQsoReview from '../components/OemQsoReview.vue'
-import { computed, onMounted, reactive, ref } from 'vue'
+import BatchCorrections from '../components/BatchCorrections.vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import http from '../api'
@@ -283,7 +287,11 @@ import { latestOnly } from '../utils/latest'
 
 const auth = useAuth()
 const route = useRoute()
-const tab = ref(route.query.tab === 'ncr' ? 'ncr' : 'queue')
+const corrections = ref()
+const tab = ref('queue')
+watch(() => route.query.tab, value => {
+  tab.value = ['ncr', 'corrections'].includes(value) ? value : 'queue'
+}, { immediate: true })
 const loading = ref(false)
 const q = reactive({ quarantine: [], pendingRelease: [], frozen: [], recent: [] })
 const ncr = ref([])
