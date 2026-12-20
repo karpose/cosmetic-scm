@@ -87,5 +87,20 @@ class V48SerialEventsOpsTest {
                         .param("action", "导出报表")
                         .header("Authorization", "Bearer " + qa))
                 .andExpect(status().isOk());
+        // 审计日志只给管理员、质量检验和质量安全负责人：其他岗位查询、导出都被拒，总览不带最近操作
+        mvc.perform(get("/api/reports/audit").header("Authorization", "Bearer " + sales))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/audit").header("Authorization", "Bearer " + sales))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/audit").header("Authorization", "Bearer " + login("viewer1")))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/audit").header("Authorization", "Bearer " + login("qso1")))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/dashboard").header("Authorization", "Bearer " + sales))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.recent").isEmpty());
+        mvc.perform(get("/api/dashboard").header("Authorization", "Bearer " + qa))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.recent").isNotEmpty());
     }
 }
