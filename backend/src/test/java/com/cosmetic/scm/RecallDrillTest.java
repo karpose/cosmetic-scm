@@ -162,6 +162,10 @@ class RecallDrillTest {
         call(qa, BASE + "/" + demo.get("id").asLong() + "/lines/" + c1.get("id").asLong() + "/record", rec("REACHED", null, null, null))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("不能登记联系结果")));
 
+        call(sales, url + "/lines/" + wh.get("id").asLong() + "/record", rec("REACHED", 1, null, null))
+                .andExpect(status().isForbidden());
+        call(login("purchase1"), url + "/lines/" + c1.get("id").asLong() + "/record", rec("REACHED", null, null, null))
+                .andExpect(status().isForbidden());
         // 销售登记客户：第一家联系不上；受托厂联系上；仓库实盘少了 1
         d = ok(call(sales, url + "/lines/" + c1.get("id").asLong() + "/record", rec("UNREACHABLE", null, now, "电话两次未接、微信未回")));
         assertThat(line(d, "CUSTOMER", 0).get("recordedBy").asText()).isEqualTo("sales1");

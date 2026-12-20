@@ -24,6 +24,7 @@ import com.cosmetic.scm.domain.CapaType;
 import com.cosmetic.scm.domain.DrillResult;
 import com.cosmetic.scm.domain.DrillStatus;
 import com.cosmetic.scm.domain.DrillTarget;
+import com.cosmetic.scm.domain.Role;
 import com.cosmetic.scm.domain.ItemType;
 import com.cosmetic.scm.domain.MoType;
 import com.cosmetic.scm.domain.SourceType;
@@ -257,6 +258,13 @@ public class RecallDrillService {
     public DrillView record(Long id, Long lineId, RecordReq req) {
         RecallDrill d = lockInProgress(id, "登记联系结果");
         RecallDrillLine l = lines.lockByIdAndDrillId(lineId, d.getId()).orElseThrow(() -> BizException.notFound("演练要联系的对象"));
+        AppUser operator = currentUser.get();
+        boolean allowed = operator.hasRole(Role.QA) || operator.hasRole(Role.QSO)
+                || (l.getTarget() == DrillTarget.CUSTOMER && operator.hasRole(Role.SALES))
+                || (l.getTarget() == DrillTarget.WAREHOUSE && operator.hasRole(Role.WAREHOUSE));
+        if (!allowed) {
+            throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "销售只能登记客户联系结果，仓库只能登记实盘，请由质量部门登记其他对象");
+        }
         LocalDateTime now = now();
         LocalDateTime at = req.contactedAt() == null ? now : req.contactedAt().withNano(0);
         if (at.isAfter(now)) {
@@ -281,7 +289,7 @@ public class RecallDrillService {
         l.setResult(req.result());
         l.setConfirmedQty(qty);
         l.setContactedAt(at);
-        l.setRecordedBy(currentUser.usernameOrSystem());
+        l.setRecordedBy(operator.getUsername());
         l.setNote(note);
         lines.save(l);
         audit.log("登记召回演练联系结果", d.getDrillNo(), describe(l), before);

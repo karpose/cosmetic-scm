@@ -27,6 +27,15 @@ class RecallDrillRuleTest {
     }
 
     @Test
+    void oneSecondPastDeadlineRequiresCapa() {
+        var line = new RecallDrillRule.Line(1, DrillTarget.CUSTOMER, "客户", BigDecimal.ONE, DrillResult.REACHED,
+                null, START.plusHours(1).plusSeconds(1));
+        var result = RecallDrillRule.evaluate(START, 1, List.of(line));
+        assertThat(result.met()).isFalse();
+        assertThat(result.gaps()).containsExactly("用时 60 分 1 秒，超过目标 1 小时");
+    }
+
+    @Test
     void metWhenEveryoneReachedStockMatchesAndWithinTarget() {
         RecallDrillRule.Outcome o = RecallDrillRule.evaluate(START, 24, List.of(
                 customer(1, "2000", DrillResult.REACHED, "300", 50),
