@@ -202,12 +202,14 @@ class SoLinePriceFillTest {
         assertThat(read(sales, "/api/dashboard").toString()).doesNotContain("/sales?tab=unpriced&customerId=" + c1 + "\"");
         String audit = read(admin, "/api/audit?q=" + so1No).toString();
         assertThat(audit).contains("补录出库单价").contains("未定价").contains("200");
+        // 审计日志只给管理员、质量检验和质量安全负责人；质量岗位看不到销售价格，也搜不出来
         String purchase = login("purchase1", PWD);
-        assertThat(read(purchase, "/api/audit?q=" + so1No).toString()).contains("含金额").doesNotContain("→ ¥200");
-        assertThat(read(sales, "/api/audit?q=" + so1No).toString()).contains("→ ¥200");
-        assertThat(read(purchase, "/api/audit?q=未定价").toString()).doesNotContain(so1No);
-        assertThat(read(sales, "/api/audit?q=未定价").toString()).contains(so1No);
-        assertThat(read(qa, "/api/audit?q=" + so1No).toString()).doesNotContain("→ ¥200");
+        get0(purchase, "/api/audit?q=" + so1No).andExpect(status().isForbidden());
+        get0(sales, "/api/audit?q=" + so1No).andExpect(status().isForbidden());
+        assertThat(audit).contains("→ ¥200");
+        assertThat(read(qa, "/api/audit?q=" + so1No).toString()).contains("含金额").doesNotContain("→ ¥200");
+        assertThat(read(qa, "/api/audit?q=未定价").toString()).doesNotContain(so1No);
+        assertThat(read(admin, "/api/audit?q=未定价").toString()).contains(so1No);
 
         // 更正已有单价：要写原因；没变化的不保存
         call(sales, "/api/sales-orders/customers/" + c1 + "/line-prices", req(null, price(line1, "250")))

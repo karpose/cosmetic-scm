@@ -373,13 +373,18 @@ class SourcingSettlementTest {
                 .file(new org.springframework.mock.web.MockMultipartFile("file", "x.pdf", "application/pdf", "%PDF-1.4 x".getBytes(StandardCharsets.ISO_8859_1)))
                 .param("ownerType", "SUPPLIER_STATEMENT").param("ownerId", String.valueOf(sid)).header("Authorization", "Bearer " + login("qa1"))).andExpect(status().isForbidden());
         // 搜索不能反推金额：没权限的人搜数字搜不到，有权限的搜得到
-        assertThat(body(read(viewer, "/api/audit?q=7391.2377")).size()).isEqualTo(0);
-        assertThat(body(read(viewer, "/api/audit?q=22173.71")).size()).isEqualTo(0);
-        assertThat(body(read(fin, "/api/audit?q=7391.2377")).size()).isGreaterThan(0);
+        // 审计日志只给管理员、质量检验和质量安全负责人，质量岗位没有价格权限
+        String qa = login("qa1");
+        String admin = login("admin", "Admin@123456");
+        read(viewer, "/api/audit?q=7391.2377").andExpect(status().isForbidden());
+        read(fin, "/api/audit?q=7391.2377").andExpect(status().isForbidden());
+        assertThat(body(read(qa, "/api/audit?q=7391.2377").andExpect(status().isOk())).size()).isEqualTo(0);
+        assertThat(body(read(qa, "/api/audit?q=22173.71").andExpect(status().isOk())).size()).isEqualTo(0);
+        assertThat(body(read(admin, "/api/audit?q=7391.2377")).size()).isGreaterThan(0);
         // 遮盖只影响读取：操作本身还查得到，审计原文没有被改
-        String masked = text(read(viewer, "/api/audit?q=" + st.get("statementNo").asText()));
+        String masked = text(read(qa, "/api/audit?q=" + st.get("statementNo").asText()));
         assertThat(masked).contains("生成对账单").contains("含金额").doesNotContain("22173.71");
-        assertThat(text(read(fin, "/api/audit?q=" + st.get("statementNo").asText()))).contains("22173.71");
+        assertThat(text(read(admin, "/api/audit?q=" + st.get("statementNo").asText()))).contains("22173.71");
         // 有权限的人确实看得到，上面不是因为数据没进去才通过的
         assertThat(text(read(buyer, "/api/purchase-orders/" + poId))).contains("7391.2377");
     }
@@ -809,7 +814,7 @@ class SourcingSettlementTest {
 
         String viewer = login("viewer1");
         assertThat(text(read(viewer, "/api/dashboard"))).contains(no, "对账发票待更正").doesNotContain("804947.42");
-        assertThat(text(read(viewer, "/api/audit?limit=300"))).doesNotContain("804947.42");
+        assertThat(text(read(login("qa1"), "/api/audit?limit=300").andExpect(status().isOk()))).doesNotContain("804947.42");
         assertThat(text(read(login("invoice_other_s"), "/api/portal/supplier/statements"))).doesNotContain(no, reason);
         read(sup, "/api/portal/supplier/statements").andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].invoiceReturns[0].reason").value(reason));
