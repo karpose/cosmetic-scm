@@ -304,7 +304,7 @@ public class RetainSiteService {
     }
 
     private static boolean fixed(RetainSite s, Usage u) {
-        return s.getReportDate() != null || (u != null && u.count() > 0);
+        return s.getUsedSince() != null || s.getReportDate() != null || (u != null && u.count() > 0);
     }
 
     private List<SiteView> views(List<RetainSite> list) {

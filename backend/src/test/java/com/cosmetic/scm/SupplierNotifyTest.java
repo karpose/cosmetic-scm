@@ -40,13 +40,13 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 
 /** 供应商提醒：只含本单位的事；内部没待办也要发；手工发送不打扰供应商；发失败不影响别人。 */
@@ -70,7 +70,7 @@ class SupplierNotifyTest {
     @Autowired TimeProvider time;
     @Autowired com.cosmetic.scm.sourcing.RfqRepository rfqs;
     @Autowired com.cosmetic.scm.sourcing.RfqSupplierRepository invited;
-    @MockBean JavaMailSender mail;
+    @MockitoBean JavaMailSender mail;
 
     private Partner other;
 

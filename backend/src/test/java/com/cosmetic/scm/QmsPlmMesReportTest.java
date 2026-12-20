@@ -98,13 +98,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -151,7 +151,7 @@ class QmsPlmMesReportTest {
     @Autowired PlanningService planning;
     @Autowired SalesOrderRepository salesOrders;
     @Autowired SoLineRepository soLines;
-    @MockBean JavaMailSender mail;
+    @MockitoBean JavaMailSender mail;
 
     private AppUser user(String name) {
         return users.findByUsername(name).orElseThrow();
@@ -808,6 +808,20 @@ class QmsPlmMesReportTest {
         assertThat(b.getQtyIn()).isEqualByComparingTo("12");
         assertThat(inventory.onHand(b.getId())).isEqualByComparingTo("12");
 
+        var fg = opening.run(new OpeningStockService.OpeningReq(List.of(
+                row("FG-SER-001", "MULTI-FG", "WH-MAIN", "5", REL, "QC", null, null),
+                row("FG-SER-001", "MULTI-FG", other, "7", REL, "QC", 3, "B-12")), false, DEMO), user("qso1"));
+        assertThat(fg.errors()).isEmpty();
+        Long fgId = batches.findAll().stream().filter(x -> x.getBatchNo().equals("MULTI-FG")).findFirst().orElseThrow().getId();
+        assertThat(retainSamples.findAll()).filteredOn(x -> x.getBatchId().equals(fgId)).singleElement()
+                .satisfies(x -> {
+                    assertThat(x.getQty()).isEqualTo(3);
+                    assertThat(x.getLocation()).isEqualTo("B-12");
+                });
+        var inconsistent = opening.run(new OpeningStockService.OpeningReq(List.of(
+                row("FG-SER-001", "MULTI-BAD", "WH-MAIN", "5", REL, "QC", 3, "B-12"),
+                row("FG-SER-001", "MULTI-BAD", other, "7", REL, "QC", 4, "B-12")), true, null), null);
+        assertThat(inconsistent.errors()).singleElement().satisfies(e -> assertThat(e.line()).isEqualTo(3));
         var conflict = opening.run(new OpeningStockService.OpeningReq(List.of(
                 row("RM-GLY-002", "MULTI-2", "WH-MAIN", "5", BatchStatus.QUARANTINE, null, null, null),
                 row("RM-SQU-005", "MULTI-2", other, "7", BatchStatus.QUARANTINE, null, null, null),
