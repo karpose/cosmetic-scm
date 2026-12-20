@@ -18,7 +18,7 @@
       </router-link>
     </div>
 
-    <div v-if="data" class="grid2">
+    <div v-if="data" :class="{ grid2: canSeeAudit }">
       <el-card shadow="never">
         <template #header>
           <div class="card-h">
@@ -51,7 +51,7 @@
           </li>
         </ul>
       </el-card>
-      <el-card shadow="never">
+      <el-card v-if="canSeeAudit" shadow="never">
         <template #header><div class="card-h"><b>最近操作</b><router-link class="small" to="/audit">全部审计日志</router-link></div></template>
         <el-empty v-if="!data.recent.length" description="还没有操作记录" :image-size="60" />
         <ul v-else class="list">
@@ -76,7 +76,11 @@ import BatchNo from '../components/BatchNo.vue'
 import ExportButton from '../components/ExportButton.vue'
 import LoadError from '../components/LoadError.vue'
 import { fmtTime } from '../utils/format'
+import { useAuth } from '../stores/auth'
 
+// 审计日志只给管理员、质量检验和质量安全负责人看，其他岗位不显示“最近操作”
+const auth = useAuth()
+const canSeeAudit = computed(() => auth.hasAny('ADMIN', 'QA', 'QSO'))
 const data = ref(null)
 const loading = ref(false)
 const error = ref('')

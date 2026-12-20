@@ -146,8 +146,7 @@ const groups = computed(() => {
         { path: '/artworks', title: '标签设计稿', icon: Picture },
         { path: '/docs', title: '受控文件', icon: Files },
         { path: '/changes', title: '变更控制', icon: Switch },
-        { path: '/serials', title: '一物一码', icon: Postcard },
-        { path: '/audit', title: '审计日志', icon: Document }
+        { path: '/serials', title: '一物一码', icon: Postcard }
       ]
     },
     { title: '基础', items: [{ path: '/master', title: '主数据', icon: Coin }, { path: '/formulas', title: '配方与备案', icon: Notebook }] }
@@ -158,6 +157,8 @@ const groups = computed(() => {
   } else if (auth.hasAny('SALES')) {
     list[1].items.splice(3, 0, { path: '/settlement', title: '对账结算', icon: Coin })
   }
+  // 审计日志只给管理员、质量检验和质量安全负责人
+  if (auth.hasAny('ADMIN', 'QA', 'QSO')) list[2].items.push({ path: '/audit', title: '审计日志', icon: Document })
   if (auth.hasAny('ADMIN', 'MASTER_DATA', 'QA', 'QSO')) list[3].items.push({ path: '/golive', title: '上线检查', icon: Finished })
   if (auth.hasAny('ADMIN')) {
     list[3].items.push({ path: '/users', title: '账号与权限', icon: User })

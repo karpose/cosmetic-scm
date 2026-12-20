@@ -216,6 +216,9 @@ public class ReportService {
         if ("golive-checklist".equals(key) && !goliveReportAllowed()) {
             throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "没有权限导出上线检查报告");
         }
+        if ("audit".equals(key) && !AuditService.viewAllowed()) {
+            throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "审计日志只有系统管理员、质量检验和质量安全负责人可以导出");
+        }
         if (("users".equals(key) || "notification-logs".equals(key)) && !adminReportAllowed()) {
             throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "仅系统管理员可导出该管理台账");
         }

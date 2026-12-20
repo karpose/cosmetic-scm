@@ -568,7 +568,8 @@ public class DashboardService {
             todos.add(new Todo("EXPIRED_MATERIAL", "物料已过期", "bad", b.itemName(), b.batchNo(),
                     "剩余 " + plain(b.onHand()) + " " + b.unit() + " · 效期至 " + b.expDate() + "，请报废或判定处理", "/stock"));
         }
-        return new Summary(counts, todos, audit.list(null, 8), todos.size());
+        // 最近操作来自审计日志，只给能看审计的岗位
+        return new Summary(counts, todos, AuditService.viewAllowed() ? audit.list(null, 8) : List.of(), todos.size());
     }
 
     private Todo statementCashTodo(SupplierStatement s, String supplierName, String route, LocalDate today) {

@@ -745,6 +745,14 @@ test('审计日志按日期查询，补货建议显示预测', async ({ page }) 
   await page.locator('.params .el-switch').click()
   await expect(page.locator('.el-table__row').first()).toBeVisible()
 
+  // 审计日志只给管理员、质量检验和质量安全负责人：生产计划看不到入口，直接打开也回到总览，总览不显示最近操作
+  await expect(page.locator('nav').getByRole('link', { name: '审计日志' })).toHaveCount(0)
+  await page.goto('/audit')
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.getByText('最近操作')).toHaveCount(0)
+
+  await login(page, 'qa1')
+  await expect(page.getByText('最近操作')).toBeVisible()
   await page.goto('/audit')
   const inputs = page.locator('.el-date-editor input')
   await inputs.nth(0).fill('2020-01-01')
