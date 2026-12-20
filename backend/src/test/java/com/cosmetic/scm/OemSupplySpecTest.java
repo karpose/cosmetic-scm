@@ -171,6 +171,10 @@ class OemSupplySpecTest {
         ok(call(qso, "/api/quality/specs/" + v2 + "/approve", Map.of("password", PWD)));
         JsonNode outdated = row(read(qa, "/api/oem-supply").get("rows"), "PK-BTL-001");
         assertThat(outdated.get("state").asText()).isEqualTo("OUTDATED");
+        assertThat(btl.get("specNo").asText()).isNotBlank();
+        assertThat(btl.path("lastAck").path("specNo")).isEqualTo(btl.get("specNo"));
+        assertThat(outdated.path("lastAck").path("specNo")).isEqualTo(btl.get("specNo"));
+        assertThat(outdated.path("lastAck").path("specId").asLong()).isEqualTo(oldSpec);
         assertThat(outdated.get("specVersion").asInt()).isEqualTo(2);
         assertThat(read(qso, "/api/dashboard").get("todos").toString()).contains("确认的还是第 1 版");
         call(oem, PORTAL + "/" + oldSpec + "/ack", Map.of()).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("已经换版")));
