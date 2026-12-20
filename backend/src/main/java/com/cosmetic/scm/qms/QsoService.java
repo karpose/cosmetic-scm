@@ -252,7 +252,9 @@ public class QsoService {
             d.setStatus(DelegationStatus.REVOKED);
             d.setRevokedBy(currentUser.usernameOrSystem());
             d.setRevokedAt(time.now());
-            d.setRevokeReason("质量安全负责人更换：" + reason);
+            // 两列都限 300 字，优先完整保留离任原因。
+            String prefixed = "质量安全负责人更换：" + reason;
+            d.setRevokeReason(prefixed.length() <= 300 ? prefixed : reason);
             delegations.save(d);
         }
     }
