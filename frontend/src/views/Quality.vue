@@ -199,7 +199,7 @@
         <el-descriptions-item label="数量 / 效期">{{ fmtQty(rel.batch.qtyIn) }} · {{ fmtDate(rel.batch.mfgDate) }} 至 {{ fmtDate(rel.batch.expDate) }}</el-descriptions-item>
         <el-descriptions-item label="批次追溯"><BatchNo :no="rel.batch.batchNo" /> <span class="muted small">点击查看所用物料批次</span></el-descriptions-item>
       </el-descriptions>
-      <OemQsoReview :review="rel.batch?.qsoReview" />
+      <OemQsoReview :review="rel.batch?.qsoReview" :batch-id="rel.batch?.id" :can-edit="canQc" @changed="refreshReview(rel)" />
       <InspectionPanel v-if="rel.batch" :batch-id="rel.batch.id" :batch-no="rel.batch.batchNo" :can-record="canQc" :can-void="canRelease" @loaded="onRelPanel" />
       <el-form label-position="top" style="margin-top:12px" @submit.prevent>
         <el-form-item label="放行检查">
@@ -242,6 +242,7 @@
     <!-- 成品检验（质检员录结果，上市放行由 QSO 签） -->
     <el-dialog v-model="ins.visible" :title="`检验记录：${ins.batch?.batchNo || ''}`" width="560px">
       <p v-if="ins.batch" style="margin:0">{{ ins.batch.itemName }} · {{ fmtQty(ins.batch.qtyIn) }}</p>
+      <OemQsoReview :review="ins.batch?.qsoReview" :batch-id="ins.batch?.id" :can-edit="canQc" @changed="refreshReview(ins)" />
       <InspectionPanel v-if="ins.batch" :batch-id="ins.batch.id" :batch-no="ins.batch.batchNo" :can-record="canQc" :can-void="canRelease" />
       <template #footer><el-button @click="ins.visible = false">关闭</el-button></template>
     </el-dialog>
@@ -332,6 +333,13 @@ function onRelPanel(p) {
 function openInspect(batch) {
   Object.assign(ins, { visible: true, batch })
 }
+// 登记或作废线下审核后重新读待放行列表，弹窗里换成同一批次的新数据（核对结果随之更新）
+async function refreshReview(dialog) {
+  const id = dialog.batch?.id
+  await load()
+  const fresh = q.pendingRelease.find((b) => b.id === id)
+  if (fresh && dialog.batch?.id === id) dialog.batch = fresh
+}
 
 async function load() {
   loading.value = true
@@ -377,7 +385,7 @@ function openRelease(batch) {
   })
   // 留样地点（检查要点第 15 项）：不选的话后端用默认地点；没有登记地点的只填存放位置
   http.get('/qms/retain-sites', { silent: true }).then((list) => {
-    if (rel.batch !== batch) return
+    if (rel.batch?.id !== batch.id) return
     rel.sites = list.filter((x) => x.active)
     const def = rel.sites.find((x) => x.defaultSite) || (rel.sites.length === 1 ? rel.sites[0] : null)
     rel.retainSiteId = def ? def.id : null

@@ -54,4 +54,7 @@ public class QualityDecision {
     private String signedByName;
 
     private LocalDateTime signedAt;
+
+    /** 上市放行时受托厂负责人审核的核对结果（OemQsoRule.Status 的名称）。自产、期初和 V60 以前的放行为空。 */
+    private String oemQsoStatus;
 }

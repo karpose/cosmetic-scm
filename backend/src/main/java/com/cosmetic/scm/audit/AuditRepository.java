@@ -42,12 +42,15 @@ public interface AuditRepository extends JpaRepository<AuditLog, Long> {
         long getTotal();
     }
 
+    /** 只数业务动作：登录、改密、导出、手工发提醒这类不涉及业务数据的记录不算，否则当天有人登录就看不出断档。 */
     @Query("""
             select cast(a.createdAt as LocalDate) as logDate, count(a) as total from AuditLog a
             where a.createdAt >= :start and a.createdAt < :end
+              and a.action not in :excluded and a.action not like '导出%'
             group by cast(a.createdAt as LocalDate)
             """)
-    List<DailyCount> dailyCounts(@Param("start") LocalDateTime start, @Param("end") LocalDateTime end);
+    List<DailyCount> businessDailyCounts(@Param("start") LocalDateTime start, @Param("end") LocalDateTime end,
+                                         @Param("excluded") java.util.Collection<String> excluded);
 
     /** 用实际建单、开案或签批时间，避免把补录的业务日期当作操作日。 */
     @Query("""
