@@ -200,6 +200,21 @@ class ArSettlementTest {
                 .andExpect(jsonPath("$.financeSyncStatus").value("SYNCED"))
                 .andExpect(jsonPath("$.extVoucherNo").value("AR-VOUCH-042"));
 
+        SoLine another = new SoLine();
+        another.setSoId(so.getId());
+        another.setItemId(fg.getId());
+        another.setQty(BigDecimal.ONE);
+        another.setUnitPrice(BigDecimal.TEN);
+        soLines.save(another);
+        var other = body(call(sales, "/api/ar-statements", Map.of(
+                "customerId", customer.getId(), "periodTo", d(0).toString())).andExpect(status().isOk()));
+        var reused = new java.util.HashMap<>(cb);
+        reused.put("statementNo", other.get("statementNo").asText());
+        mvc.perform(post("/api/integration/finance/receipts")
+                        .header("X-Api-Key", API_KEY).contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(reused)))
+                .andExpect(status().isConflict());
+
         // 失败的回调也写接口日志（业务事务回滚了，日志另开事务）
         mvc.perform(post("/api/integration/finance/receipts")
                         .header("X-Api-Key", API_KEY).contentType(MediaType.APPLICATION_JSON)
