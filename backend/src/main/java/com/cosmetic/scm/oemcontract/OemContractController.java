@@ -34,6 +34,11 @@ public class OemContractController {
         return service.overview();
     }
 
+    @GetMapping("/roster")
+    public List<OemRoster.Row> roster() {
+        return service.roster();
+    }
+
     @GetMapping("/orders")
     public List<OemContractService.OrderCheck> orders() {
         return service.orderChecks();

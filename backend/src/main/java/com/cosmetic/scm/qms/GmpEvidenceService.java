@@ -14,6 +14,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import com.cosmetic.scm.domain.rules.OemQsoRule;
+import com.cosmetic.scm.oemcontract.OemRoster;
 import com.cosmetic.scm.oemqso.OemQsoRepository;
 import com.cosmetic.scm.oemqso.OemQsoTerms;
 import com.cosmetic.scm.audit.AuditRepository;
@@ -30,7 +31,6 @@ import com.cosmetic.scm.domain.FilingStatus;
 import com.cosmetic.scm.domain.ItemType;
 import com.cosmetic.scm.domain.MoStatus;
 import com.cosmetic.scm.domain.MoType;
-import com.cosmetic.scm.domain.PartnerKind;
 import com.cosmetic.scm.domain.QcStage;
 import com.cosmetic.scm.domain.ReturnDisposition;
 import com.cosmetic.scm.domain.Role;
@@ -83,6 +83,7 @@ public class GmpEvidenceService {
     private final MasterLookup lookup;
     private final MfgOrderRepository mfgOrders;
     private final SupplierAuditRepository audits;
+    private final com.cosmetic.scm.attachment.AttachmentRepository attachments;
     private final UserRepository users;
     private final ControlledDocRepository docs;
     private final com.cosmetic.scm.plm.DocRevisionRepository revisions;
@@ -233,10 +234,6 @@ public class GmpEvidenceService {
 
     // ---- 委托资格和受托生产企业 ----
 
-    private List<Partner> oemFactories(Ctx c) {
-        return c.partners().values().stream().filter(p -> p.getKind() == PartnerKind.OEM).sorted(Comparator.comparing(Partner::getCode)).toList();
-    }
-
     /** 期间内下过或在做委托单的受托厂。 */
     private Set<Long> activeFactories(Ctx c) {
         return c.orders().stream()
@@ -386,26 +383,42 @@ public class GmpEvidenceService {
     }
 
     private Evidence oemList(Ctx c) {
-        List<Partner> all = oemFactories(c);
-        List<com.cosmetic.scm.domain.rules.ContractCoverage.Term> terms = com.cosmetic.scm.oemcontract.OemContractTerms.ofFactories(oemContracts, oemContractProducts,
-                all.stream().map(Partner::getId).toList());
-        List<String> details = all.stream().map(p -> p.getName() + "（" + p.getCode() + "）许可证 " + (p.getLicenseNo() == null ? "未登记" : p.getLicenseNo())
-                + (p.getLicenseExpiry() == null ? "" : "，有效期至 " + p.getLicenseExpiry()) + marked(p) + (p.isQualified() ? "" : "，已停用")
-                + contractsOf(terms, p.getId(), c.today())).toList();
-        long missing = all.stream().filter(p -> p.getLicenseNo() == null || p.getLicenseNo().isBlank()).count();
-        return new Evidence(7, missing > 0 ? "WARN" : "INFO", "主数据里有受托生产企业 " + all.size() + " 家" + (missing > 0 ? "，其中 " + missing + " 家没有登记许可证编号" : "")
-                + "；委托合同见第 8 项，审核评估见第 6 项，其他资料请在往来单位的附件里核对。", limit(details));
+        List<OemRoster.Row> rows = OemRoster.load(oemContracts, oemContractProducts, mfgOrders, attachments, audits,
+                ids -> ids.stream().map(c.items()::get).filter(Objects::nonNull).toList(),
+                ids -> ids.stream().map(c.partners()::get).filter(Objects::nonNull).toList(), c.today());
+        Set<Long> active = activeFactories(c);
+        Set<Long> checked = new java.util.HashSet<>();
+        List<String> problems = new ArrayList<>();
+        List<String> details = new ArrayList<>();
+        for (var r : rows) {
+            String factory = r.factoryName() + marked(c.partners().get(r.factoryId())) + (r.disabled() ? "，已停用" : "");
+            if (active.contains(r.factoryId()) && checked.add(r.factoryId())) {
+                List<String> gaps = r.missing();
+                if (!gaps.isEmpty()) {
+                    problems.add(factory + "：缺" + String.join("、", gaps));
+                }
+            }
+            details.add(r.fgCode() + " " + r.fgName() + (r.filingNo() == null ? "" : "（" + r.filingNo() + "）") + " · " + factory
+                    + "，许可证 " + (r.licenseNo() == null ? "未登记" : r.licenseNo())
+                    + (r.licenseExpiry() == null ? "" : "，有效期至 " + r.licenseExpiry())
+                    + (r.address() == null ? "" : "，地址 " + r.address()) + (r.contact() == null ? "" : "，联系方式 " + r.contact())
+                    + (r.contracts().isEmpty() ? "，无已签批合同" : "，" + r.contractText())
+                    + "，累计委托 " + r.orderCount() + " 单"
+                    + (r.orderCount() == 0 ? "" : "（首次 " + r.firstOrderDate() + "，最近 " + r.lastOrderDate() + "）")
+                    + "，管理档案" + (r.archive().complete() ? "完整" : "不完整"));
+        }
+        String scope = "名录 " + rows.size() + " 行，期间内有业务的受托厂 " + active.size() + " 家。";
+        if (!problems.isEmpty()) {
+            String summary = scope + problems.size() + " 家缺少企业信息或管理档案。";
+            problems.addAll(details);
+            return new Evidence(7, "WARN", summary, limit(problems));
+        }
+        return new Evidence(7, "OK", scope + "期间内未发现企业信息或管理档案缺项。", limit(details));
     }
 
     private static String marked(Partner p) {
         List<String> m = com.cosmetic.scm.domain.rules.LicenseScope.required(p.isLicenseEyeCare(), p.isLicenseChildCare());
         return m.isEmpty() ? "" : "，许可项目标注具备" + String.join("、", m) + "生产条件";
-    }
-
-    private static String contractsOf(List<com.cosmetic.scm.domain.rules.ContractCoverage.Term> terms, Long factoryId, LocalDate today) {
-        List<String> nos = terms.stream().filter(t -> t.factoryId().equals(factoryId) && t.inForce(today))
-                .map(t -> t.contractNo() + "（至 " + t.validTo() + "）").toList();
-        return nos.isEmpty() ? "，没有执行中的委托生产合同" : "，执行中的合同 " + String.join("、", nos);
     }
 
     /**

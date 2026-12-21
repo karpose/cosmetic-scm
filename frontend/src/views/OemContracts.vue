@@ -7,7 +7,8 @@
       </div>
       <div class="toolbar">
         <el-button :loading="loader.loading.value" @click="load">刷新</el-button>
-        <ExportButton report="oem-contracts" />
+        <ExportButton v-if="tab === 'roster'" report="oem-roster" label="导出名录 Excel" />
+        <ExportButton v-else report="oem-contracts" />
         <el-button v-if="canEdit" type="primary" @click="openCreate">登记合同</el-button>
       </div>
     </div>
@@ -68,6 +69,9 @@
               </el-table-column>
             </el-table>
           </el-card>
+        </el-tab-pane>
+        <el-tab-pane label="受托生产企业名录" name="roster">
+          <OemRosterPane v-if="tab === 'roster'" :key="dataVersion" />
         </el-tab-pane>
       </el-tabs>
     </template>
@@ -174,6 +178,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
+import OemRosterPane from '../components/OemRosterPane.vue'
 import AttachmentList from '../components/AttachmentList.vue'
 import ExportButton from '../components/ExportButton.vue'
 import LoadError from '../components/LoadError.vue'
@@ -197,12 +202,14 @@ const onResize = () => { narrow.value = window.innerWidth <= 768 }
 
 const data = ref(null)
 const orders = ref([])
-const tab = ref(route.query.tab === 'orders' ? 'orders' : 'contracts')
+const dataVersion = ref(0)
+const tab = ref(['orders', 'roster'].includes(route.query.tab) ? route.query.tab : 'contracts')
 const uncovered = computed(() => orders.value.filter((o) => !o.covered).length)
 const loader = useLoader(async () => {
   const [o, os] = await Promise.all([http.get('/oem-contracts'), http.get('/oem-contracts/orders')])
   data.value = o
   orders.value = os
+  dataVersion.value++
 })
 const load = () => loader.run()
 onMounted(() => { load(); rd.ready(); window.addEventListener('resize', onResize) })

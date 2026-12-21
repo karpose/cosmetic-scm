@@ -2129,6 +2129,24 @@ test('质量安全负责人：管理员登记任职、上传任命文件签批�
   await expect(row).toContainText('已撤销')
 })
 
+test('受托生产企业名录：直达页签，按成品查委托记录和管理档案', async ({ page }) => {
+  await login(page, 'qa1')
+  await page.goto('/oem-contracts?tab=roster')
+  await expect(page.getByRole('tab', { name: '受托生产企业名录' })).toHaveAttribute('aria-selected', 'true')
+  await page.getByRole('textbox', { name: '筛选受托生产企业名录' }).fill('FG-SER-001')
+  const entry = page.getByRole('article').filter({ hasText: '禾川生物' }).first()
+  await expect(entry).toContainText('FG-SER-001')
+  await expect(entry).toContainText('管理档案')
+  await expect(entry).toContainText('最近委托')
+  await expect(page.getByRole('button', { name: '导出名录 Excel' })).toBeVisible()
+  await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+  const bad = await page.locator('main').evaluate(async (e) => {
+    const r = await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })
+    return r.violations.map((v) => `${v.id} ×${v.nodes.length}：${v.nodes[0].target[0]}`)
+  })
+  expect(bad).toEqual([])
+})
+
 test('委托生产合同：登记、上传扫描件、QSO 逐项确认签批；委托单有了合同依据，下单时能看到', async ({ page }) => {
   await login(page, 'purchase1')
   await page.goto('/oem-contracts')

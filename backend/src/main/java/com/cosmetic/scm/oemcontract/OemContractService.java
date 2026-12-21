@@ -33,10 +33,13 @@ import com.cosmetic.scm.domain.rules.ContractCoverage.Term;
 import com.cosmetic.scm.master.BomLineRepository;
 import com.cosmetic.scm.master.BomRepository;
 import com.cosmetic.scm.master.Item;
+import com.cosmetic.scm.master.ItemRepository;
 import com.cosmetic.scm.master.MasterLookup;
 import com.cosmetic.scm.master.Partner;
+import com.cosmetic.scm.master.PartnerRepository;
 import com.cosmetic.scm.production.MfgOrder;
 import com.cosmetic.scm.production.MfgOrderRepository;
+import com.cosmetic.scm.qms.SupplierAuditRepository;
 import com.cosmetic.scm.security.AppUser;
 import com.cosmetic.scm.security.CurrentUser;
 import com.cosmetic.scm.security.SignatureService;
@@ -95,6 +98,9 @@ public class OemContractService {
     private final BomLineRepository bomLines;
     private final AttachmentRepository attachments;
     private final MasterLookup lookup;
+    private final ItemRepository items;
+    private final PartnerRepository partners;
+    private final SupplierAuditRepository supplierAudits;
     private final SignatureService signature;
     private final DocNoService docNo;
     private final AuditService audit;
@@ -165,6 +171,11 @@ public class OemContractService {
     }
 
     // ---------- 查询 ----------
+
+    @Transactional(readOnly = true)
+    public List<OemRoster.Row> roster() {
+        return OemRoster.load(contracts, contractProducts, orders, attachments, supplierAudits, items::findAllById, partners::findAllById, time.today());
+    }
 
     @Transactional(readOnly = true)
     public Overview overview() {

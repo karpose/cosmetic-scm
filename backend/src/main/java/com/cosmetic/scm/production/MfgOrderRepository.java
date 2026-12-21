@@ -15,6 +15,23 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface MfgOrderRepository extends JpaRepository<MfgOrder, Long> {
 
+    interface OemOrderSummary {
+        Long getFactoryId();
+        Long getFgItemId();
+        java.time.LocalDateTime getFirstOrderAt();
+        java.time.LocalDateTime getLastOrderAt();
+        Long getOrderCount();
+    }
+
+    @Query("""
+            select m.factoryId as factoryId, m.fgItemId as fgItemId,
+                   min(m.createdAt) as firstOrderAt, max(m.createdAt) as lastOrderAt, count(m) as orderCount
+            from MfgOrder m
+            where m.moType = com.cosmetic.scm.domain.MoType.OEM and m.status <> com.cosmetic.scm.domain.MoStatus.CANCELLED
+            group by m.factoryId, m.fgItemId
+            """)
+    List<OemOrderSummary> summarizeOemOrders();
+
     List<MfgOrder> findTop300ByOrderByIdDesc();
 
     List<MfgOrder> findAllByOrderByIdDesc();
