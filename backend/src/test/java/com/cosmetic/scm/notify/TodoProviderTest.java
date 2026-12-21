@@ -63,7 +63,7 @@ class TodoProviderTest {
     @Test
     void providersKeepTheOriginalDashboardOrder() {
         assertThat(providers).extracting(p -> p.getClass().getSimpleName()).containsExactly(
-                "RegulatoryTodoProvider", "PlmReviewTodoProvider", "SalesRecordTodoProvider", "QsoTodoProvider",
+                "RegulatoryTodoProvider", "PlmReviewTodoProvider", "SalesRecordTodoProvider", "OrgTodoProvider", "QsoTodoProvider",
                 "OemContractTodoProvider", "OemSupervisionTodoProvider", "OemSupplyTodoProvider",
                 "StorageTodoProvider", "TransportTodoProvider", "BatchCorrectionTodoProvider", "RetainSiteTodoProvider", "RetainObservationTodoProvider",
                 "RecallReportTodoProvider", "RecallDrillTodoProvider", "SelfCheckTodoProvider", "PlmControlTodoProvider", "QualitySpecTodoProvider",
@@ -91,6 +91,8 @@ class TodoProviderTest {
         assertRoles("NPD_LATE", Role.MASTER_DATA);
         assertRoles("PRICE_EXPIRING", Role.PURCHASE, Role.FINANCE);
         assertRoles("STABILITY_CORRECTION", Role.QSO);
+        assertRoles("ORG_LEGAL_REP", Role.ADMIN, Role.QSO);
+        assertRoles("QSO_DELEGATION_CONSENT", Role.QSO);
     }
 
     private void assertRoles(String kind, Role... expected) {

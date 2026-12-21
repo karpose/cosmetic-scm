@@ -122,7 +122,8 @@ class QsoHandoverRaceTest {
                         start.await(10, TimeUnit.SECONDS);
                         return call(token, "/api/qso/delegations", Map.of("delegateUsername", "qa1", "duties", List.of("RELEASE"),
                                 "scope", "协助成品上市放行的记录审核", "validFrom", time.today().toString(),
-                                "validTo", time.today().plusMonths(3).toString(), "password", signPwd));
+                                "validTo", time.today().plusMonths(3).toString(), "consentOn", time.today().toString(),
+                                "qualification", "化学本科，质量检验 3 年", "password", signPwd));
                     }));
                 }
                 assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();

@@ -151,7 +151,7 @@ class GmpEvidenceTest {
         db.update("insert into app_user_role(user_id, role_name) select id, 'SALES' from app_user where username = 'dealer1'");
         var missing = item(1, time.today());
         assertThat(missing.level()).isEqualTo("WARN");
-        assertThat(missing.details()).contains("注册备案", "质量", "生产或采购", "销售");
+        assertThat(missing.details().toString()).contains("注册备案", "质量", "生产或采购", "销售");
     }
 
     @Test

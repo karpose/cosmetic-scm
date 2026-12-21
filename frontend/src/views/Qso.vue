@@ -44,7 +44,7 @@
         <el-tab-pane :label="`协助履职授权（${data.delegations.length}）`" name="delegations">
           <el-card shadow="never" body-style="padding:0 0 8px">
             <el-table :data="data.delegations" empty-text="还没有授权">
-              <el-table-column label="编号" width="140"><template #default="{ row }"><span class="mono">{{ row.delegationNo }}</span><div class="muted small">{{ row.grantedBy }} 授权</div></template></el-table-column>
+              <el-table-column label="编号" width="140"><template #default="{ row }"><span class="mono">{{ row.delegationNo }}</span><div class="muted small">{{ row.grantedBy }} 授权</div><div v-if="row.consentMissing" class="warn small">没有登记法定代表人书面同意</div></template></el-table-column>
               <el-table-column label="被授权人" min-width="110"><template #default="{ row }">{{ row.delegateName }}<div class="muted small mono">{{ row.delegateUsername }}</div></template></el-table-column>
               <el-table-column label="职责和事项" min-width="200"><template #default="{ row }">{{ row.dutyLabels }}<div class="muted small">{{ row.scope }}</div></template></el-table-column>
               <el-table-column label="期限" width="175"><template #default="{ row }"><span class="mono small">{{ row.validFrom }} 至 {{ row.validTo }}</span><div v-if="row.expiringSoon" class="warn small">快到期</div></template></el-table-column>
@@ -162,8 +162,10 @@
           <el-form-item label="开始日期"><el-date-picker id="dl-from" v-model="dl.validFrom" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
           <el-form-item label="结束日期"><el-date-picker id="dl-to" v-model="dl.validTo" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
         </div>
-        <el-form-item label="签批密码"><el-input id="dl-pwd" v-model="dl.password" type="password" show-password autocomplete="current-password" /></el-form-item>
-        <p class="muted small">每份授权最长 12 个月，到期前 30 天提醒；建立和组织实施质量管理体系、产品质量安全问题决策（第七条第一、二项）不能授权。被授权人要具备相应资质和能力，授权期间至少每 6 个月记录一次监督情况。被授权人如还没有“质量安全负责人”角色，请管理员在账号与权限里加上。</p>
+        <el-form-item label="被授权人的资质和履职能力"><el-input id="dl-qual" v-model="dl.qualification" type="textarea" :rows="2" maxlength="300" placeholder="如：药学本科，3 年化妆品质量检验和放行审核经验" /></el-form-item>
+        <el-form-item label="法定代表人书面同意的日期"><el-date-picker id="dl-consent" v-model="dl.consentOn" type="date" value-format="YYYY-MM-DD" :disabled-date="afterToday" style="width:100%" /></el-form-item>
+        <el-form-item label="签批密码"><el-input id="dl-pwd" v-model="dl.password" type="password" show-password autocomplete="current-password" @keydown.enter.prevent="submitDelegate" /></el-form-item>
+        <p class="muted small">协助履职要经法定代表人书面同意（《企业落实化妆品质量安全主体责任监督管理规定》第十四条），同意人取“组织机构”里在任的法定代表人，签好的同意书在授权详情里上传。每份授权最长 12 个月，到期前 30 天提醒；建立和组织实施质量管理体系、产品质量安全问题决策（第七条第一、二项）不能授权。被授权人要具备相应资质和能力，授权期间至少每 6 个月记录一次监督情况。被授权人如还没有“质量安全负责人”角色，请管理员在账号与权限里加上。</p>
       </el-form>
       <template #footer>
         <el-button @click="dl.visible = false">取消</el-button>
@@ -178,6 +180,19 @@
         <p class="small"><b>职责：</b>{{ dd.row.dutyLabels }}</p>
         <p class="small"><b>事项：</b>{{ dd.row.scope }}</p>
         <p class="small"><b>期限：</b>{{ dd.row.validFrom }} 至 {{ dd.row.validTo }}；{{ dd.row.grantedBy }} {{ fmtTime(dd.row.grantedAt) }} 签批</p>
+        <p v-if="dd.row.qualification" class="small"><b>被授权人资质：</b>{{ dd.row.qualification }}</p>
+        <p v-if="dd.row.consentOn" class="small"><b>法定代表人书面同意：</b>{{ dd.row.consentBy }} {{ dd.row.consentOn }} 同意<span v-if="dd.row.consentRecordedBy" class="muted">（{{ dd.row.consentRecordedBy }} 补登）</span></p>
+        <template v-else>
+          <el-alert type="warning" :closable="false" show-icon title="这份授权没有登记法定代表人书面同意" description="按授权时的书面同意补登日期和被授权人资质，并上传同意书。" style="margin-bottom:8px" />
+          <el-form v-if="canManage(dd.row)" label-position="top" class="consent-form" @submit.prevent>
+            <div class="form-row">
+              <el-form-item label="书面同意的日期"><el-date-picker id="cs-date" v-model="cs.consentOn" type="date" value-format="YYYY-MM-DD" :disabled-date="afterToday" style="width:100%" /></el-form-item>
+              <el-form-item label="被授权人的资质和履职能力"><el-input id="cs-qual" v-model="cs.qualification" maxlength="300" @keydown.enter.prevent="submitConsent" /></el-form-item>
+            </div>
+            <el-button type="primary" :loading="cs.saving" @click="submitConsent">补登书面同意</el-button>
+          </el-form>
+        </template>
+        <AttachmentList owner-type="QSO_DELEGATION" :owner-id="dd.row.id" :can-upload="canManage(dd.row)" title="授权书和法定代表人书面同意" />
         <p v-if="dd.row.revokedBy" class="small"><b>撤销：</b>{{ dd.row.revokedBy }} {{ fmtTime(dd.row.revokedAt) }}，{{ dd.row.revokeReason }}</p>
         <h4>监督记录</h4>
         <el-timeline v-if="dd.row.reviews.length">
@@ -292,19 +307,22 @@ async function endAppointment(row) {
 
 // 授权
 const delegateOptions = computed(() => (data.value?.staff || []).filter((u) => u.code !== auth.user?.username))
-const dl = reactive({ visible: false, saving: false, delegateUsername: '', duties: [], scope: '', validFrom: '', validTo: '', password: '' })
+const dl = reactive({ visible: false, saving: false, delegateUsername: '', duties: [], scope: '', validFrom: '', validTo: '', consentOn: '', qualification: '', password: '' })
+const afterToday = (d) => d > endOfToday
 function openDelegate() {
   const d = new Date(`${today()}T00:00:00`)
   d.setMonth(d.getMonth() + 6)
   const to = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-  Object.assign(dl, { visible: true, saving: false, delegateUsername: '', duties: [], scope: '', validFrom: today(), validTo: to, password: '' })
+  Object.assign(dl, { visible: true, saving: false, delegateUsername: '', duties: [], scope: '', validFrom: today(), validTo: to, consentOn: today(), qualification: '', password: '' })
 }
 async function submitDelegate() {
   if (!dl.delegateUsername || !dl.duties.length || !dl.scope.trim() || !dl.validFrom || !dl.validTo) return ElMessage.warning('请选择被授权人和职责，写明事项和期限')
+  if (!dl.qualification.trim() || !dl.consentOn) return ElMessage.warning('请写明被授权人的资质，选择法定代表人书面同意的日期')
   if (!dl.password) return ElMessage.warning('请输入签批密码')
+  if (dl.saving) return
   dl.saving = true
   try {
-    const d = await http.post('/qso/delegations', { delegateUsername: dl.delegateUsername, duties: dl.duties, scope: dl.scope, validFrom: dl.validFrom, validTo: dl.validTo, password: dl.password })
+    const d = await http.post('/qso/delegations', { delegateUsername: dl.delegateUsername, duties: dl.duties, scope: dl.scope, validFrom: dl.validFrom, validTo: dl.validTo, consentOn: dl.consentOn, qualification: dl.qualification, password: dl.password })
     ElMessage.success(`授权 ${d.delegationNo} 已签发`)
     dl.visible = false
     tab.value = 'delegations'
@@ -314,8 +332,23 @@ async function submitDelegate() {
   }
 }
 const dd = reactive({ visible: false, row: null })
+const cs = reactive({ saving: false, consentOn: '', qualification: '' })
 function openDelegation(row) {
   Object.assign(dd, { visible: true, row })
+  Object.assign(cs, { saving: false, consentOn: row.validFrom <= today() ? row.validFrom : today(), qualification: row.qualification || '' })
+}
+async function submitConsent() {
+  if (!cs.consentOn || !cs.qualification.trim()) return ElMessage.warning('请选择书面同意的日期，写明被授权人的资质')
+  if (cs.saving) return
+  cs.saving = true
+  try {
+    const d = await http.post(`/qso/delegations/${dd.row.id}/consent`, { consentOn: cs.consentOn, qualification: cs.qualification })
+    ElMessage.success('已补登法定代表人书面同意')
+    dd.row = { ...dd.row, ...d }
+    load()
+  } finally {
+    cs.saving = false
+  }
 }
 async function revoke(row) {
   let note

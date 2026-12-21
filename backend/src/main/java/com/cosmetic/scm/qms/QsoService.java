@@ -65,6 +65,7 @@ public class QsoService {
     private final QsoAppointmentRepository appointments;
     private final QsoDelegationRepository delegations;
     private final QsoDelegationReviewRepository reviews;
+    private final LegalRepRepository legalReps;
     private final UserRepository users;
     private final AttachmentRepository attachments;
     private final SignatureService signature;
@@ -87,7 +88,15 @@ public class QsoService {
 
     public record DelegateReq(@NotBlank(message = "请选择被授权人") String delegateUsername, @NotEmpty(message = "请至少选一项职责") Set<QsoDuty> duties,
                               @NotBlank(message = "请写明具体事项") @Size(max = 300) String scope, @NotNull(message = "请选择开始日期") LocalDate validFrom,
-                              @NotNull(message = "请选择结束日期") LocalDate validTo, @NotBlank(message = "请输入签批密码") String password) {
+                              @NotNull(message = "请选择结束日期") LocalDate validTo,
+                              @NotNull(message = "请选择法定代表人书面同意的日期") LocalDate consentOn,
+                              @NotBlank(message = "请写明被授权人的资质和履职能力") @Size(max = 300) String qualification,
+                              @NotBlank(message = "请输入签批密码") String password) {
+    }
+
+    /** 补登法定代表人书面同意（V66 以前签发、当时没有登记的授权）。 */
+    public record ConsentReq(@NotNull(message = "请选择法定代表人书面同意的日期") LocalDate consentOn,
+                             @NotBlank(message = "请写明被授权人的资质和履职能力") @Size(max = 300) String qualification) {
     }
 
     public record ReviewReq(@NotBlank(message = "请写明监督情况") @Size(max = 500) String note) {
@@ -106,7 +115,8 @@ public class QsoService {
     public record DelegationView(Long id, String delegationNo, Long appointmentId, String qsoName, String delegateUsername, String delegateName,
                                  List<QsoDuty> duties, String dutyLabels, String scope, LocalDate validFrom, LocalDate validTo, DelegationStatus status,
                                  String state, String stateLabel, boolean expiringSoon, boolean reviewDue, String grantedBy, LocalDateTime grantedAt,
-                                 String revokedBy, LocalDateTime revokedAt, String revokeReason, List<ReviewView> reviews) {
+                                 String revokedBy, LocalDateTime revokedAt, String revokeReason, List<ReviewView> reviews,
+                                 LocalDate consentOn, String consentBy, String consentRecordedBy, String qualification, boolean consentMissing) {
     }
 
     /** 有质量安全负责人角色的账号是现任、有授权，还是都没有。 */
@@ -282,6 +292,7 @@ public class QsoService {
         if (req.validTo().isAfter(req.validFrom().plusMonths(MAX_DELEGATION_MONTHS))) {
             throw new BizException("一次授权最长 " + MAX_DELEGATION_MONTHS + " 个月，到期后可以重新授权");
         }
+        LegalRep rep = consentingRep(req.consentOn());
         QsoDelegation d = new QsoDelegation();
         d.setDelegationNo(docNo.next("SQ", today));
         d.setAppointmentId(cur.getId());
@@ -293,9 +304,14 @@ public class QsoService {
         d.setStatus(DelegationStatus.ACTIVE);
         d.setGrantedBy(signer.getUsername());
         d.setGrantedAt(time.now());
+        d.setLegalRepId(rep.getId());
+        d.setConsentOn(req.consentOn());
+        d.setConsentBy(rep.getPersonName());
+        d.setDelegateQualification(req.qualification().trim());
         delegations.save(d);
         audit.log("授权协助履行质量安全负责人职责", d.getDelegationNo(), nameOf(u) + "：" + dutyLabels(parseDuties(d.getDuties())) + "，" + d.getValidFrom() + " 至 "
-                + d.getValidTo(), d.getScope());
+                + d.getValidTo() + "，" + rep.getTitle().getLabel() + " " + rep.getPersonName() + " " + d.getConsentOn() + " 书面同意",
+                d.getScope() + "；资质和履职能力：" + d.getDelegateQualification());
         return delegationViews(List.of(d), userMap(), today).get(0);
     }
 
@@ -334,6 +350,50 @@ public class QsoService {
         reviews.save(r);
         audit.log("记录协助履职监督", d.getDelegationNo(), d.getDelegateUsername(), r.getNote());
         return delegationViews(List.of(d), userMap(), time.today()).get(0);
+    }
+
+    /** 补登法定代表人书面同意和被授权人资质：只给 V66 以前签发、还没有登记的生效授权。 */
+    @Transactional
+    public DelegationView recordConsent(Long id, ConsentReq req) {
+        QsoAppointment cur = lockCurrent();
+        requireAppointee(cur, currentUser.usernameOrSystem());
+        QsoDelegation d = lockDelegation(id);
+        if (d.getStatus() != DelegationStatus.ACTIVE || !d.getAppointmentId().equals(cur.getId())) {
+            throw new BizException("授权 " + d.getDelegationNo() + " 已撤销或不是您给出的");
+        }
+        if (d.getConsentOn() != null && d.getDelegateQualification() != null) {
+            throw new BizException("授权 " + d.getDelegationNo() + " 已登记过法定代表人书面同意");
+        }
+        LegalRep rep = consentingRep(req.consentOn());
+        d.setLegalRepId(rep.getId());
+        d.setConsentOn(req.consentOn());
+        d.setConsentBy(rep.getPersonName());
+        d.setConsentRecordedBy(currentUser.usernameOrSystem());
+        d.setDelegateQualification(req.qualification().trim());
+        delegations.save(d);
+        audit.log("补登协助履职授权的法定代表人书面同意", d.getDelegationNo(), d.getDelegateUsername() + "，" + rep.getTitle().getLabel() + " " + rep.getPersonName()
+                + " " + d.getConsentOn() + " 书面同意", "资质和履职能力：" + d.getDelegateQualification());
+        return delegationViews(List.of(d), userMap(), time.today()).get(0);
+    }
+
+    /** 生效中、还没有登记法定代表人书面同意或被授权人资质的授权（总览、自查用）。 */
+    @Transactional(readOnly = true)
+    public List<DelegationView> consentMissing() {
+        return delegationViews(delegations.findByStatus(DelegationStatus.ACTIVE), userMap(), time.today()).stream()
+                .filter(d -> "IN_EFFECT".equals(d.state()) && d.consentMissing()).toList();
+    }
+
+    /** 书面同意要由在任的法定代表人作出：日期不晚于今天、不早于其任职日期。 */
+    private LegalRep consentingRep(LocalDate consentOn) {
+        LegalRep rep = legalReps.findFirstByStatus(AppointmentStatus.ACTIVE)
+                .orElseThrow(() -> new BizException("协助履职要经法定代表人书面同意，请管理员先在“组织机构”里登记法定代表人"));
+        if (consentOn.isAfter(time.today())) {
+            throw new BizException("书面同意的日期不能晚于今天");
+        }
+        if (consentOn.isBefore(rep.getAppointedOn())) {
+            throw new BizException("书面同意要由在任的" + rep.getTitle().getLabel() + " " + rep.getPersonName() + "作出，日期不能早于其任职日期 " + rep.getAppointedOn());
+        }
+        return rep;
     }
 
     // ---- 工具 ----
@@ -430,7 +490,9 @@ public class QsoService {
                         case "EXPIRED" -> "已到期";
                         default -> "生效中";
                     }, expiring, reviewDue, d.getGrantedBy(), d.getGrantedAt(), d.getRevokedBy(), d.getRevokedAt(), d.getRevokeReason(),
-                    rs.stream().map(r -> new ReviewView(r.getReviewDate(), r.getNote(), r.getReviewedBy())).toList()));
+                    rs.stream().map(r -> new ReviewView(r.getReviewDate(), r.getNote(), r.getReviewedBy())).toList(),
+                    d.getConsentOn(), d.getConsentBy(), d.getConsentRecordedBy(), d.getDelegateQualification(),
+                    d.getConsentOn() == null || d.getDelegateQualification() == null));
         }
         return out;
     }
