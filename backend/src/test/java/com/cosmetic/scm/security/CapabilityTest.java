@@ -32,6 +32,7 @@ class CapabilityTest {
             Set<Role> allowed = switch (cap) {
                 case VIEW_PURCHASE_PRICE -> Set.of(Role.ADMIN, Role.PURCHASE, Role.FINANCE);
                 case VIEW_SALES_PRICE -> Set.of(Role.ADMIN, Role.SALES, Role.FINANCE);
+                case VIEW_PROFIT_AND_CASH -> Set.of(Role.ADMIN, Role.FINANCE);
                 case VIEW_AUDIT -> Set.of(Role.ADMIN, Role.QA, Role.QSO);
                 case EXPORT_GOLIVE -> Set.of(Role.ADMIN, Role.MASTER_DATA, Role.QA, Role.QSO);
                 case ADMIN_LEDGER -> Set.of(Role.ADMIN);
@@ -39,6 +40,14 @@ class CapabilityTest {
             assertThat(cap.granted()).as("%s / %s", cap, role).isEqualTo(allowed.contains(role));
         }
         assertPriceAccessMatchesCapabilities();
+    }
+
+    /** 毛利和现金流同时含采购、销售两侧的金额，能看的岗位必须两种价格权限都有。 */
+    @Test
+    void profitAndCashIsTheIntersectionOfBothPriceCapabilities() {
+        Set<String> both = new java.util.HashSet<>(Capability.VIEW_PURCHASE_PRICE.roles());
+        both.retainAll(Capability.VIEW_SALES_PRICE.roles());
+        assertThat(Capability.VIEW_PROFIT_AND_CASH.roles()).isEqualTo(both);
     }
 
     @Test

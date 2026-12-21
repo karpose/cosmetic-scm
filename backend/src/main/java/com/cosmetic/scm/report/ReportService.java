@@ -53,8 +53,8 @@ public class ReportService {
             Map.entry("rfqs", Capability.VIEW_PURCHASE_PRICE),
             Map.entry("rfq-closure", Capability.VIEW_PURCHASE_PRICE),
             Map.entry("batch-costs", Capability.VIEW_PURCHASE_PRICE),
-            Map.entry("margins", Capability.VIEW_PURCHASE_PRICE),
-            Map.entry("cashflow-forecast", Capability.VIEW_PURCHASE_PRICE),
+            Map.entry("margins", Capability.VIEW_PROFIT_AND_CASH),
+            Map.entry("cashflow-forecast", Capability.VIEW_PROFIT_AND_CASH),
             Map.entry("inventory-variance", Capability.VIEW_PURCHASE_PRICE),
             Map.entry("inventory-abc", Capability.VIEW_PURCHASE_PRICE),
             Map.entry("ar-statements", Capability.VIEW_SALES_PRICE),
@@ -71,6 +71,7 @@ public class ReportService {
     static final Map<Capability, String> DENIED_MESSAGES = Map.of(
             Capability.VIEW_PURCHASE_PRICE, "没有权限导出财务对账与成本数据",
             Capability.VIEW_SALES_PRICE, "没有权限导出客户应收对账数据",
+            Capability.VIEW_PROFIT_AND_CASH, "毛利和现金流预测只给管理员、财务导出",
             Capability.EXPORT_GOLIVE, "没有权限导出上线检查报告",
             Capability.ADMIN_LEDGER, "仅系统管理员可导出该管理台账");
 

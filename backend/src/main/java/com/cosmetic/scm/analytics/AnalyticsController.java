@@ -34,6 +34,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class AnalyticsController {
 
     private static final String PRICE_ROLE = "hasAnyRole('ADMIN','PURCHASE','FINANCE')";
+    /** 毛利、现金流同时含销售额和应收，对应 Capability.VIEW_PROFIT_AND_CASH。 */
+    private static final String PROFIT_CASH_ROLE = "hasAnyRole('ADMIN','FINANCE')";
 
     private final AnalyticsService analytics;
     private final SupplierPerformanceService supplierPerf;
@@ -107,7 +109,7 @@ public class AnalyticsController {
     }
 
     @GetMapping("/margins")
-    @PreAuthorize(PRICE_ROLE)
+    @PreAuthorize(PROFIT_CASH_ROLE)
     public MarginReport margins(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
@@ -115,7 +117,7 @@ public class AnalyticsController {
     }
 
     @GetMapping("/cashflow-forecast")
-    @PreAuthorize(PRICE_ROLE)
+    @PreAuthorize(PROFIT_CASH_ROLE)
     public CashFlowReport cashFlowForecast() {
         return financeInsights.cashFlowForecast();
     }
