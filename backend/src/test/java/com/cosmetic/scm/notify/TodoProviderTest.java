@@ -65,7 +65,7 @@ class TodoProviderTest {
         assertThat(providers).extracting(p -> p.getClass().getSimpleName()).containsExactly(
                 "RegulatoryTodoProvider", "PlmReviewTodoProvider", "SalesRecordTodoProvider", "QsoTodoProvider",
                 "OemContractTodoProvider", "OemSupervisionTodoProvider", "OemSupplyTodoProvider",
-                "StorageTodoProvider", "TransportTodoProvider", "BatchCorrectionTodoProvider", "RetainSiteTodoProvider",
+                "StorageTodoProvider", "TransportTodoProvider", "BatchCorrectionTodoProvider", "RetainSiteTodoProvider", "RetainObservationTodoProvider",
                 "RecallDrillTodoProvider", "SelfCheckTodoProvider", "PlmControlTodoProvider", "QualitySpecTodoProvider",
                 "SupplierPriceTodoProvider", "StabilityTodoProvider");
         // 示例数据里有的类型：主线的发货在前，各模块的在中间，缺单价和退货等在后

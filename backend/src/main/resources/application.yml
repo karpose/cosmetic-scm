@@ -101,6 +101,9 @@ scm:
   recall:
     # 有过出库、超过这么多个月没有审核过的召回演练进总览待办，GMP 自查第 24 项同一周期（1–120）
     drill-interval-months: ${SCM_RECALL_DRILL_INTERVAL_MONTHS:12}
+  retain:
+    # 留样观察周期：在库留样距上次观察（没观察过的从留样日起）超过这么多个月进总览待办，使用期限届满时再观察一次，GMP 自查第 16 项同一周期（1–60）
+    observe-interval-months: ${SCM_RETAIN_OBSERVE_INTERVAL_MONTHS:6}
   return:
     # GMP 自查第 21 项列出超过这么多天还没处置的退货行（1–3650）
     disposition-overdue-days: ${SCM_RETURN_DISPOSITION_OVERDUE_DAYS:30}

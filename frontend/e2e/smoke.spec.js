@@ -2555,6 +2555,60 @@ test('留样地点：住所不需要报告，其他经营场所按首次留样�
   await rel.getByRole('button', { name: '取消' }).click()
 })
 
+test('留样观察：作废录错的观察，重新登记为异常后生成偏差', async ({ page }) => {
+  await login(page, 'qa1')
+  await page.goto('/qms?tab=retains')
+  // 示例数据里两份精华液留样今天观察过；取一份今天有观察记录的
+  const held = (await api(page, '/qms/retains')).filter((r) => r.status === 'HELD' && r.observations.some((o) => !o.voided && o.observedOn === r.observe?.lastObservedOn))
+  expect(held.length).toBeGreaterThan(0)
+  const target = held[0]
+  const pane = page.locator('#pane-retains')
+  await pane.getByPlaceholder('搜索批号、产品、地点').fill(target.batchNo)
+  const row = pane.locator('.el-table__row').filter({ hasText: target.batchNo }).first()
+  await expect(row).toContainText('下次')
+  await row.locator('.el-table__expand-icon').click()
+  const detail = pane.locator('.detail').filter({ hasText: '观察' }).first()
+  await expect(detail).toContainText('外观性状、色泽、气味、包装密封')
+  await detail.getByRole('button', { name: '作废' }).first().click()
+  const box = page.locator('.el-message-box')
+  await box.locator('input').fill('E2E 录错了')
+  await box.getByRole('button', { name: '确认作废' }).click()
+  await toast(page, '已作废')
+  await expect(pane.locator('.detail').first()).toContainText('已作废：E2E 录错了')
+
+  await pane.getByRole('button', { name: /登记留样观察/ }).click()
+  const d = dialog(page, '登记留样观察')
+  const rows = d.locator('.el-table__row')
+  await expect(rows.first()).toBeVisible()
+  // 只登记这一份（其他留样今天已经观察过）
+  const n = await rows.count()
+  for (let i = 0; i < n; i++) {
+    const r = rows.nth(i)
+    const cb = r.getByRole('checkbox')
+    const mine = (await r.innerText()).includes(target.batchNo)
+    if ((await cb.isChecked()) !== mine) await r.locator('.el-checkbox').click()
+  }
+  const mineRow = rows.filter({ hasText: target.batchNo })
+  await mineRow.getByText('异常', { exact: true }).click()
+  await expect(d.getByText('异常的留样要写明异常情况')).toBeVisible()
+  await expect(d.getByRole('button', { name: /登记观察结果/ })).toBeDisabled()
+  await mineRow.getByRole('textbox').fill('E2E 轻微分层')
+  await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+  const bad = await d.evaluate(async (e) => {
+    const r = await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })
+    return r.violations.map((v) => `${v.id} ×${v.nodes.length}：${v.nodes[0].target[0]}`)
+  })
+  expect(bad).toEqual([])
+  await d.getByRole('button', { name: '登记观察结果（1 份）' }).click()
+  await toast(page, '偏差')
+  await expect(d).toBeHidden()
+  await expect(pane.locator('.detail').first()).toContainText('E2E 轻微分层')
+  await expect(pane.locator('.detail').first()).toContainText('偏差 DV-')
+  // 偏差页能看到这份重大偏差
+  const devs = await api(page, '/qms/deviations')
+  expect(devs.some((x) => x.batchNo === target.batchNo && x.level === 'MAJOR' && x.title.startsWith('留样观察异常'))).toBe(true)
+})
+
 test('产品销售记录：列出法规要求的内容，缺的标出来，价格只给销售看，能导出', async ({ page }) => {
   await login(page, 'sales1')
   await page.goto('/sales?tab=records')

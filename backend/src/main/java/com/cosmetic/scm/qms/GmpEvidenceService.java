@@ -94,6 +94,7 @@ public class GmpEvidenceService {
     private final com.cosmetic.scm.inventory.GenealogyRepository genealogy;
     private final RetainSampleRepository retains;
     private final RetainSiteRepository retainSites;
+    private final RetainObservationService retainObservations;
     private final com.cosmetic.scm.sales.SalesRecordService salesRecordService;
     private final StockRepository stocks;
     private final ComplaintRepository complaints;
@@ -796,18 +797,22 @@ public class GmpEvidenceService {
                 + (pending > 0 ? "（" + pending + " 个其他经营场所期间结束时还没到报告截止日）" : "") + "。" + note, limit(details));
     }
 
+    /** 第 16 项：放行的批次都有留样；留样定期观察、使用期限内异常的偏差（RetainObservationService.check）；留样区温湿度。 */
     private Evidence retainPerBatch(Ctx c, List<Batch> released, StorageData storage) {
         Set<Long> withSample = released.isEmpty() ? Set.of()
                 : retains.findByBatchIdIn(released.stream().map(Batch::getId).toList()).stream().map(RetainSample::getBatchId).collect(Collectors.toSet());
         List<String> problems = released.stream().filter(b -> b.getSourceType() == SourceType.MO && !withSample.contains(b.getId()))
                 .map(b -> b.getBatchNo() + "：上市放行了，没有留样记录").toList();
         StorageCheck sc = storageCheck(c, storage, true);
+        RetainObservationService.Check oc = retainObservations.check(c.from(), c.to());
         List<String> details = new ArrayList<>(problems);
+        details.addAll(oc.problems());
         details.addAll(sc.lines());
+        details.addAll(oc.lines());
         String head = problems.isEmpty()
                 ? "期间内上市放行的 " + released.size() + " 批都有留样记录，留样期限由系统按使用期限后 6 个月计算。"
                 : problems.size() + " 批没有留样记录。";
-        return new Evidence(16, problems.isEmpty() && !sc.warn() ? "OK" : "WARN", head + sc.summary(), limit(details));
+        return new Evidence(16, problems.isEmpty() && !sc.warn() && !oc.warn() ? "OK" : "WARN", head + oc.summary() + sc.summary(), limit(details));
     }
 
     /** 第 17 项不计入的审计动作：只说明有人用过系统，不说明业务操作留了痕。以“导出”开头的另在查询里排除。 */

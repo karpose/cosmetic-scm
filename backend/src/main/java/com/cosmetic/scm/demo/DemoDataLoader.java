@@ -138,6 +138,8 @@ public class DemoDataLoader implements ApplicationRunner {
     private final StorageMonitorService storageMonitor;
     private final TransportService transport;
     private final com.cosmetic.scm.qms.RetainSiteService retainSites;
+    private final com.cosmetic.scm.qms.RetainService retainLedger;
+    private final com.cosmetic.scm.qms.RetainObservationService retainObservations;
     private final SupplierAuditService supplierAudits;
     private final MesService mes;
     private final EquipmentService equipment;
@@ -411,6 +413,15 @@ public class DemoDataLoader implements ApplicationRunner {
         as("qa1", () -> recallDrills.submit(rd.id(), new com.cosmetic.scm.recall.RecallDrillService.SubmitReq(
                 "所有收货客户和受托厂都能联系上，仓库实盘和账面一致（示例）")));
         as("qso1", () -> recallDrills.review(rd.id(), new com.cosmetic.scm.recall.RecallDrillService.ReviewReq("同意（示例）", DEMO_PASSWORD)));
+
+        // ---------- 留样观察：两批放行的精华液留样今天观察过一次，外观、色泽、气味、包装都正常 ----------
+        var heldIds = as("qa1", () -> retainLedger.list()).stream().filter(x -> x.status() == com.cosmetic.scm.domain.RetainStatus.HELD)
+                .map(com.cosmetic.scm.qms.RetainService.SampleView::id).toList();
+        as("qa1", () -> retainObservations.observe(new com.cosmetic.scm.qms.RetainObservationService.ObserveReq(t,
+                java.util.Set.of(com.cosmetic.scm.domain.RetainCheck.APPEARANCE, com.cosmetic.scm.domain.RetainCheck.COLOR,
+                        com.cosmetic.scm.domain.RetainCheck.ODOR, com.cosmetic.scm.domain.RetainCheck.SEAL),
+                heldIds.stream().map(id -> new com.cosmetic.scm.qms.RetainObservationService.Entry(id, com.cosmetic.scm.domain.RetainObservationResult.NORMAL,
+                        "液体澄清均匀，无分层、变色、异味（示例）")).toList())));
 
         // ---------- 经销商在门户提交的一张订货单，等销售审核 ----------
         as("dealer1", () -> dealers.submit(new DealerService.OrderReq(t.plusDays(5), "补货（示例）",
