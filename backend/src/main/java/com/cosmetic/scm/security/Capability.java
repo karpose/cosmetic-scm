@@ -12,6 +12,12 @@ public enum Capability {
     /** 管理员、销售、财务可查看销售单价、客户协议价和客户应收，用于销售记录、结算和报表。 */
     VIEW_SALES_PRICE("ROLE_ADMIN", "ROLE_SALES", "ROLE_FINANCE"),
 
+    /**
+     * 毛利和现金流预测同时含采购侧（成本、应付）和销售侧（销售额、应收）的金额，要两种价格权限都有：管理员、财务
+     * （2026-12-21 用户确认，采购和销售都不能看）。CapabilityTest 核对它是上面两项的交集。
+     */
+    VIEW_PROFIT_AND_CASH("ROLE_ADMIN", "ROLE_FINANCE"),
+
     /** 管理员、质量检验、质量安全负责人可查看和导出审计日志。AuditService 还有一份判断，待 #97 合并后改为调用这里。 */
     VIEW_AUDIT("ROLE_ADMIN", "ROLE_QA", "ROLE_QSO"),
 
