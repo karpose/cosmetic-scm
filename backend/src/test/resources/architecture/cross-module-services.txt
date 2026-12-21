@@ -94,9 +94,6 @@ report.ReportService -> inventory.StockOpsService
 report.ReportService -> master.MasterService
 report.ReportService -> master.RegulatoryService
 report.ReportService -> mes.EquipmentService
-report.ReportService -> oemcontract.OemContractService
-report.ReportService -> oemsupervision.OemSupervisionService
-report.ReportService -> oemsupply.OemSupplyService
 report.ReportService -> planning.PlanningService
 report.ReportService -> plm.ArtworkProofService
 report.ReportService -> plm.ArtworkService
@@ -111,11 +108,9 @@ report.ReportService -> production.ProductionService
 report.ReportService -> purchase.PurchaseService
 report.ReportService -> qms.DeviationService
 report.ReportService -> qms.RetainService
-report.ReportService -> qms.RetainSiteService
 report.ReportService -> qms.SupplierAuditService
 report.ReportService -> quality.QualityService
 report.ReportService -> quality.QualitySpecService
-report.ReportService -> recall.RecallDrillService
 report.ReportService -> sales.CustomerPriceService
 report.ReportService -> sales.SalesRecordService
 report.ReportService -> sales.SalesService
@@ -127,9 +122,7 @@ report.ReportService -> settlement.ArSettlementService
 report.ReportService -> settlement.SettlementService
 report.ReportService -> sourcing.RfqService
 report.ReportService -> sourcing.SupplierPriceService
-report.ReportService -> storage.StorageMonitorService
 report.ReportService -> supplierreturn.SupplierReturnService
-report.ReportService -> transport.TransportService
 settlement.ArSettlementService -> sales.CustomerPriceService
 settlement.SettlementController -> integration.FinanceIntegrationService
 settlement.SettlementService -> production.ProductionService

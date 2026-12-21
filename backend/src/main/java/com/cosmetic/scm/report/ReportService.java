@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 
+import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 
 import com.cosmetic.scm.audit.AuditService;
@@ -109,15 +110,7 @@ public class ReportService {
     private final com.cosmetic.scm.plm.NpdService npdService;
     private final com.cosmetic.scm.plm.FilingService filingService;
     private final SupplierAuditService audits;
-    private final com.cosmetic.scm.oemcontract.OemContractService oemContracts;
-    private final com.cosmetic.scm.oemsupervision.OemSupervisionService oemSupervision;
-    private final com.cosmetic.scm.storage.StorageMonitorService storageMonitor;
-    private final com.cosmetic.scm.transport.TransportService transportService;
-    private final com.cosmetic.scm.recall.RecallDrillService recallDrills;
-    private final com.cosmetic.scm.oemsupply.OemSupplyService oemSupply;
     private final RetainService retains;
-    private final com.cosmetic.scm.batchfix.BatchCorrectionRepository batchCorrections;
-    private final com.cosmetic.scm.qms.RetainSiteService retainSites;
     private final PurchaseService purchases;
     private final com.cosmetic.scm.settlement.SettlementService settlement;
     private final com.cosmetic.scm.settlement.ArSettlementService arSettlement;
@@ -131,6 +124,8 @@ public class ReportService {
     private final EquipmentService equipment;
     private final AuditService audit;
     private final TimeProvider time;
+    /** 各模块自己注册的报表（ReportDefinition Bean），和下面 builtIn 里的合在一起。 */
+    private final List<ReportDefinition> moduleReports;
 
     public record Export(String fileName, byte[] content) {
     }
@@ -138,8 +133,36 @@ public class ReportService {
     private record Table(String title, List<String> headers, List<List<Object>> rows) {
     }
 
-    static Map<String, Capability> reportCapabilities() {
-        return REPORT_CAPABILITY;
+    /** 启动时核对模块报表的 key：不能为空、不能和内置报表或别的模块报表重复（重复的话后注册的会悄悄盖掉前一个）。 */
+    @PostConstruct
+    void checkModuleReports() {
+        checkKeys(builtIn(null, null, null, null).keySet(), moduleReports);
+    }
+
+    static void checkKeys(Set<String> builtInKeys, List<ReportDefinition> modules) {
+        Set<String> seen = new java.util.HashSet<>(builtInKeys);
+        for (ReportDefinition d : modules) {
+            if (d.key() == null || d.key().isBlank()) {
+                throw new IllegalStateException("报表 key 不能为空：" + d.getClass().getName());
+            }
+            if (!seen.add(d.key())) {
+                throw new IllegalStateException("报表 key 重复：" + d.key());
+            }
+            if (REPORT_CAPABILITY.containsKey(d.key())) {
+                throw new IllegalStateException("模块报表 " + d.key() + " 的权限要写在 ReportDefinition.capability()，不要写进 REPORT_CAPABILITY");
+            }
+        }
+    }
+
+    /** 报表 key → 导出需要的能力，含模块报表声明的。没列的所有内部岗位都能导。 */
+    Map<String, Capability> reportCapabilities() {
+        Map<String, Capability> m = new LinkedHashMap<>(REPORT_CAPABILITY);
+        for (ReportDefinition d : moduleReports) {
+            if (d.capability() != null) {
+                m.put(d.key(), d.capability());
+            }
+        }
+        return m;
     }
 
     Set<String> registeredReportKeys() {
@@ -147,6 +170,18 @@ public class ReportService {
     }
 
     private Map<String, Supplier<Table>> registry(LocalDate from, LocalDate to, String q, String action) {
+        Map<String, Supplier<Table>> m = builtIn(from, to, q, action);
+        moduleReports.stream()
+                .sorted(java.util.Comparator.comparing(ReportDefinition::key))
+                .forEach(d -> m.put(d.key(), () -> {
+                    ReportTable t = d.build(from, to);
+                    return new Table(t.title(), t.headers(), t.rows());
+                }));
+        return m;
+    }
+
+    /** ReportService 自己生成的报表。新报表优先放到所属模块，实现 ReportDefinition。 */
+    private Map<String, Supplier<Table>> builtIn(LocalDate from, LocalDate to, String q, String action) {
         Map<String, Supplier<Table>> m = new LinkedHashMap<>();
         m.put("stock", this::stock);
         m.put("batches", this::batches);
@@ -159,18 +194,8 @@ public class ReportService {
         m.put("deviations", this::deviations);
         m.put("capas", this::capas);
         m.put("supplier-audits", this::supplierAudits);
-        m.put("oem-contracts", this::oemContractsReport);
-        m.put("oem-supervision", this::oemSupervisionReport);
-        m.put("recall-drills", this::recallDrillsReport);
-        m.put("oem-supply-specs", this::oemSupplySpecsReport);
-        m.put("oem-spec-acks", () -> oemSpecAcksReport(from, to));
-        m.put("env-records", () -> envRecordsReport(from, to));
-        m.put("env-excursions", this::envExcursionsReport);
-        m.put("transport-records", () -> transportRecordsReport(from, to));
         m.put("partner-compliance", this::partnerComplianceReport);
         m.put("retains", this::retainSamples);
-        m.put("batch-corrections", this::batchCorrectionsReport);
-        m.put("retain-sites", this::retainSitesReport);
         m.put("equipment", this::equipmentList);
         m.put("audit", () -> auditLogs(from, to, q, action));
         m.put("statements", this::statements);
@@ -252,8 +277,8 @@ public class ReportService {
      */
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public Export export(String key, LocalDate from, LocalDate to, String q, String action) {
-        // 导出权限在 REPORT_CAPABILITY 里声明，新增带金额的报表也要加进去。
-        Capability cap = key == null ? null : REPORT_CAPABILITY.get(key);
+        // 导出权限在 REPORT_CAPABILITY 和模块报表的 capability() 里声明，新增带金额的报表也要声明。
+        Capability cap = key == null ? null : reportCapabilities().get(key);
         if (cap != null && !cap.granted()) {
             throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, DENIED_MESSAGES.get(cap));
         }
@@ -648,96 +673,6 @@ public class ReportService {
         return new Table("供应商审核", List.of("编号", "单位", "审核日期", "类型", "得分", "结论", "发现的问题", "审核员", "下次审核", "签批人"), rows);
     }
 
-    private Table oemContractsReport() {
-        List<List<Object>> rows = new ArrayList<>();
-        var clauses = com.cosmetic.scm.oemcontract.OemContractService.CLAUSES;
-        oemContracts.listAll().forEach(c -> rows.add(row(c.contractNo(), c.extNo(), c.factoryName(), c.title(), c.signedOn(), c.validFrom(), c.validTo(),
-                c.stateLabel(), c.products().stream().map(p -> p.code() + " " + p.name()).collect(java.util.stream.Collectors.joining("、")),
-                c.rmSupplyLabel(), c.pkSupplyLabel(), c.checked().stream().map(k -> clauses.getOrDefault(k, k)).collect(java.util.stream.Collectors.joining("、")),
-                c.otherTerms(), String.join("；", c.mismatches()), c.createdBy(), c.approvedBy(), c.approvedAt(), c.terminatedAt(), c.endReason())));
-        return new Table("委托生产合同", List.of("系统编号", "合同编号", "受托生产企业", "合同名称", "签订日期", "开始日期", "结束日期", "状态", "覆盖的成品",
-                "原料", "包材", "签批时确认的约定事项", "其他约定", "和 BOM 不一致", "登记人", "签批人", "签批时间", "终止时间", "终止或作废原因"), rows);
-    }
-
-    private Table oemSupervisionReport() {
-        List<List<Object>> rows = new ArrayList<>();
-        oemSupervision.listAll().forEach(r -> rows.add(row(r.supervisionNo(), r.factoryName(), r.moNo(), r.fgName(), r.methodLabel(), r.supervisedOn(),
-                r.scopeLabels(), r.participants(), r.content(), r.conclusionLabel(),
-                r.findings().stream().map(f -> f.seq() + ". [" + f.severityLabel() + "] " + f.description() + (f.correction() == null ? "" : "；当场纠正：" + f.correction())
-                        + (f.capaNo() == null ? "" : "；CAPA " + f.capaNo() + "（" + f.capaStatusLabel() + "）")).collect(java.util.stream.Collectors.joining("；")),
-                r.statusLabel(), r.createdBy(), r.submittedBy(), r.submittedAt(), r.reviewedBy(), r.reviewedAt(), r.reviewNote(), r.cancelReason())));
-        return new Table("受托生产监督", List.of("编号", "受托生产企业", "委托单", "成品", "监督方式", "监督日期", "监督环节", "参加人员", "监督情况", "结论",
-                "发现的问题", "状态", "登记人", "提交人", "提交时间", "审核人", "审核时间", "审核意见", "作废原因"), rows);
-    }
-
-    private Table recallDrillsReport() {
-        List<List<Object>> rows = new ArrayList<>();
-        recallDrills.listAll().forEach(d -> rows.add(row(d.drillNo(), d.itemCode(), d.itemName(), d.batchNo(), d.scenario(), d.startedBy(), d.startedAt(),
-                d.targetHours(), d.finishedAt(), d.elapsedHours(), d.recordedCount() + "/" + d.lines().size(), d.locatedPct(),
-                d.status() == com.cosmetic.scm.domain.DrillStatus.IN_PROGRESS ? "" : d.met() ? "达标" : "没达标", String.join("；", d.gaps()),
-                d.lines().stream().map(l -> l.seq() + ". " + l.targetLabel() + " " + l.name() + (l.expectedQty() == null ? "" : "（" + l.expectedQty().stripTrailingZeros().toPlainString() + "）")
-                        + "：" + (l.resultLabel() == null ? "未登记" : l.resultLabel() + (l.confirmedQty() == null ? "" : " " + l.confirmedQty().stripTrailingZeros().toPlainString())
-                        + (l.note() == null ? "" : "，" + l.note()))).collect(java.util.stream.Collectors.joining("；")),
-                d.balance(), d.capaNo() == null ? "" : d.capaNo() + "（" + d.capaStatusLabel() + "）", d.summary(), d.statusLabel(), d.submittedBy(), d.submittedAt(),
-                d.reviewedBy(), d.reviewedAt(), d.reviewNote(), d.cancelReason())));
-        return new Table("召回演练", List.of("编号", "成品编码", "成品", "批号", "模拟情景", "发起人", "发起时间", "目标用时（小时）", "最后联系完", "用时（小时）",
-                "已登记 / 对象", "在外数量定位率（%）", "结论", "没达标的原因", "联系结果", "数量平衡", "CAPA", "演练总结", "状态", "提交人", "提交时间",
-                "审核人", "审核时间", "审核意见", "作废原因"), rows);
-    }
-
-    private Table oemSupplySpecsReport() {
-        List<List<Object>> rows = new ArrayList<>();
-        oemSupply.exportRows().forEach(r -> rows.add(row(r.factoryName(), r.itemCode(), r.itemName(), r.itemType(), r.inci(), r.casNo(), r.specNo(), r.specVersion(),
-                r.state(), r.lastAck(), r.moNos())));
-        return new Table("品牌供料验收标准", List.of("受托生产企业", "物料编码", "物料", "类型", "INCI 名称", "CAS 号", "现行标准", "版本", "受托厂确认", "最近一次确认",
-                "在做的委托单"), rows);
-    }
-
-    private Table oemSpecAcksReport(LocalDate from, LocalDate to) {
-        LocalDate t = to == null ? time.today() : to;
-        LocalDate f = from == null ? t.minusYears(1) : from;
-        List<List<Object>> rows = new ArrayList<>();
-        oemSupply.ackRecords(f, t).forEach(a -> rows.add(row(a.createdAt(), a.factoryName(), a.itemCode(), a.itemName(), a.specNo(), "V" + a.specVersion(),
-                a.methodLabel(), a.receiver(), a.note(), a.createdBy())));
-        return new Table("验收标准确认记录", List.of("确认时间", "受托生产企业", "物料编码", "物料", "标准编号", "版本", "方式", "受托厂接收人", "备注", "操作账号"), rows);
-    }
-
-    private Table envRecordsReport(LocalDate from, LocalDate to) {
-        LocalDate t = to == null ? time.today() : to;
-        LocalDate f = from == null ? t.minusMonths(1) : from;
-        List<List<Object>> rows = new ArrayList<>();
-        storageMonitor.exportRows(f, t).forEach(r -> rows.add(row(r.areaCode(), r.areaName(), r.recordedAt(), r.temp(), r.rh(), r.limitText(),
-                r.voided() ? "已作废" : r.inRange() ? "正常" : "超限", r.problem(), r.excursionNo(), r.deviationNo(), r.sourceLabel(), r.device(), r.note(),
-                r.createdBy(), r.createdAt(), r.voidReason(), r.voidedBy(), r.voidedAt())));
-        return new Table("温湿度记录", List.of("区域编码", "区域名称", "记录时间", "温度（℃）", "相对湿度（%）", "当时的范围", "结果", "超出情况", "超限编号", "偏差编号",
-                "来源", "记录仪", "备注", "记录人", "录入时间", "作废原因", "作废人", "作废时间"), rows);
-    }
-
-    private Table transportRecordsReport(LocalDate from, LocalDate to) {
-        LocalDate t = to == null ? time.today() : to;
-        LocalDate f = from == null ? t.minusMonths(1) : from;
-        List<List<Object>> rows = new ArrayList<>();
-        transportService.exportRows(f, t).forEach(r -> rows.add(row(r.recordNo(), r.directionLabel(), r.modeLabel(), r.carrier(), r.waybillNo(), r.shippedAt(),
-                r.deliveredAt(), r.docs().stream().map(d -> d.docNo()).collect(java.util.stream.Collectors.joining("、")),
-                r.docs().stream().map(d -> d.partyName()).filter(java.util.Objects::nonNull).distinct().collect(java.util.stream.Collectors.joining("、")),
-                r.docs().stream().map(d -> d.itemsText()).filter(x -> x != null && !x.isBlank()).collect(java.util.stream.Collectors.joining("；")),
-                r.docs().stream().map(d -> d.batchesText()).filter(x -> x != null && !x.isBlank()).distinct().collect(java.util.stream.Collectors.joining("、")),
-                r.reqText(), r.readingText(), r.device(), r.damaged() ? "是：" + r.damageNote() : "否",
-                r.voided() ? "已作废" : r.conforming() ? "符合" : "不符合", r.problem(), r.deviationNo(), r.deviationStatusLabel(), r.note(), r.createdBy(), r.createdAt(),
-                r.voidReason(), r.voidedBy(), r.voidedAt())));
-        return new Table("运输记录", List.of("记录编号", "方向", "运输方式", "承运单位", "运单号", "发运时间", "到达时间", "单据", "收货方 / 受托厂", "产品和数量", "批次",
-                "运输条件（登记时）", "途中温度", "记录仪", "到货异常", "结果", "不符合情况", "偏差编号", "偏差状态", "备注", "登记人", "登记时间", "作废原因", "作废人", "作废时间"), rows);
-    }
-
-    private Table envExcursionsReport() {
-        List<List<Object>> rows = new ArrayList<>();
-        storageMonitor.excursionsAll().forEach(e -> rows.add(row(e.excursionNo(), e.areaCode(), e.areaName(), e.kindLabel(), e.startedAt(), e.lastAt(),
-                e.readingCount(), e.peakText(), e.limitText(), e.deviationNo(), e.deviationStatusLabel(),
-                e.voided() ? "超限记录已作废" : e.stillOut() ? "仍超限" : "已恢复")));
-        return new Table("温湿度超限", List.of("超限编号", "区域编码", "区域名称", "区域类型", "第一条超限", "最后一条超限", "超限记录数", "超限读数",
-                "区域现在的范围", "偏差编号", "偏差状态", "现在"), rows);
-    }
-
     private Table partnerComplianceReport() {
         List<List<Object>> rows = new ArrayList<>();
         audits.partnerRows().forEach(p -> rows.add(row(
@@ -774,27 +709,6 @@ public class ReportService {
         List<List<Object>> rows = new ArrayList<>();
         retains.listAll().forEach(s -> rows.add(row(s.batchNo(), s.itemName(), s.qty(), s.remainingQty(), s.siteName(), s.location(), s.retainUntil(), s.statusLabel())));
         return new Table("留样台账", List.of("批号", "产品", "留样数量", "剩余数量", "留样地点", "存放位置", "保存至", "状态"), rows);
-    }
-
-    private Table batchCorrectionsReport() {
-        List<List<Object>> rows = new ArrayList<>();
-        for (var r : batchCorrections.listAll()) {
-            var c = r.getCorrection();
-            rows.add(row(c.getCorrectionNo(), r.getBatchNo(), c.getStatus().getLabel(), c.getOldExtBatchNo(), c.getNewExtBatchNo(),
-                    c.getOldMfgDate(), c.getNewMfgDate(), c.getOldExpDate(), c.getNewExpDate(), c.getReason(),
-                    c.getRequestedBy(), c.getRequestedAt(), c.getDecidedBy(), c.getDecidedAt(), c.getDecisionNote()));
-        }
-        return new Table("批次信息更正", List.of("更正单号", "系统批号", "状态", "原外部批号", "拟改外部批号", "原生产日期",
-                "拟改生产日期", "原有效期", "拟改有效期", "更正原因", "申请人", "申请时间", "处理人", "处理时间", "处理意见"), rows);
-    }
-
-    private Table retainSitesReport() {
-        List<List<Object>> rows = new ArrayList<>();
-        retainSites.list().forEach(s -> rows.add(row(s.code(), s.name(), s.kindLabel(), s.address(), s.active() ? "在用" : "停用", s.usedSince(), s.firstRetainDate(),
-                s.deadline(), s.stateLabel(), s.reportDate(), s.reportAuthority(), s.reportRef(), s.reportNote(), s.reportedBy(), s.reportedAt(),
-                s.sampleCount(), s.heldCount(), s.note())));
-        return new Table("留样地点", List.of("编码", "名称", "类型", "地址", "状态", "上线前开始使用", "首次留样日", "报告截止日（按周一至周五估算）", "报告情况",
-                "报告日期", "受理部门", "回执编号", "报告说明", "登记人", "登记时间", "留样份数", "在库份数", "备注"), rows);
     }
 
     private Table equipmentList() {

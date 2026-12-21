@@ -17,11 +17,11 @@ class ReportCapabilityTest {
 
     @Test
     void everyProtectedReportIsRegistered() {
-        assertThat(reports.registeredReportKeys()).containsAll(ReportService.reportCapabilities().keySet());
+        assertThat(reports.registeredReportKeys()).containsAll(reports.reportCapabilities().keySet());
     }
 
     @Test
     void everyCapabilityUsedHasDeniedMessage() {
-        assertThat(ReportService.DENIED_MESSAGES.keySet()).containsAll(ReportService.reportCapabilities().values());
+        assertThat(ReportService.DENIED_MESSAGES.keySet()).containsAll(reports.reportCapabilities().values());
     }
 }
