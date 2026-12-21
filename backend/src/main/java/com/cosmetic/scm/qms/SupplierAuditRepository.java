@@ -6,6 +6,9 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface SupplierAuditRepository extends JpaRepository<SupplierAudit, Long> {
 
+    @org.springframework.data.jpa.repository.Query("select distinct a.partnerId from SupplierAudit a where a.partnerId in :ids")
+    List<Long> auditedPartnerIds(@org.springframework.data.repository.query.Param("ids") java.util.Collection<Long> ids);
+
     List<SupplierAudit> findTop300ByOrderByIdDesc();
 
     List<SupplierAudit> findAllByOrderByIdDesc();
