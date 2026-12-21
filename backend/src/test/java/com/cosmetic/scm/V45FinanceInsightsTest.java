@@ -39,6 +39,15 @@ class V45FinanceInsightsTest {
     void financeInsightsEndpointsAndExportsRespectPriceAccess() throws Exception {
         String fin = login("finance1");
         String qa = login("qa1");
+        // 毛利、现金流含销售额和应收，采购、销售都不能看（2026-12-21）；库存损益只是采购侧金额，采购能看
+        String buyer = login("purchase1");
+        String sales = login("sales1");
+        for (String url : new String[]{"/api/analytics/margins", "/api/analytics/cashflow-forecast", "/api/reports/margins", "/api/reports/cashflow-forecast"}) {
+            mvc.perform(get(url).header("Authorization", "Bearer " + buyer)).andExpect(status().isForbidden());
+            mvc.perform(get(url).header("Authorization", "Bearer " + sales)).andExpect(status().isForbidden());
+        }
+        mvc.perform(get("/api/analytics/inventory-variance").header("Authorization", "Bearer " + buyer)).andExpect(status().isOk());
+        mvc.perform(get("/api/reports/inventory-variance").header("Authorization", "Bearer " + buyer)).andExpect(status().isOk());
 
         mvc.perform(get("/api/analytics/margins").header("Authorization", "Bearer " + fin))
                 .andExpect(status().isOk())
