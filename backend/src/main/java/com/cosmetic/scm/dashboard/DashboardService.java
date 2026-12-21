@@ -67,17 +67,6 @@ public class DashboardService {
     private final PurchaseOrderRepository purchaseOrders;
     private final com.cosmetic.scm.purchase.PoShipmentRepository poShipments;
     private final com.cosmetic.scm.sourcing.RfqRepository rfqRepo;
-    private final com.cosmetic.scm.master.RegulatoryService regulatory;
-    private final com.cosmetic.scm.plm.ComplianceService compliance;
-    private final com.cosmetic.scm.plm.StabilityService stability;
-    private final com.cosmetic.scm.plm.StabilityChangeService stabilityChanges;
-    private final com.cosmetic.scm.quality.QualitySpecService qualitySpecs;
-    private final com.cosmetic.scm.sourcing.SupplierPriceService supplierPrices;
-    private final com.cosmetic.scm.plm.NpdService npd;
-    private final com.cosmetic.scm.plm.DocControlService docControl;
-    private final com.cosmetic.scm.plm.ChangeService changeControl;
-    private final com.cosmetic.scm.plm.ArtworkService artworkService;
-    private final com.cosmetic.scm.plm.ArtworkProofService artworkProofs;
     private final com.cosmetic.scm.supplierreturn.SupplierReturnRepository supplierReturns;
     private final SupplierReturnService supplierReturnService;
     private final com.cosmetic.scm.settlement.SupplierStatementRepository statementRepo;
@@ -105,16 +94,7 @@ public class DashboardService {
     private final FilingService filings;
     private final EquipmentService equipment;
     private final AuditService audit;
-    private final com.cosmetic.scm.qms.GmpSelfCheckService selfChecks;
-    private final com.cosmetic.scm.qms.QsoService qso;
-    private final com.cosmetic.scm.oemcontract.OemContractService oemContracts;
-    private final com.cosmetic.scm.oemsupervision.OemSupervisionService oemSupervision;
     private final List<TodoProvider> todoProviders;
-    private final com.cosmetic.scm.batchfix.BatchCorrectionRepository batchCorrections;
-    private final com.cosmetic.scm.qms.RetainSiteService retainSites;
-    private final com.cosmetic.scm.oemsupply.OemSupplyService oemSupply;
-    private final com.cosmetic.scm.recall.RecallDrillService recallDrills;
-    private final com.cosmetic.scm.sales.SalesRecordService salesRecords;
     private final TimeProvider time;
 
     public record Counts(long openPurchaseOrders, long quarantine, long availableMaterialBatches,
@@ -230,187 +210,9 @@ public class DashboardService {
                         notice.getShipmentNo(), "采购单 " + po.getPoNo(), "/purchase?receiptDispute=" + notice.getId()));
             }
         }
-        // 法规目录变了，生效配方可能已经不合规
-        for (com.cosmetic.scm.master.RegulatoryService.Violation v : regulatory.violations()) {
-            todos.add(new Todo("REG_VIOLATION", "配方不符合法规目录", "bad", v.fgName(), v.fgCode(), v.message(), "/compliance?tab=regulatory"));
-        }
-        // 配方变了，旧版本的合规资料要重新评估。从没登记过的只算一条总数，上线初期不要刷屏
-        long complianceMissing = 0;
-        for (com.cosmetic.scm.plm.ComplianceService.ProductStatus p : compliance.statuses()) {
-            if ("STALE".equals(p.safety()) || "STALE".equals(p.label())) {
-                todos.add(new Todo("COMPLIANCE_STALE", "合规资料要重新评估", "warn", p.fgName(), p.fgCode(), "配方已变为 V" + p.versionNo() + "，安全评估或标签还是旧版本的", "/compliance"));
-            } else if (p.versionId() != null && !p.complete()) {
-                complianceMissing++;
-            }
-        }
-        if (complianceMissing > 0) {
-            todos.add(new Todo("COMPLIANCE_MISSING", "合规资料不全", "info", complianceMissing + " 个成品", "—", "缺已签批的安全评估或标签", "/compliance"));
-        }
-        for (com.cosmetic.scm.plm.DocControlService.DocRow d : docControl.pendingApproval()) {
-            todos.add(new Todo("DOC_APPROVE", "受控文件待签批", "warn", d.title(), d.docCode(), "新版本等待质量安全负责人签批", "/docs"));
-        }
-        for (com.cosmetic.scm.plm.ArtworkService.ArtworkView a : artworkService.pending()) {
-            todos.add(new Todo("ARTWORK_REVIEW", "标签设计稿待评审", "warn", a.pkName(), a.artworkNo(), a.fgName() + "，第 " + a.versionNo() + " 版", "/artworks"));
-        }
-        for (com.cosmetic.scm.plm.ArtworkService.ArtworkView a : artworkService.stale()) {
-            todos.add(new Todo("ARTWORK_STALE", "标签设计稿要重新评审", "warn", a.pkName(), a.artworkNo(), a.fgName() + " 的配方已变，成分表可能要改", "/artworks"));
-        }
-        for (com.cosmetic.scm.plm.ArtworkProofService.ProofView p : artworkProofs.pending()) {
-            todos.add(new Todo("PROOF_SIGN", "包材打样待签样", "warn", p.pkName(), p.proofNo(), p.supplierName() + " 第 " + p.roundNo() + " 次打样，设计稿第 " + p.artworkVersionNo() + " 版", "/artworks"));
-        }
-        for (com.cosmetic.scm.plm.DocControlService.DocRow d : docControl.ackPending()) {
-            todos.add(new Todo("DOC_ACK", d.ackOverdue() ? "受控文件确认已超期" : "受控文件待确认", d.ackOverdue() ? "bad" : "info", d.title(), d.docCode(),
-                    "第 " + d.currentRev() + " 版还有 " + d.ackPending() + " 人没确认已读", "/docs"));
-        }
-        for (com.cosmetic.scm.plm.DocControlService.DocRow d : docControl.assessPending()) {
-            todos.add(new Todo("DOC_ASSESS", d.assessOverdue() ? "受控文件考核已超期" : "受控文件待考核", d.assessOverdue() ? "bad" : "info", d.title(), d.docCode(),
-                    "第 " + d.currentRev() + " 版还有 " + d.assessPending() + " 人确认了还没考核通过", "/docs"));
-        }
-        // 销售记录（检查要点第 19 项）：近 30 天出库里缺内容的行
-        var sr = salesRecords.records(null, null);
-        if (sr.incompleteRows() > 0) {
-            todos.add(new Todo("SALES_RECORD_GAPS", "销售记录不全", "warn", "近 " + com.cosmetic.scm.sales.SalesRecordService.DEFAULT_DAYS + " 天 " + sr.incompleteRows() + " 行",
-                    "—", String.join("，", sr.gapSummary()), "/sales?tab=records"));
-        }
-        for (com.cosmetic.scm.qms.QsoService.DelegationView d : qso.expiringSoon()) {
-            todos.add(new Todo("QSO_DELEGATION_EXPIRING", "协助履职授权快到期", "warn", d.delegateName(), d.delegationNo(), d.dutyLabels() + "，" + d.validTo() + " 到期", "/qso"));
-        }
-        for (com.cosmetic.scm.qms.QsoService.UserCheck u : qso.unauthorized()) {
-            todos.add(new Todo("QSO_UNAUTHORIZED", "质量安全负责人角色没有任职或授权", "bad", u.displayName() == null ? u.username() : u.displayName(), u.username(),
-                    "不是现任，也没有生效的协助履职授权，却能签批放行", "/qso"));
-        }
-        // 委托生产合同（检查要点第 8 项）
-        for (com.cosmetic.scm.oemcontract.OemContractService.ContractView c : oemContracts.pendingApproval()) {
-            todos.add(new Todo("OEM_CONTRACT_APPROVE", "委托生产合同待签批", "warn", c.factoryName(), c.contractNo(),
-                    c.products().size() + " 个成品，" + c.validFrom() + " 至 " + c.validTo() + "，" + c.submittedBy() + " 提交", "/oem-contracts"));
-        }
-        for (com.cosmetic.scm.oemcontract.OemContractService.ContractView c : oemContracts.expiringSoon()) {
-            todos.add(new Todo("OEM_CONTRACT_EXPIRING", "委托生产合同快到期", "warn", c.factoryName(), c.contractNo(),
-                    c.validTo() + " 到期，覆盖 " + c.productNames() + "，请续签", "/oem-contracts"));
-        }
-        for (com.cosmetic.scm.oemcontract.OemContractService.OrderCheck o : oemContracts.uncoveredOpenOrders()) {
-            todos.add(new Todo("OEM_CONTRACT_MISSING", "委托单没有委托生产合同", "warn", o.fgName(), o.moNo(),
-                    "受托厂 " + o.factoryName() + "，下单时没有覆盖这个成品的有效合同", "/oem-contracts?tab=orders"));
-        }
-        // 受托厂许可项目标注（检查要点第 2 项）：下单、签批时已拦，这里是之后改了成品类别或许可标注的
-        for (com.cosmetic.scm.oemcontract.OemContractService.LicenseGap g : oemContracts.licenseGaps()) {
-            boolean order = "ORDER".equals(g.kind());
-            todos.add(new Todo("OEM_LICENSE_SCOPE", "受托厂许可项目没有标注生产条件", "bad", g.fgName(), g.refNo(),
-                    (order ? "委托单" : "委托生产合同") + "，受托厂 " + g.factoryName() + " 的许可项目没有标注具备" + String.join("、", g.missing())
-                            + "生产条件，请核对许可证，必要时停止委托", order ? "/oem-contracts?tab=orders" : "/oem-contracts"));
-        }
-        // 受托生产监督（检查要点第 9、18 项）
-        for (com.cosmetic.scm.oemsupervision.OemSupervisionService.RecordView r : oemSupervision.pendingReview()) {
-            todos.add(new Todo("OEM_SUPERVISION_REVIEW", "受托生产监督待审核", "warn", r.factoryName(), r.supervisionNo(),
-                    r.supervisedOn() + " " + r.methodLabel() + "，" + r.conclusionLabel() + "，" + r.submittedBy() + " 提交", "/oem-supervision"));
-        }
-        for (com.cosmetic.scm.oemsupervision.OemSupervisionService.FactoryRow f : oemSupervision.dueFactories()) {
-            todos.add(new Todo("OEM_SUPERVISION_DUE", "受托厂监督到期", "warn", f.factoryName(), f.factoryCode(),
-                    f.openOrders() + " 张委托单在做，" + (f.lastSupervised() == null ? "还没有监督记录" : "最近一次监督 " + f.lastSupervised() + "，超过 "
-                            + oemSupervision.intervalDays() + " 天"), "/oem-supervision?tab=factories"));
-        }
-        // 品牌供料的验收标准（检查要点第 12 项）：有现行标准、受托厂还没确认这一版的
-        for (com.cosmetic.scm.oemsupply.OemSupplyService.Row r : oemSupply.awaitingAck()) {
-            todos.add(new Todo("OEM_SPEC_ACK", "受托厂没确认物料验收标准", "warn", r.itemName(), r.specNo(),
-                    "受托厂 " + r.factoryName() + "，现行第 " + r.specVersion() + " 版" + (r.state() == com.cosmetic.scm.domain.rules.SupplySpecRule.State.OUTDATED
-                            ? "，确认的还是第 " + r.lastAck().specVersion() + " 版" : "") + "，委托单 " + String.join("、", r.moNos()), "/specs?tab=oem"));
-        }
-        // 各模块的 TodoProvider，按 @Order 排：贮存区域温湿度（检查要点第 16、20 项）、运输条件（第 20 项）
+        // 各模块的 TodoProvider，按 @Order 排（见各实现类）：法规目录、合规和标签、销售记录、质量安全负责人、委托生产合同、受托生产监督、
+        // 品牌供料标准、贮存、运输、批次更正、留样地点、召回演练、GMP 自查、受控文件和变更、新品、质量标准、协议价、稳定性
         todoProviders.forEach(p -> todos.addAll(p.todos()));
-        for (var row : batchCorrections.byStatus(com.cosmetic.scm.batchfix.BatchCorrection.Status.PENDING)) {
-            var c = row.getCorrection();
-            todos.add(new Todo("BATCH_CORRECTION", "批次更正待审批", "warn", row.getBatchNo(), c.getCorrectionNo(),
-                    "申请人 " + c.getRequestedBy(), "/quality?tab=corrections"));
-        }
-        // 留样地点（检查要点第 15 项）：其他经营场所首次留样后 20 个工作日内要报告；在库留样没有指定地点
-        for (com.cosmetic.scm.qms.RetainSiteService.TodoRow r : retainSites.todos()) {
-            boolean unassigned = "UNASSIGNED".equals(r.kind());
-            todos.add(new Todo(unassigned ? "RETAIN_SITE_UNASSIGNED" : "RETAIN_SITE_REPORT", unassigned ? "留样未指定地点"
-                    : "NOT_ALLOWED".equals(r.kind()) ? "留样地点不符合要求" : r.bad() ? "留样地点逾期未报告" : "留样地点待报告",
-                    r.bad() ? "bad" : "warn", r.title(), r.ref(), r.detail(), unassigned ? "/qms?tab=retains" : "/qms?tab=retainSites"));
-        }
-        // 召回演练（检查要点第 24 项）：待审核的、超过周期没有审核过的演练
-        for (com.cosmetic.scm.recall.RecallDrillService.DrillView d : recallDrills.pendingReview()) {
-            todos.add(new Todo("RECALL_DRILL_REVIEW", "召回演练待审核", "warn", d.itemName(), d.drillNo(),
-                    "批号 " + d.batchNo() + "，" + (d.met() ? "达标" : "没达标") + "，用时 " + d.elapsedHours() + " 小时，" + d.submittedBy() + " 提交",
-                    "/quality-events?tab=drills"));
-        }
-        recallDrills.due().ifPresent(d -> todos.add(new Todo("RECALL_DRILL_DUE", "召回演练到期", "warn", "召回演练", d.ref(),
-                d.detail() + "，请选一个已发货的成品批次做一次模拟召回", "/quality-events?tab=drills")));
-        for (com.cosmetic.scm.qms.GmpSelfCheckService.CheckRow r : selfChecks.waitingApproval()) {
-            todos.add(new Todo("SELF_CHECK_APPROVE", "GMP 自查待签批", "warn", r.editionLabel(), r.checkNo(), "结论：" + r.conclusionLabel() + "，" + r.submittedBy() + " 提交", "/self-checks"));
-        }
-        // 年度自查：做过的才按 12 个月提醒（到期前 30 天开始）；从没做过的只在上线检查提示，不刷屏
-        selfChecks.lastApproved().ifPresent(last -> {
-            java.time.LocalDate due = last.getApprovedAt().toLocalDate().plusMonths(12);
-            if (!selfChecks.anyOpen() && !due.minusDays(30).isAfter(today)) {
-                boolean late = due.isBefore(today);
-                todos.add(new Todo("SELF_CHECK_DUE", late ? "年度 GMP 自查已超期" : "年度 GMP 自查快到期", late ? "bad" : "warn", "上次 " + last.getCheckNo(),
-                        last.getCheckNo(), "应在 " + due + " 前完成新一年的自查", "/self-checks"));
-            }
-        });
-        for (com.cosmetic.scm.plm.DocControlService.DocRow d : docControl.reviewDue()) {
-            todos.add(new Todo("DOC_REVIEW", d.reviewOverdue() ? "受控文件复审已超期" : "受控文件复审快到期", d.reviewOverdue() ? "bad" : "warn", d.title(), d.docCode(), "复审期限 " + d.reviewDue(), "/docs"));
-        }
-        for (com.cosmetic.scm.plm.DocControlService.DocRow d : docControl.copiesToRetrieve()) {
-            todos.add(new Todo("DOC_COPY_RETRIEVE", d.retrieveOverdue() ? "纸质受控文件回收已超期" : "纸质受控文件待回收", d.retrieveOverdue() ? "bad" : "warn", d.title(), d.docCode(),
-                    d.copiesToRetrieve() + " 份旧版或已作废的纸质副本要收回，期限 " + d.retrieveDue(), "/docs"));
-        }
-        for (com.cosmetic.scm.plm.ChangeService.ChangeRow c : changeControl.byStatus(com.cosmetic.scm.domain.ChangeStatus.SUBMITTED)) {
-            todos.add(new Todo("CHANGE_ASSESS", "变更待评估", "warn", c.title(), c.changeNo(), c.changeTypeLabel() + "，" + c.createdBy() + " 提出", "/changes"));
-        }
-        for (com.cosmetic.scm.plm.ChangeService.ChangeRow c : changeControl.byStatus(com.cosmetic.scm.domain.ChangeStatus.ASSESSED)) {
-            todos.add(new Todo("CHANGE_APPROVE", "变更待批准", "warn", c.title(), c.changeNo(), "风险" + c.riskLabel() + "，" + c.actionsTotal() + " 项行动", "/changes"));
-        }
-        for (com.cosmetic.scm.plm.ChangeService.ChangeRow c : changeControl.byStatus(com.cosmetic.scm.domain.ChangeStatus.APPROVED)) {
-            if (c.actionsOpen() == 0) {
-                todos.add(new Todo("CHANGE_CLOSE", "变更待关闭", "info", c.title(), c.changeNo(), "行动都完成了，请确认效果后关闭", "/changes"));
-            } else if (c.actionsOverdue() > 0) {
-                todos.add(new Todo("CHANGE_ACTION", "变更行动超期", "bad", c.title(), c.changeNo(), c.actionsOverdue() + " 项行动超过期限没完成", "/changes"));
-            }
-        }
-        for (com.cosmetic.scm.plm.NpdService.ProjectRow p : npd.byStatus(com.cosmetic.scm.domain.NpdStatus.PROPOSED)) {
-            todos.add(new Todo("NPD_PROPOSED", "新品立项待批准", "info", p.name(), p.projectNo(), p.category() + "，计划 " + p.targetLaunch() + " 上市", "/npd"));
-        }
-        for (com.cosmetic.scm.plm.NpdService.ProjectRow p : npd.byStatus(com.cosmetic.scm.domain.NpdStatus.LAUNCH_REVIEW)) {
-            todos.add(new Todo("NPD_LAUNCH", "新品上市待批准", "warn", p.name(), p.projectNo(), "上市检查已通过，请质量安全负责人批准", "/npd"));
-        }
-        for (com.cosmetic.scm.plm.NpdService.ProjectRow p : npd.late(today)) {
-            todos.add(new Todo("NPD_LATE", "新品超过计划上市日期", "info", p.name(), p.projectNo(), "计划 " + p.targetLaunch() + "，现在" + p.statusLabel(), "/npd"));
-        }
-        for (com.cosmetic.scm.quality.QualitySpecService.SpecView s : qualitySpecs.waitingSignature()) {
-            todos.add(new Todo("SPEC_REVIEW", "质量标准待签批", "warn", s.itemName(), s.specNo(), "V" + s.versionNo() + "：" + s.changeNote(), "/specs"));
-        }
-        if (com.cosmetic.scm.security.PriceAccess.allowed()) {
-            for (com.cosmetic.scm.sourcing.SupplierPriceService.PriceView p : supplierPrices.expiringSoon(15)) {
-                boolean expired = p.validTo().isBefore(today);
-                todos.add(new Todo("PRICE_EXPIRING", expired ? "供应商协议价已过期" : "供应商协议价即将到期",
-                        expired ? "bad" : "warn", p.supplierName() + " · " + p.itemName(),
-                        p.supplierCode() + "/" + p.itemCode(), "有效期至 " + p.validTo(), "/purchase"));
-            }
-        }
-        // 稳定性：错过取样时间这个点就补不回来了，提前 7 天提醒
-        for (com.cosmetic.scm.plm.StabilityService.DuePull p : stability.due(today.plusDays(7))) {
-            boolean late = p.dueDate().isBefore(today);
-            todos.add(new Todo("STABILITY_DUE", late ? "稳定性取样已超期" : "稳定性取样快到期", late ? "bad" : "warn", p.fgName(), p.studyNo(), p.label() + "，计划 " + p.dueDate(), "/stability"));
-        }
-        for (com.cosmetic.scm.plm.StabilityService.StudyRow s : stability.waitingConclusion()) {
-            todos.add(new Todo("STABILITY_CONCLUDE", "稳定性试验待写结论", "warn", s.fgName(), s.studyNo(), "时间点都完成了，请写结论", "/stability"));
-        }
-        for (com.cosmetic.scm.plm.StabilityChangeService.PendingCorrection c : stabilityChanges.pending()) {
-            todos.add(new Todo("STABILITY_CORRECTION", "稳定性结果更正待审批", "warn", c.fgName(), c.studyNo(), c.pullLabel() + " " + c.testName() + "，" + c.requestedBy() + " 申请", "/stability"));
-        }
-        for (com.cosmetic.scm.plm.StabilityService.StudyRow s : stability.waitingSignature()) {
-            todos.add(new Todo("STABILITY_REVIEW", "稳定性结论待签批", "warn", s.fgName(), s.studyNo(), "支持保质期 " + s.supportedMonths() + " 个月", "/stability"));
-        }
-        // 没做过的不进待办，上线初期不要刷屏，由上线检查提示
-        for (com.cosmetic.scm.plm.StabilityService.ProductCoverage c : stability.coverage()) {
-            if ("SHORT".equals(c.state())) {
-                todos.add(new Todo("STABILITY_GAP", "保质期超过稳定性依据", "warn", c.fgName(), c.fgCode(), "标的 " + c.shelfMonths() + " 个月，依据只有 " + c.supportedMonths() + " 个月", "/stability?tab=products"));
-            } else if ("STALE".equals(c.state())) {
-                todos.add(new Todo("STABILITY_GAP", "稳定性依据要重新做", "warn", c.fgName(), c.fgCode(), "配方已变为 V" + c.versionNo() + "，已签批的结论是旧版本的", "/stability?tab=products"));
-            }
-        }
         for (com.cosmetic.scm.supplierreturn.SupplierReturn r : supplierReturns.findByStatusOrderById(com.cosmetic.scm.domain.SupplierReturnStatus.PENDING)) {
             todos.add(new Todo("SUPPLIER_RETURN", "退供待签批", "warn", lookup.partner(r.getSupplierId()).getName(), r.getReturnNo(), r.getReason(), "/supplier-returns?no=" + r.getReturnNo()));
         }
