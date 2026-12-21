@@ -24,6 +24,7 @@ import lombok.RequiredArgsConstructor;
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.DocNoService;
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.BatchStatus;
 import com.cosmetic.scm.domain.CaseStatus;
@@ -36,6 +37,7 @@ import com.cosmetic.scm.inventory.Batch;
 import com.cosmetic.scm.inventory.BatchRepository;
 import com.cosmetic.scm.inventory.InventoryService;
 import com.cosmetic.scm.master.Item;
+import com.cosmetic.scm.master.ItemRepository;
 import com.cosmetic.scm.master.MasterLookup;
 import com.cosmetic.scm.master.Partner;
 import com.cosmetic.scm.master.PartnerRepository;
@@ -44,7 +46,7 @@ import com.cosmetic.scm.recall.Recall;
 import com.cosmetic.scm.recall.RecallRepository;
 import com.cosmetic.scm.sales.SalesOrder;
 import com.cosmetic.scm.sales.SalesOrderRepository;
-import com.cosmetic.scm.sales.SoAllocation;
+import com.cosmetic.scm.sales.SalesRecordService;
 import com.cosmetic.scm.sales.SoAllocationRepository;
 import com.cosmetic.scm.security.AppUser;
 import com.cosmetic.scm.security.CurrentUser;
@@ -68,6 +70,7 @@ public class ReturnService {
     private final RecallRepository recalls;
     private final PartnerRepository partners;
     private final BatchRepository batches;
+    private final ItemRepository items;
     private final InventoryService inventory;
     private final MasterLookup lookup;
     private final DocNoService docNo;
@@ -97,7 +100,8 @@ public class ReturnService {
                                  BigDecimal returnableQty) {
     }
 
-    public record LineView(Long id, Long batchId, String batchNo, String itemName, String unit, BigDecimal qty,
+    public record LineView(Long id, Long batchId, String batchNo, String itemName, String netContent,
+                           LocalDate expDate, String unit, BigDecimal qty,
                            String batchStatusLabel, ReturnDisposition disposition, String dispositionLabel,
                            String targetWarehouseName, String dispositionNote, String disposedByName,
                            LocalDateTime disposedAt, String arStatementNo) {
@@ -160,6 +164,7 @@ public class ReturnService {
         return out;
     }
 
+    @LocksFirst
     @Transactional
     public ReturnView create(ReturnReq req) {
         // 同一客户的退货逐张办理：可退量是“已发 - 已退”算出来的，不锁的话同时退会各退一遍，凭空多出库存。
@@ -195,10 +200,15 @@ public class ReturnService {
         r.setCreatedAt(time.now());
         returns.save(r);
 
+        Map<Long, Batch> byBatch = batches.findAllById(req.lines().stream().map(ReturnLineReq::batchId).distinct().toList())
+                .stream().collect(Collectors.toMap(Batch::getId, Function.identity()));
+        Map<Long, Item> byItem = items.findAllById(byBatch.values().stream().map(Batch::getItemId).distinct().toList())
+                .stream().collect(Collectors.toMap(Item::getId, Function.identity()));
         List<String> detail = new ArrayList<>();
         Set<Long> seen = new HashSet<>();
         for (ReturnLineReq l : req.lines()) {
-            Batch b = inventory.batch(l.batchId());
+            Batch b = byBatch.get(l.batchId());
+            if (b == null) throw BizException.notFound("批次");
             if (!seen.add(b.getId())) {
                 throw new BizException("批次 " + b.getBatchNo() + " 重复，请合并为一行");
             }
@@ -217,6 +227,7 @@ public class ReturnService {
             line.setReturnId(r.getId());
             line.setBatchId(b.getId());
             line.setItemId(b.getItemId());
+            line.setNetContent(SalesRecordService.netContentOf(byItem.get(b.getItemId())));
             line.setQty(l.qty());
             line.setDisposition(ReturnDisposition.PENDING);
             lines.save(line);
@@ -228,6 +239,7 @@ public class ReturnService {
     }
 
     /** 质量人员处置一行退货：转可售（移到自有仓）或报废（扣出隔离区）。 */
+    @LocksFirst
     @Transactional
     public ReturnView dispose(Long lineId, DisposeReq req, AppUser signer) {
         SalesReturnLine line = lines.lockById(lineId).orElseThrow(() -> BizException.notFound("退货明细"));
@@ -326,7 +338,8 @@ public class ReturnService {
                         Batch b = bm.get(l.getBatchId());
                         Item i = im.get(l.getItemId());
                         Warehouse t = l.getTargetWhId() == null ? null : wm.get(l.getTargetWhId());
-                        return new LineView(l.getId(), b.getId(), b.getBatchNo(), i.getName(), i.getUnit(), l.getQty(),
+                        return new LineView(l.getId(), b.getId(), b.getBatchNo(), i.getName(),
+                                ReturnRecords.netContent(l, i), b.getExpDate(), i.getUnit(), l.getQty(),
                                 b.getStatus().getLabel(), l.getDisposition(), l.getDisposition().getLabel(),
                                 t == null ? null : t.getName(), l.getDispositionNote(), l.getDisposedByName(),
                                 l.getDisposedAt(), arRefByLine.get(l.getId()));

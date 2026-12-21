@@ -34,6 +34,8 @@ public class SalesReturnLine {
 
     private Long itemId;
 
+    private String netContent;
+
     private BigDecimal qty;
 
     @Enumerated(EnumType.STRING)
