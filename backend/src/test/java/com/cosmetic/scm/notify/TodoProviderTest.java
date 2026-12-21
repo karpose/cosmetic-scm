@@ -59,6 +59,22 @@ class TodoProviderTest {
         }
     }
 
+    /** 各模块的待办在总览里的先后顺序沿用迁出前 DashboardService 里的写法，@Order 改了这里要跟着改。 */
+    @Test
+    void providersKeepTheOriginalDashboardOrder() {
+        assertThat(providers).extracting(p -> p.getClass().getSimpleName()).containsExactly(
+                "RegulatoryTodoProvider", "PlmReviewTodoProvider", "SalesRecordTodoProvider", "QsoTodoProvider",
+                "OemContractTodoProvider", "OemSupervisionTodoProvider", "OemSupplyTodoProvider",
+                "StorageTodoProvider", "TransportTodoProvider", "BatchCorrectionTodoProvider", "RetainSiteTodoProvider",
+                "RecallDrillTodoProvider", "SelfCheckTodoProvider", "PlmControlTodoProvider", "QualitySpecTodoProvider",
+                "SupplierPriceTodoProvider", "StabilityTodoProvider");
+        // 示例数据里有的类型：主线的发货在前，各模块的在中间，缺单价和退货等在后
+        assertThat(dashboard.summary().todos()).extracting(DashboardService.Todo::kind).containsSubsequence(
+                "SHIPMENT", "COMPLIANCE_MISSING", "DOC_APPROVE", "ARTWORK_REVIEW", "SALES_RECORD_GAPS", "OEM_CONTRACT_APPROVE",
+                "OEM_SUPERVISION_REVIEW", "OEM_SPEC_ACK", "TRANSPORT_RECORD_MISSING", "RETAIN_SITE_REPORT", "CHANGE_ASSESS",
+                "NPD_PROPOSED", "SPEC_REVIEW", "STABILITY_DUE", "SO_UNPRICED", "RETURN", "QC");
+    }
+
     @Test
     void routesToExactlyTheResponsibleRoles() {
         assertRoles("STORAGE_EXCURSION", Role.WAREHOUSE, Role.QA, Role.QSO);
@@ -66,6 +82,15 @@ class TodoProviderTest {
         assertRoles("TRANSPORT_NONCONFORM", Role.WAREHOUSE, Role.QA, Role.QSO);
         assertRoles("TRANSPORT_RECORD_MISSING", Role.WAREHOUSE, Role.SALES, Role.PRODUCTION, Role.QA);
         assertRoles("RELEASE", Role.QSO);
+        // 从总览迁到各模块的类型，岗位和迁出前一样
+        assertRoles("REG_VIOLATION", Role.QA, Role.QSO);
+        assertRoles("SALES_RECORD_GAPS", Role.SALES, Role.MASTER_DATA, Role.ADMIN);
+        assertRoles("OEM_CONTRACT_EXPIRING", Role.PURCHASE, Role.PRODUCTION, Role.QSO);
+        assertRoles("OEM_SUPERVISION_DUE", Role.QA, Role.QSO, Role.PRODUCTION);
+        assertRoles("RETAIN_SITE_UNASSIGNED", Role.QA);
+        assertRoles("NPD_LATE", Role.MASTER_DATA);
+        assertRoles("PRICE_EXPIRING", Role.PURCHASE, Role.FINANCE);
+        assertRoles("STABILITY_CORRECTION", Role.QSO);
     }
 
     private void assertRoles(String kind, Role... expected) {
