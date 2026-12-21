@@ -258,9 +258,9 @@
         </el-table>
       </el-card>
 
-      <!-- 毛利分析与现金流预测（仅价格权限角色可见） -->
-      <div v-if="canPrice" class="grid2">
-        <el-card shadow="never" body-style="padding:0 0 8px">
+      <!-- 毛利分析与现金流预测含销售额和应收，只给管理员、财务；库存损益给价格权限角色 -->
+      <div v-if="canPrice" :class="{ grid2: canProfitCash }">
+        <el-card v-if="canProfitCash" shadow="never" body-style="padding:0 0 8px">
           <template #header>
             <div class="ch">
               <b>毛利分析（近 180 天）</b>
@@ -287,20 +287,20 @@
         <el-card shadow="never" body-style="padding:0 0 8px">
           <template #header>
             <div class="ch">
-              <b>现金流预测 & 库存损益</b>
+              <b>{{ canProfitCash ? '现金流预测 & 库存损益' : '库存损益' }}</b>
               <div class="toolbar">
-                <ExportButton report="cashflow-forecast" />
+                <ExportButton v-if="canProfitCash" report="cashflow-forecast" />
                 <ExportButton report="inventory-variance" label="导出损益" />
               </div>
             </div>
-            <div v-if="cf.data" class="muted small" style="margin-top:6px">
+            <div v-if="canProfitCash && cf.data" class="muted small" style="margin-top:6px">
               预计流入 <b class="mono">{{ fmtMoney(cf.data.totalInflow) }}</b> · 预计流出 <b class="mono">{{ fmtMoney(cf.data.totalOutflow) }}</b> · 净现金流 <b class="mono" :class="{ bad: Number(cf.data.netCashFlow) < 0 }">{{ fmtMoney(cf.data.netCashFlow) }}</b>
             </div>
             <div v-if="iv.data" class="muted small" style="margin-top:4px">
               近 180 天库存损益：盘盈 {{ fmtMoney(iv.data.gainValue) }} · 盘亏 {{ fmtMoney(iv.data.lossValue) }} · 报废 {{ fmtMoney(iv.data.scrapValue) }} · 净额 <b class="mono" :class="{ bad: Number(iv.data.netValue) < 0 }">{{ fmtMoney(iv.data.netValue) }}</b>
             </div>
           </template>
-          <el-table :data="cf.data?.buckets || []" v-loading="cf.loading" size="small">
+          <el-table v-if="canProfitCash" :data="cf.data?.buckets || []" v-loading="cf.loading" size="small">
             <el-table-column prop="label" label="区间" width="100" />
             <el-table-column label="预计回款" width="110" align="right"><template #default="{ row }"><span class="mono">{{ fmtMoney(row.inflow) }}</span></template></el-table-column>
             <el-table-column label="预计付款" width="110" align="right"><template #default="{ row }"><span class="mono">{{ fmtMoney(row.outflow) }}</span></template></el-table-column>
@@ -425,6 +425,8 @@ async function loadPerf() {
 
 const auth = useAuth()
 const canPrice = computed(() => auth.hasAny('ADMIN', 'PURCHASE', 'FINANCE'))
+// 毛利和现金流预测同时含销售额和应收，只给管理员、财务（后端 Capability.VIEW_PROFIT_AND_CASH）
+const canProfitCash = computed(() => auth.hasAny('ADMIN', 'FINANCE'))
 const bc = reactive({ loading: false, filter: 'ALL', rows: [], summary: null })
 const filteredBatchCosts = computed(() =>
   bc.filter === 'ALL' ? bc.rows : bc.rows.filter((r) => r.anomalyLevel === bc.filter)
@@ -453,8 +455,8 @@ async function loadFinanceInsights() {
   mg.loading = cf.loading = iv.loading = abc.loading = true
   try {
     const [m, c, v, a] = await Promise.all([
-      http.get('/analytics/margins'),
-      http.get('/analytics/cashflow-forecast'),
+      canProfitCash.value ? http.get('/analytics/margins') : null,
+      canProfitCash.value ? http.get('/analytics/cashflow-forecast') : null,
       http.get('/analytics/inventory-variance'),
       http.get('/analytics/inventory-abc')
     ])
