@@ -50,6 +50,11 @@ public class OemPortalController {
         return portal.submitReport(id, req);
     }
 
+    @PostMapping("/orders/{id}/recall-stops/{recallId}/ack")
+    public OemOrderView ackRecallStop(@PathVariable Long id, @PathVariable Long recallId, @Valid @RequestBody(required = false) OemPortalService.StopAckReq req) {
+        return portal.ackRecallStop(id, recallId, req);
+    }
+
     @GetMapping("/statements")
     public List<StatementView> statements() {
         return settlement.myStatements();

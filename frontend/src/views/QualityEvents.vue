@@ -7,6 +7,7 @@
       </div>
       <div class="toolbar">
         <ExportButton v-if="tab === 'complaints'" report="complaints" />
+        <ExportButton v-if="tab === 'recalls'" report="recalls" label="导出召回记录" />
         <ExportButton v-if="tab === 'analytics'" report="quality-events-summary" label="导出分析汇总" />
         <ExportButton v-if="tab === 'closure'" report="quality-event-closure" label="导出闭环监控" />
         <el-button v-if="tab === 'complaints' && canLog" type="primary" @click="openComplaint">登记投诉</el-button>
@@ -142,7 +143,13 @@
                 <div class="prog"><span class="muted small">回收</span><el-progress aria-label="已回收数量比例" :percentage="pctOf(row.recoveredQty, outstanding(row))" :stroke-width="8" :show-text="false" status="success" /><span class="mono small">{{ fmtQty(row.recoveredQty) }}/{{ fmtQty(outstanding(row)) }}</span></div>
               </template>
             </el-table-column>
-            <el-table-column label="状态" width="100"><template #default="{ row }"><el-tag :type="row.status === 'OPEN' ? 'danger' : 'info'" size="small" disable-transitions>{{ row.statusLabel }}</el-tag></template></el-table-column>
+            <el-table-column label="状态" width="110">
+              <template #default="{ row }">
+                <el-tag :type="row.status === 'OPEN' ? 'danger' : 'info'" size="small" disable-transitions>{{ row.statusLabel }}</el-tag>
+                <div v-if="row.stopActive"><el-tag type="danger" effect="plain" size="small" disable-transitions>停产中</el-tag></div>
+                <div v-if="reportMissing(row)"><el-tag type="warning" effect="plain" size="small" disable-transitions>{{ row.status === 'OPEN' ? '未报告监管' : '未报总结' }}</el-tag></div>
+              </template>
+            </el-table-column>
             <el-table-column label="" width="100" fixed="right"><template #default="{ row }"><el-button size="small" @click="showRecall(row.id)">详情</el-button></template></el-table-column>
           </el-table>
           <ListPager v-model:page="rt.page.value" v-model:size="rt.size.value" :total="rt.total.value" />
@@ -335,6 +342,10 @@
           <div class="muted small">{{ impact.customers.join('、') }}</div>
         </div>
         <el-form-item label="召回原因"><el-input v-model="rc.reason" type="textarea" :rows="3" maxlength="500" show-word-limit /></el-form-item>
+        <div class="rc-opts">
+          <el-checkbox v-model="rc.qualityIssue">因产品质量问题召回（要向所在地省级药品监督管理部门报告召回和处理情况）</el-checkbox>
+          <el-checkbox v-model="rc.stopProduction">停止这个产品的生产（召回期间不能新建生产单、发料和补料，受托厂要在门户确认停产通知）</el-checkbox>
+        </div>
         <el-form-item label="签批密码（本人登录密码）"><el-input v-model="rc.password" type="password" show-password autocomplete="current-password" /></el-form-item>
       </el-form>
       <template #footer>
@@ -351,7 +362,10 @@
           <el-descriptions-item label="批号"><BatchNo :no="dr.recall.batchNo" />（{{ dr.recall.batchStatusLabel }}）</el-descriptions-item>
           <el-descriptions-item label="发起">{{ dr.recall.openedByName }} · {{ fmtTime(dr.recall.openedAt) }}</el-descriptions-item>
           <el-descriptions-item label="状态"><el-tag :type="dr.recall.status === 'OPEN' ? 'danger' : 'info'" size="small" disable-transitions>{{ dr.recall.statusLabel }}</el-tag></el-descriptions-item>
-          <el-descriptions-item label="原因" :span="2">{{ dr.recall.reason }}</el-descriptions-item>
+          <el-descriptions-item label="净含量">{{ dr.recall.netContent || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="限期使用日期">{{ dr.recall.expDate || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="原因" :span="2">{{ dr.recall.reason }}<span class="muted small">（{{ dr.recall.qualityIssue ? '因产品质量问题' : '非产品质量问题' }}）</span></el-descriptions-item>
+          <el-descriptions-item v-if="dr.recall.disposition" label="回收处理" :span="2">{{ dr.recall.disposition }}</el-descriptions-item>
           <el-descriptions-item v-if="dr.recall.complaintNo" label="来源投诉" :span="2">{{ dr.recall.complaintNo }}</el-descriptions-item>
           <el-descriptions-item v-if="dr.recall.conclusion" label="召回总结" :span="2">{{ dr.recall.conclusion }}（{{ dr.recall.closedByName }} · {{ fmtTime(dr.recall.closedAt) }}）</el-descriptions-item>
         </el-descriptions>
@@ -376,6 +390,57 @@
           </el-table-column>
         </el-table>
 
+        <h4 class="sec">停止生产</h4>
+        <div v-if="!dr.recall.stopProduction" class="muted small">发起时没有选择停止生产。</div>
+        <template v-else>
+          <el-alert v-if="dr.recall.stopActive" type="error" show-icon :closable="false" style="margin-bottom:8px"
+                    title="停产中：这个产品不能新建生产单、发料和补料，受托厂不能回传“生产中”。召回关闭后自动结束，评估后也可以签批解除。" />
+          <div v-else class="muted small" style="margin-bottom:8px">
+            <template v-if="dr.recall.stopLiftedAt">{{ dr.recall.stopLiftedBy }} 于 {{ fmtTime(dr.recall.stopLiftedAt) }} 解除停产：{{ dr.recall.stopLiftReason }}</template>
+            <template v-else>召回已关闭，停产已结束。</template>
+          </div>
+          <el-table v-if="dr.recall.stopOrders.length" :data="dr.recall.stopOrders" size="small">
+            <el-table-column label="生产单" min-width="150"><template #default="{ row }"><span class="mono">{{ row.moNo }}</span><div class="muted small">{{ row.moTypeLabel }} · {{ row.statusLabel }}</div></template></el-table-column>
+            <el-table-column prop="factoryName" label="生产方" min-width="140" />
+            <el-table-column label="停产通知" min-width="160">
+              <template #default="{ row }">
+                <template v-if="!row.oem"><span class="muted small">自有工厂，无需确认</span></template>
+                <template v-else-if="row.ackedAt"><el-tag type="success" size="small" disable-transitions>受托厂已确认</el-tag><div class="muted small">{{ row.ackedBy }} · {{ fmtTime(row.ackedAt) }}</div><div v-if="row.ackNote" class="muted small">{{ row.ackNote }}</div></template>
+                <el-tag v-else type="warning" size="small" disable-transitions>受托厂未确认</el-tag>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div v-else-if="dr.recall.stopActive" class="muted small">这个产品没有在做的生产单。</div>
+          <el-form v-if="dr.recall.stopActive && isQso" label-position="top" style="margin-top:8px" @submit.prevent>
+            <el-form-item label="解除停产的评估结论"><el-input v-model="ls.reason" maxlength="300" placeholder="如：确认问题只涉及这一批，生产线已清洁消毒" /></el-form-item>
+            <el-form-item label="签批密码（本人登录密码）"><el-input v-model="ls.password" type="password" show-password autocomplete="current-password" @keydown.enter.prevent="liftStop" /></el-form-item>
+            <el-button :loading="ls.saving" @click="liftStop">签批解除停产</el-button>
+          </el-form>
+        </template>
+
+        <h4 class="sec">向监管部门报告</h4>
+        <div v-if="!dr.recall.qualityIssue && !dr.recall.reports.length" class="muted small">非产品质量问题的召回，不要求报告；需要时也可以登记。</div>
+        <el-table v-if="dr.recall.reports.length" :data="dr.recall.reports" size="small">
+          <el-table-column label="类型" width="100"><template #default="{ row }">{{ row.kindLabel }}</template></el-table-column>
+          <el-table-column prop="reportDate" label="报告日期" width="110" />
+          <el-table-column label="报告部门 / 回执" min-width="180"><template #default="{ row }">{{ row.authority }}<div v-if="row.reportRef" class="muted small mono">{{ row.reportRef }}</div><div v-if="row.note" class="muted small">{{ row.note }}</div></template></el-table-column>
+          <el-table-column label="登记" width="140"><template #default="{ row }"><span class="small">{{ row.createdBy }}</span><div class="muted small">{{ fmtTime(row.createdAt) }}</div></template></el-table-column>
+        </el-table>
+        <el-alert v-else-if="dr.recall.qualityIssue" type="warning" show-icon :closable="false"
+                  title="因产品质量问题的召回，要向所在地省级药品监督管理部门报告召回和处理情况。关闭召回前至少要登记一次报告，关闭后再登记召回总结。" />
+        <el-form v-if="isQa" label-position="top" class="rp-form" style="margin-top:8px" @submit.prevent>
+          <el-form-item label="报告类型">
+            <el-select v-model="rr.kind" style="width:100%">
+              <el-option v-for="k in reportKinds" :key="k.value" :label="k.label" :value="k.value" :disabled="k.value === 'SUMMARY' && dr.recall.status === 'OPEN'" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="报告日期"><el-date-picker v-model="rr.reportDate" type="date" value-format="YYYY-MM-DD" style="width:100%" :disabled-date="(d) => d > new Date()" /></el-form-item>
+          <el-form-item label="报告的部门"><el-input v-model="rr.authority" maxlength="100" placeholder="如：某省药品监督管理局" /></el-form-item>
+          <el-form-item label="回执或文号（可选）"><el-input v-model="rr.reportRef" maxlength="100" /></el-form-item>
+          <el-form-item label="说明（可选）" class="rp-wide"><el-input v-model="rr.note" maxlength="500" placeholder="报告方式、内容要点" @keydown.enter.prevent="addReport" /></el-form-item>
+          <div class="rp-wide"><el-button type="primary" plain :loading="rr.saving" @click="addReport">登记报告</el-button><span class="muted small" style="margin-left:8px">报告回执可以传到下面的附件</span></div>
+        </el-form>
+
         <h4 class="sec">附件</h4>
         <AttachmentList owner-type="RECALL" :owner-id="dr.recall.id" :can-upload="auth.canAttach()" title="召回附件（通知函、回收与销毁记录）" />
 
@@ -384,7 +449,7 @@
           <el-form label-position="top" @submit.prevent>
             <el-form-item label="召回总结"><el-input v-model="dr.conclusion" type="textarea" :rows="3" maxlength="1000" placeholder="回收情况、未回收部分的处理、批次最终处置" /></el-form-item>
             <el-form-item label="签批密码（本人登录密码）"><el-input v-model="dr.password" type="password" show-password autocomplete="current-password" /></el-form-item>
-            <el-button type="primary" :loading="dr.saving" @click="closeRecall">签批关闭召回</el-button>
+            <el-button type="primary" :loading="dr.saving" :disabled="dr.recall.qualityIssue && !dr.recall.reports.length" @click="closeRecall">签批关闭召回</el-button>
           </el-form>
         </template>
       </template>
@@ -535,7 +600,7 @@ async function submitClose() {
 }
 
 // ---------- 召回 ----------
-const rc = reactive({ visible: false, saving: false, complaint: null, batchNo: '', reason: '', password: '', preview: null })
+const rc = reactive({ visible: false, saving: false, complaint: null, batchNo: '', reason: '', password: '', preview: null, qualityIssue: true, stopProduction: true })
 const impact = computed(() => {
   const byCustomer = {}
   for (const s of rc.preview?.shipments || []) byCustomer[s.customerName] = (byCustomer[s.customerName] || 0) + Number(s.qty)
@@ -544,7 +609,7 @@ const impact = computed(() => {
 
 function openRecall(complaint = null) {
   Object.assign(rc, {
-    visible: true, saving: false, complaint, batchNo: complaint?.batchNo || '', password: '', preview: null,
+    visible: true, saving: false, complaint, batchNo: complaint?.batchNo || '', password: '', preview: null, qualityIssue: true, stopProduction: true,
     reason: complaint ? `${complaint.categoryLabel}投诉 ${complaint.complaintNo}：${complaint.description}` : ''
   })
   previewRecall()
@@ -570,8 +635,11 @@ async function previewRecall() {
 async function submitRecall() {
   rc.saving = true
   try {
-    const r = await http.post('/recalls', { batchNo: rc.batchNo.trim(), complaintId: rc.complaint?.id || null, reason: rc.reason, password: rc.password })
-    ElMessage.success(`召回 ${r.recallNo} 已发起，批次已冻结`)
+    const r = await http.post('/recalls', {
+      batchNo: rc.batchNo.trim(), complaintId: rc.complaint?.id || null, reason: rc.reason, password: rc.password,
+      qualityIssue: rc.qualityIssue, stopProduction: rc.stopProduction
+    })
+    ElMessage.success(`召回 ${r.recallNo} 已发起，批次已冻结${r.stopProduction ? '，已停止生产' : ''}`)
     rc.visible = false
     tab.value = 'recalls'
     await load()
@@ -582,10 +650,50 @@ async function submitRecall() {
 }
 
 const dr = reactive({ visible: false, saving: false, recall: null, conclusion: '', password: '' })
+const reportKinds = [{ value: 'PLAN', label: '召回计划' }, { value: 'PROGRESS', label: '进展报告' }, { value: 'SUMMARY', label: '召回总结' }]
+const rr = reactive({ saving: false, kind: 'PLAN', reportDate: '', authority: '', reportRef: '', note: '' })
+const ls = reactive({ saving: false, reason: '', password: '' })
 function showRecall(id) {
   const r = recalls.value.find((x) => x.id === id)
   if (!r) return
   Object.assign(dr, { visible: true, saving: false, recall: r, conclusion: '', password: '' })
+  resetReportForm(r)
+  Object.assign(ls, { saving: false, reason: '', password: '' })
+}
+
+function resetReportForm(r) {
+  Object.assign(rr, { saving: false, kind: r.status === 'OPEN' ? (r.reports.length ? 'PROGRESS' : 'PLAN') : 'SUMMARY', reportDate: today(),
+    authority: r.reports.length ? r.reports[r.reports.length - 1].authority : '', reportRef: '', note: '' })
+}
+
+function reportMissing(r) {
+  if (!r.qualityIssue) return false
+  return r.status === 'OPEN' ? !r.reports.length : !r.reports.some((x) => x.kind === 'SUMMARY')
+}
+
+async function addReport() {
+  if (rr.saving) return
+  rr.saving = true
+  try {
+    dr.recall = await http.post(`/recalls/${dr.recall.id}/reports`, { kind: rr.kind, reportDate: rr.reportDate, authority: rr.authority, reportRef: rr.reportRef, note: rr.note })
+    ElMessage.success('已登记报告')
+    resetReportForm(dr.recall)
+    load()
+  } finally {
+    rr.saving = false
+  }
+}
+
+async function liftStop() {
+  if (ls.saving) return
+  ls.saving = true
+  try {
+    dr.recall = await http.post(`/recalls/${dr.recall.id}/lift-stop`, { reason: ls.reason, password: ls.password })
+    ElMessage.success('已解除停产')
+    load()
+  } finally {
+    ls.saving = false
+  }
 }
 
 async function notify(row) {
@@ -610,8 +718,9 @@ function goRecover(row) {
 async function closeRecall() {
   dr.saving = true
   try {
-    await http.post(`/recalls/${dr.recall.id}/close`, { conclusion: dr.conclusion, password: dr.password })
-    ElMessage.success('召回已关闭')
+    dr.recall = await http.post(`/recalls/${dr.recall.id}/close`, { conclusion: dr.conclusion, password: dr.password })
+    ElMessage.success(dr.recall.qualityIssue ? '召回已关闭，请向监管部门报告处理情况后登记召回总结' : '召回已关闭')
+    resetReportForm(dr.recall)
     load()
   } finally {
     dr.saving = false
@@ -625,6 +734,12 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.rc-opts { display: grid; gap: 4px; margin: -4px 0 12px; }
+.rc-opts :deep(.el-checkbox) { white-space: normal; height: auto; align-items: flex-start; }
+.rc-opts :deep(.el-checkbox__label) { line-height: 1.5; }
+.rp-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 12px; }
+.rp-wide { grid-column: 1 / -1; }
+@media (max-width: 768px) { .rp-form { grid-template-columns: 1fr; } }
 .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
 .kpi-card { padding: 14px 16px; border-radius: 14px; background: var(--lg-fill); border: 1px solid var(--lg-stroke); display: grid; gap: 4px; }
 .kpi-card.warn { border-color: var(--el-color-danger-light-5); }

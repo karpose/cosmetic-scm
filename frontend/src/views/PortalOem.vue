@@ -125,6 +125,17 @@
           </div>
         </header>
 
+        <div v-for="st in o.recallStops" :key="st.recallId" class="stop">
+          <el-alert type="error" :closable="false" show-icon :title="`停止生产通知：品牌方正在召回 ${o.fgName}（${st.recallNo}，批号 ${st.batchNo}）`">
+            <div class="small">召回原因：{{ st.reason }}。请立即停止生产本单产品，等品牌方通知恢复。</div>
+            <div v-if="st.ackedAt" class="small">已于 {{ fmtTime(st.ackedAt) }} 由 {{ st.ackedBy }} 确认收到<template v-if="st.ackNote">：{{ st.ackNote }}</template></div>
+            <div v-else class="stop-ack">
+              <el-input v-model="stopNote[`${o.id}/${st.recallId}`]" size="small" maxlength="300" aria-label="停产情况说明（可选）" placeholder="停产情况（可选），如：已停线，在制品隔离" @keydown.enter.prevent="ackStop(o, st)" />
+              <el-button type="danger" size="small" :loading="stopAcking === `${o.id}/${st.recallId}`" @click="ackStop(o, st)">确认收到停产通知</el-button>
+            </div>
+          </el-alert>
+        </div>
+
         <el-alert v-if="latestReport(o)?.status === 'RETURNED'" type="error" :closable="false" show-icon
                   :title="`品牌方退回了申报：${latestReport(o).reviewNote}`" description="请核对后重新申报。" />
 
@@ -288,6 +299,21 @@ async function ackSpec(m) {
     ackingId.value = null
   }
 }
+const stopNote = reactive({})
+const stopAcking = ref(null)
+async function ackStop(o, st) {
+  const key = `${o.id}/${st.recallId}`
+  if (stopAcking.value) return
+  stopAcking.value = key
+  try {
+    const v = await http.post(`/portal/oem/orders/${o.id}/recall-stops/${st.recallId}/ack`, { note: stopNote[key] || '' })
+    const i = orders.value.findIndex((x) => x.id === o.id)
+    if (i >= 0) orders.value[i] = v
+    ElMessage.success('已确认收到停产通知')
+  } finally {
+    stopAcking.value = null
+  }
+}
 const canReport = (o) => o.status === 'ISSUED' && latestReport(o)?.status !== 'SUBMITTED'
 const startOfToday = startOfBusinessDay()
 
@@ -393,6 +419,9 @@ onMounted(load)
 </script>
 
 <style scoped>
+.stop { margin-bottom: 8px; }
+.stop-ack { display: flex; gap: 8px; align-items: center; margin-top: 6px; flex-wrap: wrap; }
+.stop-ack .el-input { flex: 1 1 220px; }
 .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
 .kpi-card { background: var(--el-bg-color); border: 1px solid var(--el-border-color-light); border-radius: 8px; padding: 12px 14px; cursor: pointer; transition: border-color 0.15s; }
 .kpi-card:hover { border-color: var(--el-color-primary-light-5); }

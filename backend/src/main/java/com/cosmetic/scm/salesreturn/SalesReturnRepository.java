@@ -12,6 +12,8 @@ public interface SalesReturnRepository extends JpaRepository<SalesReturn, Long> 
 
     List<SalesReturn> findByRecallId(Long recallId);
 
+    List<SalesReturn> findByRecallIdIn(java.util.Collection<Long> recallIds);
+
     long countByRecallIdIsNotNull();
 
     List<SalesReturn> findByCustomerId(Long customerId);
