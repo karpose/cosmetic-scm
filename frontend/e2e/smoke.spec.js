@@ -2155,7 +2155,7 @@ test('组织机构：上传法定代表人任职证明、登记授权委托并�
   await expect(page.locator('.problems')).toContainText('没有上传任职证明')
   await expect(page.locator('main .el-table__row').filter({ hasText: '质量部（示例）' })).toContainText('注册备案')
   await page.locator('main input[type=file]').first().setInputFiles(pdfFile('营业执照-E2E.pdf'))
-  await expect(page.getByText('营业执照-E2E.pdf')).toBeVisible()
+  await expect(page.getByRole('link', { name: '营业执照-E2E.pdf' })).toBeVisible()
   await page.getByRole('button', { name: '刷新' }).click()
   await expect(page.getByText('没有上传任职证明')).toHaveCount(0)
 
@@ -3226,7 +3226,7 @@ test('无障碍：所有页面 axe 无违规，侧栏可以用键盘走', async 
   await page.evaluate(() => localStorage.clear())
   await audit('/login')
   await login(page, 'admin', 'Admin@123456')
-  const pages = ['/', '/analytics', '/planning', '/purchase', '/compliance', '/stability', '/specs', '/specs?tab=oem', '/npd', '/docs', '/self-checks', '/qso', '/org', '/oem-contracts', '/oem-contracts?tab=orders', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
+  const pages = ['/', '/analytics', '/planning', '/purchase', '/compliance', '/stability', '/specs', '/specs?tab=oem', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/org', '/oem-contracts', '/oem-contracts?tab=orders', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
     '/dealer-orders', '/integration', '/trace', '/quality-events', '/quality-events?tab=drills', '/qms', '/qms?tab=retainSites', '/serials', '/audit', '/master', '/formulas', '/golive', '/users', '/notifications']
   for (const p of pages) await audit(p)
   // 深色单独算一遍对比度，抽业务最常用的几页
@@ -3515,4 +3515,12 @@ test('批次信息更正：QA 申请，QSO 签批，追溯保留新旧值和双�
   await expect(row).toContainText('qa1')
   await expect(row).toContainText('qso1')
   await expect(row).toContainText('核对供应商标签照片')
+})
+
+test('质量安全负责人从直达链接打开记录管理两本台账', async ({ page }) => {
+  await login(page, 'qso1')
+  await page.goto('/qms?tab=records')
+  await expect(page.getByRole('tab', { name: '记录管理' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('button', { name: '登记账号权限复核' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '登记备份恢复演练' })).toBeVisible()
 })

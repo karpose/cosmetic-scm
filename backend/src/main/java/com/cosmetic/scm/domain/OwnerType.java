@@ -29,7 +29,8 @@ public enum OwnerType {
     RETAIN_SITE("留样地点"),
     LEGAL_REP("法定代表人"),
     LEGAL_REP_PROXY("法定代表人授权委托书"),
-    QSO_DELEGATION("协助履职授权");
+    QSO_DELEGATION("协助履职授权"),
+    BACKUP_DRILL("备份恢复演练");
 
     private final String label;
 

@@ -94,6 +94,7 @@ public class AttachmentService {
     private final com.cosmetic.scm.oemsupervision.OemSupervisionRepository oemSupervisions;
     private final com.cosmetic.scm.transport.TransportRecordRepository transportRecords;
     private final com.cosmetic.scm.batchfix.BatchCorrectionRepository batchCorrections;
+    private final com.cosmetic.scm.qms.BackupDrillRepository backupDrills;
     private final com.cosmetic.scm.qms.RetainSiteRepository retainSites;
     private final com.cosmetic.scm.qms.LegalRepRepository legalReps;
     private final com.cosmetic.scm.qms.LegalRepProxyRepository legalRepProxies;
@@ -109,8 +110,18 @@ public class AttachmentService {
     public record Download(String fileName, String contentType, byte[] bytes) {
     }
 
+    @com.cosmetic.scm.common.LocksFirst
+    @Transactional
+    public AttachmentView uploadForDrill(Long id, MultipartFile file, String note) {
+        requireAccess(OwnerType.BACKUP_DRILL);
+        var drill = backupDrills.lockById(id).orElseThrow(() -> BizException.notFound("备份恢复演练"));
+        if (drill.getVoidedAt() != null) throw new BizException("演练已作废，不能再上传附件");
+        return store(OwnerType.BACKUP_DRILL, id, file, note);
+    }
+
     @Transactional
     public AttachmentView upload(OwnerType ownerType, Long ownerId, MultipartFile file, String note) {
+        if (ownerType == OwnerType.BACKUP_DRILL) return uploadForDrill(ownerId, file, note);
         requireAccess(ownerType);
         if (!ownerRepo(ownerType).existsById(ownerId)) {
             throw BizException.notFound(ownerType.getLabel());
@@ -138,6 +149,9 @@ public class AttachmentService {
     }
 
     private static void requireAccess(OwnerType ownerType) {
+        if (ownerType == OwnerType.BACKUP_DRILL && !com.cosmetic.scm.security.Capability.MANAGE_RECORDS.granted()) {
+            throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "仅管理员和质量安全负责人可访问演练附件");
+        }
         if (ownerType == OwnerType.SUPPLIER_STATEMENT && !com.cosmetic.scm.security.PriceAccess.allowed()) {
             throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "没有权限查看对账单的附件");
         }
@@ -395,6 +409,7 @@ public class AttachmentService {
             case OEM_SUPERVISION -> oemSupervisions;
             case TRANSPORT_RECORD -> transportRecords;
             case BATCH_CORRECTION -> batchCorrections;
+            case BACKUP_DRILL -> backupDrills;
             case RETAIN_SITE -> retainSites;
             case LEGAL_REP -> legalReps;
             case LEGAL_REP_PROXY -> legalRepProxies;
