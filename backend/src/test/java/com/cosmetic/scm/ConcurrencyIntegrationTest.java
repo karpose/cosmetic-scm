@@ -172,6 +172,20 @@ class ConcurrencyIntegrationTest {
         }
     }
 
+    @Autowired com.cosmetic.scm.qms.RecordManagementService recordManagement;
+    @Autowired com.cosmetic.scm.common.TimeProvider recordTime;
+
+    @Test
+    void accessReviewCanOnlyBeVoidedOnce() throws Exception {
+        Long[] id = new Long[1];
+        as("admin", () -> id[0] = recordManagement.review(new com.cosmetic.scm.qms.RecordManagementService.ReviewReq(
+                recordTime.today(), "内部账号", false, null, "无需调整")).getId());
+        assertThat(race("admin", i -> {
+            recordManagement.voidReview(id[0], new com.cosmetic.scm.qms.RecordManagementService.VoidReq("误登" + i));
+            return id[0];
+        })).isEqualTo(1);
+    }
+
     @Test
     void bomImportDryRunWritesNothingAndValidApplies() {
         // 这条要真实的独立事务才能验证回滚，所以放在不套事务的这个类里

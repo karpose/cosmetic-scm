@@ -3430,3 +3430,11 @@ test('批次信息更正：QA 申请，QSO 签批，追溯保留新旧值和双�
   await expect(row).toContainText('qso1')
   await expect(row).toContainText('核对供应商标签照片')
 })
+
+test('质量安全负责人从直达链接打开记录管理两本台账', async ({ page }) => {
+  await login(page, 'qso1')
+  await page.goto('/qms?tab=records')
+  await expect(page.getByRole('tab', { name: '记录管理' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('button', { name: '登记账号权限复核' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '登记备份恢复演练' })).toBeVisible()
+})

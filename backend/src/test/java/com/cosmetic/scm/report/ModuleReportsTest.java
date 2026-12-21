@@ -76,6 +76,17 @@ class ModuleReportsTest {
     }
 
     @Test
+    void recordLedgersRequireReviewerRole() {
+        Map.of("access-reviews", "账号权限复核记录", "backup-drills", "备份恢复演练记录").forEach((key, title) -> {
+            assertThat(reports.reportCapabilities()).containsEntry(key, Capability.MANAGE_RECORDS);
+            as("ROLE_QA");
+            assertThatThrownBy(() -> reports.export(key, null, null)).isInstanceOf(BizException.class);
+            as("ROLE_QSO");
+            assertThat(reports.export(key, null, null).fileName()).startsWith(title + "-");
+        });
+    }
+
+    @Test
     void moduleCapabilityIsCheckedBeforeExport() {
         assertThat(reports.reportCapabilities()).containsEntry("test-priced", Capability.VIEW_PURCHASE_PRICE);
         as("ROLE_QA");

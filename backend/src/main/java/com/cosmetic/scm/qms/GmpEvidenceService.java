@@ -101,6 +101,7 @@ public class GmpEvidenceService {
     private final RecallRepository recalls;
     private final SalesReturnRepository returns;
     private final SalesReturnLineRepository returnLines;
+    private final RecordChecks recordChecks;
     private final AuditRepository auditLogs;
     private final ProductFilingRepository filings;
     private final com.cosmetic.scm.oemcontract.OemContractRepository oemContracts;
@@ -825,9 +826,11 @@ public class GmpEvidenceService {
         List<LocalDate> days = auditLogs.businessDays(c.start(), c.end());
         List<String> gaps = days.stream().filter(day -> !logged.contains(day)).sorted()
                 .map(day -> day + "：有业务单据但没有审计日志").toList();
-        return new Evidence(17, "INFO", "期间内业务审计日志 " + logs + " 条（不含登录、改密、导出），检验放行和上市放行电子签批 "
+        var checks = recordChecks.asOf(c.to());
+        boolean ok = gaps.isEmpty() && checks.review().ok() && checks.drill().ok();
+        return new Evidence(17, ok ? "OK" : "WARN", "期间内业务审计日志 " + logs + " 条（不含登录、改密、导出），检验放行和上市放行电子签批 "
                 + c.decisionsInPeriod().size() + " 次。有业务单据的 " + days.size() + " 天中，审计日志断档 "
-                + gaps.size() + " 天。", gaps);
+                + gaps.size() + " 天。截至 " + c.to() + "，" + checks.review().detail() + checks.drill().detail(), gaps);
     }
 
     // ---- 销售、贮存、退货、投诉、不良反应、召回 ----

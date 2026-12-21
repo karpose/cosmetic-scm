@@ -136,7 +136,7 @@ class GmpEvidenceTest {
         String insert = "insert into audit_log(created_at, username, action, money_related) values (?, 'qa1', '测试', false)";
         db.update(insert, day.plusDays(1).atStartOfDay());
         var gap = item(17, day);
-        assertThat(gap.level()).isEqualTo("INFO");
+        assertThat(gap.level()).isEqualTo("WARN");
         assertThat(gap.summary()).contains("审计日志 0 条", "断档 1 天");
         assertThat(gap.details()).contains(day + "：有业务单据但没有审计日志");
         assertThat(item(17, day.minusDays(1)).summary()).contains("断档 0 天");
