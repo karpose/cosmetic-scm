@@ -43,6 +43,7 @@ public class QmsController {
     private final SupplierAuditService audits;
     private final RetainService retains;
     private final RetainSiteService retainSites;
+    private final RetainObservationService retainObservations;
     private final com.cosmetic.scm.analytics.QualityGovernanceService qualityGov;
     private final SignatureService signature;
 
@@ -143,6 +144,27 @@ public class QmsController {
     @PreAuthorize(QUALITY)
     public SampleView destroyRetain(@PathVariable Long id, @Valid @RequestBody DestroyReq req) {
         return retains.destroy(id, req, signature.verify(req.password()));
+    }
+
+    // ---- 留样观察（检查要点第 16 项） ----
+
+    /** 观察项目选项和观察周期（月）。 */
+    @GetMapping("/retain-observation-options")
+    public java.util.Map<String, Object> retainObservationOptions() {
+        return java.util.Map.of("checks", retainObservations.checkOptions(), "intervalMonths", retainObservations.intervalMonths());
+    }
+
+    @PostMapping("/retain-observations")
+    @PreAuthorize(QUALITY)
+    public RetainObservationService.ObserveResult observeRetains(@Valid @RequestBody RetainObservationService.ObserveReq req) {
+        return retainObservations.observe(req);
+    }
+
+    @PostMapping("/retains/{sampleId}/observations/{id}/void")
+    @PreAuthorize(QUALITY)
+    public RetainObservationService.ObservationView voidRetainObservation(@PathVariable Long sampleId, @PathVariable Long id,
+                                                                          @Valid @RequestBody RetainObservationService.VoidReq req) {
+        return retainObservations.voidObservation(sampleId, id, req);
     }
 
     // ---- 留样地点（检查要点第 15 项） ----

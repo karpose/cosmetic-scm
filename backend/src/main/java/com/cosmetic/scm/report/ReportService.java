@@ -707,8 +707,11 @@ public class ReportService {
 
     private Table retainSamples() {
         List<List<Object>> rows = new ArrayList<>();
-        retains.listAll().forEach(s -> rows.add(row(s.batchNo(), s.itemName(), s.qty(), s.remainingQty(), s.siteName(), s.location(), s.retainUntil(), s.statusLabel())));
-        return new Table("留样台账", List.of("批号", "产品", "留样数量", "剩余数量", "留样地点", "存放位置", "保存至", "状态"), rows);
+        retains.listAll().forEach(s -> rows.add(row(s.batchNo(), s.itemName(), s.qty(), s.remainingQty(), s.siteName(), s.location(), s.retainUntil(), s.statusLabel(),
+                s.retainedOn(), s.expDate(), s.observe() == null ? null : s.observe().lastObservedOn(), s.observe() == null ? null : s.observe().nextDue(),
+                s.observe() == null ? null : s.observe().stateLabel())));
+        return new Table("留样台账", List.of("批号", "产品", "留样数量", "剩余数量", "留样地点", "存放位置", "保存至", "状态", "留样日", "限期使用日期",
+                "最近观察", "下次观察日", "观察情况"), rows);
     }
 
     private Table equipmentList() {

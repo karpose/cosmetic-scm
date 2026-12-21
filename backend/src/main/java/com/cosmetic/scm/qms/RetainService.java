@@ -43,6 +43,7 @@ public class RetainService {
     private final AuditService audit;
     private final TimeProvider time;
     private final CurrentUser currentUser;
+    private final RetainObservationService observations;
 
     public record UseReq(@NotNull @Min(1) Integer qty,
                          @NotBlank(message = "请填写领用原因") @Size(max = 300) String reason) {
@@ -55,10 +56,15 @@ public class RetainService {
     public record TxnView(Long id, RetainTxnType txnType, String txnTypeLabel, int qty, String reason, String doneBy, LocalDateTime doneAt) {
     }
 
-    /** expired：保存期已满，可以销毁。 */
-    /** siteId / siteName：留样地点（检查要点第 15 项），V58 以前的留样为空。 */
+    /**
+     * expired：保存期已满，可以销毁。
+     * siteId / siteName：留样地点（检查要点第 15 项），V58 以前的留样为空。
+     * retainedOn 留样日；expDate 限期使用日期；observe 观察状态（只有在库的有），observations 观察记录（检查要点第 16 项，新的在前）。
+     */
     public record SampleView(Long id, Long batchId, String batchNo, String itemName, int qty, int remainingQty, Long siteId, String siteName, String location,
-                             LocalDate retainUntil, boolean expired, RetainStatus status, String statusLabel, List<TxnView> txns) {
+                             LocalDate retainUntil, boolean expired, RetainStatus status, String statusLabel, List<TxnView> txns,
+                             LocalDate retainedOn, LocalDate expDate, RetainObservationService.ObserveStatus observe,
+                             List<RetainObservationService.ObservationView> observations) {
     }
 
     @Transactional(readOnly = true)
@@ -145,6 +151,8 @@ public class RetainService {
                 .stream().collect(Collectors.groupingBy(RetainTxn::getSampleId));
         Map<Long, RetainSite> sm = sites.findAll().stream().collect(Collectors.toMap(RetainSite::getId, Function.identity()));
         LocalDate today = time.today();
+        Map<Long, RetainObservationService.ObserveStatus> obs = observations.statusOf(list, bm, today);
+        Map<Long, List<RetainObservationService.ObservationView>> hist = observations.historyOf(list.stream().map(RetainSample::getId).toList());
         return list.stream().map(s -> {
             Batch b = bm.get(s.getBatchId());
             RetainSite site = s.getSiteId() == null ? null : sm.get(s.getSiteId());
@@ -152,7 +160,7 @@ public class RetainService {
                     s.getRemainingQty(), s.getSiteId(), site == null ? null : site.getName(), s.getLocation(), s.getRetainUntil(), s.getRetainUntil().isBefore(today), s.getStatus(),
                     s.getStatus().getLabel(), tm.getOrDefault(s.getId(), List.of()).stream()
                     .map(t -> new TxnView(t.getId(), t.getTxnType(), t.getTxnType().getLabel(), t.getQty(), t.getReason(), t.getDoneBy(), t.getDoneAt()))
-                    .toList());
+                    .toList(), s.getCreatedAt().toLocalDate(), b.getExpDate(), obs.get(s.getId()), hist.getOrDefault(s.getId(), List.of()));
         }).toList();
     }
 }

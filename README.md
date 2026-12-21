@@ -14,7 +14,7 @@
 | --- | --- |
 | 批次主线 | 主数据（物料、往来单位、仓库、BOM，CSV 批量导入）；采购收货；物料检验放行；自产和委托生产（发料、补料、余料退库、完工、物料平衡）；成品上市放行（只有质量安全负责人能放行）；按先到期先出和客户效期标准出库；批次正反向追溯，可打印存档 |
 | 库存 | 调拨、盘点、报废；期初库存导入；退货隔离区；受托厂寄存仓料账；批次标签打印和扫码核对 |
-| 质量体系 | 质量标准和批次检验（可采用供方报告）；偏差与 CAPA；供应商审核；留样台账；设备校准；投诉、不良反应上报时限和召回；召回演练（模拟召回，按出库列出要联系的对象，算用时和定位率，没达标转 CAPA）；销售退货质量处置；GMP 自查（检查要点委托生产版 24 项）；质量安全负责人任职和协助履职授权；委托生产合同（质量协议）签批，委托单的合同依据；受托生产监督（驻厂、现场检查、调阅记录，问题转 CAPA，QSO 审核）；仓库和留样室的温湿度范围和记录（导入记录仪数据，超限转偏差）；留样地点和向药监部门的报告（按首次留样算 20 个工作日截止日） |
+| 质量体系 | 质量标准和批次检验（可采用供方报告）；偏差与 CAPA；供应商审核；留样台账；设备校准；投诉、不良反应上报时限和召回；召回演练（模拟召回，按出库列出要联系的对象，算用时和定位率，没达标转 CAPA）；销售退货质量处置；GMP 自查（检查要点委托生产版 24 项）；质量安全负责人任职和协助履职授权；委托生产合同（质量协议）签批，委托单的合同依据；受托生产监督（驻厂、现场检查、调阅记录，问题转 CAPA，QSO 审核）；仓库和留样室的温湿度范围和记录（导入记录仪数据，超限转偏差）；留样地点和向药监部门的报告（按首次留样算 20 个工作日截止日）；留样定期观察（使用期限内异常转偏差） |
 | 研发和合规 | 配方版本和备案（签批生效、版本对比、原料反查）；原料法规目录（只能导入，不内置）；产品合规资料；稳定性试验；新品立项和上市检查；受控文件（已读确认、培训考核、纸质副本、制度覆盖）；变更控制；标签设计稿和印刷打样签样；PIF 产品信息档案 |
 | 自产执行 | 工艺路线；电子批生产记录（清场、按序执行工序、关键工序复核、过程检验超限自动生成偏差） |
 | 供应链协同 | 代工厂门户（进度、完工和出厂放行申报、委外对账）；供应商门户（确认订单、交期、送货通知带 COA）；经销商订货门户；询价比价（封标、多轮议价）；退货给供应商；补货建议（需求预测、BOM 展开、齐套预检）；一物一码和消费者扫码验真 |
@@ -269,6 +269,7 @@ docker compose start backend
 | 建立质量管理制度并受控执行 | GMP 第 54 条；检查要点附 2 第 11 项 | `DocControlService`：文件按版本由 QSO 签批，按生效日期定现行版，定期复审，纸质副本发放和回收；按岗位确认已读（`doc_ack`），需要时登记培训考核（`doc_assessment`）；文件标注对应的制度，`ProcedureCoverage` 按检查要点整理的 22 项制度算覆盖，上线检查和 GMP 自查都引用。**文件内容由企业制定，系统不内置** |
 | 供应商审核评价 | GMP 第 28、48 条 | `SupplierAuditService`：审核签批，不合格自动移出合格名录、停止下单；下次审核到期提醒；统计近 12 个月来料拒收 |
 | 留样保存到有效期满后 6 个月 | GMP 第 18 条 | `RetainService`：放行时自动入账，领用留痕，保存期满前不能销毁 |
+| 按留样管理制度定期观察留样，记录使用期限内的质量情况；使用期限内变质及时分析原因、依法召回 | GMP 第 18、56 条；检查要点附 2 第 16 项 | `RetainObservationService`（V63 迁移）：质量部门登记观察日期、观察方面和每份留样的结果，记录只增不改、录错作废留痕；`RetainObservationRule` 按周期（`SCM_RETAIN_OBSERVE_INTERVAL_MONTHS`，默认 6 个月，按制度填）和限期使用日期算下次观察日，到期、逾期在总览提醒（`RETAIN_OBSERVE`）；使用期限内异常自动生成重大偏差挂到批次（同一份留样偏差没关的并入）；GMP 自查第 16 项核对逾期和没关的偏差。**不自动冻结、不自动召回，由质量部门调查偏差后决定** |
 | 设备校准有效 | GMP 设备管理要求 | `EquipmentService`：校准过期或停用的设备不能写进批记录；校准不合格自动停用并生成偏差，列出受影响工单 |
 | 批生产记录、清场、关键工序复核 | GMP 生产管理要求 | `MesService`：发料时固化工序；开工前清场才能开始，按顺序执行，关键工序他人复核，完工后清场，记录不完整不能入库；记录提交后不能修改；过程检验超限自动生成偏差 |
 | 销售记录含批号、客户名称地址联系方式 | GMP 第 58 条 | 出库单记录批次，可以录含税单价（V42 迁移）；出库时记下购买者名称、地址、联系方式和备案编号、净含量快照（V50 迁移），已有快照的缺项不会因后来补齐主数据而消失；`SalesRecordService` 按批号列出产品销售记录（页面和导出“产品销售记录”），缺的内容标出来；GMP 自查第 19 项按销售记录核对 |
@@ -372,7 +373,7 @@ scripts/               依赖漏洞扫描（dep-scan.py）、业务流程架构�
 | 工艺路线 | ADMIN、MASTER_DATA、PRODUCTION |
 | 执行批记录工序 | PRODUCTION；清场、复核可由 PRODUCTION、QA、QSO 签批（复核人不能是操作人） |
 | 登记偏差、完成 CAPA | 除只读外的内部岗位；调查、关闭、新建和验证 CAPA 由 QA、QSO（需签批）；严重偏差只有 QSO 能关闭 |
-| 供应商审核、留样领用和销毁 | QA、QSO（审核和销毁需签批） |
+| 供应商审核、留样领用、观察和销毁 | QA、QSO（审核和销毁需签批） |
 | 导出报表 | 所有内部账号（写审计日志）；带金额的按价格权限 |
 | 审计日志查询和导出、总览“最近操作” | ADMIN、QA、QSO；金额明细按价格权限遮盖 |
 | 消息提醒页 | ADMIN |
@@ -429,7 +430,7 @@ mvn test -Dgroups=mysql -Dscm.test.mysql=true   # 并发用例换到 MySQL 8 上
 - 供应商协同和财务：`SupplierPortalTest`、`SupplierNotifyTest`、`SourcingSettlementTest`、`SupplierReturnTest`、`SupplierPriceTest`、`OutsourcingSettlementTest`、`ArSettlementTest`、`CustomerPriceCreditAndPlanningTest`、`AgingAndDealerPortalTest`、`FinanceIntegrationTest`、`SupplierPerformanceTest`。其中 `SourcingSettlementTest.pricesAndAmountsDoNotLeakToOtherInternalRoles` 扫一遍所有不带路径参数的 GET 接口，确认只读、质量、生产、销售账号看不到采购价格和金额。
 - 研发和质量体系：`ComplianceRegulatoryTest`、`ComplianceReleaseGateTest`、`StabilityStudyFlowTest`、`QualitySpecInspectionTest`、`NpdFlowTest`、`DocChangeControlTest`、`ChangeFormulaLinkTest`、`ChangeArtworkLinkTest`、`ArtworkFlowTest`、`GmpSelfCheckTest`、`PlmInsightsTest`；纯规则 `CasNumberTest`、`SpecLimitTest`、`SettlementRuleTest`、`SupplierScoreTest`、`GmpJudgementTest`。
 - 委托生产和 GMP 自查：`OemContractTest`、`ContractCoverageTest`（合同依据）、`LicenseScopeTest`（眼部、儿童护肤类许可标注）、`OemSupervisionTest`、`SupervisionRuleTest`、`OemSupplySpecTest`、`SupplySpecRuleTest`（委托方提供物料的验收标准）、`OemQsoIntegrationTest`（含开关打开后的 `OemQsoStrictTest`）、`OemQsoRuleTest`（受托方质量安全负责人审核和线下登记）、`QsoAppointmentTest`、`GmpEvidenceTest`（自查各项的系统核对）。
-- 贮存、运输、留样和召回演练：`StorageMonitorTest`、`StorageConditionTest`、`TransportRecordTest`、`TransportRuleTest`、`RetainSiteTest`、`RetainSiteRuleTest`、`RecallDrillTest`、`RecallDrillRuleTest`；销售记录和补单价：`SalesRecordTest`、`SoLinePriceFillTest`。
+- 贮存、运输、留样和召回演练：`StorageMonitorTest`、`StorageConditionTest`、`TransportRecordTest`、`TransportRuleTest`、`RetainSiteTest`、`RetainSiteRuleTest`、`RetainObservationTest`、`RetainObservationRuleTest`、`RecallDrillTest`、`RecallDrillRuleTest`；销售记录和补单价：`SalesRecordTest`、`SoLinePriceFillTest`。
 - `V44…Test` 到 `V77…Test` 以开发时的迭代编号命名（和迁移版本不一一对应），各覆盖一组看板、导出和闭环功能，比如 `V57OemConsignmentIssueOpsTest`（寄存仓补料和退库）、`V66BatchCostAnomalyTest`（成本异常和价格权限）、`V77IntegrationExceptionBoardTest`（电商异常重试）。
 - 一共 114 个测试类、405 个用例（按 CI 里 surefire 的统计），共用一个内存库；断言示例数据初始状态、或会留下影响全局检查的数据的类，用 `@TestPropertySource` 换单独的库。改测试后按逆序和随机顺序各跑一遍：`mvn test -Dsurefire.runOrder=reversealphabetical`、`mvn test -Dsurefire.runOrder=random`。
 

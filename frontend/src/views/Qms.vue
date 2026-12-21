@@ -248,7 +248,9 @@
             <div class="filters">
               <el-input v-model="rt.keyword.value" placeholder="搜索批号、产品、地点" clearable />
               <el-button v-if="isQa && unassignedRetains.length && activeSites.length" size="small" type="primary" @click="openAssign">指定留样地点（{{ unassignedRetains.length }} 份没有地点）</el-button>
-              <span class="muted small">上市放行时自动入账，保存到有效期满后 6 个月；保存期满前不能销毁。</span>
+              <el-button v-if="isQa && heldRetains.length" size="small" type="primary" @click="openObserve">登记留样观察{{ dueRetains.length ? `（${dueRetains.length} 份到期）` : '' }}</el-button>
+              <el-checkbox v-model="onlyDue" :disabled="!dueRetains.length && !onlyDue">只看到期要观察的（{{ dueRetains.length }}）</el-checkbox>
+              <span class="muted small">上市放行时自动入账，保存到有效期满后 6 个月；保存期满前不能销毁。在库留样每 {{ obOptions.intervalMonths }} 个月观察一次，使用期限届满时再看一次。</span>
             </div>
           </template>
           <el-table :data="rt.paged.value" row-key="id" empty-text="还没有留样">
@@ -257,6 +259,15 @@
                 <div class="detail">
                   <div v-for="x in row.txns" :key="x.id"><b>{{ x.txnTypeLabel }}</b> {{ x.qty }} 件：{{ x.reason }} <span class="muted small">{{ x.doneBy }}，{{ fmtTime(x.doneAt) }}</span></div>
                   <div v-if="!row.txns.length" class="muted small">没有领用记录</div>
+                  <div v-for="o in row.observations" :key="'o' + o.id" :class="{ muted: o.voided }">
+                    <b>观察 {{ o.observedOn }}</b> <span :class="{ bad: o.result === 'ABNORMAL' && !o.voided }">{{ o.resultLabel }}</span>（{{ o.checksLabel }}）<template v-if="o.note">：{{ o.note }}</template>
+                    <span v-if="o.deviationNo" class="small"> · 偏差 {{ o.deviationNo }}（{{ o.deviationStatusLabel }}）</span>
+                    <span v-if="o.result === 'ABNORMAL' && !o.withinShelfLife" class="muted small"> · 已过使用期限，只记录</span>
+                    <span class="muted small"> {{ o.createdBy }}，{{ fmtTime(o.createdAt) }}</span>
+                    <span v-if="o.voided" class="muted small"> · 已作废：{{ o.voidReason }}（{{ o.voidedBy }}）</span>
+                    <el-button v-else-if="isQa" link type="primary" size="small" @click="voidObservation(row, o)">作废</el-button>
+                  </div>
+                  <div v-if="!row.observations.length" class="muted small">没有观察记录</div>
                 </div>
               </template>
             </el-table-column>
@@ -270,6 +281,15 @@
               </template>
             </el-table-column>
             <el-table-column label="保存至" width="130"><template #default="{ row }"><span class="mono" :class="{ warn: row.expired && row.status === 'HELD' }">{{ row.retainUntil }}</span><div v-if="row.expired && row.status === 'HELD'" class="warn small">可以销毁</div></template></el-table-column>
+            <el-table-column label="留样观察" width="160">
+              <template #default="{ row }">
+                <template v-if="row.observe">
+                  <span class="mono small">{{ row.observe.lastObservedOn || '还没观察过' }}</span>
+                  <div class="small" :class="row.observe.problem ? 'bad' : row.observe.state === 'DUE' ? 'warn' : 'muted'">{{ observeHint(row.observe) }}</div>
+                </template>
+                <span v-else class="muted small">—</span>
+              </template>
+            </el-table-column>
             <el-table-column label="状态" width="90"><template #default="{ row }"><StatusTag :status="row.status === 'HELD' ? 'RELEASED' : 'CLOSED'" :label="row.statusLabel" /></template></el-table-column>
             <el-table-column v-if="isQa" label="" width="150" fixed="right">
               <template #default="{ row }">
@@ -483,6 +503,50 @@
       </template>
     </el-dialog>
 
+    <!-- 登记留样观察 -->
+    <el-dialog v-model="ob.visible" title="登记留样观察" width="780px">
+      <el-form label-position="top" @submit.prevent>
+        <p class="muted small" style="margin-top:0">按留样管理制度每 {{ obOptions.intervalMonths }} 个月观察一次在库留样，使用期限届满时再看一次。使用期限内观察异常的，系统生成重大偏差挂到这批，由质量部门分析原因，评估是否冻结批次、召回已上市的产品。登记后不能改，录错的作废后重新登记。</p>
+        <el-form-item label="观察日期"><el-date-picker id="ob-date" v-model="ob.observedOn" value-format="YYYY-MM-DD" :clearable="false" :disabled-date="(d) => d > endOfToday" style="width:200px" /></el-form-item>
+        <el-form-item label="观察了哪些方面">
+          <el-checkbox-group v-model="ob.checks">
+            <el-checkbox v-for="c in obOptions.checks" :key="c.code" :value="c.code">{{ c.label }}</el-checkbox>
+          </el-checkbox-group>
+        </el-form-item>
+      </el-form>
+      <el-table :data="ob.rows" row-key="id" max-height="360" scrollbar-tabindex="0" empty-text="没有在库的留样">
+        <el-table-column label="登记" width="56">
+          <template #default="{ row }"><el-checkbox v-model="row.on" :aria-label="`登记 ${row.batchNo}`" /></template>
+        </el-table-column>
+        <el-table-column label="留样" :min-width="narrow ? 130 : 220">
+          <template #default="{ row }">
+            <BatchNo :no="row.batchNo" /> <span class="small">{{ row.itemName }}</span>
+            <div class="muted small">{{ row.place }}</div>
+            <div class="small" :class="row.bad ? 'bad' : row.dueSoon ? 'warn' : 'muted'">{{ row.hint }}</div>
+            <el-input v-if="narrow" v-model="row.note" size="small" maxlength="300" :placeholder="row.result === 'ABNORMAL' ? '异常情况（必填）' : '说明（选填）'" :aria-label="`${row.batchNo} 说明`" :disabled="!row.on" style="margin-top:4px" />
+          </template>
+        </el-table-column>
+        <el-table-column label="结果" :width="narrow ? 128 : 150">
+          <template #default="{ row }">
+            <el-radio-group v-model="row.result" size="small" :aria-label="`${row.batchNo} 观察结果`" :disabled="!row.on">
+              <el-radio-button value="NORMAL">正常</el-radio-button>
+              <el-radio-button value="ABNORMAL">异常</el-radio-button>
+            </el-radio-group>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="!narrow" label="说明" min-width="180">
+          <template #default="{ row }">
+            <el-input v-model="row.note" size="small" maxlength="300" :placeholder="row.result === 'ABNORMAL' ? '异常情况（必填），如分层、变色、异味' : '选填'" :aria-label="`${row.batchNo} 说明`" :disabled="!row.on" />
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <span v-if="obMissingNote" class="warn small" style="margin-right:12px">异常的留样要写明异常情况</span>
+        <el-button @click="ob.visible = false">取消</el-button>
+        <el-button type="primary" :loading="ob.saving" :disabled="!obPicked.length || !ob.checks.length || !ob.observedOn || obMissingNote" @click="saveObserve">登记观察结果（{{ obPicked.length }} 份）</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 销毁留样 -->
     <el-dialog v-model="ds.visible" :title="`销毁留样 ${ds.row?.batchNo || ''}`" width="480px">
       <el-form label-position="top" @submit.prevent>
@@ -572,6 +636,13 @@ const retainSites = ref([])
 const activeSites = computed(() => retainSites.value.filter((x) => x.active))
 const siteAlertCount = computed(() => retainSites.value.filter((x) => x.problem || x.state === 'PENDING').length)
 const unassignedRetains = computed(() => retains.value.filter((r) => !r.siteId && r.status === 'HELD'))
+const heldRetains = computed(() => retains.value.filter((r) => r.status === 'HELD'))
+const isDue = (r) => !!r.observe && (r.observe.problem || r.observe.state === 'DUE')
+const dueRetains = computed(() => retains.value.filter(isDue))
+const onlyDue = ref(route.query.due === '1')
+const obOptions = ref({ intervalMonths: 6, checks: [] })
+const endOfToday = new Date(`${today()}T23:59:59`)
+const narrow = window.innerWidth < 640
 const equipment = ref([])
 const qmsSum = ref(null)
 const canEquip = computed(() => auth.hasAny('ADMIN', 'PRODUCTION', 'QA', 'QSO'))
@@ -583,16 +654,17 @@ const cf = reactive({ status: 'ACTIVE' })
 const dt = usePaged(deviations, { match: textMatch('deviationNo', 'title', 'batchNo', 'moNo'), extra: (r) => (!df.status || r.status === df.status) && (!df.level || r.level === df.level) })
 const ct = usePaged(capas, { match: textMatch('capaNo', 'description', 'owner', 'sourceNo'), extra: (r) => !cf.status || (cf.status === 'ACTIVE' ? r.status !== 'VERIFIED' : r.status === cf.status) })
 const at = usePaged(audits)
-const rt = usePaged(retains, { match: textMatch('batchNo', 'itemName', 'location') })
+const rt = usePaged(retains, { match: textMatch('batchNo', 'itemName', 'location'), extra: (r) => !onlyDue.value || isDue(r) })
 const openDeviationCount = computed(() => deviations.value.filter((d) => d.status === 'OPEN').length)
 const openCapaCount = computed(() => capas.value.filter((c) => c.status !== 'VERIFIED').length)
 const capasOf = (d) => capas.value.filter((c) => c.deviationId === d.id)
 
 const loader = useLoader(async () => {
-  const [a, b, c, d, e, f, s, cb, rs] = await Promise.all([
+  const [a, b, c, d, e, f, s, cb, rs, oo] = await Promise.all([
     http.get('/qms/deviations'), http.get('/qms/capas'), http.get('/qms/audits'), http.get('/qms/audit-partners'), http.get('/qms/retains'), http.get('/equipment'), http.get('/qms/summary'), http.get('/qms/closure-board'),
-    http.get('/qms/retain-sites')
+    http.get('/qms/retain-sites'), http.get('/qms/retain-observation-options')
   ])
+  obOptions.value = oo
   retainSites.value = rs
   equipment.value = f
   deviations.value = a
@@ -750,6 +822,59 @@ async function saveAssign() {
   } finally {
     asg.saving = false
   }
+}
+
+// ---------- 留样观察（检查要点第 16 项） ----------
+function observeHint(o) {
+  if (o.state === 'COMPLETE') return o.stateLabel
+  if (o.problem) return `逾期，应在 ${o.nextDue} 前`
+  if (o.state === 'DUE') return '今天要观察'
+  return `下次 ${o.nextDue}`
+}
+const ob = reactive({ visible: false, saving: false, observedOn: '', checks: [], rows: [] })
+const obPicked = computed(() => ob.rows.filter((r) => r.on))
+const obMissingNote = computed(() => obPicked.value.some((r) => r.result === 'ABNORMAL' && !r.note?.trim()))
+function openObserve() {
+  const soon = daysFromToday(30)
+  const rows = heldRetains.value.map((r) => {
+    const o = r.observe
+    const dueSoon = !!o && !!o.nextDue && o.nextDue <= soon
+    return {
+      id: r.id, batchNo: r.batchNo, itemName: r.itemName, place: [r.siteName, r.location].filter(Boolean).join(' '),
+      hint: o ? (o.lastObservedOn ? `上次 ${o.lastObservedOn}，` : '还没观察过，') + observeHint(o) : '',
+      bad: !!o?.problem, dueSoon, on: dueSoon, result: 'NORMAL', note: ''
+    }
+  }).sort((x, y) => Number(y.on) - Number(x.on))
+  if (!rows.some((x) => x.on)) rows.forEach((x) => { x.on = true })
+  Object.assign(ob, { visible: true, saving: false, observedOn: today(), checks: obOptions.value.checks.map((c) => c.code), rows })
+}
+async function saveObserve() {
+  ob.saving = true
+  try {
+    const r = await http.post('/qms/retain-observations', {
+      observedOn: ob.observedOn, checks: ob.checks,
+      entries: obPicked.value.map((x) => ({ sampleId: x.id, result: x.result, note: x.note }))
+    })
+    if (r.deviationNos.length) ElMessage.warning(`已登记 ${r.count} 份，${r.abnormal} 份异常，偏差 ${r.deviationNos.join('、')} 请在“偏差”页签处理`)
+    else ElMessage.success(`已登记 ${r.count} 份留样的观察结果${r.abnormal ? `，${r.abnormal} 份异常（已过使用期限，只记录）` : ''}`)
+    ob.visible = false
+    load()
+  } finally {
+    ob.saving = false
+  }
+}
+async function voidObservation(row, o) {
+  let reason
+  try {
+    reason = (await ElMessageBox.prompt(`作废 ${o.observedOn} 的观察记录。${o.deviationNo ? `偏差 ${o.deviationNo} 不会自动关闭。` : ''}`, `作废留样观察 ${row.batchNo}`, {
+      confirmButtonText: '确认作废', cancelButtonText: '取消', inputValidator: (v) => !!v?.trim() || '请写明作废原因'
+    })).value
+  } catch {
+    return
+  }
+  await http.post(`/qms/retains/${row.id}/observations/${o.id}/void`, { reason })
+  ElMessage.success('已作废')
+  load()
 }
 
 async function destroyRetain() {
