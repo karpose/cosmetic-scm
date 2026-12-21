@@ -32,6 +32,7 @@ import com.cosmetic.scm.master.WarehouseRepository;
 import com.cosmetic.scm.recall.RecallService;
 import com.cosmetic.scm.sales.SalesService;
 import com.cosmetic.scm.salesreturn.ReturnService;
+import com.cosmetic.scm.salesreturn.SalesReturnLine;
 import com.cosmetic.scm.security.AppUser;
 import com.cosmetic.scm.security.UserRepository;
 import com.cosmetic.scm.trace.TraceService;
@@ -90,6 +91,36 @@ class MainLineIntegrationTest {
     MasterImportService importer;
     @Autowired
     ItemRepository items;
+
+    @Test
+    @Transactional
+    @WithMockUser(username = "sales1")
+    void returnSnapshotsNetContentAndReadsExpiryFromBatch(@Autowired jakarta.persistence.EntityManager em) {
+        // 用示例里天猫的那张普通退货：别的用例会留下召回回收的退货单，取第一张会随执行顺序变化。
+        Long tm = customerId("CUS-TM");
+        var order = returns.list().stream().filter(r -> r.customerId().equals(tm) && r.recallId() == null).findFirst().orElseThrow();
+        var original = order.lines().get(0);
+        Batch batch = batches.findById(original.batchId()).orElseThrow();
+        var item = items.findById(batch.getItemId()).orElseThrow();
+        item.setNetLabel("32 mL");
+        var created = returns.create(new ReturnService.ReturnReq(order.customerId(), order.warehouseId(),
+                null, "外箱破损", List.of(new ReturnService.ReturnLineReq(batch.getId(), BigDecimal.ONE))));
+        assertThat(created.lines().get(0).netContent()).isEqualTo("32 mL");
+        assertThat(created.lines().get(0).expDate()).isNotNull().isEqualTo(batch.getExpDate());
+
+        // 模拟升级前的退货行，再改物料。清空缓存后核对两种记录。
+        var legacy = em.find(SalesReturnLine.class, original.id());
+        legacy.setNetContent(null);
+        item.setNetLabel("35 mL");
+        em.flush();
+        em.clear();
+        var rows = returns.list().stream().flatMap(r -> r.lines().stream()).toList();
+        assertThat(rows.stream().filter(l -> l.id().equals(original.id())).findFirst().orElseThrow().netContent())
+                .isEqualTo("35 mL");
+        assertThat(rows.stream().filter(l -> l.id().equals(created.lines().get(0).id())).findFirst().orElseThrow().netContent())
+                .isEqualTo("32 mL");
+        assertThat(em.find(SalesReturnLine.class, original.id()).getNetContent()).isNull();
+    }
 
     @Test
     void demoMainLineIsConsistent() {
@@ -187,6 +218,10 @@ class MainLineIntegrationTest {
         assertThatThrownBy(() -> recalls.close(r.id(), close, qso)).hasMessageContaining("未通知");
 
         r.notices().forEach(n -> recalls.notify(n.id(), new RecallService.NotifyReq("电话通知")));
+        // 因产品质量问题的召回，关闭前要登记向省级药品监督管理部门的报告
+        assertThatThrownBy(() -> recalls.close(r.id(), close, qso)).hasMessageContaining("省级药品监督管理部门");
+        recalls.addReport(r.id(), new RecallService.ReportReq(com.cosmetic.scm.domain.RecallReportKind.PLAN, java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")),
+                "某省药品监督管理局", "回执-1", null));
         RecallService.RecallView closed = recalls.close(r.id(), close, qso);
         assertThat(closed.status()).isEqualTo(CaseStatus.CLOSED);
         assertThat(closed.recoveredQty()).isEqualByComparingTo("500");

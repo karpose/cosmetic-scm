@@ -45,6 +45,18 @@ public class RecallController {
         return recalls.notify(noticeId, req);
     }
 
+    @PostMapping("/{id}/reports")
+    @PreAuthorize("hasAnyRole('QA','QSO')")
+    public RecallView addReport(@PathVariable Long id, @Valid @RequestBody RecallService.ReportReq req) {
+        return recalls.addReport(id, req);
+    }
+
+    @PostMapping("/{id}/lift-stop")
+    @PreAuthorize("hasRole('QSO')")
+    public RecallView liftStop(@PathVariable Long id, @Valid @RequestBody RecallService.LiftReq req) {
+        return recalls.liftStop(id, req, signature.verify(req.password()));
+    }
+
     @PostMapping("/{id}/close")
     @PreAuthorize("hasRole('QSO')")
     public RecallView close(@PathVariable Long id, @Valid @RequestBody CloseReq req) {

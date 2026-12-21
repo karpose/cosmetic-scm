@@ -342,9 +342,17 @@ test('质量安全负责人从投诉发起召回', async ({ page }) => {
   await page.locator('.el-table__row').filter({ hasText: '不良反应' }).first().getByRole('button', { name: '召回' }).click()
   const d = dialog(page, '发起召回')
   await expect(d.getByText('将冻结该批次')).toBeVisible()
+  const quality = d.locator('.el-checkbox').filter({ hasText: '因产品质量问题召回' })
+  const stop = d.locator('.el-checkbox').filter({ hasText: '停止这个产品的生产' })
+  await expect(quality).toHaveClass(/is-checked/)
+  await expect(stop).toHaveClass(/is-checked/)
+  // 后面的用例还要给精华液下生产单、发料，这里不停产；停产和报告在空库走查和后端 RecallReportStopTest 里测
+  await stop.click()
+  await expect(stop).not.toHaveClass(/is-checked/)
   await d.locator('input[type=password]').fill(DEMO)
   await d.getByRole('button', { name: '签批发起召回' }).click()
   await toast(page, '已发起')
+  await expect(page.locator('.el-drawer').getByText('发起时没有选择停止生产')).toBeVisible()
   await expect(page.locator('.el-drawer').getByText('未通知').first()).toBeVisible()
 })
 
