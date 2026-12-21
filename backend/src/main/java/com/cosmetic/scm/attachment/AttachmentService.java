@@ -95,6 +95,9 @@ public class AttachmentService {
     private final com.cosmetic.scm.transport.TransportRecordRepository transportRecords;
     private final com.cosmetic.scm.batchfix.BatchCorrectionRepository batchCorrections;
     private final com.cosmetic.scm.qms.RetainSiteRepository retainSites;
+    private final com.cosmetic.scm.qms.LegalRepRepository legalReps;
+    private final com.cosmetic.scm.qms.LegalRepProxyRepository legalRepProxies;
+    private final com.cosmetic.scm.qms.QsoDelegationRepository qsoDelegations;
 
     @Value("${scm.storage.max-file-mb:20}")
     private int maxFileMb;
@@ -393,6 +396,9 @@ public class AttachmentService {
             case TRANSPORT_RECORD -> transportRecords;
             case BATCH_CORRECTION -> batchCorrections;
             case RETAIN_SITE -> retainSites;
+            case LEGAL_REP -> legalReps;
+            case LEGAL_REP_PROXY -> legalRepProxies;
+            case QSO_DELEGATION -> qsoDelegations;
         };
     }
 

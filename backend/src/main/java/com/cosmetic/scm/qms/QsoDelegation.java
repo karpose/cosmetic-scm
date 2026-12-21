@@ -58,4 +58,19 @@ public class QsoDelegation {
     private LocalDateTime revokedAt;
 
     private String revokeReason;
+
+    /** 书面同意授权的法定代表人（登记时在任的那位）。V66 以前的授权为空。 */
+    private Long legalRepId;
+
+    /** 法定代表人书面同意的日期。 */
+    private LocalDate consentOn;
+
+    /** 同意人姓名快照。 */
+    private String consentBy;
+
+    /** 补登书面同意的账号（授权时一起登记的为空）。 */
+    private String consentRecordedBy;
+
+    /** 被指定人员的资质和履职能力（主体责任规定第十四条）。 */
+    private String delegateQualification;
 }

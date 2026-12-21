@@ -138,6 +138,11 @@ public class DemoDataLoader implements ApplicationRunner {
     private final StorageMonitorService storageMonitor;
     private final TransportService transport;
     private final com.cosmetic.scm.qms.RetainSiteService retainSites;
+    private final com.cosmetic.scm.qms.OrgService org;
+
+    /** 登记法定代表人要管理员输入密码；示例数据只在全新的库上写，这时管理员的密码就是初始密码。 */
+    @org.springframework.beans.factory.annotation.Value("${scm.bootstrap-admin.password:Admin@123456}")
+    private String bootstrapAdminPassword;
     private final com.cosmetic.scm.qms.RetainService retainLedger;
     private final com.cosmetic.scm.qms.RetainObservationService retainObservations;
     private final SupplierAuditService supplierAudits;
@@ -172,6 +177,21 @@ public class DemoDataLoader implements ApplicationRunner {
         user("viewer1", "只读 · 示例", Role.VIEWER);
         AppUser qa = users.findByUsername("qa1").orElseThrow();
         AppUser qso = users.findByUsername("qso1").orElseThrow();
+
+        // ---------- 组织机构（检查要点第 1、3 项）：法定代表人和三个部门的书面职责；法定代表人的任职证明没传，总览会提醒 ----------
+        as("admin", () -> org.registerRep(new com.cosmetic.scm.qms.OrgService.RepReq(com.cosmetic.scm.domain.LegalRepTitle.LEGAL_REP, "王总（示例）", null,
+                t.minusYears(3), "按营业执照登记（示例）", bootstrapAdminPassword)));
+        as("admin", () -> org.createDept(new com.cosmetic.scm.qms.OrgService.DeptReq("质量部（示例）",
+                EnumSet.of(com.cosmetic.scm.domain.OrgFunction.REGISTRATION, com.cosmetic.scm.domain.OrgFunction.QUALITY,
+                        com.cosmetic.scm.domain.OrgFunction.OEM, com.cosmetic.scm.domain.OrgFunction.ADVERSE),
+                "qso1", List.of("qa1"), "负责注册备案资料审核、质量管理体系运行、物料和产品放行、受托生产监督、投诉和不良反应监测；"
+                + "部门负责人由质量安全负责人兼任（示例）", true)));
+        as("admin", () -> org.createDept(new com.cosmetic.scm.qms.OrgService.DeptReq("供应链部（示例）",
+                EnumSet.of(com.cosmetic.scm.domain.OrgFunction.PURCHASE, com.cosmetic.scm.domain.OrgFunction.STORAGE),
+                "purchase1", List.of("prod1"), "负责物料采购和供应商日常管理、委托单下达和发料、仓库贮存和成品运输（示例）", true)));
+        as("admin", () -> org.createDept(new com.cosmetic.scm.qms.OrgService.DeptReq("销售部（示例）",
+                EnumSet.of(com.cosmetic.scm.domain.OrgFunction.SALES), "sales1", List.of(),
+                "负责产品销售和销售记录、退货登记、配合召回通知客户（示例）", true)));
 
         // ---------- 主数据 ----------
         Item nia = as("admin", () -> rm("RM-NIA-001", "烟酰胺", "Niacinamide", null, 24, "180"));

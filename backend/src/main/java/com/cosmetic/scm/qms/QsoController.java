@@ -55,6 +55,12 @@ public class QsoController {
         return qso.revoke(id, req);
     }
 
+    @PostMapping("/delegations/{id}/consent")
+    @PreAuthorize("hasRole('QSO')")
+    public QsoService.DelegationView consent(@PathVariable Long id, @Valid @RequestBody QsoService.ConsentReq req) {
+        return qso.recordConsent(id, req);
+    }
+
     @PostMapping("/delegations/{id}/reviews")
     @PreAuthorize("hasRole('QSO')")
     public QsoService.DelegationView review(@PathVariable Long id, @Valid @RequestBody QsoService.ReviewReq req) {

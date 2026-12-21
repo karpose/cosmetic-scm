@@ -138,6 +138,7 @@ const groups = computed(() => {
         { path: '/qms', title: '质量体系', icon: Memo },
         { path: '/self-checks', title: 'GMP 自查', icon: Checked },
         { path: '/qso', title: '质量安全负责人', icon: Avatar },
+        { path: '/org', title: '组织机构', icon: OfficeBuilding },
         { path: '/oem-contracts', title: '委托合同', icon: DocumentChecked },
         { path: '/oem-supervision', title: '受托生产监督', icon: View },
         { path: '/compliance', title: '合规资料', icon: Stamp },

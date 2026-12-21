@@ -26,6 +26,7 @@ const routes = [
       { path: 'artworks', name: 'artworks', component: () => import('./views/Artworks.vue'), meta: { title: '标签设计稿' } },
       { path: 'docs', name: 'docs', component: () => import('./views/Docs.vue'), meta: { title: '受控文件' } },
       { path: 'qso', name: 'qso', component: () => import('./views/Qso.vue'), meta: { title: '质量安全负责人' } },
+      { path: 'org', name: 'org', component: () => import('./views/Org.vue'), meta: { title: '组织机构' } },
       { path: 'oem-contracts', name: 'oem-contracts', component: () => import('./views/OemContracts.vue'), meta: { title: '委托生产合同' } },
       { path: 'oem-supervision', name: 'oem-supervision', component: () => import('./views/OemSupervision.vue'), meta: { title: '受托生产监督' } },
       { path: 'storage-env', name: 'storage-env', component: () => import('./views/StorageEnv.vue'), meta: { title: '贮存和运输' } },

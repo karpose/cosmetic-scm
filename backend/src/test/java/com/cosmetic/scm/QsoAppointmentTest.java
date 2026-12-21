@@ -74,7 +74,7 @@ class QsoAppointmentTest {
 
     private Map<String, Object> delegate(String user, List<String> duties, LocalDate from, LocalDate to, String password) {
         return Map.of("delegateUsername", user, "duties", duties, "scope", "协助成品上市放行的记录审核", "validFrom", from.toString(), "validTo", to.toString(),
-                "password", password);
+                "consentOn", time.today().toString(), "qualification", "药学本科，3 年化妆品质量检验经验", "password", password);
     }
 
     private JsonNode userCheck(JsonNode overview, String user) {

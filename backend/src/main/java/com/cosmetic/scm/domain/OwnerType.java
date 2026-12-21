@@ -26,7 +26,10 @@ public enum OwnerType {
     OEM_SUPERVISION("受托生产监督"),
     TRANSPORT_RECORD("运输记录"),
     BATCH_CORRECTION("批次更正"),
-    RETAIN_SITE("留样地点");
+    RETAIN_SITE("留样地点"),
+    LEGAL_REP("法定代表人"),
+    LEGAL_REP_PROXY("法定代表人授权委托书"),
+    QSO_DELEGATION("协助履职授权");
 
     private final String label;
 

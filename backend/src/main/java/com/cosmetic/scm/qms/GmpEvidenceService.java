@@ -95,6 +95,7 @@ public class GmpEvidenceService {
     private final RetainSampleRepository retains;
     private final RetainSiteRepository retainSites;
     private final RetainObservationService retainObservations;
+    private final OrgService org;
     private final com.cosmetic.scm.sales.SalesRecordService salesRecordService;
     private final StockRepository stocks;
     private final ComplaintRepository complaints;
@@ -165,6 +166,7 @@ public class GmpEvidenceService {
         List<AppUser> internal = users.enabledInternalCandidates().stream().filter(u -> !u.isPortal()).toList();
         out.add(organization(internal));
         out.add(qualification(c));
+        out.add(responsibility());
         out.add(qso(internal));
         out.add(qsoDelegation(internal));
         out.add(oemAudit(c));
@@ -288,16 +290,58 @@ public class GmpEvidenceService {
         return new Evidence(2, "WARN", problems.size() + " 处要注意。" + scope + manual, limit(problems));
     }
 
+    /**
+     * 第 1 项：登记的部门是否覆盖注册备案、生产质量管理、产品销售三个关键环节，负责人是在用账号；
+     * 另看四类岗位有没有在用内部账号（没有登记部门时只能看这个）。
+     */
     private Evidence organization(List<AppUser> internal) {
         Set<Role> roles = internal.stream().flatMap(u -> u.getRoles().stream()).collect(Collectors.toSet());
-        List<String> missing = new ArrayList<>();
-        if (!roles.contains(Role.QSO) && !roles.contains(Role.MASTER_DATA)) missing.add("注册备案");
-        if (!roles.contains(Role.QA) && !roles.contains(Role.QSO)) missing.add("质量");
-        if (!roles.contains(Role.PRODUCTION) && !roles.contains(Role.PURCHASE)) missing.add("生产或采购");
-        if (!roles.contains(Role.SALES)) missing.add("销售");
-        return missing.isEmpty()
-                ? new Evidence(1, "OK", "四类岗位均有在用内部账号。实际分工请人工核对。", List.of())
-                : new Evidence(1, "WARN", "以下岗位缺在用内部账号：" + String.join("、", missing) + "。", missing);
+        List<String> missingRoles = new ArrayList<>();
+        if (!roles.contains(Role.QSO) && !roles.contains(Role.MASTER_DATA)) missingRoles.add("注册备案");
+        if (!roles.contains(Role.QA) && !roles.contains(Role.QSO)) missingRoles.add("质量");
+        if (!roles.contains(Role.PRODUCTION) && !roles.contains(Role.PURCHASE)) missingRoles.add("生产或采购");
+        if (!roles.contains(Role.SALES)) missingRoles.add("销售");
+        OrgService.DeptCheck depts = org.deptCheck();
+        List<String> problems = new ArrayList<>(depts.problems());
+        if (!missingRoles.isEmpty()) {
+            problems.add("以下岗位缺在用内部账号：" + String.join("、", missingRoles));
+        }
+        List<String> details = new ArrayList<>(problems);
+        for (OrgService.DeptView d : depts.active()) {
+            details.add(d.name() + "：负责 " + d.functionLabels() + "，负责人 " + d.head().name() + "，管理人员 " + d.staff().size() + " 人");
+        }
+        String scope = depts.active().isEmpty() ? "" : "在用部门 " + depts.active().size() + " 个。";
+        if (problems.isEmpty()) {
+            return new Evidence(1, "OK", scope + "注册备案、生产质量管理、产品销售都有负责部门和负责人，四类岗位均有在用内部账号。组织机构与产品和委托生产规模是否相适应请人工核对。", limit(details));
+        }
+        return new Evidence(1, "WARN", scope + problems.size() + " 处要注意。", limit(details));
+    }
+
+    /**
+     * 第 3 项：法定代表人（主体责任规定第五条）已登记、有任职证明；被委托人有授权委托书扫描件（第六条）；
+     * 在用部门都写了书面职责（部门登记要求必填）。制度覆盖（质量安全责任制）由 withProcedures 并进来。
+     */
+    private Evidence responsibility() {
+        OrgService.RepCheck rep = org.repCheck();
+        OrgService.DeptCheck depts = org.deptCheck();
+        List<String> problems = new ArrayList<>(rep.problems());
+        if (depts.active().isEmpty()) {
+            problems.add("还没有登记部门和书面职责");
+        }
+        List<String> details = new ArrayList<>(problems);
+        if (rep.current() != null) {
+            details.add(rep.current().titleLabel() + " " + rep.current().personName() + "，" + rep.current().appointedOn() + " 任职");
+        }
+        for (OrgService.ProxyView p : rep.inEffect()) {
+            details.add("被委托人 " + p.personName() + "（" + p.jobTitle() + "），" + p.validFrom() + (p.validTo() == null ? " 起长期" : " 至 " + p.validTo())
+                    + "，职责：" + p.duties());
+        }
+        depts.active().forEach(d -> details.add(d.name() + " 职责：" + d.duties()));
+        if (problems.isEmpty()) {
+            return new Evidence(3, "OK", "已登记" + rep.current().titleLabel() + "和 " + depts.active().size() + " 个部门的书面职责"
+                    + (rep.inEffect().isEmpty() ? "" : "，被委托人有授权委托书") + "。各岗位是否逐级履责请人工核对。", limit(details));
+        }
+        return new Evidence(3, "WARN", problems.size() + " 处要注意。", limit(details));
     }
 
     /** 第 4 项：现任质量安全负责人的任职档案；有质量安全负责人角色的账号要么是现任、要么有生效授权（第 5 项另列授权）。 */
@@ -344,10 +388,13 @@ public class GmpEvidenceService {
             details.add(d.getDelegationNo() + " " + d.getDelegateUsername() + "，" + d.getValidFrom() + " 至 " + d.getValidTo()
                     + (last.containsKey(d.getId()) ? "，最近监督 " + last.get(d.getId()) : "，还没有监督记录") + (late ? "（超过 " + QsoService.REVIEW_MONTHS + " 个月没有监督）" : ""));
         }
+        long noConsent = active.stream().filter(d -> d.getConsentOn() == null || d.getDelegateQualification() == null).count();
+        active.stream().filter(d -> d.getConsentOn() == null || d.getDelegateQualification() == null)
+                .forEach(d -> details.add(0, d.getDelegationNo() + " " + d.getDelegateUsername() + "：没有登记法定代表人书面同意或被授权人的资质和履职能力"));
         details.addAll(unauthorized);
-        boolean warn = due > 0 || !unauthorized.isEmpty();
+        boolean warn = due > 0 || noConsent > 0 || !unauthorized.isEmpty();
         return new Evidence(5, warn ? "WARN" : "OK", "生效中的协助履职授权 " + active.size() + " 份" + (due > 0 ? "，" + due + " 份超过 " + QsoService.REVIEW_MONTHS + " 个月没有监督记录" : unreviewed > 0 ? "，" + unreviewed + " 份尚无监督记录，未超期" : "，都有近期监督记录")
-                + "。", limit(details));
+                + (noConsent > 0 ? "，" + noConsent + " 份没有登记法定代表人书面同意" : "，都有法定代表人书面同意") + "。", limit(details));
     }
 
     private List<QsoDelegationReview> reviewsOf(List<QsoDelegation> list) {
