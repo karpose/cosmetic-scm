@@ -279,7 +279,7 @@ docker compose start backend
 | 组织机构和岗位职责 | GMP 第 47 条，检查要点附 2 第 1 项 | `GmpEvidenceService.organization` 核对注册备案、质量、生产或采购、销售四类岗位的在用内部账号，并用 `ProcedureCoverage` 列出责任制和履职制度状态 |
 | 每年自查质量管理体系运行情况 | GMP 第 54 条（自查制度）；检查要点附 2（委托生产版） | `GmpSelfCheckService`：24 项逐项自查，`GmpJudgement` 按判定原则出结论，`GmpEvidenceService` 核对期间内的委托单、截至期末的召回演练及当前负责人授权等，问题转 CAPA，QSO 签批；`/self-check-report` 打印报告 |
 | 投诉处理，不良反应按时限上报 | 《化妆品不良反应监测管理办法》 | `ComplaintService`：不良反应类投诉按严重 7 日 / 一般 30 日计算上报截止日，总览提醒；未登记上报不能关闭；关闭须签批并写调查结论和 CAPA；自查第 23 项与投诉共用 `AdverseReportRule`，列出未报和迟报，截止日当天上报算按时 |
-| 退货单独存放，经质量评估后处置 | GMP 退货管理要求 | 退货先入“退货隔离区”（`WarehouseKind.RETURN`），`InventoryService.allocate` 永远不分配隔离区库存；`ReturnService` 由 QA / QSO 签批转可售（仅已放行、未过期、非召回）或报废；自查第 21 项按退货日期核对原因和待处置行，超过 `scm.return.disposition-overdue-days` 天（默认 30）仍待处置或缺原因时提示 |
+| 退货记录、隔离与质量处置 | GMP 第 60 条；检查要点委托生产版第 21 项 | `ReturnService` 记录退货单位、产品名称、净含量（登记时快照，旧行按当前物料显示）、限期使用日期（取批次）、数量、退货原因和处理结果，可导出销售退货明细。退货先入隔离区，`InventoryService.allocate` 不分配隔离区库存；QA / QSO 签批转可售（仅已放行、未过期、非召回）或报废。第 21 项按退货日期统计缺原因的单据、前六项有缺漏的明细行和超过 `scm.return.disposition-overdue-days` 天（默认 30）仍待处置的行 |
 | 库存账实相符，报废有审批 | GMP 物料管理要求 | `StockOpsService`：调拨、盘点、报废都走 `InventoryService` 写流水；盘点锁行后按实盘数调整；报废须 QA / QSO 签批 |
 | 先到期先出、客户效期接收标准 | 方案第 6 节 | `FefoAllocator`：排除过期批次和剩余效期低于客户标准的批次 |
 

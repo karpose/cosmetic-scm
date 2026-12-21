@@ -52,7 +52,9 @@ import com.cosmetic.scm.production.MfgOrderRepository;
 import com.cosmetic.scm.quality.QualityDecision;
 import com.cosmetic.scm.quality.QualityDecisionRepository;
 import com.cosmetic.scm.recall.RecallRepository;
+import com.cosmetic.scm.salesreturn.ReturnRecords;
 import com.cosmetic.scm.salesreturn.SalesReturn;
+import com.cosmetic.scm.salesreturn.SalesReturnLine;
 import com.cosmetic.scm.salesreturn.SalesReturnLineRepository;
 import com.cosmetic.scm.salesreturn.SalesReturnRepository;
 import com.cosmetic.scm.security.AppUser;
@@ -1012,25 +1014,51 @@ public class GmpEvidenceService {
     private Evidence salesReturns(Ctx c) {
         List<SalesReturn> orders = returns.findByReturnDateBetween(c.from(), c.to());
         List<String> problems = new ArrayList<>();
+        List<Long> ids = orders.stream().map(SalesReturn::getId).toList();
+        List<SalesReturnLine> lines = ids.isEmpty() ? List.of() : returnLines.findByReturnIdIn(ids);
+        Map<Long, List<SalesReturnLine>> byOrder = lines.stream().collect(Collectors.groupingBy(SalesReturnLine::getReturnId));
+        Map<Long, Batch> byBatch = batches.findAllById(lines.stream().map(SalesReturnLine::getBatchId)
+                .filter(Objects::nonNull).collect(Collectors.toSet())).stream()
+                .collect(Collectors.toMap(Batch::getId, Function.identity()));
+        int missing = 0;
+        int incomplete = 0;
+        int overdue = 0;
         for (SalesReturn order : orders) {
-            if (order.getReason() == null || order.getReason().isBlank()) {
-                problems.add(order.getReturnNo() + "：缺退货原因");
+            Partner customer = c.partners().get(order.getCustomerId());
+            List<SalesReturnLine> details = byOrder.getOrDefault(order.getId(), List.of());
+            boolean noReason = order.getReason() == null || order.getReason().isBlank();
+            if (noReason) {
+                missing++;
+                if (details.isEmpty()) problems.add(order.getReturnNo() + "：缺退货原因");
             }
-        }
-        int missing = problems.size();
-        Map<Long, SalesReturn> overdue = orders.stream()
-                .filter(r -> r.getReturnDate().plusDays(dispositionOverdueDays).isBefore(c.today()))
-                .collect(Collectors.toMap(SalesReturn::getId, Function.identity()));
-        if (!overdue.isEmpty()) {
-            for (var line : returnLines.findByReturnIdIn(overdue.keySet())) {
-                if (line.getDisposition() != ReturnDisposition.PENDING) continue;
-                SalesReturn order = overdue.get(line.getReturnId());
-                problems.add(order.getReturnNo() + "：退货行 " + line.getId() + "，" + order.getReturnDate()
-                        + " 退货，超过 " + dispositionOverdueDays + " 天还没处置");
+            boolean pastDue = order.getReturnDate().plusDays(dispositionOverdueDays).isBefore(c.today());
+            for (SalesReturnLine line : details) {
+                List<String> gaps = returnGaps(customer, c.items().get(line.getItemId()), byBatch.get(line.getBatchId()), line, noReason);
+                String ref = order.getReturnNo() + "：退货行 " + line.getId();
+                if (!gaps.isEmpty()) {
+                    incomplete++;
+                    problems.add(ref + "，缺" + String.join("、", gaps));
+                }
+                if (pastDue && line.getDisposition() == ReturnDisposition.PENDING) {
+                    overdue++;
+                    problems.add(ref + "，" + order.getReturnDate() + " 退货，超过 " + dispositionOverdueDays + " 天还没处置");
+                }
             }
         }
         return new Evidence(21, problems.isEmpty() ? "OK" : "WARN", "期间内退货 " + orders.size()
-                + " 单，缺退货原因 " + missing + " 单，逾期未处置 " + (problems.size() - missing) + " 行。", limit(problems));
+                + " 单，缺退货原因 " + missing + " 单，逾期未处置 " + overdue + " 行，缺必填信息 " + incomplete + " 行。", limit(problems));
+    }
+
+    private static List<String> returnGaps(Partner customer, Item item, Batch batch, SalesReturnLine line, boolean noReason) {
+        String net = ReturnRecords.netContent(line, item);
+        List<String> gaps = new ArrayList<>();
+        if (customer == null || customer.getName() == null || customer.getName().isBlank()) gaps.add("退货单位");
+        if (item == null || item.getName() == null || item.getName().isBlank()) gaps.add("产品名称");
+        if (net == null || net.isBlank()) gaps.add("净含量");
+        if (batch == null || batch.getExpDate() == null) gaps.add("限期使用日期");
+        if (line.getQty() == null || line.getQty().signum() <= 0) gaps.add("数量");
+        if (noReason) gaps.add("退货原因");
+        return gaps;
     }
 
     private Evidence complaintsCheck(Ctx c, List<Complaint> cs) {

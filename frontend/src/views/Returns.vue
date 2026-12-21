@@ -77,31 +77,45 @@
         </div>
       </template>
       <LoadError v-if="loader.error.value" :message="loader.error.value" :loading="loader.loading.value" @retry="load" />
-      <el-table v-else :data="t.paged.value" v-loading="loader.loading.value" empty-text="还没有退货">
-        <el-table-column label="退货单" width="150">
+      <el-table v-else :data="detailRows" scrollbar-tabindex="0" v-loading="loader.loading.value" empty-text="还没有退货">
+        <el-table-column v-if="!narrow" label="退货单" width="150">
           <template #default="{ row }">
             <span class="mono">{{ row.returnNo }}</span>
             <div v-if="row.recallNo"><el-tag type="danger" size="small" disable-transitions>召回 {{ row.recallNo }}</el-tag></div>
           </template>
         </el-table-column>
-        <el-table-column prop="customerName" label="客户" min-width="150" />
-        <el-table-column label="退回批次与处置" min-width="360">
+        <el-table-column v-if="!narrow" prop="customerName" label="客户" min-width="150" />
+        <el-table-column label="退回批次与处置" :min-width="narrow ? 220 : 320">
           <template #default="{ row }">
-            <div v-for="l in row.lines" :key="l.id" class="rl">
-              <BatchNo :no="l.batchNo" />
-              <span class="small">{{ l.itemName }} × <span class="mono">{{ fmtQty(l.qty) }}</span></span>
-              <StatusTag :status="l.disposition" :label="l.dispositionLabel" />
-              <span v-if="l.disposition !== 'PENDING'" class="muted small">
-                {{ l.targetWarehouseName ? `→ ${l.targetWarehouseName}` : '' }} {{ l.disposedByName }} · {{ l.dispositionNote }}
+            <template v-if="narrow">
+              <div>{{ row.returnNo }} · {{ row.customerName }}</div>
+              <div v-if="row.recallNo">召回 {{ row.recallNo }}</div>
+              <div class="muted small">{{ row.returnDate }} · {{ row.warehouseName }} · {{ row.createdBy }}</div>
+              <div>退货原因 {{ row.reason }}</div>
+            </template>
+            <div class="rl">
+              <BatchNo :no="row.line.batchNo" />
+              <span class="small">{{ row.line.itemName }} × <span class="mono">{{ fmtQty(row.line.qty) }}</span></span>
+              <span v-if="narrow" class="small">净含量 {{ row.line.netContent || '—' }}</span>
+              <span v-if="narrow" class="small">有效期 {{ row.line.expDate || '—' }}</span>
+              <StatusTag :status="row.line.disposition" :label="row.line.dispositionLabel" />
+              <span v-if="row.line.disposition !== 'PENDING'" class="muted small">
+                {{ row.line.targetWarehouseName ? `→ ${row.line.targetWarehouseName}` : '' }} {{ row.line.disposedByName }} · {{ row.line.dispositionNote }}
               </span>
-              <el-tag v-if="l.arStatementNo" size="small" type="success" disable-transitions>应收已冲减 {{ l.arStatementNo }}</el-tag>
-              <template v-else-if="l.disposition !== 'PENDING'"><router-link v-if="canAr" to="/settlement?tab=ar" class="small">去冲减应收</router-link></template>
-              <el-button v-else-if="canDispose" size="small" type="primary" plain @click="openDispose(row, l)">处置</el-button>
+              <el-tag v-if="row.line.arStatementNo" size="small" type="success" disable-transitions>应收已冲减 {{ row.line.arStatementNo }}</el-tag>
+              <template v-else-if="row.line.disposition !== 'PENDING'"><router-link v-if="canAr" to="/settlement?tab=ar" class="small">去冲减应收</router-link></template>
+              <el-button v-else-if="canDispose" size="small" type="primary" plain @click="openDispose(row, row.line)">处置</el-button>
             </div>
           </template>
         </el-table-column>
-        <el-table-column prop="reason" label="退货原因" min-width="160" show-overflow-tooltip />
-        <el-table-column label="入库" width="140">
+        <el-table-column v-if="!narrow" label="净含量" width="110">
+          <template #default="{ row }">{{ row.line.netContent || '—' }}</template>
+        </el-table-column>
+        <el-table-column v-if="!narrow" label="有效期" width="120">
+          <template #default="{ row }">{{ row.line.expDate || '—' }}</template>
+        </el-table-column>
+        <el-table-column v-if="!narrow" prop="reason" label="退货原因" min-width="160" show-overflow-tooltip />
+        <el-table-column v-if="!narrow" label="入库" width="140">
           <template #default="{ row }"><span class="mono small">{{ row.returnDate }}</span><div class="muted small">{{ row.warehouseName }} · {{ row.createdBy }}</div></template>
         </el-table-column>
       </el-table>
@@ -137,7 +151,7 @@
                 <el-option v-for="b in returnableOptions" :key="b.batchId" :value="b.batchId" :disabled="Number(b.returnableQty) <= 0"
                            :label="`${b.itemName} · ${b.batchNo} · 已发 ${fmtQty(b.shippedQty)}，可退 ${fmtQty(b.returnableQty)}`" />
               </el-select>
-              <el-input-number v-model="l.qty" :min="0" :controls="false" placeholder="数量" style="width:100%" />
+              <el-input-number aria-label="退货数量" v-model="l.qty" :min="0" :controls="false" placeholder="数量" style="width:100%" />
               <el-button text :disabled="c.lines.length === 1" @click="c.lines.splice(i, 1)">删除</el-button>
             </div>
             <el-button size="small" :disabled="!c.customerId" @click="c.lines.push({ batchId: null, qty: null })">添加一行</el-button>
@@ -160,6 +174,8 @@
         <el-descriptions :column="1" border size="small">
           <el-descriptions-item label="退货单">{{ p.ret.returnNo }} · {{ p.ret.customerName }}</el-descriptions-item>
           <el-descriptions-item label="批次"><BatchNo :no="p.line.batchNo" /> {{ p.line.itemName }} × {{ fmtQty(p.line.qty) }} {{ p.line.unit }}</el-descriptions-item>
+          <el-descriptions-item label="净含量">{{ p.line.netContent || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="有效期">{{ p.line.expDate || '—' }}</el-descriptions-item>
           <el-descriptions-item label="批次状态">{{ p.line.batchStatusLabel }}</el-descriptions-item>
         </el-descriptions>
         <el-form label-position="top" style="margin-top:14px" @submit.prevent>
@@ -194,7 +210,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import http from '../api'
@@ -242,6 +258,14 @@ const t = usePaged(list, {
   match: textMatch('returnNo', 'customerName', 'reason', 'recallNo', (r) => r.lines.map((l) => l.batchNo + l.itemName).join(' ')),
   extra: (r) => !state.value || (state.value === 'PENDING' ? r.pendingLines > 0 : state.value === 'UNBILLED_AR' ? r.unbilledArLines > 0 : r.pendingLines === 0)
 })
+// 按单筛选、分页后再展开，保证多批次的净含量和有效期逐行对齐。
+const detailRows = computed(() => t.paged.value.flatMap(r => r.lines.map(line => ({ ...r, line }))))
+const mobile = window.matchMedia('(max-width: 768px)')
+const narrow = ref(mobile.matches)
+const updateWidth = () => { narrow.value = mobile.matches }
+onMounted(() => mobile.addEventListener('change', updateWidth))
+onUnmounted(() => mobile.removeEventListener('change', updateWidth))
+
 const openRecalls = computed(() => recalls.value.filter((r) => r.status === 'OPEN'))
 
 // ---------- 登记退货 ----------
