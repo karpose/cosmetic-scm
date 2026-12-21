@@ -117,6 +117,8 @@ public class GmpEvidenceService {
     private final com.cosmetic.scm.storage.EnvRecordRepository envRecords;
     private final com.cosmetic.scm.storage.EnvExcursionRepository envExcursions;
     private final com.cosmetic.scm.recall.RecallDrillRepository recallDrills;
+    private final com.cosmetic.scm.recall.RecallReportRepository recallReports;
+    private final com.cosmetic.scm.recall.RecallStopAckRepository recallStopAcks;
     private final com.cosmetic.scm.sales.SoAllocationRepository soAllocations;
     private final com.cosmetic.scm.plm.FormulaLineRepository formulaLines;
     private final com.cosmetic.scm.quality.QualitySpecRepository qualitySpecs;
@@ -1096,6 +1098,31 @@ public class GmpEvidenceService {
                 .filter(r -> r.getOpenedAt().isBefore(c.end()))
                 .map(r -> r.getRecallNo() + "：" + r.getOpenedAt().toLocalDate() + " 发起，还没关闭").toList());
         long openRecalls = problems.size();
+        // 因产品质量问题的召回要向所在地省级药品监督管理部门报告召回和处理情况（GMP 第六十三条第三款），按期间结束那天登记了的算
+        List<com.cosmetic.scm.recall.Recall> quality = recalls.findRelevant(c.start(), c.end()).stream()
+                .filter(com.cosmetic.scm.recall.Recall::isQualityIssue).toList();
+        Map<Long, List<com.cosmetic.scm.recall.RecallReport>> reportsOf = quality.isEmpty() ? Map.of()
+                : recallReports.findByRecallIdInOrderByReportDateAscIdAsc(quality.stream().map(com.cosmetic.scm.recall.Recall::getId).toList()).stream()
+                        .filter(x -> !x.getReportDate().isAfter(c.to()))
+                        .collect(Collectors.groupingBy(com.cosmetic.scm.recall.RecallReport::getRecallId));
+        List<String> reportLines = new ArrayList<>();
+        for (com.cosmetic.scm.recall.Recall r : quality) {
+            List<com.cosmetic.scm.recall.RecallReport> rs = reportsOf.getOrDefault(r.getId(), List.of());
+            boolean closedByEnd = r.getClosedAt() != null && r.getClosedAt().isBefore(c.end());
+            if (rs.isEmpty()) {
+                problems.add(r.getRecallNo() + "：因产品质量问题召回，期间结束时还没登记向所在地省级药品监督管理部门的报告");
+            } else if (closedByEnd && rs.stream().noneMatch(x -> x.getKind() == com.cosmetic.scm.domain.RecallReportKind.SUMMARY)) {
+                problems.add(r.getRecallNo() + "：" + r.getClosedAt().toLocalDate() + " 关闭，还没登记召回总结报告（召回和处理情况）");
+            }
+            if (!rs.isEmpty()) {
+                reportLines.add(r.getRecallNo() + " 向监管部门报告：" + rs.stream().map(x -> x.getKind().getLabel() + " " + x.getReportDate() + " " + x.getAuthority())
+                        .collect(Collectors.joining("；")));
+            }
+        }
+        // 召回停止生产：受托厂要确认收到停产通知（按现在的情况）
+        List<com.cosmetic.scm.recall.RecallService.PendingAck> acks = com.cosmetic.scm.recall.RecallService.pendingAcks(recalls, recallStopAcks, mfgOrders,
+                c.items(), c.partners());
+        acks.forEach(a -> problems.add(a.order().getMoNo() + "：" + a.factoryName() + " 还没确认召回 " + a.recall().getRecallNo() + " 的停产通知"));
         LocalDate windowFrom = c.to().plusDays(1).minusMonths(drillIntervalMonths);
         if (c.from().isBefore(windowFrom)) {
             windowFrom = c.from();
@@ -1125,6 +1152,7 @@ public class GmpEvidenceService {
             }
         }
         List<String> details = new ArrayList<>(problems);
+        details.addAll(reportLines);
         ds.stream().sorted(Comparator.comparing(com.cosmetic.scm.recall.RecallDrill::getStartedAt).reversed()).forEach(d -> {
             Batch b = bm.get(d.getBatchId());
             Capa x = d.getCapaId() == null ? null : cm.get(d.getCapaId());
@@ -1135,7 +1163,8 @@ public class GmpEvidenceService {
                     + (x == null ? "" : "，CAPA " + x.getCapaNo() + " " + x.getStatus().getLabel())
                     + ((d.getReviewedAt() == null || !d.getReviewedAt().isBefore(c.end())) ? "（待审核）" : ""));
         });
-        String recallText = "期间内召回 " + inPeriod + " 次" + (openRecalls == 0 ? "，没有未关闭的召回。" : "，" + openRecalls + " 次还没关闭。");
+        String recallText = "期间内召回 " + inPeriod + " 次" + (openRecalls == 0 ? "，没有未关闭的召回" : "，" + openRecalls + " 次还没关闭")
+                + (quality.isEmpty() ? "。" : "；因产品质量问题的召回 " + quality.size() + " 次，向监管部门报告见明细。");
         String drillText = reviewed.isEmpty()
                 ? (shipped ? window + " 没有审核过的召回演练。" : "还没有成品出库，召回演练可在出货后做。")
                 : window + " 审核过的召回演练 " + reviewed.size() + " 次，最近一次 " + reviewed.get(reviewed.size() - 1).getStartedAt().toLocalDate() + "。";

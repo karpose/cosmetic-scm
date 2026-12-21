@@ -1,6 +1,7 @@
 package com.cosmetic.scm.recall;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -10,6 +11,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 
@@ -22,6 +24,7 @@ import com.cosmetic.scm.complaint.ComplaintRepository;
 import com.cosmetic.scm.domain.BatchStatus;
 import com.cosmetic.scm.domain.CaseStatus;
 import com.cosmetic.scm.domain.ItemType;
+import com.cosmetic.scm.domain.RecallReportKind;
 import com.cosmetic.scm.inventory.Batch;
 import com.cosmetic.scm.inventory.BatchRepository;
 import com.cosmetic.scm.inventory.InventoryService;
@@ -61,15 +64,49 @@ public class RecallService {
     private final SalesReturnLineRepository returnLines;
     private final InventoryService inventory;
     private final MasterLookup lookup;
+    private final RecallReportRepository reports;
+    private final RecallStopAckRepository stopAcks;
+    private final com.cosmetic.scm.production.MfgOrderRepository mfgOrders;
     private final DocNoService docNo;
     private final AuditService audit;
     private final TimeProvider time;
     private final CurrentUser currentUser;
 
+    /**
+     * qualityIssue：是否因产品质量问题召回（留空按是），是的要向所在地省级药品监督管理部门报告；
+     * stopProduction：是否停止这个成品的生产（留空按否；页面默认勾选，可能危害人体健康时应当停止生产）。
+     */
     public record RecallReq(@NotBlank(message = "请填写批号") String batchNo,
                             Long complaintId,
                             @NotBlank(message = "请填写召回原因") @Size(max = 500) String reason,
-                            @NotBlank(message = "请输入签批密码") String password) {
+                            @NotBlank(message = "请输入签批密码") String password,
+                            Boolean qualityIssue,
+                            Boolean stopProduction) {
+
+        public RecallReq(String batchNo, Long complaintId, String reason, String password) {
+            this(batchNo, complaintId, reason, password, null, null);
+        }
+    }
+
+    /** 向监管部门报告的登记。reportDate 不能早于发起日、不能晚于今天。 */
+    public record ReportReq(@NotNull(message = "请选择报告类型") RecallReportKind kind,
+                            @NotNull(message = "请填写报告日期") LocalDate reportDate,
+                            @NotBlank(message = "请填写报告的部门") @Size(max = 100) String authority,
+                            @Size(max = 100) String reportRef,
+                            @Size(max = 500) String note) {
+    }
+
+    public record LiftReq(@NotBlank(message = "请填写解除停产的评估结论") @Size(max = 300) String reason,
+                          @NotBlank(message = "请输入签批密码") String password) {
+    }
+
+    public record ReportView(Long id, RecallReportKind kind, String kindLabel, LocalDate reportDate, String authority,
+                             String reportRef, String note, String createdBy, LocalDateTime createdAt) {
+    }
+
+    /** 停产涉及的生产单：停产生效时列出还没完成的，另列确认过停产通知的。 */
+    public record StopOrderView(Long moId, String moNo, String moTypeLabel, String factoryName, String statusLabel,
+                                boolean oem, LocalDateTime ackedAt, String ackedBy, String ackNote) {
     }
 
     public record NotifyReq(@Size(max = 300) String note) {
@@ -90,7 +127,10 @@ public class RecallService {
                              CaseStatus status, String statusLabel, BigDecimal shippedQty, BigDecimal recoveredQty,
                              long notifiedCount, String conclusion, String openedByName, LocalDateTime openedAt,
                              String closedByName, LocalDateTime closedAt, List<NoticeView> notices,
-                             BigDecimal returnedQty, boolean openingBatch) {
+                             BigDecimal returnedQty, boolean openingBatch,
+                             String netContent, LocalDate expDate, boolean qualityIssue, boolean stopProduction, boolean stopActive,
+                             LocalDateTime stopLiftedAt, String stopLiftedBy, String stopLiftReason,
+                             List<ReportView> reports, List<StopOrderView> stopOrders, String disposition) {
     }
 
     @Transactional(readOnly = true)
@@ -109,6 +149,7 @@ public class RecallService {
     }
 
     @Transactional
+    @com.cosmetic.scm.common.LocksFirst
     public RecallView create(RecallReq req, AppUser signer) {
         // 先锁批次再查“是否已有进行中的召回”，否则同时发起会开出多个召回单。必须是事务里第一句：
         // MySQL 可重复读下，锁之前有过普通查询的话，后面的查询读不到别人刚提交的召回
@@ -142,6 +183,9 @@ public class RecallService {
         r.setBatchId(b.getId());
         r.setComplaintId(complaint == null ? null : complaint.getId());
         r.setReason(req.reason().trim());
+        r.setItemId(item.getId());
+        r.setQualityIssue(req.qualityIssue() == null || req.qualityIssue());
+        r.setStopProduction(Boolean.TRUE.equals(req.stopProduction()));
         r.setStatus(CaseStatus.OPEN);
         r.setShippedQty(shippedByCustomer.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add));
         r.setOpenedByName(signer.getDisplayName());
@@ -170,8 +214,15 @@ public class RecallService {
             batches.save(b);
             frozen = "，批次已冻结";
         }
+        String stop = "";
+        if (r.isStopProduction()) {
+            List<com.cosmetic.scm.production.MfgOrder> open = mfgOrders.findByFgItemIdInAndStatusInOrderByIdAsc(List.of(item.getId()), OPEN_MO);
+            stop = "，停止生产" + (open.isEmpty() ? "（没有在做的生产单）"
+                    : "（在做的生产单 " + open.stream().map(com.cosmetic.scm.production.MfgOrder::getMoNo).collect(Collectors.joining("、")) + "）");
+        }
         audit.log("发起召回", r.getRecallNo(), item.getName() + " " + b.getBatchNo() + "，涉及 " + shippedByCustomer.size()
-                + " 个客户共 " + plain(r.getShippedQty()) + frozen + "，签批人 " + signer.getDisplayName(), r.getReason());
+                + " 个客户共 " + plain(r.getShippedQty()) + frozen + stop + (r.isQualityIssue() ? "，因产品质量问题" : "，非产品质量问题")
+                + "，签批人 " + signer.getDisplayName(), r.getReason());
         return single(r);
     }
 
@@ -194,6 +245,7 @@ public class RecallService {
     }
 
     @Transactional
+    @com.cosmetic.scm.common.LocksFirst
     public RecallView close(Long id, CloseReq req, AppUser signer) {
         Recall r = recall(id);
         if (r.getStatus() != CaseStatus.OPEN) {
@@ -204,6 +256,9 @@ public class RecallService {
         if (!pending.isEmpty()) {
             throw new BizException("还有客户未通知：" + String.join("、", pending));
         }
+        if (r.isQualityIssue() && !reports.existsByRecallId(r.getId())) {
+            throw new BizException("因产品质量问题的召回，关闭前要先登记向所在地省级药品监督管理部门的报告（召回计划或进展报告），关闭后再登记召回总结");
+        }
         r.setStatus(CaseStatus.CLOSED);
         r.setConclusion(req.conclusion().trim());
         r.setClosedByName(signer.getDisplayName());
@@ -213,6 +268,118 @@ public class RecallService {
                 + "，签批人 " + signer.getDisplayName(), r.getConclusion());
         return single(r);
     }
+
+    /** 登记向监管部门的报告。进行中、已关闭的召回都能登记，只增不改。 */
+    @Transactional
+    @com.cosmetic.scm.common.LocksFirst
+    public RecallView addReport(Long id, ReportReq req) {
+        Recall r = recall(id);
+        LocalDate opened = r.getOpenedAt().toLocalDate();
+        if (req.reportDate().isBefore(opened)) {
+            throw new BizException("报告日期不能早于召回发起日 " + opened);
+        }
+        if (req.reportDate().isAfter(time.today())) {
+            throw new BizException("报告日期不能晚于今天");
+        }
+        if (req.kind() == RecallReportKind.SUMMARY && r.getStatus() == CaseStatus.OPEN) {
+            throw new BizException("召回总结在关闭召回以后登记；进行中的召回请登记召回计划或进展报告");
+        }
+        RecallReport x = new RecallReport();
+        x.setRecallId(r.getId());
+        x.setKind(req.kind());
+        x.setReportDate(req.reportDate());
+        x.setAuthority(req.authority().trim());
+        x.setReportRef(blankToNull(req.reportRef()));
+        x.setNote(blankToNull(req.note()));
+        x.setCreatedBy(currentUser.usernameOrSystem());
+        x.setCreatedAt(time.now());
+        reports.save(x);
+        audit.log("登记召回报告", r.getRecallNo(), req.kind().getLabel() + "，" + req.reportDate() + " 报告" + x.getAuthority()
+                + (x.getReportRef() == null ? "" : "，回执 " + x.getReportRef()), x.getNote());
+        return single(r);
+    }
+
+    /** 质量安全负责人评估后解除停产（比如确认与召回原因无关、整改已完成）。召回关闭后停产自然结束，不用解除。 */
+    @Transactional
+    @com.cosmetic.scm.common.LocksFirst
+    public RecallView liftStop(Long id, LiftReq req, AppUser signer) {
+        Recall r = recall(id);
+        if (!r.stopActive()) {
+            throw new BizException("召回 " + r.getRecallNo() + (r.getStatus() != CaseStatus.OPEN ? " 已关闭，停产已经结束"
+                    : !r.isStopProduction() ? " 发起时没有选择停止生产" : " 已于 " + r.getStopLiftedAt().toLocalDate() + " 解除停产"));
+        }
+        r.setStopLiftedAt(time.now());
+        r.setStopLiftedBy(signer.getDisplayName());
+        r.setStopLiftReason(req.reason().trim());
+        recalls.save(r);
+        audit.log("解除召回停产", r.getRecallNo(), lookup.item(r.getItemId()).getName() + "，签批人 " + signer.getDisplayName(), r.getStopLiftReason());
+        return single(r);
+    }
+
+    private static final List<com.cosmetic.scm.domain.MoStatus> OPEN_MO = List.of(com.cosmetic.scm.domain.MoStatus.PLANNED,
+            com.cosmetic.scm.domain.MoStatus.ISSUED);
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
+    }
+
+    /** 总览待办：因质量问题、进行中还没报告的，和近 180 天关闭、还没登记召回总结的。 */
+    public record ReportGap(Recall recall, String itemName, String batchNo, boolean closed) {
+    }
+
+    @Transactional(readOnly = true)
+    public List<ReportGap> reportGaps() {
+        List<Recall> list = new ArrayList<>(recalls.findOpenUnreported());
+        List<Recall> closed = recalls.findClosedWithoutSummary(time.today().minusDays(REPORT_TODO_DAYS).atStartOfDay());
+        list.addAll(closed);
+        if (list.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, Batch> bm = batches.findAllById(list.stream().map(Recall::getBatchId).distinct().toList()).stream()
+                .collect(Collectors.toMap(Batch::getId, Function.identity()));
+        return list.stream().map(r -> new ReportGap(r, lookup.item(bm.get(r.getBatchId()).getItemId()).getName(), bm.get(r.getBatchId()).getBatchNo(),
+                r.getStatus() == CaseStatus.CLOSED)).toList();
+    }
+
+    /** 总览待办和自查：停产生效中、受托厂还没确认停产通知的委托单。 */
+    public record PendingAck(Recall recall, com.cosmetic.scm.production.MfgOrder order, String itemName, String factoryName) {
+    }
+
+    @Transactional(readOnly = true)
+    public List<PendingAck> pendingAcks() {
+        return pendingAcks(recalls, stopAcks, mfgOrders, lookup.itemMap(), lookup.partnerMap());
+    }
+
+    /** 静态版本：GmpEvidenceService 只读仓库，不注入本服务。 */
+    public static List<PendingAck> pendingAcks(RecallRepository recalls, RecallStopAckRepository stopAcks,
+                                               com.cosmetic.scm.production.MfgOrderRepository mfgOrders, Map<Long, Item> items, Map<Long, Partner> partners) {
+        List<Recall> stops = recalls.findAllActiveStops();
+        if (stops.isEmpty()) {
+            return List.of();
+        }
+        List<com.cosmetic.scm.production.MfgOrder> open = mfgOrders.findByFgItemIdInAndStatusInOrderByIdAsc(
+                stops.stream().map(Recall::getItemId).distinct().toList(), OPEN_MO).stream()
+                .filter(m -> m.getMoType() == com.cosmetic.scm.domain.MoType.OEM).toList();
+        if (open.isEmpty()) {
+            return List.of();
+        }
+        java.util.Set<String> acked = stopAcks.findByRecallIdIn(stops.stream().map(Recall::getId).toList()).stream()
+                .map(a -> a.getRecallId() + "/" + a.getMoId()).collect(Collectors.toSet());
+        List<PendingAck> out = new ArrayList<>();
+        for (Recall r : stops) {
+            for (com.cosmetic.scm.production.MfgOrder m : open) {
+                if (m.getFgItemId().equals(r.getItemId()) && !acked.contains(r.getId() + "/" + m.getId())) {
+                    Item i = items.get(m.getFgItemId());
+                    Partner f = partners.get(m.getFactoryId());
+                    out.add(new PendingAck(r, m, i == null ? "" : i.getName(), f == null ? "" : f.getName()));
+                }
+            }
+        }
+        return out;
+    }
+
+    /** 已关闭召回的“还没登记召回总结”只提醒这么多天内关闭的，V64 以前关闭的老召回不进待办。 */
+    static final int REPORT_TODO_DAYS = 180;
 
     private Recall recall(Long id) {
         return recalls.lockById(id).orElseThrow(() -> BizException.notFound("召回"));
@@ -248,6 +415,17 @@ public class RecallService {
                 .stream().collect(Collectors.toMap(Complaint::getId, Complaint::getComplaintNo));
         Map<Long, Item> im = lookup.itemMap();
         Map<Long, Partner> pm = lookup.partnerMap();
+        Map<Long, List<RecallReport>> rpm = reports.findByRecallIdInOrderByReportDateAscIdAsc(ids).stream()
+                .collect(Collectors.groupingBy(RecallReport::getRecallId));
+        Map<Long, List<RecallStopAck>> am = stopAcks.findByRecallIdIn(ids).stream().collect(Collectors.groupingBy(RecallStopAck::getRecallId));
+        List<Long> stopItems = list.stream().filter(Recall::stopActive).map(Recall::getItemId).distinct().toList();
+        Map<Long, List<com.cosmetic.scm.production.MfgOrder>> openMo = stopItems.isEmpty() ? Map.of()
+                : mfgOrders.findByFgItemIdInAndStatusInOrderByIdAsc(stopItems, OPEN_MO).stream()
+                        .collect(Collectors.groupingBy(com.cosmetic.scm.production.MfgOrder::getFgItemId));
+        Map<Long, com.cosmetic.scm.production.MfgOrder> ackedMo = am.isEmpty() ? Map.of()
+                : mfgOrders.findAllById(am.values().stream().flatMap(List::stream).map(RecallStopAck::getMoId).distinct().toList()).stream()
+                        .collect(Collectors.toMap(com.cosmetic.scm.production.MfgOrder::getId, Function.identity()));
+        Map<Long, String> dispositions = dispositionsOf(list);
 
         List<RecallView> out = new ArrayList<>();
         for (Recall r : list) {
@@ -268,8 +446,55 @@ public class RecallService {
                     nv.stream().filter(n -> n.notifiedAt() != null).count(), r.getConclusion(), r.getOpenedByName(),
                     r.getOpenedAt(), r.getClosedByName(), r.getClosedAt(), nv,
                     returned.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add),
-                    b.getSourceType() == com.cosmetic.scm.domain.SourceType.OPEN));
+                    b.getSourceType() == com.cosmetic.scm.domain.SourceType.OPEN,
+                    com.cosmetic.scm.sales.SalesRecordService.netContentOf(i), b.getExpDate(), r.isQualityIssue(), r.isStopProduction(), r.stopActive(),
+                    r.getStopLiftedAt(), r.getStopLiftedBy(), r.getStopLiftReason(),
+                    rpm.getOrDefault(r.getId(), List.of()).stream().map(x -> new ReportView(x.getId(), x.getKind(), x.getKind().getLabel(),
+                            x.getReportDate(), x.getAuthority(), x.getReportRef(), x.getNote(), x.getCreatedBy(), x.getCreatedAt())).toList(),
+                    stopOrders(r, openMo.getOrDefault(r.getItemId(), List.of()), am.getOrDefault(r.getId(), List.of()), ackedMo, pm),
+                    dispositions.get(r.getId())));
         }
+        return out;
+    }
+
+    private List<StopOrderView> stopOrders(Recall r, List<com.cosmetic.scm.production.MfgOrder> open, List<RecallStopAck> acks,
+                                           Map<Long, com.cosmetic.scm.production.MfgOrder> ackedMo, Map<Long, Partner> pm) {
+        Map<Long, RecallStopAck> byMo = acks.stream().collect(Collectors.toMap(RecallStopAck::getMoId, Function.identity(), (a, c) -> a));
+        Map<Long, com.cosmetic.scm.production.MfgOrder> mos = new LinkedHashMap<>();
+        if (r.stopActive()) {
+            open.forEach(m -> mos.put(m.getId(), m));
+        }
+        acks.forEach(a -> mos.putIfAbsent(a.getMoId(), ackedMo.get(a.getMoId())));
+        List<StopOrderView> out = new ArrayList<>();
+        for (com.cosmetic.scm.production.MfgOrder m : mos.values()) {
+            if (m == null) continue;
+            RecallStopAck a = byMo.get(m.getId());
+            Partner f = pm.get(m.getFactoryId());
+            out.add(new StopOrderView(m.getId(), m.getMoNo(), m.getMoType().getLabel(), f == null ? "" : f.getName(), m.getStatus().getLabel(),
+                    m.getMoType() == com.cosmetic.scm.domain.MoType.OEM, a == null ? null : a.getAckedAt(), a == null ? null : a.getAckedBy(),
+                    a == null ? null : a.getNote()));
+        }
+        return out;
+    }
+
+    /** 召回回收的处理结果：按退货处置汇总（如“报废 30、待处置 5”）。 */
+    private Map<Long, String> dispositionsOf(List<Recall> list) {
+        Map<Long, Recall> byId = list.stream().collect(Collectors.toMap(Recall::getId, Function.identity()));
+        List<SalesReturn> rs = returns.findByRecallIdIn(byId.keySet());
+        if (rs.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, Long> recallOf = rs.stream().collect(Collectors.toMap(SalesReturn::getId, SalesReturn::getRecallId));
+        Map<Long, Map<com.cosmetic.scm.domain.ReturnDisposition, BigDecimal>> sum = new LinkedHashMap<>();
+        for (SalesReturnLine l : returnLines.findByReturnIdIn(recallOf.keySet())) {
+            Long rid = recallOf.get(l.getReturnId());
+            if (!l.getBatchId().equals(byId.get(rid).getBatchId())) continue;
+            sum.computeIfAbsent(rid, k -> new java.util.EnumMap<>(com.cosmetic.scm.domain.ReturnDisposition.class))
+                    .merge(l.getDisposition(), l.getQty(), BigDecimal::add);
+        }
+        Map<Long, String> out = new LinkedHashMap<>();
+        sum.forEach((rid, m) -> out.put(rid, m.entrySet().stream().map(e -> e.getKey().getLabel() + " " + plain(e.getValue()))
+                .collect(Collectors.joining("、"))));
         return out;
     }
 
