@@ -55,6 +55,9 @@ public class OemPortalService {
     private final OemReportRepository reports;
     private final OemReportMaterialRepository reportMaterials;
     private final ProductionService production;
+    private final com.cosmetic.scm.recall.RecallRepository recalls;
+    private final com.cosmetic.scm.recall.RecallStopAckRepository stopAcks;
+    private final com.cosmetic.scm.inventory.BatchRepository batches;
     private final MasterLookup lookup;
     private final AuditService audit;
     private final TimeProvider time;
@@ -114,7 +117,15 @@ public class OemPortalService {
                                LocalDate plannedDate, MoStatus status, String statusLabel, String outBatchNo,
                                OemStage stage, String stageLabel, LocalDate promiseDate,
                                List<RequirementView> requirements, List<ProgressView> progress,
-                               List<ReportView> reports) {
+                               List<ReportView> reports, List<RecallStopView> recallStops) {
+    }
+
+    /** 召回停产通知（检查要点第 24 项）：这张单的成品正在召回、已停止生产，受托厂要确认收到。 */
+    public record RecallStopView(Long recallId, String recallNo, String batchNo, String reason, LocalDateTime openedAt,
+                                 LocalDateTime ackedAt, String ackedBy, String ackNote) {
+    }
+
+    public record StopAckReq(@Size(max = 300) String note) {
     }
 
     /** 品牌方在生产页看到的协同记录。 */
@@ -129,6 +140,7 @@ public class OemPortalService {
         List<MfgOrder> list = orders.findByFactoryIdAndMoTypeOrderByIdDesc(factoryId, MoType.OEM);
         Map<Long, List<ProgressView>> pm = progressOf(list.stream().map(MfgOrder::getId).toList());
         Map<Long, List<ReportView>> rm = reportsOf(list.stream().map(MfgOrder::getId).toList(), null);
+        Map<Long, List<RecallStopView>> sm = recallStopsOf(list);
         List<OemOrderView> out = new ArrayList<>();
         for (MfgOrder m : list) {
             ProductionService.MoDetail d = production.detail(m.getId());
@@ -139,7 +151,7 @@ public class OemPortalService {
             out.add(new OemOrderView(m.getId(), m.getMoNo(), d.mo().fgCode(), d.mo().fgName(), m.getPlannedQty(),
                     m.getPlannedDate(), m.getStatus(), m.getStatus().getLabel(), d.mo().outBatchNo(),
                     lastStage == null ? null : lastStage.stage(), lastStage == null ? "待接单" : lastStage.stageLabel(),
-                    promise, d.requirements(), pv, rm.getOrDefault(m.getId(), List.of())));
+                    promise, d.requirements(), pv, rm.getOrDefault(m.getId(), List.of()), sm.getOrDefault(m.getId(), List.of())));
         }
         return out;
     }
@@ -156,6 +168,11 @@ public class OemPortalService {
         if (req.promiseDate() != null && req.promiseDate().isBefore(time.today())) {
             throw new BizException("承诺交期不能早于今天");
         }
+        if (req.stage() == OemStage.PRODUCING) {
+            com.cosmetic.scm.recall.RecallStops.activeFor(recalls, mo.getFgItemId()).ifPresent(r -> {
+                throw new BizException("这个产品正在召回（" + r.getRecallNo() + "），品牌方已通知停止生产，不能回传“生产中”。恢复生产要等品牌方解除停产");
+            });
+        }
         OemProgress p = new OemProgress();
         p.setMoId(mo.getId());
         p.setStage(req.stage());
@@ -167,6 +184,60 @@ public class OemPortalService {
         audit.log("受托厂回传进度", mo.getMoNo(), req.stage().getLabel()
                 + (req.promiseDate() == null ? "" : "，承诺交期 " + req.promiseDate()), p.getNote());
         return single(mo);
+    }
+
+    /** 确认收到召回停产通知。先锁本厂的委托单（事务第一句），再核对这张单确实在停产范围内。 */
+    @Transactional
+    @com.cosmetic.scm.common.LocksFirst
+    public OemOrderView ackRecallStop(Long moId, Long recallId, StopAckReq req) {
+        MfgOrder mo = mineLocked(moId);
+        if (mo.getStatus() != MoStatus.PLANNED && mo.getStatus() != MoStatus.ISSUED) {
+            throw new BizException(mo.getMoNo() + " 已" + mo.getStatus().getLabel() + "，不需要确认停产通知");
+        }
+        com.cosmetic.scm.recall.Recall r = recalls.findById(recallId)
+                .filter(x -> x.stopActive() && mo.getFgItemId().equals(x.getItemId()))
+                .orElseThrow(() -> BizException.notFound("停产通知"));
+        if (stopAcks.findByRecallIdAndMoId(r.getId(), mo.getId()).isPresent()) {
+            throw new BizException(mo.getMoNo() + " 已确认过这次停产通知");
+        }
+        com.cosmetic.scm.recall.RecallStopAck a = new com.cosmetic.scm.recall.RecallStopAck();
+        a.setRecallId(r.getId());
+        a.setMoId(mo.getId());
+        a.setFactoryId(mo.getFactoryId());
+        a.setNote(req == null ? null : blankToNull(req.note()));
+        a.setAckedBy(currentUser.usernameOrSystem());
+        a.setAckedAt(time.now());
+        stopAcks.save(a);
+        audit.log("受托厂确认停产通知", mo.getMoNo(), "召回 " + r.getRecallNo(), a.getNote());
+        return single(mo);
+    }
+
+    /** 本厂还没完成的委托单里，成品正在停产召回的，带上确认情况。 */
+    private Map<Long, List<RecallStopView>> recallStopsOf(List<MfgOrder> list) {
+        List<MfgOrder> open = list.stream().filter(m -> m.getStatus() == MoStatus.PLANNED || m.getStatus() == MoStatus.ISSUED).toList();
+        if (open.isEmpty()) {
+            return Map.of();
+        }
+        List<com.cosmetic.scm.recall.Recall> stops = recalls.findActiveStops(open.stream().map(MfgOrder::getFgItemId).distinct().toList());
+        if (stops.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, com.cosmetic.scm.recall.RecallStopAck> acks = new java.util.HashMap<>();
+        stopAcks.findByRecallIdIn(stops.stream().map(com.cosmetic.scm.recall.Recall::getId).toList())
+                .forEach(a -> acks.put(a.getRecallId() + "/" + a.getMoId(), a));
+        Map<Long, String> batchNos = batches.findAllById(stops.stream().map(com.cosmetic.scm.recall.Recall::getBatchId).distinct().toList()).stream()
+                .collect(java.util.stream.Collectors.toMap(com.cosmetic.scm.inventory.Batch::getId, com.cosmetic.scm.inventory.Batch::getBatchNo));
+        Map<Long, List<RecallStopView>> out = new java.util.HashMap<>();
+        for (MfgOrder m : open) {
+            for (com.cosmetic.scm.recall.Recall r : stops) {
+                if (!r.getItemId().equals(m.getFgItemId())) continue;
+                com.cosmetic.scm.recall.RecallStopAck a = acks.get(r.getId() + "/" + m.getId());
+                String batchNo = batchNos.get(r.getBatchId());
+                out.computeIfAbsent(m.getId(), k -> new ArrayList<>()).add(new RecallStopView(r.getId(), r.getRecallNo(), batchNo, r.getReason(),
+                        r.getOpenedAt(), a == null ? null : a.getAckedAt(), a == null ? null : a.getAckedBy(), a == null ? null : a.getNote()));
+            }
+        }
+        return out;
     }
 
     /** 提交完工与出厂放行申报。校验口径和品牌方完工入库一致，避免申报了却入不了库。 */

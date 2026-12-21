@@ -187,6 +187,10 @@ class MainLineIntegrationTest {
         assertThatThrownBy(() -> recalls.close(r.id(), close, qso)).hasMessageContaining("未通知");
 
         r.notices().forEach(n -> recalls.notify(n.id(), new RecallService.NotifyReq("电话通知")));
+        // 因产品质量问题的召回，关闭前要登记向省级药品监督管理部门的报告
+        assertThatThrownBy(() -> recalls.close(r.id(), close, qso)).hasMessageContaining("省级药品监督管理部门");
+        recalls.addReport(r.id(), new RecallService.ReportReq(com.cosmetic.scm.domain.RecallReportKind.PLAN, java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")),
+                "某省药品监督管理局", "回执-1", null));
         RecallService.RecallView closed = recalls.close(r.id(), close, qso);
         assertThat(closed.status()).isEqualTo(CaseStatus.CLOSED);
         assertThat(closed.recoveredQty()).isEqualByComparingTo("500");

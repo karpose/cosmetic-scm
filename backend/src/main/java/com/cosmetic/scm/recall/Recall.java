@@ -50,4 +50,24 @@ public class Recall {
     private String closedByName;
 
     private LocalDateTime closedAt;
+
+    /** 批次的成品，停止生产按它判断（V64）。 */
+    private Long itemId;
+
+    /** 是否因产品质量问题召回：是的要向所在地省级药品监督管理部门报告召回和处理情况（V64 以前的都按是）。 */
+    private boolean qualityIssue = true;
+
+    /** 发起时选择停止生产：召回进行中、没有解除时，同一成品不能新建生产单、发料和补料。 */
+    private boolean stopProduction;
+
+    private LocalDateTime stopLiftedAt;
+
+    private String stopLiftedBy;
+
+    private String stopLiftReason;
+
+    /** 停产正在生效：召回进行中、选了停止生产、没有解除。 */
+    public boolean stopActive() {
+        return status == CaseStatus.OPEN && stopProduction && stopLiftedAt == null;
+    }
 }

@@ -432,6 +432,8 @@ class ConcurrencyIntegrationTest {
         as("qso1", () -> view[0] = recalls.create(new com.cosmetic.scm.recall.RecallService.RecallReq(batchOf(fg).getBatchNo(), null, "通知", null), user("qso1")));
         Long notice = view[0].notices().get(0).id();
         assertThat(race("qa1", i -> recalls.notify(notice, new com.cosmetic.scm.recall.RecallService.NotifyReq("已电话通知")))).isEqualTo(1);
+        as("qso1", () -> recalls.addReport(view[0].id(), new com.cosmetic.scm.recall.RecallService.ReportReq(com.cosmetic.scm.domain.RecallReportKind.PLAN,
+                LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")), "某省药品监督管理局", null, null)));
         assertThat(race("qso1", i -> recalls.close(view[0].id(), new com.cosmetic.scm.recall.RecallService.CloseReq("回收完成", null), user("qso1")))).isEqualTo(1);
     }
 

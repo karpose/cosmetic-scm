@@ -96,6 +96,7 @@ public class ProductionService {
     private final com.cosmetic.scm.oemcontract.OemContractProductRepository oemContractProducts;
     private final com.cosmetic.scm.quality.QualitySpecRepository qualitySpecs;
     private final com.cosmetic.scm.oemsupply.OemSpecAckRepository oemSpecAcks;
+    private final com.cosmetic.scm.recall.RecallRepository recalls;
 
     /** 打开后，委托单必须有覆盖这个成品的有效委托生产合同（默认只提醒）。 */
     @org.springframework.beans.factory.annotation.Value("${scm.oem.require-contract-for-order:false}")
@@ -462,6 +463,8 @@ public class ProductionService {
         if (master.bomLines(fg.getId()).isEmpty()) {
             throw new BizException(fg.getName() + " 还没有维护 BOM，不能下生产单");
         }
+        // 召回停止生产（检查要点第 24 项）
+        com.cosmetic.scm.recall.RecallStops.requireNone(recalls, fg.getId(), fg.getName(), "下生产单");
         // 眼部护肤类、儿童护肤类产品：生产企业的许可项目要标注具备相应生产条件（检查要点委托生产版第 2 项）
         List<String> missingConditions = factory.missingConditionsFor(fg);
         if (!missingConditions.isEmpty()) {
@@ -528,6 +531,7 @@ public class ProductionService {
         if (mo.getStatus() != MoStatus.PLANNED) {
             throw new BizException(mo.getMoNo() + " 当前状态为" + mo.getStatus().getLabel() + "，不能发料");
         }
+        com.cosmetic.scm.recall.RecallStops.requireNone(recalls, mo.getFgItemId(), lookup.item(mo.getFgItemId()).getName(), "发料");
         List<Requirement> reqs = requirements(mo);
         if (requireSpecAck && mo.getMoType() == MoType.OEM) {
             requireSpecAcks(mo, reqs);
@@ -592,6 +596,7 @@ public class ProductionService {
         if (mo.getStatus() != MoStatus.ISSUED) {
             throw new BizException(mo.getMoNo() + " 当前状态为" + mo.getStatus().getLabel() + "，只有已发料工单才能补料");
         }
+        com.cosmetic.scm.recall.RecallStops.requireNone(recalls, mo.getFgItemId(), lookup.item(mo.getFgItemId()).getName(), "补料");
         Requirement matched = requirements(mo).stream()
                 .filter(r -> r.mode() == SupplyMode.BRAND && r.item().getId().equals(req.itemId()))
                 .findFirst()
