@@ -14,6 +14,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import com.cosmetic.scm.domain.rules.OemQsoRule;
+import com.cosmetic.scm.oemcontract.OemRoster;
 import com.cosmetic.scm.oemqso.OemQsoRepository;
 import com.cosmetic.scm.oemqso.OemQsoTerms;
 import com.cosmetic.scm.audit.AuditRepository;
@@ -30,7 +31,6 @@ import com.cosmetic.scm.domain.FilingStatus;
 import com.cosmetic.scm.domain.ItemType;
 import com.cosmetic.scm.domain.MoStatus;
 import com.cosmetic.scm.domain.MoType;
-import com.cosmetic.scm.domain.PartnerKind;
 import com.cosmetic.scm.domain.QcStage;
 import com.cosmetic.scm.domain.ReturnDisposition;
 import com.cosmetic.scm.domain.Role;
@@ -52,7 +52,9 @@ import com.cosmetic.scm.production.MfgOrderRepository;
 import com.cosmetic.scm.quality.QualityDecision;
 import com.cosmetic.scm.quality.QualityDecisionRepository;
 import com.cosmetic.scm.recall.RecallRepository;
+import com.cosmetic.scm.salesreturn.ReturnRecords;
 import com.cosmetic.scm.salesreturn.SalesReturn;
+import com.cosmetic.scm.salesreturn.SalesReturnLine;
 import com.cosmetic.scm.salesreturn.SalesReturnLineRepository;
 import com.cosmetic.scm.salesreturn.SalesReturnRepository;
 import com.cosmetic.scm.security.AppUser;
@@ -83,6 +85,7 @@ public class GmpEvidenceService {
     private final MasterLookup lookup;
     private final MfgOrderRepository mfgOrders;
     private final SupplierAuditRepository audits;
+    private final com.cosmetic.scm.attachment.AttachmentRepository attachments;
     private final UserRepository users;
     private final ControlledDocRepository docs;
     private final com.cosmetic.scm.plm.DocRevisionRepository revisions;
@@ -236,10 +239,6 @@ public class GmpEvidenceService {
     }
 
     // ---- 委托资格和受托生产企业 ----
-
-    private List<Partner> oemFactories(Ctx c) {
-        return c.partners().values().stream().filter(p -> p.getKind() == PartnerKind.OEM).sorted(Comparator.comparing(Partner::getCode)).toList();
-    }
 
     /** 期间内下过或在做委托单的受托厂。 */
     private Set<Long> activeFactories(Ctx c) {
@@ -435,26 +434,42 @@ public class GmpEvidenceService {
     }
 
     private Evidence oemList(Ctx c) {
-        List<Partner> all = oemFactories(c);
-        List<com.cosmetic.scm.domain.rules.ContractCoverage.Term> terms = com.cosmetic.scm.oemcontract.OemContractTerms.ofFactories(oemContracts, oemContractProducts,
-                all.stream().map(Partner::getId).toList());
-        List<String> details = all.stream().map(p -> p.getName() + "（" + p.getCode() + "）许可证 " + (p.getLicenseNo() == null ? "未登记" : p.getLicenseNo())
-                + (p.getLicenseExpiry() == null ? "" : "，有效期至 " + p.getLicenseExpiry()) + marked(p) + (p.isQualified() ? "" : "，已停用")
-                + contractsOf(terms, p.getId(), c.today())).toList();
-        long missing = all.stream().filter(p -> p.getLicenseNo() == null || p.getLicenseNo().isBlank()).count();
-        return new Evidence(7, missing > 0 ? "WARN" : "INFO", "主数据里有受托生产企业 " + all.size() + " 家" + (missing > 0 ? "，其中 " + missing + " 家没有登记许可证编号" : "")
-                + "；委托合同见第 8 项，审核评估见第 6 项，其他资料请在往来单位的附件里核对。", limit(details));
+        List<OemRoster.Row> rows = OemRoster.load(oemContracts, oemContractProducts, mfgOrders, attachments, audits,
+                ids -> ids.stream().map(c.items()::get).filter(Objects::nonNull).toList(),
+                ids -> ids.stream().map(c.partners()::get).filter(Objects::nonNull).toList(), c.today());
+        Set<Long> active = activeFactories(c);
+        Set<Long> checked = new java.util.HashSet<>();
+        List<String> problems = new ArrayList<>();
+        List<String> details = new ArrayList<>();
+        for (var r : rows) {
+            String factory = r.factoryName() + marked(c.partners().get(r.factoryId())) + (r.disabled() ? "，已停用" : "");
+            if (active.contains(r.factoryId()) && checked.add(r.factoryId())) {
+                List<String> gaps = r.missing();
+                if (!gaps.isEmpty()) {
+                    problems.add(factory + "：缺" + String.join("、", gaps));
+                }
+            }
+            details.add(r.fgCode() + " " + r.fgName() + (r.filingNo() == null ? "" : "（" + r.filingNo() + "）") + " · " + factory
+                    + "，许可证 " + (r.licenseNo() == null ? "未登记" : r.licenseNo())
+                    + (r.licenseExpiry() == null ? "" : "，有效期至 " + r.licenseExpiry())
+                    + (r.address() == null ? "" : "，地址 " + r.address()) + (r.contact() == null ? "" : "，联系方式 " + r.contact())
+                    + (r.contracts().isEmpty() ? "，无已签批合同" : "，" + r.contractText())
+                    + "，累计委托 " + r.orderCount() + " 单"
+                    + (r.orderCount() == 0 ? "" : "（首次 " + r.firstOrderDate() + "，最近 " + r.lastOrderDate() + "）")
+                    + "，管理档案" + (r.archive().complete() ? "完整" : "不完整"));
+        }
+        String scope = "名录 " + rows.size() + " 行，期间内有业务的受托厂 " + active.size() + " 家。";
+        if (!problems.isEmpty()) {
+            String summary = scope + problems.size() + " 家缺少企业信息或管理档案。";
+            problems.addAll(details);
+            return new Evidence(7, "WARN", summary, limit(problems));
+        }
+        return new Evidence(7, "OK", scope + "期间内未发现企业信息或管理档案缺项。", limit(details));
     }
 
     private static String marked(Partner p) {
         List<String> m = com.cosmetic.scm.domain.rules.LicenseScope.required(p.isLicenseEyeCare(), p.isLicenseChildCare());
         return m.isEmpty() ? "" : "，许可项目标注具备" + String.join("、", m) + "生产条件";
-    }
-
-    private static String contractsOf(List<com.cosmetic.scm.domain.rules.ContractCoverage.Term> terms, Long factoryId, LocalDate today) {
-        List<String> nos = terms.stream().filter(t -> t.factoryId().equals(factoryId) && t.inForce(today))
-                .map(t -> t.contractNo() + "（至 " + t.validTo() + "）").toList();
-        return nos.isEmpty() ? "，没有执行中的委托生产合同" : "，执行中的合同 " + String.join("、", nos);
     }
 
     /**
@@ -1059,25 +1074,51 @@ public class GmpEvidenceService {
     private Evidence salesReturns(Ctx c) {
         List<SalesReturn> orders = returns.findByReturnDateBetween(c.from(), c.to());
         List<String> problems = new ArrayList<>();
+        List<Long> ids = orders.stream().map(SalesReturn::getId).toList();
+        List<SalesReturnLine> lines = ids.isEmpty() ? List.of() : returnLines.findByReturnIdIn(ids);
+        Map<Long, List<SalesReturnLine>> byOrder = lines.stream().collect(Collectors.groupingBy(SalesReturnLine::getReturnId));
+        Map<Long, Batch> byBatch = batches.findAllById(lines.stream().map(SalesReturnLine::getBatchId)
+                .filter(Objects::nonNull).collect(Collectors.toSet())).stream()
+                .collect(Collectors.toMap(Batch::getId, Function.identity()));
+        int missing = 0;
+        int incomplete = 0;
+        int overdue = 0;
         for (SalesReturn order : orders) {
-            if (order.getReason() == null || order.getReason().isBlank()) {
-                problems.add(order.getReturnNo() + "：缺退货原因");
+            Partner customer = c.partners().get(order.getCustomerId());
+            List<SalesReturnLine> details = byOrder.getOrDefault(order.getId(), List.of());
+            boolean noReason = order.getReason() == null || order.getReason().isBlank();
+            if (noReason) {
+                missing++;
+                if (details.isEmpty()) problems.add(order.getReturnNo() + "：缺退货原因");
             }
-        }
-        int missing = problems.size();
-        Map<Long, SalesReturn> overdue = orders.stream()
-                .filter(r -> r.getReturnDate().plusDays(dispositionOverdueDays).isBefore(c.today()))
-                .collect(Collectors.toMap(SalesReturn::getId, Function.identity()));
-        if (!overdue.isEmpty()) {
-            for (var line : returnLines.findByReturnIdIn(overdue.keySet())) {
-                if (line.getDisposition() != ReturnDisposition.PENDING) continue;
-                SalesReturn order = overdue.get(line.getReturnId());
-                problems.add(order.getReturnNo() + "：退货行 " + line.getId() + "，" + order.getReturnDate()
-                        + " 退货，超过 " + dispositionOverdueDays + " 天还没处置");
+            boolean pastDue = order.getReturnDate().plusDays(dispositionOverdueDays).isBefore(c.today());
+            for (SalesReturnLine line : details) {
+                List<String> gaps = returnGaps(customer, c.items().get(line.getItemId()), byBatch.get(line.getBatchId()), line, noReason);
+                String ref = order.getReturnNo() + "：退货行 " + line.getId();
+                if (!gaps.isEmpty()) {
+                    incomplete++;
+                    problems.add(ref + "，缺" + String.join("、", gaps));
+                }
+                if (pastDue && line.getDisposition() == ReturnDisposition.PENDING) {
+                    overdue++;
+                    problems.add(ref + "，" + order.getReturnDate() + " 退货，超过 " + dispositionOverdueDays + " 天还没处置");
+                }
             }
         }
         return new Evidence(21, problems.isEmpty() ? "OK" : "WARN", "期间内退货 " + orders.size()
-                + " 单，缺退货原因 " + missing + " 单，逾期未处置 " + (problems.size() - missing) + " 行。", limit(problems));
+                + " 单，缺退货原因 " + missing + " 单，逾期未处置 " + overdue + " 行，缺必填信息 " + incomplete + " 行。", limit(problems));
+    }
+
+    private static List<String> returnGaps(Partner customer, Item item, Batch batch, SalesReturnLine line, boolean noReason) {
+        String net = ReturnRecords.netContent(line, item);
+        List<String> gaps = new ArrayList<>();
+        if (customer == null || customer.getName() == null || customer.getName().isBlank()) gaps.add("退货单位");
+        if (item == null || item.getName() == null || item.getName().isBlank()) gaps.add("产品名称");
+        if (net == null || net.isBlank()) gaps.add("净含量");
+        if (batch == null || batch.getExpDate() == null) gaps.add("限期使用日期");
+        if (line.getQty() == null || line.getQty().signum() <= 0) gaps.add("数量");
+        if (noReason) gaps.add("退货原因");
+        return gaps;
     }
 
     private Evidence complaintsCheck(Ctx c, List<Complaint> cs) {

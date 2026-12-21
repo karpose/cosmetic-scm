@@ -513,6 +513,8 @@ class QmsPlmMesReportTest {
             assertThat(e.fileName()).endsWith(".xlsx");
             assertThat(unzip(e.content()).get("xl/worksheets/sheet1.xml")).contains("<row r=\"1\">");
         }
+        assertThat(unzip(reports.export("sales-returns", null, null).content()).get("xl/worksheets/sheet1.xml"))
+                .contains("净含量", "限期使用日期", "30mL");
         assertThat(unzip(reports.export("stock", null, null).content()).get("xl/worksheets/sheet1.xml")).contains("烟酰胺精华液");
         assertThat(unzip(reports.export("audit", null, null).content()).get("xl/worksheets/sheet1.xml")).contains("导出报表");
         assertThatThrownBy(() -> reports.export("nope", null, null)).hasMessageContaining("不存在");

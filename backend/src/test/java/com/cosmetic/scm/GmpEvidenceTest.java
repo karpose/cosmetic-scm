@@ -62,13 +62,38 @@ class GmpEvidenceTest {
     }
 
     @Test
+    void returnsCheckIncludesDisposedLinesAndCountsEachIncompleteLineOnce() {
+        LocalDate day = time.today();
+        db.update("update sales_return set return_date = ?", day);
+        db.update("update sales_return_line set disposition = 'SCRAP', net_content = null");
+        // 旧行有当前物料可回退时不误报。
+        assertThat(item(21, day).level()).isEqualTo("OK");
+        db.update("update item set net_label = null, net_g = null where id in (select item_id from sales_return_line)");
+        var missingNet = item(21, day);
+        assertThat(missingNet.level()).isEqualTo("WARN");
+        assertThat(missingNet.details().toString()).contains("退货行", "缺净含量");
+        db.update("update sales_return_line set net_content = '30mL'");
+        assertThat(item(21, day).level()).isEqualTo("OK");
+
+        db.update("update partner set name = ' ' where id in (select customer_id from sales_return)");
+        db.update("update item set name = ' ' where id in (select item_id from sales_return_line)");
+        db.update("update batch set exp_date = null where id in (select batch_id from sales_return_line)");
+        db.update("update sales_return_line set qty = 0");
+        var result = item(21, day);
+        assertThat(result.level()).isEqualTo("WARN");
+        assertThat(result.summary()).contains("缺退货原因 0 单，逾期未处置 0 行，缺必填信息 1 行");
+        assertThat(result.details().toString()).contains("缺退货单位、产品名称、限期使用日期、数量");
+    }
+
+    @Test
     void returnsCheckReasonAndOnlyPendingLinesBeyondThreshold() {
         LocalDate day = time.today().minusDays(11);
         db.update("update sales_return set return_date = ?, reason = '   '", day);
         var result = item(21, day);
         assertThat(result.level()).isEqualTo("WARN");
         assertThat(result.details().toString()).contains("缺退货原因", "超过 10 天还没处置");
-        assertThat(item(21, day.plusDays(1)).summary()).contains("退货 0 单");
+        assertThat(result.summary()).contains("缺退货原因 1 单，逾期未处置 1 行，缺必填信息 1 行");
+        assertThat(item(21, day.plusDays(1)).summary()).contains("退货 0 单", "缺必填信息 0 行");
         db.update("update sales_return set return_date = ?, reason = '破损'", day.plusDays(1));
         assertThat(item(21, day.plusDays(1)).level()).isEqualTo("OK");
         assertThat(item(21, day.plusDays(1)).summary()).contains("缺退货原因 0 单，逾期未处置 0 行");

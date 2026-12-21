@@ -13,7 +13,7 @@ import com.cosmetic.scm.report.ReportTable;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** 本模块的导出报表（oem-contracts），由 ReportService 统一做权限、行数上限、审计和生成文件。 */
+/** 本模块的导出报表（合同和名录），由 ReportService 统一做权限、行数上限、审计和生成文件。 */
 @Configuration(proxyBeanMethods = false)
 @RequiredArgsConstructor
 public class OemContractReports {
@@ -23,6 +23,20 @@ public class OemContractReports {
     @Bean
     ReportDefinition oemContractsExport() {
         return ReportDefinition.of("oem-contracts", (from, to) -> oemContractsReport());
+    }
+
+    @Bean
+    ReportDefinition oemRosterExport() {
+        return ReportDefinition.of("oem-roster", (from, to) -> {
+            List<List<Object>> rows = new ArrayList<>();
+            oemContracts.roster().forEach(r -> rows.add(row(r.fgCode(), r.fgName(), r.filingNo(), r.factoryName(), r.address(),
+                    r.licenseNo(), r.licenseExpiry(), r.contact(), r.contractText(), r.firstOrderDate(),
+                    r.lastOrderDate(), r.orderCount(), r.disabled() ? "是" : "否", r.archive().qualification() ? "有" : "缺",
+                    r.archive().signedScan() ? "有" : "缺", r.archive().assessment() ? "有" : "缺", r.archive().complete() ? "完整" : "不完整")));
+            return new ReportTable("受托生产企业名录", List.of("成品编码", "成品名称", "注册证或备案编号", "受托厂", "地址", "生产许可证编号",
+                    "许可证有效期至", "联系方式", "合同编号和合同期", "首次委托单日期", "最近委托单日期", "委托单数", "已停用",
+                    "资质文件", "已签批合同扫描件", "供应商审核记录", "管理档案"), rows);
+        });
     }
 
     private ReportTable oemContractsReport() {
