@@ -3,7 +3,7 @@
     <div class="page-head">
       <div>
         <h2>质量安全负责人</h2>
-        <p>任职档案和协助履职授权（检查要点委托生产版第 4、5 项）。质量安全负责人要有化妆品、化学、化工、生物、医学、药学、食品、公共卫生或法学等相关专业知识，5 年以上化妆品生产或质量管理经验；可以书面授权他人协助履行资料审核、物料和产品放行、不良反应监测职责（第七条第三至五项），授权写明职责、范围和期限，并定期监督。</p>
+        <p>任职档案、协助履职授权和向法定代表人的书面报告（检查要点委托生产版第 4、5 项）。质量安全负责人要有化妆品、化学、化工、生物、医学、药学、食品、公共卫生或法学等相关专业知识，5 年以上化妆品生产或质量管理经验；可以书面授权他人协助履行资料审核、物料和产品放行、不良反应监测职责（第七条第三至五项），授权写明职责、范围和期限，并定期监督。</p>
       </div>
       <div class="toolbar">
         <el-button :loading="loader.loading.value" @click="load">刷新</el-button>
@@ -89,6 +89,7 @@
             </el-table>
           </el-card>
         </el-tab-pane>
+        <el-tab-pane label="书面报告" name="reports" lazy><QsoReportPane :is-current="isCurrent" /></el-tab-pane>
       </el-tabs>
     </template>
 
@@ -217,11 +218,13 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
 import AttachmentList from '../components/AttachmentList.vue'
 import LoadError from '../components/LoadError.vue'
+import QsoReportPane from '../components/QsoReportPane.vue'
 import StatusTag from '../components/StatusTag.vue'
 import { useAuth } from '../stores/auth'
 import { fmtTime, today } from '../utils/format'
@@ -236,7 +239,10 @@ const narrow = ref(window.innerWidth <= 768)
 const onResize = () => { narrow.value = window.innerWidth <= 768 }
 
 const data = ref(null)
-const tab = ref('delegations')
+const route = useRoute()
+const TABS = ['delegations', 'appointments', 'reports']
+const tab = ref(TABS.includes(route.query.tab) ? route.query.tab : 'delegations')
+watch(() => route.query.tab, (t) => { if (TABS.includes(t)) tab.value = t })
 const cur = computed(() => data.value?.current || null)
 const isCurrent = computed(() => !!cur.value && cur.value.username === auth.user?.username && auth.hasAny('QSO'))
 const loader = useLoader(async () => {

@@ -39,4 +39,6 @@ public interface OemSupervisionRepository extends JpaRepository<OemSupervision, 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select x from OemSupervision x where x.id = :id")
     Optional<OemSupervision> lockById(@Param("id") Long id);
+
+    long countBySupervisedOnBetweenAndStatusIn(LocalDate from, LocalDate to, Collection<SupervisionStatus> statuses);
 }

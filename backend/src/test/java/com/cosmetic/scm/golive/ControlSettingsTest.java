@@ -24,7 +24,7 @@ import org.springframework.mock.env.MockEnvironment;
 class ControlSettingsTest {
 
     /** 这几类前缀下的 @Value 参数都要登记进 ControlParam，新增了忘登记会在这里失败。 */
-    private static final List<String> CONTROLLED_PREFIXES = List.of("scm.oem.", "scm.recall.", "scm.retain.", "scm.records.", "scm.return.", "scm.storage-env.",
+    private static final List<String> CONTROLLED_PREFIXES = List.of("scm.oem.", "scm.recall.", "scm.retain.", "scm.records.", "scm.qso.", "scm.return.", "scm.storage-env.",
             "scm.transport.", "scm.compliance.", "scm.change.");
 
     @Test

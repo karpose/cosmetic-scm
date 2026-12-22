@@ -1,5 +1,8 @@
 package com.cosmetic.scm.qms;
 
+import java.time.LocalDate;
+import java.util.List;
+
 import jakarta.validation.Valid;
 
 import lombok.RequiredArgsConstructor;
@@ -10,6 +13,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** 质量安全负责人：内部岗位都能看；任职登记、生效、离任给管理员；授权、撤销、监督记录给质量安全负责人（服务层再核对是不是现任）。 */
@@ -19,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class QsoController {
 
     private final QsoService qso;
+    private final QsoReportService reports;
 
     @GetMapping
     public QsoService.Overview overview() {
@@ -65,5 +70,44 @@ public class QsoController {
     @PreAuthorize("hasRole('QSO')")
     public QsoService.DelegationView review(@PathVariable Long id, @Valid @RequestBody QsoService.ReviewReq req) {
         return qso.review(id, req);
+    }
+
+    @GetMapping("/reports")
+    public QsoReportService.Ledger reports() {
+        return reports.ledger();
+    }
+
+    @GetMapping("/reports/facts")
+    public List<String> reportFacts(@RequestParam LocalDate from, @RequestParam LocalDate to) {
+        return reports.facts(from, to);
+    }
+
+    @GetMapping("/reports/{id}")
+    public QsoReportService.ReportView report(@PathVariable Long id) {
+        return reports.get(id);
+    }
+
+    @PostMapping("/reports")
+    @PreAuthorize("hasRole('QSO')")
+    public QsoReportService.ReportView submitReport(@Valid @RequestBody QsoReportService.SubmitReq req) {
+        return reports.submit(req);
+    }
+
+    /** 法定代表人的账号可以是任何内部岗位，是不是本人由服务层核对。 */
+    @PostMapping("/reports/{id}/sign")
+    public QsoReportService.ReportView signReport(@PathVariable Long id, @Valid @RequestBody QsoReportService.SignReq req) {
+        return reports.sign(id, req);
+    }
+
+    @PostMapping("/reports/{id}/receipt")
+    @PreAuthorize("hasAnyRole('ADMIN','QSO')")
+    public QsoReportService.ReportView registerReceipt(@PathVariable Long id, @Valid @RequestBody QsoReportService.ReceiptReq req) {
+        return reports.registerReceipt(id, req);
+    }
+
+    @PostMapping("/reports/{id}/void")
+    @PreAuthorize("hasAnyRole('ADMIN','QSO')")
+    public QsoReportService.ReportView voidReport(@PathVariable Long id, @Valid @RequestBody QsoReportService.VoidReq req) {
+        return reports.voidReport(id, req);
     }
 }

@@ -7,6 +7,7 @@ const routes = [
   { path: '/login', name: 'login', component: () => import('./views/Login.vue'), meta: { public: true, title: '登录' } },
   // 批次标签打印页：不套主布局，白底便于打印；需要登录
   { path: '/batch-record', name: 'batch-record', component: () => import('./views/BatchRecordPrint.vue'), meta: { title: '批生产记录' } },
+  { path: '/qso-report-print', name: 'qso-report-print', component: () => import('./views/QsoReportPrint.vue'), meta: { title: '质量管理体系运行报告' } },
   { path: '/self-check-report', name: 'self-check-report', component: () => import('./views/SelfCheckReportPrint.vue'), meta: { title: 'GMP 自查报告' } },
   { path: '/stability-report', name: 'stability-report', component: () => import('./views/StabilityReportPrint.vue'), meta: { title: '稳定性试验报告' } },
   { path: '/statement-print', name: 'statement-print', component: () => import('./views/StatementPrint.vue'), meta: { title: '对账单打印' } },

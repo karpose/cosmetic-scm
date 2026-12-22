@@ -25,4 +25,6 @@ public interface GmpSelfCheckRepository extends JpaRepository<GmpSelfCheck, Long
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select x from GmpSelfCheck x where x.id = :id")
     Optional<GmpSelfCheck> lockById(@Param("id") Long id);
+
+    long countByStatusAndApprovedAtGreaterThanEqualAndApprovedAtLessThan(SelfCheckStatus status, java.time.LocalDateTime from, java.time.LocalDateTime to);
 }

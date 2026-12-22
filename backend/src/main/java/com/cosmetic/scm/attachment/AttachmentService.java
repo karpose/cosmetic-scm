@@ -99,6 +99,7 @@ public class AttachmentService {
     private final com.cosmetic.scm.qms.LegalRepRepository legalReps;
     private final com.cosmetic.scm.qms.LegalRepProxyRepository legalRepProxies;
     private final com.cosmetic.scm.qms.QsoDelegationRepository qsoDelegations;
+    private final com.cosmetic.scm.qms.QsoReportRepository qsoReports;
 
     @Value("${scm.storage.max-file-mb:20}")
     private int maxFileMb;
@@ -414,6 +415,7 @@ public class AttachmentService {
             case LEGAL_REP -> legalReps;
             case LEGAL_REP_PROXY -> legalRepProxies;
             case QSO_DELEGATION -> qsoDelegations;
+            case QSO_REPORT -> qsoReports;
         };
     }
 

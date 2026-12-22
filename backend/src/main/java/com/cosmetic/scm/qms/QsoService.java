@@ -398,7 +398,8 @@ public class QsoService {
 
     // ---- 工具 ----
 
-    private QsoAppointment lockCurrent() {
+    /** 锁住现任任职。提交体系运行报告（QsoReportService）也用它。 */
+    QsoAppointment lockCurrent() {
         List<Long> ids = appointments.findIdsByStatus(AppointmentStatus.ACTIVE);
         if (ids.isEmpty()) {
             throw new BizException("还没有生效的质量安全负责人任职，请管理员先登记");

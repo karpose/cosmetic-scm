@@ -26,4 +26,8 @@ public interface CapaRepository extends JpaRepository<Capa, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select x from Capa x where x.id = :id")
     Optional<Capa> lockById(@Param("id") Long id);
+
+    long countByCreatedAtGreaterThanEqualAndCreatedAtLessThan(java.time.LocalDateTime from, java.time.LocalDateTime to);
+
+    long countByStatusIn(Collection<CapaStatus> statuses);
 }

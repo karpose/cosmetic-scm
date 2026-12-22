@@ -54,4 +54,6 @@ public interface RecallRepository extends JpaRepository<Recall, Long> {
     List<Recall> findRelevant(@Param("start") java.time.LocalDateTime start, @Param("end") java.time.LocalDateTime end);
 
     long countByOpenedAtGreaterThanEqualAndOpenedAtLessThan(java.time.LocalDateTime from, java.time.LocalDateTime to);
+
+    long countByStatus(CaseStatus status);
 }

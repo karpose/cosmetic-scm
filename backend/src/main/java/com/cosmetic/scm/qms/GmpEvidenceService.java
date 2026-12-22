@@ -92,6 +92,7 @@ public class GmpEvidenceService {
     private final QsoAppointmentRepository qsoAppointments;
     private final QsoDelegationRepository qsoDelegations;
     private final QsoDelegationReviewRepository qsoReviews;
+    private final QsoReportService qsoReportService;
     private final QualityDecisionRepository decisions;
     private final BatchRepository batches;
     private final com.cosmetic.scm.inventory.GenealogyRepository genealogy;
@@ -171,7 +172,7 @@ public class GmpEvidenceService {
         out.add(organization(internal));
         out.add(qualification(c));
         out.add(responsibility());
-        out.add(qso(internal));
+        out.add(qso(c, internal));
         out.add(qsoDelegation(internal));
         out.add(oemAudit(c));
         out.add(oemList(c));
@@ -344,8 +345,11 @@ public class GmpEvidenceService {
         return new Evidence(3, "WARN", problems.size() + " 处要注意。", limit(details));
     }
 
-    /** 第 4 项：现任质量安全负责人的任职档案；有质量安全负责人角色的账号要么是现任、要么有生效授权（第 5 项另列授权）。 */
-    private Evidence qso(List<AppUser> internal) {
+    /**
+     * 第 4 项：现任质量安全负责人的任职档案；有质量安全负责人角色的账号要么是现任、要么有生效授权（第 5 项另列授权）；
+     * 按自查期间结束日（最晚今天）核对向法定代表人的书面报告有没有逾期、有没有签收。
+     */
+    private Evidence qso(Ctx c, List<AppUser> internal) {
         var cur = qsoAppointments.findFirstByStatus(com.cosmetic.scm.domain.AppointmentStatus.ACTIVE).orElse(null);
         List<String> details = new ArrayList<>();
         List<String> problems = unauthorizedQso(cur, internal);
@@ -356,8 +360,12 @@ public class GmpEvidenceService {
         details.add(cur.getPersonName() + "（" + cur.getUsername() + "）：" + cur.getMajorField().getLabel()
                 + (cur.getMajorDetail() == null ? "" : " " + cur.getMajorDetail()) + "，经验 " + cur.getYearsExperience() + " 年，" + cur.getAppointedOn() + " 任职");
         details.addAll(problems);
-        return new Evidence(4, problems.isEmpty() ? "OK" : "WARN", problems.isEmpty() ? "现任质量安全负责人有任职档案，有质量安全负责人角色的账号都是现任或有生效授权。履职情况请人工核对。"
-                : problems.size() + " 个账号有质量安全负责人角色，却不是现任也没有生效授权。", limit(details));
+        QsoReportService.Check report = qsoReportService.check(c.to().isAfter(c.today()) ? c.today() : c.to());
+        details.add(report.detail());
+        report.unreceived().forEach(r -> details.add("报告 " + r.reportNo() + "（" + r.reportOn() + "）待法定代表人签收"));
+        boolean ok = problems.isEmpty() && report.ok();
+        return new Evidence(4, ok ? "OK" : "WARN", (problems.isEmpty() ? "现任质量安全负责人有任职档案，有质量安全负责人角色的账号都是现任或有生效授权。"
+                : problems.size() + " 个账号有质量安全负责人角色，却不是现任也没有生效授权。") + report.detail() + "其他履职情况请人工核对。", limit(details));
     }
 
     /** 第 5 项：协助履职授权和监督记录。 */
