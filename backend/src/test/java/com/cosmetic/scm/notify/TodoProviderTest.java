@@ -66,7 +66,7 @@ class TodoProviderTest {
                 "RegulatoryTodoProvider", "PlmReviewTodoProvider", "SalesRecordTodoProvider", "OrgTodoProvider", "QsoTodoProvider",
                 "OemContractTodoProvider", "OemSupervisionTodoProvider", "OemSupplyTodoProvider",
                 "StorageTodoProvider", "TransportTodoProvider", "BatchCorrectionTodoProvider", "RetainSiteTodoProvider", "RetainObservationTodoProvider",
-                "RecallReportTodoProvider", "RecallDrillTodoProvider", "SelfCheckTodoProvider", "PlmControlTodoProvider", "QualitySpecTodoProvider",
+                "RecordTodoProvider", "RecallReportTodoProvider", "RecallDrillTodoProvider", "SelfCheckTodoProvider", "PlmControlTodoProvider", "QualitySpecTodoProvider",
                 "SupplierPriceTodoProvider", "StabilityTodoProvider");
         // 示例数据里有的类型：主线的发货在前，各模块的在中间，缺单价和退货等在后
         assertThat(dashboard.summary().todos()).extracting(DashboardService.Todo::kind).containsSubsequence(
@@ -81,6 +81,8 @@ class TodoProviderTest {
         assertRoles("STORAGE_RECORD_MISSING", Role.WAREHOUSE, Role.QA);
         assertRoles("TRANSPORT_NONCONFORM", Role.WAREHOUSE, Role.QA, Role.QSO);
         assertRoles("TRANSPORT_RECORD_MISSING", Role.WAREHOUSE, Role.SALES, Role.PRODUCTION, Role.QA);
+        assertRoles("ACCESS_REVIEW", Role.ADMIN, Role.QSO);
+        assertRoles("BACKUP_DRILL", Role.ADMIN, Role.QSO);
         assertRoles("RELEASE", Role.QSO);
         // 从总览迁到各模块的类型，岗位和迁出前一样
         assertRoles("REG_VIOLATION", Role.QA, Role.QSO);

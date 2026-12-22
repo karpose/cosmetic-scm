@@ -73,6 +73,7 @@ public class ReportService {
             Capability.VIEW_SALES_PRICE, "没有权限导出客户应收对账数据",
             Capability.VIEW_PROFIT_AND_CASH, "毛利和现金流预测只给管理员、财务导出",
             Capability.EXPORT_GOLIVE, "没有权限导出上线检查报告",
+            Capability.MANAGE_RECORDS, "仅管理员和质量安全负责人可导出记录管理台账",
             Capability.ADMIN_LEDGER, "仅系统管理员可导出该管理台账");
 
     private final InventoryService inventory;

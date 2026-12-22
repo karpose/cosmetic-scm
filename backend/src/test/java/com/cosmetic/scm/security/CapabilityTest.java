@@ -35,6 +35,7 @@ class CapabilityTest {
                 case VIEW_PROFIT_AND_CASH -> Set.of(Role.ADMIN, Role.FINANCE);
                 case VIEW_AUDIT -> Set.of(Role.ADMIN, Role.QA, Role.QSO);
                 case EXPORT_GOLIVE -> Set.of(Role.ADMIN, Role.MASTER_DATA, Role.QA, Role.QSO);
+                case MANAGE_RECORDS -> Set.of(Role.ADMIN, Role.QSO);
                 case ADMIN_LEDGER -> Set.of(Role.ADMIN);
             };
             assertThat(cap.granted()).as("%s / %s", cap, role).isEqualTo(allowed.contains(role));

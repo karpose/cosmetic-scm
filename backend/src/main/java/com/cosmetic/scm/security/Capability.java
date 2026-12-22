@@ -24,6 +24,9 @@ public enum Capability {
     /** 管理员、主数据管理、质量检验、质量安全负责人可导出上线检查报告。 */
     EXPORT_GOLIVE("ROLE_ADMIN", "ROLE_MASTER_DATA", "ROLE_QA", "ROLE_QSO"),
 
+    /** 管理员、质量安全负责人登记和导出记录管理台账（账号权限复核、备份恢复演练），查看演练附件。 */
+    MANAGE_RECORDS("ROLE_ADMIN", "ROLE_QSO"),
+
     /** 只有管理员可导出账号、提醒发送记录等管理台账。 */
     ADMIN_LEDGER("ROLE_ADMIN");
 

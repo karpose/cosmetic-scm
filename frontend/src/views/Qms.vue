@@ -6,7 +6,7 @@
         <p>偏差、纠正预防措施、供应商审核和留样。重大及以上的偏差未关闭时，关联批次不能放行；偏差要等 CAPA 验证有效后才能关闭。供应商审核不合格会自动移出合格名录，停止下单。</p>
       </div>
       <div class="toolbar">
-        <ExportButton :report="EXPORTS[tab]" />
+        <ExportButton v-if="EXPORTS[tab]" :report="EXPORTS[tab]" />
         <ExportButton v-if="tab === 'audits'" report="partner-compliance" label="导出合规预警" />
         <ExportButton report="qms-summary" label="导出健康度" />
         <el-button v-if="tab === 'deviations' && canReport" type="primary" @click="openDeviation">登记偏差</el-button>
@@ -353,6 +353,10 @@
           <ListPager v-model:page="et.page.value" v-model:size="et.size.value" :total="et.total.value" />
         </el-card>
       </el-tab-pane>
+
+      <el-tab-pane v-if="canManageRecords" label="记录管理" name="records" lazy>
+        <RecordManagementPane />
+      </el-tab-pane>
     </el-tabs>
 
     <!-- 新增设备 -->
@@ -572,6 +576,7 @@ import AttachmentList from '../components/AttachmentList.vue'
 import ExportButton from '../components/ExportButton.vue'
 import ListCapHint from '../components/ListCapHint.vue'
 import ListPager from '../components/ListPager.vue'
+import RecordManagementPane from '../components/RecordManagementPane.vue'
 import RetainSitePane from '../components/RetainSitePane.vue'
 import LoadError from '../components/LoadError.vue'
 import StatusTag from '../components/StatusTag.vue'
@@ -591,7 +596,8 @@ const plusDays = daysFromToday
 
 const auth = useAuth()
 const route = useRoute()
-const tab = ref(EXPORTS[route.query.tab] ? route.query.tab : 'deviations')
+const canManageRecords = computed(() => auth.hasAny('ADMIN', 'QSO'))
+const tab = ref(EXPORTS[route.query.tab] || (route.query.tab === 'records' && canManageRecords.value) ? route.query.tab : 'deviations')
 const isQa = computed(() => auth.hasAny('QA', 'QSO'))
 const canReport = computed(() => auth.hasAny('ADMIN', 'PURCHASE', 'WAREHOUSE', 'PRODUCTION', 'QA', 'QSO', 'SALES'))
 
