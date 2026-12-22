@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.jpa.repository.Lock;
 import java.util.Optional;
 import jakarta.persistence.LockModeType;
+import java.time.LocalDate;
 import java.util.List;
 
 import com.cosmetic.scm.domain.FilingStatus;
@@ -18,6 +19,10 @@ public interface ProductFilingRepository extends JpaRepository<ProductFiling, Lo
     List<ProductFiling> findByFgItemIdAndStatusOrderByIdDesc(Long fgItemId, FilingStatus status);
 
     List<ProductFiling> findByStatus(FilingStatus status);
+
+    List<ProductFiling> findByStatusOrderById(FilingStatus status);
+
+    List<ProductFiling> findBySubmittedDateBetweenOrderById(LocalDate from, LocalDate to);
 
     List<ProductFiling> findByFormulaVersionIdAndStatus(Long formulaVersionId, FilingStatus status);
 

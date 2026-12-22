@@ -132,7 +132,9 @@ class ArtworkFlowTest {
         long draft = ok(call(admin, "/api/plm/formulas/" + fg + "/draft", Map.of("changeNote", "调整用量", "lines", List.of(
                 Map.of("itemId", rm, "qtyPer", new BigDecimal("0.02"), "supplyMode", "BRAND"), Map.of("itemId", pk, "qtyPer", BigDecimal.ONE, "supplyMode", "BRAND"))))).get("id").asLong();
         ok(call(admin, "/api/plm/versions/" + draft + "/submit", Map.of()));
-        long filing = ok(call(qa, "/api/plm/filings", Map.of("fgItemId", fg, "filingType", "GENERAL", "formulaVersionId", draft, "submittedDate", time.today().toString()))).get("id").asLong();
+        long filing = ok(call(qa, "/api/plm/filings", Map.of("fgItemId", fg, "filingType", "GENERAL", "formulaVersionId", draft, "applyKind", "CHANGE"))).get("id").asLong();
+        ok(call(qso, "/api/plm/filings/" + filing + "/review", FilingSteps.allPass(com.cosmetic.scm.domain.FilingReviewSubject.FILING, PWD)));
+        ok(call(qa, "/api/plm/filings/" + filing + "/submit", Map.of("submittedDate", time.today().toString())));
         ok(call(qa, "/api/plm/filings/" + filing + "/complete", Map.of("filingNo", "备案AW-V2", "filedDate", time.today().toString())));
         ok(call(qso, "/api/plm/versions/" + draft + "/approve", Map.of("password", PWD)));
         call(qso, "/api/artworks/" + id4 + "/approve", Map.of("checked", ALL, "password", PWD)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("配方变了")));
@@ -190,7 +192,9 @@ class ArtworkFlowTest {
         long draft = ok(call(admin, "/api/plm/formulas/" + fg + "/draft", Map.of("changeNote", "调整用量", "lines", List.of(
                 Map.of("itemId", rm, "qtyPer", new BigDecimal("0.02"), "supplyMode", "BRAND"), Map.of("itemId", pk, "qtyPer", BigDecimal.ONE, "supplyMode", "BRAND"))))).get("id").asLong();
         ok(call(admin, "/api/plm/versions/" + draft + "/submit", Map.of()));
-        long filing = ok(call(qa, "/api/plm/filings", Map.of("fgItemId", fg, "filingType", "GENERAL", "formulaVersionId", draft, "submittedDate", time.today().toString()))).get("id").asLong();
+        long filing = ok(call(qa, "/api/plm/filings", Map.of("fgItemId", fg, "filingType", "GENERAL", "formulaVersionId", draft, "applyKind", "CHANGE"))).get("id").asLong();
+        ok(call(qso, "/api/plm/filings/" + filing + "/review", FilingSteps.allPass(com.cosmetic.scm.domain.FilingReviewSubject.FILING, PWD)));
+        ok(call(qa, "/api/plm/filings/" + filing + "/submit", Map.of("submittedDate", time.today().toString())));
         ok(call(qa, "/api/plm/filings/" + filing + "/complete", Map.of("filingNo", "备案AWR-V2", "filedDate", time.today().toString())));
         ok(call(qso, "/api/plm/versions/" + draft + "/approve", Map.of("password", PWD)));
         long b2 = pkBatch(pk, "AWR-B2");

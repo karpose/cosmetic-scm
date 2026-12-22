@@ -356,7 +356,9 @@ class StabilityStudyFlowTest {
         }
         long draft = body(call(admin, "/api/plm/formulas/" + f + "/draft", Map.of("changeNote", "调整用量", "lines", List.of(line(m, "0.02")))).andExpect(status().isOk())).get("id").asLong();
         call(admin, "/api/plm/versions/" + draft + "/submit", Map.of()).andExpect(status().isOk());
-        long filing = body(call(qa, "/api/plm/filings", Map.of("fgItemId", f, "filingType", "GENERAL", "formulaVersionId", draft, "submittedDate", today.toString())).andExpect(status().isOk())).get("id").asLong();
+        long filing = body(call(qa, "/api/plm/filings", Map.of("fgItemId", f, "filingType", "GENERAL", "formulaVersionId", draft, "applyKind", "CHANGE")).andExpect(status().isOk())).get("id").asLong();
+        call(qso, "/api/plm/filings/" + filing + "/review", FilingSteps.allPass(com.cosmetic.scm.domain.FilingReviewSubject.FILING, PWD)).andExpect(status().isOk());
+        call(qa, "/api/plm/filings/" + filing + "/submit", Map.of("submittedDate", today.toString())).andExpect(status().isOk());
         call(qa, "/api/plm/filings/" + filing + "/complete", Map.of("filingNo", "备案ST-FG5-V2", "filedDate", today.toString())).andExpect(status().isOk());
         call(qso, "/api/plm/versions/" + draft + "/approve", Map.of("password", PWD)).andExpect(status().isOk());
         assertThat(coverageOf(qa, f).get("state").asText()).isEqualTo("STALE");

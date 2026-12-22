@@ -136,6 +136,12 @@ public class ComplianceService {
         return out;
     }
 
+    /** 某个配方版本的一类资料的状态（备案资料审核参考用）。 */
+    @Transactional(readOnly = true)
+    public String stateFor(Long fgItemId, Long versionId, ComplianceDocType type) {
+        return state(docs.findByFgItemIdInAndStatusIn(List.of(fgItemId), List.of(ComplianceDocStatus.APPROVED, ComplianceDocStatus.PENDING)), type, versionId);
+    }
+
     @Transactional
     public DocView create(CreateReq req) {
         Item fg = lookup.item(req.fgItemId());

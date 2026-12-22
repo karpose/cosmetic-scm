@@ -109,6 +109,8 @@ public class GmpEvidenceService {
     private final RecordChecks recordChecks;
     private final AuditRepository auditLogs;
     private final ProductFilingRepository filings;
+    private final com.cosmetic.scm.plm.AnnualReportRepository annualReports;
+    private final com.cosmetic.scm.plm.FilingReviewRepository filingReviews;
     private final com.cosmetic.scm.oemcontract.OemContractRepository oemContracts;
     private final com.cosmetic.scm.oemcontract.OemContractProductRepository oemContractProducts;
     private final com.cosmetic.scm.master.BomRepository boms;
@@ -353,8 +355,11 @@ public class GmpEvidenceService {
         var cur = qsoAppointments.findFirstByStatus(com.cosmetic.scm.domain.AppointmentStatus.ACTIVE).orElse(null);
         List<String> details = new ArrayList<>();
         List<String> problems = unauthorizedQso(cur, internal);
+        // 主体责任规定第十六条：注册备案资料、年度报告提交前由质量安全负责人审核
+        List<String> filing = com.cosmetic.scm.plm.AnnualReportChecks.problems(filings, annualReports, filingReviews, c.items(), c.from(), c.to(), c.today());
         if (cur == null) {
             details.addAll(problems);
+            details.addAll(filing);
             return new Evidence(4, "WARN", "还没有登记生效的质量安全负责人任职档案（专业、经验年限、任命文件）。", limit(details));
         }
         details.add(cur.getPersonName() + "（" + cur.getUsername() + "）：" + cur.getMajorField().getLabel()
@@ -363,9 +368,11 @@ public class GmpEvidenceService {
         QsoReportService.Check report = qsoReportService.check(c.to().isAfter(c.today()) ? c.today() : c.to());
         details.add(report.detail());
         report.unreceived().forEach(r -> details.add("报告 " + r.reportNo() + "（" + r.reportOn() + "）待法定代表人签收"));
-        boolean ok = problems.isEmpty() && report.ok();
+        details.addAll(filing);
+        boolean ok = problems.isEmpty() && report.ok() && filing.isEmpty();
         return new Evidence(4, ok ? "OK" : "WARN", (problems.isEmpty() ? "现任质量安全负责人有任职档案，有质量安全负责人角色的账号都是现任或有生效授权。"
-                : problems.size() + " 个账号有质量安全负责人角色，却不是现任也没有生效授权。") + report.detail() + "其他履职情况请人工核对。", limit(details));
+                : problems.size() + " 个账号有质量安全负责人角色，却不是现任也没有生效授权。") + report.detail()
+                + (filing.isEmpty() ? "期间内提交的注册备案资料都有提交前审核记录，没有漏报的年度报告。" : "注册备案资料审核和年度报告有 " + filing.size() + " 处要注意。") + "其他履职情况请人工核对。", limit(details));
     }
 
     /** 第 5 项：协助履职授权和监督记录。 */
