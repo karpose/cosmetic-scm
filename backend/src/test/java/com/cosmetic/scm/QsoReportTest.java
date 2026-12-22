@@ -178,6 +178,25 @@ class QsoReportTest {
         assertThat(todos(admin)).doesNotContain("QSO_REPORT_RECEIPT");
         assertThat(read(qa, REPORTS).get("check").get("due").asText()).isEqualTo(today.plusMonths(6).toString());
 
+        // 只给管理层和质量部看：其他岗位看不到列表、详情、统计、附件和导出
+        long file = read(qa, "/api/attachments?ownerType=QSO_REPORT&ownerId=" + id1).get(0).get("id").asLong();
+        String[] restricted = {REPORTS, REPORTS + "/" + id1, REPORTS + "/facts?from=" + from + "&to=" + today,
+                "/api/attachments?ownerType=QSO_REPORT&ownerId=" + id1, "/api/attachments/" + file + "/download"};
+        for (String user : new String[]{"viewer1", "sales1", "purchase1", "prod1", "finance1"}) {
+            String t = login(user, PWD);
+            for (String url : restricted) {
+                mvc.perform(get(url).header("Authorization", "Bearer " + t)).andExpect(status().isForbidden());
+            }
+            mvc.perform(get("/api/reports/qso-reports").header("Authorization", "Bearer " + t)).andExpect(status().is4xxClientError());
+            assertThat(read(t, "/api/qso").get("reportsVisible").asBoolean()).isFalse();
+        }
+        for (String t : new String[]{admin, qa, qso}) {
+            for (String url : restricted) {
+                mvc.perform(get(url).header("Authorization", "Bearer " + t)).andExpect(status().isOk());
+            }
+            assertThat(read(t, "/api/qso").get("reportsVisible").asBoolean()).isTrue();
+        }
+
         // 作废：QA 不能；作废后同一报告期可以重新提交
         call(qa, REPORTS + "/" + id1 + "/void", Map.of("reason", "x")).andExpect(status().isForbidden());
         call(qso, REPORTS + "/" + id1 + "/void", Map.of("reason", " ")).andExpect(status().isBadRequest());
@@ -191,6 +210,10 @@ class QsoReportTest {
         legalRep(admin, "李总", "viewer1", today);
         assertThat(read(viewer, REPORTS).get("signAs").asText()).isEqualTo("法定代表人");
         assertThat(read(qa, REPORTS).get("signAs").isNull()).isTrue();
+        // 法定代表人本人按账号放行，不看岗位；附件也能看
+        assertThat(read(viewer, "/api/qso").get("reportsVisible").asBoolean()).isTrue();
+        read(viewer, REPORTS + "/" + id2);
+        read(viewer, "/api/attachments?ownerType=QSO_REPORT&ownerId=" + id1);
         call(viewer, REPORTS + "/" + id2 + "/sign", Map.of("password", "wrong")).andExpect(status().isBadRequest());
         JsonNode signed = ok(call(viewer, REPORTS + "/" + id2 + "/sign", Map.of("password", PWD, "opinion", "同意")));
         assertThat(signed.get("receiverName").asText()).isEqualTo("李总");

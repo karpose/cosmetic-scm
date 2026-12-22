@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 质量安全负责人：内部岗位都能看；任职登记、生效、离任给管理员；授权、撤销、监督记录给质量安全负责人（服务层再核对是不是现任）。 */
+/** 质量安全负责人：内部岗位都能看（书面报告只给管理层和质量部，见 QsoReportAccess）；任职登记、生效、离任给管理员；授权、撤销、监督记录给质量安全负责人（服务层再核对是不是现任）。 */
 @RestController
 @RequestMapping("/api/qso")
 @RequiredArgsConstructor

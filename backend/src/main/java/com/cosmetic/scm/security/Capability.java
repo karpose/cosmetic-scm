@@ -27,6 +27,9 @@ public enum Capability {
     /** 管理员、质量安全负责人登记和导出记录管理台账（账号权限复核、备份恢复演练），查看演练附件。 */
     MANAGE_RECORDS("ROLE_ADMIN", "ROLE_QSO"),
 
+    /** 管理员、质量检验、质量安全负责人可查看和导出质量管理体系运行报告；法定代表人和被委托人本人另按账号放行，见 QsoReportAccess。 */
+    VIEW_QSO_REPORT("ROLE_ADMIN", "ROLE_QA", "ROLE_QSO"),
+
     /** 只有管理员可导出账号、提醒发送记录等管理台账。 */
     ADMIN_LEDGER("ROLE_ADMIN");
 

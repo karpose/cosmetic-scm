@@ -149,7 +149,10 @@ public class AttachmentService {
         return list(ownerType, ownerId);
     }
 
-    private static void requireAccess(OwnerType ownerType) {
+    private void requireAccess(OwnerType ownerType) {
+        if (ownerType == OwnerType.QSO_REPORT) {
+            com.cosmetic.scm.qms.QsoReportAccess.require(legalReps, legalRepProxies, currentUser.usernameOrSystem(), time.today());
+        }
         if (ownerType == OwnerType.BACKUP_DRILL && !com.cosmetic.scm.security.Capability.MANAGE_RECORDS.granted()) {
             throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "仅管理员和质量安全负责人可访问演练附件");
         }

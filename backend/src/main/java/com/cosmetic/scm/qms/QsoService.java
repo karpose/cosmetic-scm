@@ -66,6 +66,7 @@ public class QsoService {
     private final QsoDelegationRepository delegations;
     private final QsoDelegationReviewRepository reviews;
     private final LegalRepRepository legalReps;
+    private final LegalRepProxyRepository legalRepProxies;
     private final UserRepository users;
     private final AttachmentRepository attachments;
     private final SignatureService signature;
@@ -126,9 +127,9 @@ public class QsoService {
     public record Option(String code, String label) {
     }
 
-    /** staff：可以被授权的内部账号（启用、非门户），给授权时选人用。 */
+    /** staff：可以被授权的内部账号（启用、非门户），给授权时选人用。reportsVisible：当前账号能不能看书面报告。 */
     public record Overview(AppointmentView current, List<AppointmentView> appointments, List<DelegationView> delegations, List<UserCheck> qsoUsers,
-                           List<Option> staff, List<Option> majors, List<Option> duties) {
+                           List<Option> staff, List<Option> majors, List<Option> duties, boolean reportsVisible) {
     }
 
     @Transactional(readOnly = true)
@@ -142,7 +143,8 @@ public class QsoService {
                 .sorted(Comparator.comparing(AppUser::getUsername)).map(u -> new Option(u.getUsername(), nameOf(u))).toList();
         return new Overview(current, list, dels, userChecks(userMap, current, dels), staff,
                 Arrays.stream(MajorField.values()).map(m -> new Option(m.name(), m.getLabel())).toList(),
-                Arrays.stream(QsoDuty.values()).map(d -> new Option(d.name(), d.getLabel())).toList());
+                Arrays.stream(QsoDuty.values()).map(d -> new Option(d.name(), d.getLabel())).toList(),
+                QsoReportAccess.allowed(legalReps, legalRepProxies, currentUser.usernameOrSystem(), today));
     }
 
     /** 现任质量安全负责人（自查核对、总览用）。 */

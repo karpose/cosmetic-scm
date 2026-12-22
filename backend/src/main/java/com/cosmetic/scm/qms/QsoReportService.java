@@ -12,9 +12,9 @@ import com.cosmetic.scm.common.DocNoService;
 import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.AppointmentStatus;
-import com.cosmetic.scm.domain.DelegationStatus;
 import com.cosmetic.scm.domain.OwnerType;
 import com.cosmetic.scm.domain.rules.QsoReportRule;
+import com.cosmetic.scm.qms.QsoReportAccess.Receiver;
 import com.cosmetic.scm.security.AppUser;
 import com.cosmetic.scm.security.CurrentUser;
 import com.cosmetic.scm.security.SignatureService;
@@ -37,8 +37,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class QsoReportService {
-
-    private static final String PROXY_TITLE = "被委托人";
 
     private final QsoReportRepository reports;
     private final QsoReportFacts facts;
@@ -95,11 +93,9 @@ public class QsoReportService {
     public record Ledger(List<ReportView> reports, Check check, int intervalMonths, String signAs, LocalDate nextPeriodFrom) {
     }
 
-    private record Receiver(String title, String name) {
-    }
-
     @Transactional(readOnly = true)
     public Ledger ledger() {
+        requireView();
         LocalDate today = time.today();
         Check check = check(today);
         String signAs = receiverOf(currentUser.usernameOrSystem(), today).map(Receiver::title).orElse(null);
@@ -109,11 +105,13 @@ public class QsoReportService {
 
     @Transactional(readOnly = true)
     public ReportView get(Long id) {
+        requireView();
         return view(reports.findById(id).orElseThrow(() -> BizException.notFound("质量管理体系运行报告")));
     }
 
     @Transactional(readOnly = true)
     public List<String> facts(LocalDate from, LocalDate to) {
+        requireView();
         requirePeriod(from, to);
         return facts.lines(from, to);
     }
@@ -212,7 +210,7 @@ public class QsoReportService {
         if (day.isBefore(r.getReportOn())) {
             throw new BizException("签收日期不能早于报告日期 " + r.getReportOn());
         }
-        Receiver who = (req.byProxy() ? proxyOn(day).map(p -> new Receiver(PROXY_TITLE, p.getPersonName()))
+        Receiver who = (req.byProxy() ? proxyOn(day).map(p -> new Receiver(QsoReportAccess.PROXY_TITLE, p.getPersonName()))
                 : repOn(day).map(p -> new Receiver(p.getTitle().getLabel(), p.getPersonName())))
                 .orElseThrow(() -> new BizException(day + " 没有在任的" + (req.byProxy() ? "被委托人" : "法定代表人") + "，请先在“组织机构”里登记，或核对签收日期"));
         if (!attachments.existsByOwnerTypeAndOwnerId(OwnerType.QSO_REPORT, r.getId())) {
@@ -278,12 +276,13 @@ public class QsoReportService {
         }
     }
 
-    /** 这个账号今天能以什么身份签收：在任法定代表人优先，其次生效中的被委托人。 */
     private Optional<Receiver> receiverOf(String username, LocalDate today) {
-        Optional<Receiver> rep = legalReps.findFirstByStatus(AppointmentStatus.ACTIVE).filter(p -> username.equals(p.getUsername()))
-                .map(p -> new Receiver(p.getTitle().getLabel(), p.getPersonName()));
-        return rep.isPresent() ? rep : proxies.findByStatus(DelegationStatus.ACTIVE).stream()
-                .filter(p -> username.equals(p.getUsername()) && covers(p, today)).findFirst().map(p -> new Receiver(PROXY_TITLE, p.getPersonName()));
+        return QsoReportAccess.receiverOf(legalReps, proxies, username, today);
+    }
+
+    /** 只给管理层和质量部看：列表、详情、统计数字都要核对。 */
+    private void requireView() {
+        QsoReportAccess.require(legalReps, proxies, currentUser.usernameOrSystem(), time.today());
     }
 
     /** 那天在任的法定代表人；换人当天前后任都算，取新任。 */
@@ -293,12 +292,7 @@ public class QsoReportService {
     }
 
     private Optional<LegalRepProxy> proxyOn(LocalDate day) {
-        return proxies.findAllByOrderByIdDesc().stream().filter(p -> covers(p, day)).findFirst();
-    }
-
-    private static boolean covers(LegalRepProxy p, LocalDate day) {
-        return !day.isBefore(p.getValidFrom()) && (p.getValidTo() == null || !day.isAfter(p.getValidTo()))
-                && (p.getRevokedAt() == null || !day.isAfter(p.getRevokedAt().toLocalDate()));
+        return proxies.findAllByOrderByIdDesc().stream().filter(p -> QsoReportAccess.covers(p, day)).findFirst();
     }
 
     private static String blankToNull(String s) {

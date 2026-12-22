@@ -89,7 +89,7 @@
             </el-table>
           </el-card>
         </el-tab-pane>
-        <el-tab-pane label="书面报告" name="reports" lazy><QsoReportPane :is-current="isCurrent" /></el-tab-pane>
+        <el-tab-pane v-if="data.reportsVisible" label="书面报告" name="reports" lazy><QsoReportPane :is-current="isCurrent" /></el-tab-pane>
       </el-tabs>
     </template>
 
@@ -242,11 +242,13 @@ const data = ref(null)
 const route = useRoute()
 const TABS = ['delegations', 'appointments', 'reports']
 const tab = ref(TABS.includes(route.query.tab) ? route.query.tab : 'delegations')
-watch(() => route.query.tab, (t) => { if (TABS.includes(t)) tab.value = t })
+watch(() => route.query.tab, (t) => { if (TABS.includes(t) && (t !== 'reports' || data.value?.reportsVisible !== false)) tab.value = t })
 const cur = computed(() => data.value?.current || null)
 const isCurrent = computed(() => !!cur.value && cur.value.username === auth.user?.username && auth.hasAny('QSO'))
 const loader = useLoader(async () => {
   data.value = await http.get('/qso')
+  // 书面报告只给管理层和质量部看，别的岗位从链接直达时回到第一个页签
+  if (tab.value === 'reports' && !data.value.reportsVisible) tab.value = 'delegations'
 })
 const load = () => loader.run()
 onMounted(() => { load(); window.addEventListener('resize', onResize) })

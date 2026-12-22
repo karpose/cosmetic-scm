@@ -5,10 +5,10 @@
       <el-card shadow="never">
         <div class="toolbar head">
           <p class="status" :class="{ warn: ledger.check.state === 'OVERDUE' }">{{ ledger.check.detail }}</p>
-          <ExportButton report="qso-reports" label="导出书面报告" />
+          <ExportButton v-if="canExport" report="qso-reports" label="导出书面报告" />
           <el-button v-if="isCurrent" type="primary" @click="openSubmit">提交书面报告</el-button>
         </div>
-        <p class="muted small">质量安全负责人要定期以书面报告形式向法定代表人报告质量管理体系运行情况（检查要点第 4 项第 3 点）。法规没有写多久一次，周期按质量部确认的填，“上线检查”页可以看生效值。</p>
+        <p class="muted small">质量安全负责人要定期以书面报告形式向法定代表人报告质量管理体系运行情况（检查要点第 4 项第 3 点）。法规没有写多久一次，周期按质量部确认的填，“上线检查”页可以看生效值。报告只有管理员、质量部门和法定代表人（或被委托人）能看。</p>
       </el-card>
       <el-card shadow="never" body-style="padding:0 0 8px">
         <el-table :data="table.paged.value" row-key="id" scrollbar-tabindex="0" empty-text="还没有书面报告">
@@ -123,6 +123,7 @@ const TAG = { PENDING: 'warning', RECEIVED: 'success', VOIDED: 'info' }
 
 const auth = useAuth()
 const canRegister = computed(() => auth.hasAny('ADMIN', 'QSO'))
+const canExport = computed(() => auth.hasAny('ADMIN', 'QA', 'QSO'))
 const narrow = ref(window.innerWidth <= 768)
 const onResize = () => { narrow.value = window.innerWidth <= 768 }
 const endOfToday = new Date(`${today()}T23:59:59`)

@@ -2198,6 +2198,12 @@ test('质量安全负责人书面报告：现任提交、打印，上传签字�
   await box.getByRole('button', { name: '作废报告' }).click()
   await toast(page, '报告已作废')
   await expect(row).toContainText('已作废')
+
+  // 只给管理层和质量部看：销售没有这个页签，直达链接回到授权页签
+  await login(page, 'sales1')
+  await page.goto('/qso?tab=reports')
+  await expect(page.getByRole('tab', { name: /^协助履职授权/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tab', { name: '书面报告' })).toHaveCount(0)
 })
 
 test('组织机构：上传法定代表人任职证明、登记授权委托并上传委托书；QSO 新增部门，必需环节覆盖', async ({ page }) => {

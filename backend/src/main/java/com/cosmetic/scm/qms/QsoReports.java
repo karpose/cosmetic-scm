@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 
 import com.cosmetic.scm.report.ReportDefinition;
 import com.cosmetic.scm.report.ReportTable;
+import com.cosmetic.scm.security.Capability;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -21,7 +22,7 @@ public class QsoReports {
 
     @Bean
     ReportDefinition qsoReportsExport() {
-        return ReportDefinition.of("qso-reports", (from, to) -> new ReportTable("质量管理体系运行报告",
+        return ReportDefinition.of("qso-reports", Capability.VIEW_QSO_REPORT, (from, to) -> new ReportTable("质量管理体系运行报告",
                 List.of("报告编号", "报告人", "报告期开始", "报告期结束", "报告日期", "系统统计", "体系运行情况", "问题和风险", "部门责任制评估", "意见建议",
                         "提交人", "提交时间", "状态", "签收日期", "签收人身份", "签收人", "批示意见", "签收方式", "签收登记人", "作废原因", "作废人", "作废时间"),
                 reports.exportRows(from, to).stream().map(r -> row(r.reportNo(), r.qsoName(), r.periodFrom(), r.periodTo(), r.reportOn(),
