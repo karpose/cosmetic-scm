@@ -3,6 +3,7 @@ package com.cosmetic.scm.plm;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
+import com.cosmetic.scm.domain.FilingApplyKind;
 import com.cosmetic.scm.domain.FilingStatus;
 import com.cosmetic.scm.domain.FilingType;
 
@@ -52,4 +53,19 @@ public class ProductFiling {
     private String createdBy;
 
     private LocalDateTime createdAt;
+
+    /** 首次、变更、延续；V69 以前的为空。 */
+    @Enumerated(EnumType.STRING)
+    private FilingApplyKind applyKind;
+
+    /** 最近一次送审的人，审核人不能是他。 */
+    private String preparedBy;
+
+    /** 审核通过的质量安全负责人；V69 以前提交的和主数据录入的为空。 */
+    private String reviewedBy;
+
+    private LocalDateTime reviewedAt;
+
+    /** 审核通过时配方内容的 SHA-256。 */
+    private String reviewedFormula;
 }

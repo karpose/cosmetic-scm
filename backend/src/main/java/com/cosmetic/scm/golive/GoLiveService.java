@@ -25,6 +25,7 @@ import com.cosmetic.scm.mes.EquipmentRepository;
 import com.cosmetic.scm.mes.RoutingStepRepository;
 import com.cosmetic.scm.plm.ComplianceService;
 import com.cosmetic.scm.plm.FormulaVersionRepository;
+import com.cosmetic.scm.plm.AnnualReportChecks;
 import com.cosmetic.scm.plm.ProductFilingRepository;
 import com.cosmetic.scm.security.AppUser;
 import com.cosmetic.scm.security.UserRepository;
@@ -164,9 +165,9 @@ public class GoLiveService {
         List<Item> noNet = fg.stream().filter(i -> i.getNetG() == null && (i.getNetLabel() == null || i.getNetLabel().isBlank())).toList();
         c.add(noNet.isEmpty() ? new Check(g, "净含量", "OK", fg.isEmpty() ? "还没有成品，导入后再检查" : "都已填写", "/master")
                 : new Check(g, "净含量", "WARN", noNet.size() + " 个成品没填净含量，销售记录要写：" + codes(noNet), "/master"));
-        long unchecked = filings.findByStatus(FilingStatus.FILED).stream().filter(f -> f.getFiledDate() == null).count();
-        c.add(unchecked == 0 ? new Check(g, "备案记录", "OK", fg.isEmpty() ? "还没有成品，导入后再检查" : "类型和日期都已核对", "/formulas?tab=filings")
-                : new Check(g, "备案记录", "WARN", unchecked + " 条是自动生成的，请核对类型和日期；特殊化妆品要补注册证有效期，否则到期提醒不生效", "/formulas?tab=filings"));
+        long unchecked = filings.findByStatus(FilingStatus.FILED).stream().filter(f -> AnnualReportChecks.needsDate(f, time.today().getYear())).count();
+        c.add(unchecked == 0 ? new Check(g, "备案记录", "OK", fg.isEmpty() ? "还没有成品，导入后再检查" : "类型和备案时间都能确定", "/formulas?tab=filings")
+                : new Check(g, "备案记录", "WARN", unchecked + " 条是自动生成的，从备案编号判断不了类型或满没满一年，请补登类型和日期；特殊化妆品要补注册证有效期，否则到期提醒不生效", "/formulas?tab=filings"));
     }
 
     private void compliance(List<Check> c) {

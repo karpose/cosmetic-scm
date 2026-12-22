@@ -3,14 +3,14 @@
     <div class="page-head">
       <div>
         <h2>配方与备案</h2>
-        <p>配方修改走版本：发起变更 → 提交 → 质量安全负责人签批后生效。原料有变化时，要先完成这个版本的备案；只换包材不需要。还没发料的生产单改用新版本，已发料的保留当时的版本。</p>
+        <p>配方修改走版本：发起变更 → 提交 → 质量安全负责人签批后生效。原料有变化时，要先完成这个版本的备案；备案资料由质量安全负责人审核通过才能提交；只换包材不需要。还没发料的生产单改用新版本，已发料的保留当时的版本。</p>
       </div>
       <div class="toolbar">
         <ExportButton v-if="tab === 'versions'" report="plm-readiness" label="导出合规就绪度" />
         <ExportButton v-if="tab === 'versions'" report="pqr" label="导出年度质量回顾" />
         <ExportButton v-if="tab === 'filings'" report="filings" label="导出备案台账" />
         <ExportButton v-if="tab === 'where-used'" report="where-used" label="导出反查清单" />
-        <el-button v-if="tab === 'filings' && canFile" type="primary" @click="openFiling()">登记备案</el-button>
+        <el-button v-if="tab === 'filings' && canFile" type="primary" @click="openFiling()">备案资料送审</el-button>
       </div>
     </div>
 
@@ -76,7 +76,7 @@
                 <div v-if="v.needsFiling" class="filing small">
                   <template v-if="v.filingNo"><el-icon class="ok"><CircleCheckFilled /></el-icon> 备案已完成：<span class="mono">{{ v.filingNo }}</span></template>
                   <template v-else><el-icon class="warn"><WarningFilled /></el-icon> 改了原料，需要先完成这个版本的备案才能生效。
-                    <a v-if="canFile" href="#" @click.prevent="openFiling(v)">登记备案</a></template>
+                    <a v-if="canFile" href="#" @click.prevent="openFiling(v)">备案资料送审</a></template>
                 </div>
                 <div class="toolbar actions">
                   <template v-if="v.status === 'DRAFT' && canEdit">
@@ -107,24 +107,26 @@
         <el-card shadow="never" body-style="padding:0 0 8px">
           <template #header><el-input v-model="ft.keyword.value" placeholder="搜索产品、编号" clearable style="width:240px" /></template>
           <el-table :data="ft.paged.value" empty-text="还没有备案记录">
-            <el-table-column label="产品" min-width="180"><template #default="{ row }">{{ row.fgName }}<div class="muted small mono">{{ row.fgCode }}<template v-if="row.versionNo"> · 配方 V{{ row.versionNo }}</template></div></template></el-table-column>
-            <el-table-column prop="filingTypeLabel" label="类型" width="150" />
-            <el-table-column label="编号" min-width="170"><template #default="{ row }"><span class="mono">{{ row.filingNo || '—' }}</span></template></el-table-column>
-            <el-table-column label="提交 / 完成" width="130"><template #default="{ row }"><span class="mono small">{{ row.submittedDate || '—' }}</span><div class="mono small muted">{{ row.filedDate || '—' }}</div></template></el-table-column>
-            <el-table-column label="有效期" width="130"><template #default="{ row }"><span class="mono" :class="{ bad: row.expiryDaysLeft != null && row.expiryDaysLeft < 0 }">{{ row.expiryDate || '—' }}</span><div v-if="row.expiryDaysLeft != null && row.expiryDaysLeft < 0" class="bad small">已到期</div></template></el-table-column>
-            <el-table-column label="状态" width="120"><template #default="{ row }"><el-tag :type="FILING_TAG[row.status]" size="small" disable-transitions>{{ row.statusLabel }}</el-tag></template></el-table-column>
-            <el-table-column v-if="canFile" label="" width="170" fixed="right">
+            <el-table-column label="产品" min-width="165"><template #default="{ row }">{{ row.fgName }}<div class="muted small mono">{{ row.fgCode }}<template v-if="row.versionNo"> · 配方 V{{ row.versionNo }}</template></div></template></el-table-column>
+            <el-table-column label="类型" width="135"><template #default="{ row }">{{ row.filingTypeLabel }}<div v-if="row.applyKindLabel" class="muted small">{{ row.applyKindLabel }}</div></template></el-table-column>
+            <el-table-column label="编号" min-width="140"><template #default="{ row }"><span class="mono">{{ row.filingNo || '—' }}</span></template></el-table-column>
+            <el-table-column label="提交 / 完成" width="115"><template #default="{ row }"><span class="mono small">{{ row.submittedDate || '—' }}</span><div class="mono small muted">{{ row.filedDate || '—' }}</div></template></el-table-column>
+            <el-table-column label="有效期" width="115"><template #default="{ row }"><span class="mono" :class="{ bad: row.expiryDaysLeft != null && row.expiryDaysLeft < 0 }">{{ row.expiryDate || '—' }}</span><div v-if="row.expiryDaysLeft != null && row.expiryDaysLeft < 0" class="bad small">已到期</div></template></el-table-column>
+            <el-table-column label="状态" width="150"><template #default="{ row }"><el-tag :type="REVIEW_TAG[row.status]" size="small" disable-transitions>{{ row.statusLabel }}</el-tag><div v-if="row.reviewedBy" class="muted small">{{ row.reviewedBy }} 审核</div></template></el-table-column>
+            <el-table-column label="" width="225" :fixed="narrow ? false : 'right'">
               <template #default="{ row }">
-                <template v-if="row.status === 'SUBMITTED'">
-                  <el-button size="small" type="primary" @click="openComplete(row)">登记完成</el-button>
-                  <el-button size="small" text @click="withdraw(row)">撤回</el-button>
-                </template>
+                <el-button v-if="row.status === 'SUBMITTED' && canFile" size="small" type="primary" @click="openComplete(row)">登记完成</el-button>
+                <el-button v-if="needDates(row)" size="small" :type="row.dateNeeded ? 'primary' : ''" :text="!row.dateNeeded" @click="openComplete(row)">补登日期</el-button>
+                <el-button size="small" :type="nextLabel(row) === '详情' ? '' : 'primary'" :text="nextLabel(row) === '详情'" @click="filingDialog.open(row)">{{ nextLabel(row) }}</el-button>
+                <el-button v-if="canFile && !['FILED', 'WITHDRAWN'].includes(row.status)" size="small" text @click="withdraw(row)">撤回</el-button>
               </template>
             </el-table-column>
           </el-table>
           <ListPager v-model:page="ft.page.value" v-model:size="ft.size.value" :total="ft.total.value" />
         </el-card>
       </el-tab-pane>
+
+      <el-tab-pane label="年度报告" name="annual" lazy><AnnualReportPane /></el-tab-pane>
 
       <!-- ================= 工艺路线 ================= -->
       <el-tab-pane label="工艺路线" name="routing">
@@ -236,7 +238,7 @@
     </el-dialog>
 
     <!-- 登记备案 -->
-    <el-dialog v-model="fl.visible" title="登记备案（已提交）" width="520px">
+    <el-dialog v-model="fl.visible" title="备案资料送审" width="520px">
       <el-form label-position="top" @submit.prevent>
         <el-form-item label="成品">
           <el-select v-model="fl.fgItemId" filterable style="width:100%" :disabled="!!fl.lockVersion" @change="fl.formulaVersionId = null">
@@ -249,26 +251,32 @@
           </el-select>
         </el-form-item>
         <el-form-item label="类型"><el-select v-model="fl.filingType" style="width:100%"><el-option value="GENERAL" label="普通化妆品备案" /><el-option value="SPECIAL" label="特殊化妆品注册" /></el-select></el-form-item>
-        <el-form-item label="提交日期"><el-date-picker v-model="fl.submittedDate" value-format="YYYY-MM-DD" :clearable="false" style="width:100%" /></el-form-item>
+        <el-form-item label="申请类别"><el-select v-model="fl.applyKind" placeholder="首次、变更或延续" style="width:100%"><el-option value="INITIAL" label="首次" /><el-option value="CHANGE" label="变更" /><el-option value="RENEWAL" label="延续" /></el-select></el-form-item>
         <el-form-item label="备注（选填）"><el-input v-model="fl.note" maxlength="300" /></el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="fl.visible = false">取消</el-button>
-        <el-button type="primary" :loading="fl.saving" @click="saveFiling">登记备案</el-button>
+        <el-button type="primary" :loading="fl.saving" @click="saveFiling">送质量安全负责人审核</el-button>
       </template>
     </el-dialog>
 
+    <FilingReviewDialog ref="filingDialog" @changed="load" />
+
     <!-- 备案完成 -->
-    <el-dialog v-model="fc.visible" :title="`备案完成：${fc.row?.fgName || ''}`" width="480px">
+    <el-dialog v-model="fc.visible" :title="`${fc.fill ? '补登类型和日期' : '备案完成'}：${fc.row?.fgName || ''}`" width="480px">
       <el-form label-position="top" @submit.prevent>
-        <el-form-item label="备案 / 注册编号"><el-input id="fc-no" v-model="fc.filingNo" class="mono" maxlength="60" /></el-form-item>
+        <template v-if="fc.fill">
+          <p class="muted small" style="margin-top:0">编号 {{ fc.row?.filingNo }} 是从主数据带出来的，请照备案凭证或注册证填，登记后不能再改。</p>
+          <el-form-item label="类型"><el-select v-model="fc.filingType" style="width:100%"><el-option value="GENERAL" label="普通化妆品备案" /><el-option value="SPECIAL" label="特殊化妆品注册" /></el-select></el-form-item>
+        </template>
+        <el-form-item v-else label="备案 / 注册编号"><el-input id="fc-no" v-model="fc.filingNo" class="mono" maxlength="60" /></el-form-item>
         <el-form-item label="完成日期"><el-date-picker v-model="fc.filedDate" value-format="YYYY-MM-DD" :clearable="false" style="width:100%" /></el-form-item>
-        <el-form-item :label="fc.row?.filingType === 'SPECIAL' ? '注册证有效期（到期后不能上市放行）' : '有效期（普通备案不用填）'"><el-date-picker v-model="fc.expiryDate" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
-        <p class="muted small" style="margin:0">编号会同步到物料的备案编号。</p>
+        <el-form-item :label="fc.filingType === 'SPECIAL' ? '注册证有效期（到期后不能上市放行）' : '有效期（普通备案不用填）'"><el-date-picker v-model="fc.expiryDate" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
+        <p v-if="!fc.fill" class="muted small" style="margin:0">编号会同步到物料的备案编号。</p>
       </el-form>
       <template #footer>
         <el-button @click="fc.visible = false">取消</el-button>
-        <el-button type="primary" :loading="fc.saving" @click="completeFiling">登记完成</el-button>
+        <el-button type="primary" :loading="fc.saving" @click="completeFiling">{{ fc.fill ? '补登日期' : '登记完成' }}</el-button>
       </template>
     </el-dialog>
 
@@ -304,10 +312,13 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CircleCheckFilled, WarningFilled } from '@element-plus/icons-vue'
 import http from '../api'
+import AnnualReportPane from '../components/AnnualReportPane.vue'
 import ExportButton from '../components/ExportButton.vue'
+import FilingReviewDialog from '../components/FilingReviewDialog.vue'
 import ListPager from '../components/ListPager.vue'
 import LoadError from '../components/LoadError.vue'
 import { useAuth } from '../stores/auth'
+import { REVIEW_TAG } from '../utils/filing'
 import { fmtQty, fmtTime, today } from '../utils/format'
 import { latestOnly } from '../utils/latest'
 import { useLoader } from '../utils/loader'
@@ -315,16 +326,20 @@ import { useRefData } from '../utils/refdata'
 import { textMatch, usePaged } from '../utils/table'
 
 const STATUS = { DRAFT: 'info', PENDING: 'warning', EFFECTIVE: 'success', RETIRED: 'info', DISCARDED: 'info' }
-const FILING_TAG = { SUBMITTED: 'warning', FILED: 'success', WITHDRAWN: 'info' }
+// 备案行上的下一步；没有下一步的只看详情
+const NEXT = { REVIEWING: '审核', REJECTED: '整改', APPROVED: '登记提交' }
 
 const auth = useAuth()
 const route = useRoute()
 const rd = useRefData()
-const tab = ref(['filings', 'routing'].includes(route.query.tab) ? route.query.tab : 'versions')
+const tab = ref(['filings', 'annual', 'routing'].includes(route.query.tab) ? route.query.tab : 'versions')
 const canEdit = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA'))
 const canFile = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA', 'QA', 'QSO'))
 const canRoute = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA', 'PRODUCTION'))
 const isQso = computed(() => auth.hasAny('QSO'))
+const nextLabel = (row) => (row.status === 'REVIEWING' ? isQso.value : canFile.value) && NEXT[row.status] || '详情'
+const narrow = window.innerWidth <= 768
+const filingDialog = ref(null)
 const qty = (v) => (v == null ? '—' : fmtQty(v, 6))
 
 const versions = ref([])
@@ -445,15 +460,16 @@ async function sign() {
 }
 
 // ---------- 备案 ----------
-const fl = reactive({ visible: false, saving: false, lockVersion: false, fgItemId: null, formulaVersionId: null, filingType: 'GENERAL', submittedDate: '', note: '' })
+const fl = reactive({ visible: false, saving: false, lockVersion: false, fgItemId: null, formulaVersionId: null, filingType: 'GENERAL', applyKind: null, note: '' })
 function openFiling(v) {
-  Object.assign(fl, { visible: true, lockVersion: !!v, fgItemId: v?.fgItemId ?? null, formulaVersionId: v?.id ?? null, filingType: 'GENERAL', submittedDate: today(), note: '' })
+  Object.assign(fl, { visible: true, lockVersion: !!v, fgItemId: v?.fgItemId ?? null, formulaVersionId: v?.id ?? null, filingType: 'GENERAL', applyKind: v ? 'CHANGE' : null, note: '' })
 }
 async function saveFiling() {
+  if (!fl.fgItemId || !fl.applyKind) return ElMessage.warning('请选择成品和申请类别')
   fl.saving = true
   try {
-    await http.post('/plm/filings', { fgItemId: fl.fgItemId, formulaVersionId: fl.formulaVersionId, filingType: fl.filingType, submittedDate: fl.submittedDate, note: fl.note })
-    ElMessage.success('备案已登记')
+    await http.post('/plm/filings', { fgItemId: fl.fgItemId, formulaVersionId: fl.formulaVersionId, filingType: fl.filingType, applyKind: fl.applyKind, note: fl.note })
+    ElMessage.success('备案资料已送审，请在详情里上传资料')
     fl.visible = false
     tab.value = 'filings'
     load()
@@ -461,13 +477,15 @@ async function saveFiling() {
     fl.saving = false
   }
 }
-const fc = reactive({ visible: false, saving: false, row: null, filingNo: '', filedDate: '', expiryDate: '' })
-const openComplete = (row) => Object.assign(fc, { visible: true, row, filingNo: '', filedDate: today(), expiryDate: '' })
+const needDates = (row) => canFile.value && row.status === 'FILED' && !row.filedDate
+const fc = reactive({ visible: false, saving: false, fill: false, row: null, filingType: 'GENERAL', filingNo: '', filedDate: '', expiryDate: '' })
+const openComplete = (row) => Object.assign(fc, { visible: true, fill: row.status === 'FILED', row, filingType: row.filingType, filingNo: '', filedDate: row.status === 'FILED' ? '' : today(), expiryDate: '' })
 async function completeFiling() {
   fc.saving = true
   try {
-    await http.post(`/plm/filings/${fc.row.id}/complete`, { filingNo: fc.filingNo, filedDate: fc.filedDate, expiryDate: fc.expiryDate || null })
-    ElMessage.success('备案已完成')
+    if (fc.fill) await http.post(`/plm/filings/${fc.row.id}/dates`, { filingType: fc.filingType, filedDate: fc.filedDate || null, expiryDate: fc.expiryDate || null })
+    else await http.post(`/plm/filings/${fc.row.id}/complete`, { filingNo: fc.filingNo, filedDate: fc.filedDate, expiryDate: fc.expiryDate || null })
+    ElMessage.success(fc.fill ? '类型和日期已登记' : '备案已完成')
     fc.visible = false
     load()
   } finally {

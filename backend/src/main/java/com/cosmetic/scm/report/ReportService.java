@@ -1094,10 +1094,10 @@ public class ReportService {
         List<List<Object>> rows = new ArrayList<>();
         filingService.listAll().forEach(f -> rows.add(row(
                 f.fgCode(), f.fgName(), f.versionNo() == null ? null : "V" + f.versionNo(),
-                f.filingTypeLabel(), f.filingNo(), f.statusLabel(),
+                f.filingTypeLabel(), f.applyKindLabel(), f.filingNo(), f.statusLabel(), f.reviewedBy(), f.reviewedAt(),
                 f.submittedDate(), f.filedDate(), f.expiryDate(), f.expiryDaysLeft(),
                 f.createdBy(), f.note())));
-        return new Table("产品备案与注册台账", List.of("成品编码", "成品名称", "对应配方", "类型", "备案/注册号", "状态",
+        return new Table("产品备案与注册台账", List.of("成品编码", "成品名称", "对应配方", "类型", "申请类别", "备案/注册号", "状态", "资料审核人", "审核通过时间",
                 "提交日期", "完成日期", "有效期至", "剩余天数", "登记人", "备注"), rows);
     }
 

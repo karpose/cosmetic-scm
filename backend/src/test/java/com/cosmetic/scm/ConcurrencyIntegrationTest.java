@@ -520,7 +520,12 @@ class ConcurrencyIntegrationTest {
         as("prod1", () -> formulas.submit(v));
 
         var filing = new com.cosmetic.scm.plm.FilingService.FilingView[1];
-        as("qa1", () -> filing[0] = filings.create(new com.cosmetic.scm.plm.FilingService.FilingReq(fgId[0], com.cosmetic.scm.domain.FilingType.GENERAL, v, null, null)));
+        as("qa1", () -> filing[0] = filings.create(new com.cosmetic.scm.plm.FilingService.FilingReq(fgId[0], com.cosmetic.scm.domain.FilingType.GENERAL,
+                com.cosmetic.scm.domain.FilingApplyKind.CHANGE, v, null)));
+        // 同时审核、同时登记提交都只成一次
+        assertThat(race("qso1", i -> filings.review(filing[0].id(), com.cosmetic.scm.plm.FilingReviews.allPass(
+                com.cosmetic.scm.domain.FilingReviewSubject.FILING, null, com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD)))).isEqualTo(1);
+        assertThat(race("qa1", i -> filings.submit(filing[0].id(), new com.cosmetic.scm.plm.FilingService.SubmitReq(LocalDate.now())))).isEqualTo(1);
         assertThat(race("qa1", i -> filings.complete(filing[0].id(), new com.cosmetic.scm.plm.FilingService.CompleteReq("备案-" + i, LocalDate.now(), null)))).isEqualTo(1);
 
         assertThat(race("qso1", i -> formulas.approve(v, user("qso1")))).isEqualTo(1);

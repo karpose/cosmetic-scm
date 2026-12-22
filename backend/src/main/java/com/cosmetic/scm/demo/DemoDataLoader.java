@@ -465,7 +465,11 @@ public class DemoDataLoader implements ApplicationRunner {
                 new BomLineReq(btl.getId(), BigDecimal.ONE, SupplyMode.BRAND),
                 new BomLineReq(box2.getId(), BigDecimal.ONE, SupplyMode.BRAND)))));
         as("admin", () -> formulas.submit(v2.id()));
-        as("admin", () -> filings.create(new FilingService.FilingReq(serum.getId(), FilingType.GENERAL, v2.id(), t.minusDays(2), "配方变更备案（示例）")));
+        FilingService.FilingView filing2 = as("admin", () -> filings.create(new FilingService.FilingReq(serum.getId(), FilingType.GENERAL,
+                com.cosmetic.scm.domain.FilingApplyKind.CHANGE, v2.id(), "配方变更备案（示例）")));
+        as("qso1", () -> filings.review(filing2.id(), com.cosmetic.scm.plm.FilingReviews.allPass(com.cosmetic.scm.domain.FilingReviewSubject.FILING,
+                "资料齐全，与配方 V2 一致（示例）", DEMO_PASSWORD)));
+        as("admin", () -> filings.submit(filing2.id(), new FilingService.SubmitReq(t)));
 
         // ---------- 质量体系：供应商审核（明瓶快到期）、一条微小偏差和它的预防措施 ----------
         as("qa1", () -> supplierAudits.create(new SupplierAuditService.AuditReq(hc.id(), t.minusDays(60), AuditType.ROUTINE, 92, AuditResult.PASS,

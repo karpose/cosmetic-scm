@@ -34,6 +34,7 @@ import com.cosmetic.scm.domain.Decision;
 import com.cosmetic.scm.domain.DeviationArea;
 import com.cosmetic.scm.domain.DeviationLevel;
 import com.cosmetic.scm.domain.EquipmentStatus;
+import com.cosmetic.scm.domain.FilingApplyKind;
 import com.cosmetic.scm.domain.FilingType;
 import com.cosmetic.scm.domain.FormulaStatus;
 import com.cosmetic.scm.domain.ItemType;
@@ -121,6 +122,7 @@ class QmsPlmMesReportTest {
     @Autowired FormulaService formulas;
     @Autowired FormulaVersionRepository versions;
     @Autowired FilingService filings;
+    @Autowired com.cosmetic.scm.plm.ProductFilingRepository filingRepo;
     @Autowired MasterService master;
     @Autowired ItemRepository items;
     @Autowired PartnerRepository partners;
@@ -206,8 +208,9 @@ class QmsPlmMesReportTest {
         assertThatThrownBy(() -> formulas.approve(draft.id(), user("admin"))).hasMessageContaining("发起人");
         assertThatThrownBy(() -> formulas.approve(draft.id(), user("qso1"))).hasMessageContaining("备案");
 
-        var filing = filings.create(new FilingService.FilingReq(cream.getId(), FilingType.GENERAL, draft.id(), time.today(), null));
+        var filing = filings.create(new FilingService.FilingReq(cream.getId(), FilingType.GENERAL, FilingApplyKind.CHANGE, draft.id(), null));
         assertThatThrownBy(() -> formulas.approve(draft.id(), user("qso1"))).hasMessageContaining("备案");
+        reviewAndSubmit(filing.id());
         filings.complete(filing.id(), new FilingService.CompleteReq("新备案-001", time.today(), null));
 
         var effective = formulas.approve(draft.id(), user("qso1"));
@@ -250,7 +253,10 @@ class QmsPlmMesReportTest {
     @WithMockUser(username = "qso1", roles = "QSO")
     void expiredRegistrationBlocksMarketRelease() {
         Batch pending = batches.findByStatusInOrderByIdDesc(List.of(BatchStatus.PENDING_RELEASE)).get(0);
-        var f = filings.create(new FilingService.FilingReq(pending.getItemId(), FilingType.SPECIAL, null, time.today().minusYears(6), null));
+        var f = filings.create(new FilingService.FilingReq(pending.getItemId(), FilingType.SPECIAL, FilingApplyKind.INITIAL, null, null));
+        // 送审人不能审核自己的，这里换成别人登记的
+        filingRepo.findById(f.id()).ifPresent(x -> { x.setCreatedBy("qa1"); x.setPreparedBy("qa1"); });
+        reviewAndSubmit(f.id());
         assertThatThrownBy(() -> filings.complete(f.id(), new FilingService.CompleteReq("注册证-1", time.today().minusYears(5), null))).hasMessageContaining("有效期");
         filings.complete(f.id(), new FilingService.CompleteReq("注册证-1", time.today().minusYears(5), time.today().minusDays(1)));
         assertThatThrownBy(() -> quality.marketRelease(pending.getId(), releaseReq(), user("qso1"))).hasMessageContaining("到期");
@@ -283,6 +289,18 @@ class QmsPlmMesReportTest {
         master.updateItem(blank.getId(), new ItemReq("FG-NEW-U", "新品二", ItemType.FG, "瓶", null, null, false, 36, "历史编号-2",
                 new BigDecimal("30"), true, null, null));
         assertThat(filings.list().stream().filter(f -> f.fgItemId().equals(blank.getId())).count()).isEqualTo(1);
+    }
+
+    private void reviewAndSubmit(Long filingId) {
+        var before = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        try {
+            org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                    new org.springframework.security.authentication.TestingAuthenticationToken("qso1", null, "ROLE_QSO"));
+            filings.review(filingId, com.cosmetic.scm.plm.FilingReviews.allPass(com.cosmetic.scm.domain.FilingReviewSubject.FILING, null, DEMO));
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(before);
+        }
+        filings.submit(filingId, new FilingService.SubmitReq(time.today()));
     }
 
     private static QualityService.ReleaseReq releaseReq() {
