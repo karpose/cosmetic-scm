@@ -150,7 +150,12 @@ class OutsourcingSettlementTest {
         // 非价格权限角色查询生产单时看不到加工费
         String qaMoText = read(qa, "/api/mfg-orders").andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
-        assertThat(qaMoText).doesNotContain("10.6");
+        // 先去掉时间再找金额：创建时间的秒数可能正好是 10.6xx
+        assertThat(qaMoText.replaceAll("\\d{4}-\\d{2}-\\d{2}T[\\d:.]+", "")).contains("MO-OEM-41-001").doesNotContain("10.6");
+        for (JsonNode row : json.readTree(qaMoText)) {
+            assertThat(row.get("processingUnitFee").isNull()).isTrue();
+            assertThat(row.get("processingTaxRate").isNull()).isTrue();
+        }
 
         // 3. 生成委外加工费对账单：100 × 10.60 = 1060.00，税率 6%，税额 = 60.00，默认账期 45 天
         JsonNode st = body(call(buyer, "/api/statements", Map.of(
