@@ -99,6 +99,7 @@ public class AttachmentService {
     private final com.cosmetic.scm.qms.LegalRepRepository legalReps;
     private final com.cosmetic.scm.qms.LegalRepProxyRepository legalRepProxies;
     private final com.cosmetic.scm.qms.QsoDelegationRepository qsoDelegations;
+    private final com.cosmetic.scm.qms.QsoReportRepository qsoReports;
 
     @Value("${scm.storage.max-file-mb:20}")
     private int maxFileMb;
@@ -148,7 +149,10 @@ public class AttachmentService {
         return list(ownerType, ownerId);
     }
 
-    private static void requireAccess(OwnerType ownerType) {
+    private void requireAccess(OwnerType ownerType) {
+        if (ownerType == OwnerType.QSO_REPORT) {
+            com.cosmetic.scm.qms.QsoReportAccess.require(legalReps, legalRepProxies, currentUser.usernameOrSystem(), time.today());
+        }
         if (ownerType == OwnerType.BACKUP_DRILL && !com.cosmetic.scm.security.Capability.MANAGE_RECORDS.granted()) {
             throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "仅管理员和质量安全负责人可访问演练附件");
         }
@@ -414,6 +418,7 @@ public class AttachmentService {
             case LEGAL_REP -> legalReps;
             case LEGAL_REP_PROXY -> legalRepProxies;
             case QSO_DELEGATION -> qsoDelegations;
+            case QSO_REPORT -> qsoReports;
         };
     }
 

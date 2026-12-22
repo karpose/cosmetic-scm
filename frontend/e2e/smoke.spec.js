@@ -2148,6 +2148,84 @@ test('质量安全负责人：管理员登记任职、上传任命文件签批�
   await expect(row).toContainText('已撤销')
 })
 
+test('质量安全负责人书面报告：现任提交、打印，上传签字件后登记签收，作废留痕', async ({ page }) => {
+  // 现任由上一个用例登记
+  await login(page, 'qso1')
+  await page.goto('/qso?tab=reports')
+  await expect(page.getByRole('tab', { name: '书面报告' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByText('还没有向法定代表人书面报告过')).toBeVisible()
+  await page.getByRole('button', { name: '提交书面报告' }).click()
+  const sb = dialog(page, '提交质量管理体系运行报告')
+  await expect(sb.locator('.facts')).toContainText('成品上市放行')
+  await sb.locator('#qr-operation').fill('E2E 体系运行正常')
+  await sb.getByRole('button', { name: '签批并提交报告' }).click()
+  await toast(page, '没有问题的写“无”')
+  await sb.locator('#qr-problems').fill('E2E 主仓一次超温，已按偏差处理')
+  await sb.locator('#qr-suggest').fill('E2E 建议增加备用空调')
+  await sb.locator('#qr-pwd').fill(DEMO)
+  await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+  const violations = await sb.evaluate(async (e) => {
+    const r = await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })
+    return r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)
+  })
+  expect(violations).toEqual([])
+  await sb.getByRole('button', { name: '签批并提交报告' }).click()
+  await toast(page, '等法定代表人签收')
+
+  // 法定代表人没有账号：打印签字，传扫描件，登记签收
+  const dt = page.getByRole('dialog', { name: /^质量管理体系运行报告 TB/ })
+  await dt.getByRole('button', { name: '登记签收' }).click()
+  await toast(page, '扫描件')
+  await dt.locator('input[type=file]').setInputFiles(pdfFile('签字报告-E2E.pdf'))
+  await expect(dt.getByRole('link', { name: '签字报告-E2E.pdf' })).toBeVisible()
+  await dt.locator('#qr-opinion').fill('E2E 同意')
+  await dt.getByRole('button', { name: '登记签收' }).click()
+  await toast(page, '已登记签收')
+  await expect(dt).toContainText('王总（示例）')
+  await dt.getByRole('button', { name: '打印报告' }).click()
+  await expect(page).toHaveURL(/\/qso-report-print\?id=\d+/)
+  const doc = page.locator('article.doc')
+  await expect(doc).toContainText('E2E 建议增加备用空调')
+  await expect(doc).toContainText('E2E 同意')
+
+  await page.goto('/qso?tab=reports')
+  const row = page.locator('.el-table__row').filter({ hasText: 'E2E 主仓一次超温' })
+  await expect(row).toContainText('已签收')
+  await row.getByRole('button', { name: '详情' }).click()
+  await dt.getByRole('button', { name: '作废' }).click()
+  const box = page.locator('.el-message-box')
+  await box.locator('input').fill('E2E 报告期写错')
+  await box.getByRole('button', { name: '作废报告' }).click()
+  await toast(page, '报告已作废')
+  await expect(row).toContainText('已作废')
+
+  // 只给管理层和质量部看：销售没有这个页签，直达链接回到授权页签
+  await login(page, 'sales1')
+  await page.goto('/qso?tab=reports')
+  await expect(page.getByRole('tab', { name: /^协助履职授权/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('tab', { name: '书面报告' })).toHaveCount(0)
+})
+
+test('账龄分析：从应付切到应收，晚回来的应付数据不盖掉应收', async ({ page }) => {
+  await login(page, 'finance1')
+  const aging = (name) => ({ asOf: '2026-01-01', total: 1, notDue: 1, days1to30: 0, days31to60: 0, days61to90: 0, over90: 0,
+    rows: [{ partnerName: name, partnerCode: name, openCount: 1, notDue: 1, days1to30: 0, days31to60: 0, days61to90: 0, over90: 0, total: 1 }] })
+  let release
+  const held = new Promise((resolve) => { release = resolve })
+  await page.route('**/api/statements/aging?side=AP', async (route) => { await held; await route.fulfill({ json: aging('E2E 应付单位') }) })
+  await page.route('**/api/statements/aging?side=AR', (route) => route.fulfill({ json: aging('E2E 应收客户') }))
+  await page.goto('/settlement')
+  await page.getByRole('tab', { name: '账龄分析' }).click()
+  await page.locator('.el-radio-button').filter({ hasText: '应收账龄（客户）' }).click()
+  await expect(page.locator('main .el-table__row').filter({ hasText: 'E2E 应收客户' })).toBeVisible()
+  const late = page.waitForResponse('**/api/statements/aging?side=AP')
+  release()
+  await (await late).finished()
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)))
+  await expect(page.locator('main .el-table__row').filter({ hasText: 'E2E 应收客户' })).toBeVisible()
+  await expect(page.getByText('E2E 应付单位')).toHaveCount(0)
+})
+
 test('组织机构：上传法定代表人任职证明、登记授权委托并上传委托书；QSO 新增部门，必需环节覆盖', async ({ page }) => {
   await login(page, 'admin', 'Admin@123456')
   await page.goto('/org')
@@ -3226,7 +3304,7 @@ test('无障碍：所有页面 axe 无违规，侧栏可以用键盘走', async 
   await page.evaluate(() => localStorage.clear())
   await audit('/login')
   await login(page, 'admin', 'Admin@123456')
-  const pages = ['/', '/analytics', '/planning', '/purchase', '/compliance', '/stability', '/specs', '/specs?tab=oem', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/org', '/oem-contracts', '/oem-contracts?tab=orders', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
+  const pages = ['/', '/analytics', '/planning', '/purchase', '/compliance', '/stability', '/specs', '/specs?tab=oem', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/org', '/oem-contracts', '/oem-contracts?tab=orders', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
     '/dealer-orders', '/integration', '/trace', '/quality-events', '/quality-events?tab=drills', '/qms', '/qms?tab=retainSites', '/serials', '/audit', '/master', '/formulas', '/golive', '/users', '/notifications']
   for (const p of pages) await audit(p)
   // 深色单独算一遍对比度，抽业务最常用的几页

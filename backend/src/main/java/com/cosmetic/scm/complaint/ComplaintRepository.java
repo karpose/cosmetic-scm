@@ -31,4 +31,8 @@ public interface ComplaintRepository extends JpaRepository<Complaint, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select x from Complaint x where x.id = :id")
     Optional<Complaint> lockById(@Param("id") Long id);
+
+    long countByReceivedDateBetween(LocalDate from, LocalDate to);
+
+    long countByCategoryAndReceivedDateBetween(com.cosmetic.scm.domain.ComplaintCategory category, LocalDate from, LocalDate to);
 }

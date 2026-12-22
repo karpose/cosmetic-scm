@@ -29,4 +29,8 @@ public interface DeviationRepository extends JpaRepository<Deviation, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select x from Deviation x where x.id = :id")
     Optional<Deviation> lockById(@Param("id") Long id);
+
+    long countByOccurredDateBetween(java.time.LocalDate from, java.time.LocalDate to);
+
+    long countByStatus(CaseStatus status);
 }

@@ -95,6 +95,8 @@ class TodoProviderTest {
         assertRoles("STABILITY_CORRECTION", Role.QSO);
         assertRoles("ORG_LEGAL_REP", Role.ADMIN, Role.QSO);
         assertRoles("QSO_DELEGATION_CONSENT", Role.QSO);
+        assertRoles("QSO_REPORT_DUE", Role.QSO);
+        assertRoles("QSO_REPORT_RECEIPT", Role.ADMIN, Role.QSO);
     }
 
     private void assertRoles(String kind, Role... expected) {

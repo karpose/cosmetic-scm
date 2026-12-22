@@ -30,7 +30,8 @@ public enum OwnerType {
     LEGAL_REP("法定代表人"),
     LEGAL_REP_PROXY("法定代表人授权委托书"),
     QSO_DELEGATION("协助履职授权"),
-    BACKUP_DRILL("备份恢复演练");
+    BACKUP_DRILL("备份恢复演练"),
+    QSO_REPORT("质量管理体系运行报告");
 
     private final String label;
 
