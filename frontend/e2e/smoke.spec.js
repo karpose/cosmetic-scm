@@ -2206,6 +2206,26 @@ test('质量安全负责人书面报告：现任提交、打印，上传签字�
   await expect(page.getByRole('tab', { name: '书面报告' })).toHaveCount(0)
 })
 
+test('账龄分析：从应付切到应收，晚回来的应付数据不盖掉应收', async ({ page }) => {
+  await login(page, 'finance1')
+  const aging = (name) => ({ asOf: '2026-01-01', total: 1, notDue: 1, days1to30: 0, days31to60: 0, days61to90: 0, over90: 0,
+    rows: [{ partnerName: name, partnerCode: name, openCount: 1, notDue: 1, days1to30: 0, days31to60: 0, days61to90: 0, over90: 0, total: 1 }] })
+  let release
+  const held = new Promise((resolve) => { release = resolve })
+  await page.route('**/api/statements/aging?side=AP', async (route) => { await held; await route.fulfill({ json: aging('E2E 应付单位') }) })
+  await page.route('**/api/statements/aging?side=AR', (route) => route.fulfill({ json: aging('E2E 应收客户') }))
+  await page.goto('/settlement')
+  await page.getByRole('tab', { name: '账龄分析' }).click()
+  await page.locator('.el-radio-button').filter({ hasText: '应收账龄（客户）' }).click()
+  await expect(page.locator('main .el-table__row').filter({ hasText: 'E2E 应收客户' })).toBeVisible()
+  const late = page.waitForResponse('**/api/statements/aging?side=AP')
+  release()
+  await (await late).finished()
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)))
+  await expect(page.locator('main .el-table__row').filter({ hasText: 'E2E 应收客户' })).toBeVisible()
+  await expect(page.getByText('E2E 应付单位')).toHaveCount(0)
+})
+
 test('组织机构：上传法定代表人任职证明、登记授权委托并上传委托书；QSO 新增部门，必需环节覆盖', async ({ page }) => {
   await login(page, 'admin', 'Admin@123456')
   await page.goto('/org')

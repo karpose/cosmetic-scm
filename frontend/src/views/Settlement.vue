@@ -674,9 +674,17 @@ async function arReceiveFromBoard(row) {
   loadArCollection()
 }
 const ag = reactive({ loading: false, side: canAp.value ? 'AP' : 'AR', data: null })
+// 打开页签先取应付，马上切到应收时应付可能晚回来，只认最后一次请求
+const agingReq = latestOnly()
 async function loadAging() {
+  const current = agingReq()
   ag.loading = true
-  try { ag.data = await http.get('/statements/aging', { params: { side: ag.side } }) } finally { ag.loading = false }
+  try {
+    const data = await http.get('/statements/aging', { params: { side: ag.side } })
+    if (current()) ag.data = data
+  } finally {
+    if (current()) ag.loading = false
+  }
 }
 function onTabChange(name) {
   if (name === 'ledger' && !lg.data) loadLedger()
