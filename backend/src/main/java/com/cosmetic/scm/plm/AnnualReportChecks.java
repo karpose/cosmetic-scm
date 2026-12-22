@@ -13,6 +13,7 @@ import com.cosmetic.scm.domain.FilingReviewSubject;
 import com.cosmetic.scm.domain.FilingStatus;
 import com.cosmetic.scm.domain.FilingType;
 import com.cosmetic.scm.domain.rules.AnnualReportRule;
+import com.cosmetic.scm.domain.rules.FilingNumber;
 import com.cosmetic.scm.master.Item;
 
 /** 备案资料审核和年度报告的核对，总览、年度报告页和 GMP 自查第 4 项共用，只读仓库。 */
@@ -24,13 +25,24 @@ public final class AnnualReportChecks {
     public record Due(Long fgItemId, String fgCode, String fgName, String filingNo, LocalDate filedOn) {
     }
 
-    /** due：这一年要报还没登记提交；unknown：备案日期没登记，判断不了满没满一年。 */
+    /** due：这一年要报还没登记提交；unknown：备案日期没登记，从备案编号的年份也判断不了满没满一年。 */
     public record Status(List<Due> due, List<Due> unknown) {
     }
 
     /** 最近一条已完成的记录是普通化妆品备案。传入的按 id 倒序。 */
     static boolean isGeneral(List<ProductFiling> filed) {
-        return !filed.isEmpty() && filed.get(0).getFilingType() == FilingType.GENERAL;
+        return !filed.isEmpty() && general(filed.get(0));
+    }
+
+    /** 主数据带出来的记录类型一律先记成普通化妆品，还没核对过（没有日期）的看编号是不是特殊化妆品注册证。 */
+    private static boolean general(ProductFiling f) {
+        return f.getFilingType() == FilingType.GENERAL && !(filedOn(f) == null && FilingNumber.isSpecial(f.getFilingNo()));
+    }
+
+    /** 已完成的记录没有日期，而且从编号判断不了，要人工补登：编号年份是去年的、认不出年份的、特殊化妆品（要有效期）。 */
+    public static boolean needsDate(ProductFiling f, int year) {
+        return f.getStatus() == FilingStatus.FILED && filedOn(f) == null
+                && (!general(f) || AnnualReportRule.requiredByNumber(FilingNumber.generalYear(f.getFilingNo()), year) == null);
     }
 
     public static Status status(ProductFilingRepository filings, AnnualReportRepository reports, Map<Long, Item> items, int year) {
@@ -44,12 +56,14 @@ public final class AnnualReportChecks {
             if (fg == null || !fg.isActive() || done.contains(fgId) || !isGeneral(list)) {
                 return;
             }
-            // 满一年从第一次备案算，后来的变更备案不重新起算；有一条没登记日期，最早的日期就说不准
-            boolean missing = list.stream().anyMatch(f -> filedOn(f) == null);
+            // 满一年从第一次备案算，后来的变更备案不重新起算；有一条判断不了，最早的日期就说不准
+            boolean missing = list.stream().anyMatch(f -> needsDate(f, year));
+            boolean byNumber = list.stream().filter(AnnualReportChecks::general)
+                    .anyMatch(f -> Boolean.TRUE.equals(AnnualReportRule.requiredByNumber(FilingNumber.generalYear(f.getFilingNo()), year)));
             LocalDate first = list.stream().filter(f -> f.getFilingType() == FilingType.GENERAL).map(AnnualReportChecks::filedOn)
                     .filter(java.util.Objects::nonNull).min(Comparator.naturalOrder()).orElse(null);
             Due d = new Due(fgId, fg.getCode(), fg.getName(), fg.getFilingNo(), first);
-            if (first != null && AnnualReportRule.required(first, year)) {
+            if (byNumber || first != null && AnnualReportRule.required(first, year)) {
                 due.add(d);
             } else if (missing) {
                 unknown.add(d);

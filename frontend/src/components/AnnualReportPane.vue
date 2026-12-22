@@ -7,11 +7,11 @@
         <ExportButton report="annual-reports" label="导出年度报告" />
         <el-button v-if="canFile" type="primary" @click="openCreate()">登记年度报告</el-button>
       </div>
-      <p class="muted small">提交备案满一年的普通化妆品，每年 1 月 1 日至 3 月 31 日在备案平台提交年度报告；提交前由质量安全负责人审核内容是否真实、准确。系统不对接备案平台，提交后在这里登记。</p>
+      <p class="muted small">备案满没满一年由系统按备案日期判断，没有日期的看备案编号里的年份。提交备案满一年的普通化妆品，每年 1 月 1 日至 3 月 31 日在备案平台提交年度报告；提交前由质量安全负责人审核内容是否真实、准确。系统不对接备案平台，提交后在这里登记。</p>
       <div v-if="ledger.due.length" class="due">
         <span v-for="d in ledger.due" :key="d.fgItemId" class="small">{{ d.fgName }}<template v-if="canFile && !inProgress(d)">（<a href="#" @click.prevent="openCreate(d)">登记</a>）</template><template v-else-if="inProgress(d)">（{{ inProgress(d).statusLabel }}）</template></span>
       </div>
-      <p v-if="ledger.unknown.length" class="small warn">{{ ledger.unknown.length }} 个成品的备案没有登记日期，判断不了满没满一年，请到“备案登记”点“补登日期”：{{ ledger.unknown.slice(0, 5).map((d) => d.fgName).join('、') }}{{ ledger.unknown.length > 5 ? ' 等' : '' }}</p>
+      <p v-if="ledger.unknown.length" class="small warn">{{ ledger.unknown.length }} 个成品的备案没有登记日期，从备案编号的年份也判断不了满没满一年，请到“备案登记”点“补登日期”：{{ ledger.unknown.slice(0, 5).map((d) => d.fgName).join('、') }}{{ ledger.unknown.length > 5 ? ' 等' : '' }}</p>
     </el-card>
     <el-card shadow="never" body-style="padding:0 0 8px">
       <el-table :data="table.paged.value" row-key="id" scrollbar-tabindex="0" empty-text="还没有年度报告">

@@ -100,7 +100,8 @@ public class FilingService {
                              FilingType filingType, String filingTypeLabel, String filingNo, FilingStatus status,
                              String statusLabel, LocalDate submittedDate, LocalDate filedDate, LocalDate expiryDate,
                              Long expiryDaysLeft, String note, String createdBy, LocalDateTime createdAt,
-                             FilingApplyKind applyKind, String applyKindLabel, String preparedBy, String reviewedBy, LocalDateTime reviewedAt) {
+                             FilingApplyKind applyKind, String applyKindLabel, String preparedBy, String reviewedBy, LocalDateTime reviewedAt,
+                             boolean dateNeeded) {
     }
 
     @Transactional(readOnly = true)
@@ -378,6 +379,7 @@ public class FilingService {
         return new FilingView(f.getId(), f.getFgItemId(), fg.getCode(), fg.getName(), f.getFormulaVersionId(), versionNo,
                 f.getFilingType(), f.getFilingType().getLabel(), f.getFilingNo(), f.getStatus(), f.getStatus().getLabel(),
                 f.getSubmittedDate(), f.getFiledDate(), f.getExpiryDate(), daysLeft, f.getNote(), f.getCreatedBy(), f.getCreatedAt(),
-                f.getApplyKind(), f.getApplyKind() == null ? null : f.getApplyKind().getLabel(), f.getPreparedBy(), f.getReviewedBy(), f.getReviewedAt());
+                f.getApplyKind(), f.getApplyKind() == null ? null : f.getApplyKind().getLabel(), f.getPreparedBy(), f.getReviewedBy(), f.getReviewedAt(),
+                AnnualReportChecks.needsDate(f, time.today().getYear()));
     }
 }

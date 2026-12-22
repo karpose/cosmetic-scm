@@ -158,6 +158,17 @@ class FilingReviewTest {
         long fg = itemId("FG-SER-001");
         // 主数据录入的备案没有日期，判断不了满没满一年
         assertThat(read(qa, "/api/plm/annual-reports").get("unknown").toString()).contains("FG-SER-001");
+        // 编号里有年份的不用补：前年的要报，去年的要看日期，今年的不报，特殊化妆品不报
+        String[] lists = {"due", "unknown"};
+        Object[][] byNumber = {{"粤G妆网备字" + (year - 2) + "000001", true, false}, {"粤G妆网备字" + (year - 1) + "000001", false, true},
+                {"粤G妆网备字" + year + "000001", false, false}, {"国妆特字" + (year - 2) + "0001", false, false}};
+        for (Object[] c : byNumber) {
+            jdbc.update("update product_filing set filing_no = ? where fg_item_id = ? and status = 'FILED'", c[0], fg);
+            JsonNode ledger = read(qa, "/api/plm/annual-reports");
+            for (int i = 0; i < 2; i++) {
+                assertThat(ledger.get(lists[i]).toString().contains("FG-SER-001")).as(c[0] + " " + lists[i]).isEqualTo(c[i + 1]);
+            }
+        }
         // 补登一次日期，之后不能再改；特殊化妆品要有效期
         String dates = "/api/plm/filings/" + jdbc.queryForObject("select id from product_filing where fg_item_id = ? and status = 'FILED'", Long.class, fg) + "/dates";
         rejected(call(qa, dates, Map.of("filingType", "SPECIAL", "filedDate", LocalDate.of(year - 3, 6, 1).toString())), "请填写有效期");

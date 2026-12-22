@@ -116,7 +116,7 @@
             <el-table-column label="" width="225" :fixed="narrow ? false : 'right'">
               <template #default="{ row }">
                 <el-button v-if="row.status === 'SUBMITTED' && canFile" size="small" type="primary" @click="openComplete(row)">登记完成</el-button>
-                <el-button v-if="needDates(row)" size="small" type="primary" @click="openComplete(row)">补登日期</el-button>
+                <el-button v-if="needDates(row)" size="small" :type="row.dateNeeded ? 'primary' : ''" :text="!row.dateNeeded" @click="openComplete(row)">补登日期</el-button>
                 <el-button size="small" :type="nextLabel(row) === '详情' ? '' : 'primary'" :text="nextLabel(row) === '详情'" @click="filingDialog.open(row)">{{ nextLabel(row) }}</el-button>
                 <el-button v-if="canFile && !['FILED', 'WITHDRAWN'].includes(row.status)" size="small" text @click="withdraw(row)">撤回</el-button>
               </template>
