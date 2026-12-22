@@ -3,7 +3,7 @@
     <div class="page-head">
       <div>
         <h2>质量安全负责人</h2>
-        <p>任职档案、协助履职授权和向法定代表人的书面报告（检查要点委托生产版第 4、5 项）。质量安全负责人要有化妆品、化学、化工、生物、医学、药学、食品、公共卫生或法学等相关专业知识，5 年以上化妆品生产或质量管理经验；可以书面授权他人协助履行资料审核、物料和产品放行、不良反应监测职责（第七条第三至五项），授权写明职责、范围和期限，并定期监督。</p>
+        <p>任职档案、协助履职授权、向法定代表人的书面报告、考核评估和培训学时（检查要点委托生产版第 4、5 项）。质量安全负责人要有化妆品、化学、化工、生物、医学、药学、食品、公共卫生或法学等相关专业知识，5 年以上化妆品生产或质量管理经验；可以书面授权他人协助履行资料审核、物料和产品放行、不良反应监测职责（第七条第三至五项），授权写明职责、范围和期限，并定期监督。</p>
       </div>
       <div class="toolbar">
         <el-button :loading="loader.loading.value" @click="load">刷新</el-button>
@@ -90,6 +90,7 @@
           </el-card>
         </el-tab-pane>
         <el-tab-pane v-if="data.reportsVisible" label="书面报告" name="reports" lazy><QsoReportPane :is-current="isCurrent" /></el-tab-pane>
+        <el-tab-pane v-if="data.reportsVisible" label="考核评估和学时" name="evaluation" lazy><QsoEvaluationPane :is-current="isCurrent" /></el-tab-pane>
       </el-tabs>
     </template>
 
@@ -224,6 +225,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
 import AttachmentList from '../components/AttachmentList.vue'
 import LoadError from '../components/LoadError.vue'
+import QsoEvaluationPane from '../components/QsoEvaluationPane.vue'
 import QsoReportPane from '../components/QsoReportPane.vue'
 import StatusTag from '../components/StatusTag.vue'
 import { useAuth } from '../stores/auth'
@@ -240,15 +242,17 @@ const onResize = () => { narrow.value = window.innerWidth <= 768 }
 
 const data = ref(null)
 const route = useRoute()
-const TABS = ['delegations', 'appointments', 'reports']
+const TABS = ['delegations', 'appointments', 'reports', 'evaluation']
+// 只给管理层和质量部看的页签
+const RESTRICTED = ['reports', 'evaluation']
 const tab = ref(TABS.includes(route.query.tab) ? route.query.tab : 'delegations')
-watch(() => route.query.tab, (t) => { if (TABS.includes(t) && (t !== 'reports' || data.value?.reportsVisible !== false)) tab.value = t })
+watch(() => route.query.tab, (t) => { if (TABS.includes(t) && (!RESTRICTED.includes(t) || data.value?.reportsVisible !== false)) tab.value = t })
 const cur = computed(() => data.value?.current || null)
 const isCurrent = computed(() => !!cur.value && cur.value.username === auth.user?.username && auth.hasAny('QSO'))
 const loader = useLoader(async () => {
   data.value = await http.get('/qso')
   // 书面报告只给管理层和质量部看，别的岗位从链接直达时回到第一个页签
-  if (tab.value === 'reports' && !data.value.reportsVisible) tab.value = 'delegations'
+  if (RESTRICTED.includes(tab.value) && !data.value.reportsVisible) tab.value = 'delegations'
 })
 const load = () => loader.run()
 onMounted(() => { load(); window.addEventListener('resize', onResize) })

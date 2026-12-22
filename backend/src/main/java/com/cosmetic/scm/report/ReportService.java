@@ -75,6 +75,7 @@ public class ReportService {
             Capability.EXPORT_GOLIVE, "没有权限导出上线检查报告",
             Capability.MANAGE_RECORDS, "仅管理员和质量安全负责人可导出记录管理台账",
             Capability.VIEW_QSO_REPORT, "仅管理员和质量部门可导出质量管理体系运行报告",
+            Capability.VIEW_STAFF_FILE, "仅管理员和质量部门可导出从业人员健康和培训档案",
             Capability.ADMIN_LEDGER, "仅系统管理员可导出该管理台账");
 
     private final InventoryService inventory;

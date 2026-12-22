@@ -24,6 +24,7 @@ public class QsoController {
 
     private final QsoService qso;
     private final QsoReportService reports;
+    private final QsoEvaluationService evaluations;
 
     @GetMapping
     public QsoService.Overview overview() {
@@ -109,5 +110,22 @@ public class QsoController {
     @PreAuthorize("hasAnyRole('ADMIN','QSO')")
     public QsoReportService.ReportView voidReport(@PathVariable Long id, @Valid @RequestBody QsoReportService.VoidReq req) {
         return reports.voidReport(id, req);
+    }
+
+    @GetMapping("/evaluations")
+    public QsoEvaluationService.Ledger evaluations() {
+        return evaluations.ledger();
+    }
+
+    @PostMapping("/evaluations")
+    @PreAuthorize("hasRole('ADMIN')")
+    public QsoEvaluationService.EvaluationView evaluate(@Valid @RequestBody QsoEvaluationService.EvaluateReq req) {
+        return evaluations.register(req);
+    }
+
+    @PostMapping("/evaluations/{id}/void")
+    @PreAuthorize("hasRole('ADMIN')")
+    public QsoEvaluationService.EvaluationView voidEvaluation(@PathVariable Long id, @Valid @RequestBody QsoEvaluationService.VoidReq req) {
+        return evaluations.voidEvaluation(id, req);
     }
 }

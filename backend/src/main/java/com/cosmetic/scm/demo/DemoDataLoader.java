@@ -139,6 +139,8 @@ public class DemoDataLoader implements ApplicationRunner {
     private final TransportService transport;
     private final com.cosmetic.scm.qms.RetainSiteService retainSites;
     private final com.cosmetic.scm.qms.OrgService org;
+    private final com.cosmetic.scm.staff.StaffService staffService;
+    private final com.cosmetic.scm.staff.TrainingService trainingService;
 
     /** 登记法定代表人要管理员输入密码；示例数据只在全新的库上写，这时管理员的密码就是初始密码。 */
     @org.springframework.beans.factory.annotation.Value("${scm.bootstrap-admin.password:Admin@123456}")
@@ -192,6 +194,33 @@ public class DemoDataLoader implements ApplicationRunner {
         as("admin", () -> org.createDept(new com.cosmetic.scm.qms.OrgService.DeptReq("销售部（示例）",
                 EnumSet.of(com.cosmetic.scm.domain.OrgFunction.SALES), "sales1", List.of(),
                 "负责产品销售和销售记录、退货登记、配合召回通知客户（示例）", true)));
+
+        // ---------- 从业人员健康和培训（检查要点第 11 项第 4 点）：四个人，打样员的健康检查 20 天后到期；今年的培训计划已批准 ----------
+        long sQso = staff("YG-001", "质量安全负责人（示例）", "qso1", "质量安全负责人", false, t.minusYears(3));
+        long sQa = staff("YG-002", "质量检验员（示例）", "qa1", "质量检验", false, t.minusYears(2));
+        long sLab = staff("YG-003", "打样员（示例）", null, "研发打样", true, t.minusMonths(20));
+        long sWh = staff("YG-004", "仓库管理员（示例）", null, "仓库管理", false, t.minusYears(1));
+        as("qa1", () -> staffService.registerHealth(sLab, new com.cosmetic.scm.staff.StaffService.HealthReq(t.minusMonths(20).minusDays(3), null,
+                "市疾控中心（示例）", "JK-示例-01", true, null)));
+        as("qa1", () -> staffService.registerHealth(sLab, new com.cosmetic.scm.staff.StaffService.HealthReq(t.plusDays(20).minusYears(1), null,
+                "市疾控中心（示例）", "JK-示例-02", true, null)));
+        onboard(sQso, "质量安全负责人", t.minusYears(3));
+        onboard(sQa, "质量检验", t.minusYears(2));
+        onboard(sLab, "研发打样", t.minusMonths(20));
+        onboard(sWh, "仓库管理", t.minusYears(1));
+        long plan = as("qa1", () -> trainingService.createPlan(new com.cosmetic.scm.staff.TrainingService.PlanReq(t.getYear()))).id();
+        as("qa1", () -> trainingService.addItem(plan, new com.cosmetic.scm.staff.TrainingService.ItemReq(com.cosmetic.scm.domain.TrainingKind.ONBOARD,
+                com.cosmetic.scm.domain.TrainingCategory.SKILL, "岗位职责和操作规程（示例）", "新入职员工", null, new BigDecimal("8"))));
+        long law = as("qa1", () -> trainingService.addItem(plan, new com.cosmetic.scm.staff.TrainingService.ItemReq(com.cosmetic.scm.domain.TrainingKind.ANNUAL,
+                com.cosmetic.scm.domain.TrainingCategory.LAW, "化妆品法规和质量安全主体责任（示例）", "全体员工", t, new BigDecimal("4")))).items().get(1).id();
+        as("qa1", () -> trainingService.addItem(plan, new com.cosmetic.scm.staff.TrainingService.ItemReq(com.cosmetic.scm.domain.TrainingKind.ANNUAL,
+                com.cosmetic.scm.domain.TrainingCategory.KNOWLEDGE, "留样观察和不良反应监测（示例）", "质量部", LocalDate.of(t.getYear(), 12, 31), new BigDecimal("4"))));
+        as("qa1", () -> trainingService.submit(plan));
+        as("qso1", () -> trainingService.approve(plan, new com.cosmetic.scm.staff.TrainingService.ApproveReq(DEMO_PASSWORD)));
+        as("qa1", () -> trainingService.register(new com.cosmetic.scm.staff.TrainingService.SessionReq(law, com.cosmetic.scm.domain.TrainingKind.ANNUAL,
+                com.cosmetic.scm.domain.TrainingCategory.LAW, "化妆品法规和质量安全主体责任（示例）", "化妆品监督管理条例、生产质量管理规范、企业主体责任（示例）",
+                com.cosmetic.scm.domain.TrainingMethod.LECTURE, t, new BigDecimal("4"), "外聘讲师（示例）", "笔试", null,
+                List.of(new com.cosmetic.scm.staff.TrainingService.AttendeeReq(sQso, true, "95"), new com.cosmetic.scm.staff.TrainingService.AttendeeReq(sQa, true, "90")))));
 
         // ---------- 主数据 ----------
         Item nia = as("admin", () -> rm("RM-NIA-001", "烟酰胺", "Niacinamide", null, 24, "180"));
@@ -557,6 +586,17 @@ public class DemoDataLoader implements ApplicationRunner {
         } finally {
             SecurityContextHolder.clearContext();
         }
+    }
+
+    private long staff(String no, String name, String username, String post, boolean direct, LocalDate since) {
+        return as("qa1", () -> staffService.create(new com.cosmetic.scm.staff.StaffService.StaffReq(no, name, username, null, post, direct, since, since))).id();
+    }
+
+    private void onboard(long staffId, String post, LocalDate on) {
+        as("qa1", () -> trainingService.register(new com.cosmetic.scm.staff.TrainingService.SessionReq(null, com.cosmetic.scm.domain.TrainingKind.ONBOARD,
+                com.cosmetic.scm.domain.TrainingCategory.SKILL, "岗位职责和操作规程（示例）", "岗位职责、相关制度和操作规程（示例）",
+                com.cosmetic.scm.domain.TrainingMethod.PRACTICE, on, new BigDecimal("8"), "部门负责人（示例）", "现场提问和实操", post,
+                List.of(new com.cosmetic.scm.staff.TrainingService.AttendeeReq(staffId, true, null)))));
     }
 
     private Item rm(String code, String name, String inci, BigDecimal limit, int shelf, String cost) {

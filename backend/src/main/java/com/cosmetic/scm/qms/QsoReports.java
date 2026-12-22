@@ -19,6 +19,16 @@ import org.springframework.context.annotation.Configuration;
 public class QsoReports {
 
     private final QsoReportService reports;
+    private final QsoEvaluationService evaluations;
+
+    @Bean
+    ReportDefinition qsoEvaluationsExport() {
+        return ReportDefinition.of("qso-evaluations", Capability.VIEW_QSO_REPORT, (from, to) -> new ReportTable("质量安全负责人考核评估",
+                List.of("编号", "质量安全负责人", "考核日期", "考核人", "履职能力", "履行职责情况", "当年培训学时", "结论", "采取的措施", "登记人", "登记时间", "作废原因", "作废人", "作废时间"),
+                evaluations.exportRows(from, to).stream().map(e -> row(e.evalNo(), e.qsoName(), e.evaluatedOn(), e.evaluator(), e.ability(), e.performance(),
+                        e.trainingHours(), e.qualified() ? "符合要求" : "不符合要求", e.measures(), e.createdBy(), e.createdAt(), e.voidReason(), e.voidedBy(),
+                        e.voidedAt())).toList()));
+    }
 
     @Bean
     ReportDefinition qsoReportsExport() {

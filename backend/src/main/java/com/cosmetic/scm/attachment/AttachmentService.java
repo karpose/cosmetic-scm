@@ -102,6 +102,9 @@ public class AttachmentService {
     private final com.cosmetic.scm.qms.QsoReportRepository qsoReports;
     private final com.cosmetic.scm.plm.ProductFilingRepository productFilings;
     private final com.cosmetic.scm.plm.AnnualReportRepository annualReports;
+    private final com.cosmetic.scm.qms.QsoEvaluationRepository qsoEvaluations;
+    private final com.cosmetic.scm.staff.HealthCheckRepository healthChecks;
+    private final com.cosmetic.scm.staff.TrainingSessionRepository trainingSessions;
 
     @Value("${scm.storage.max-file-mb:20}")
     private int maxFileMb;
@@ -152,7 +155,11 @@ public class AttachmentService {
     }
 
     private void requireAccess(OwnerType ownerType) {
-        if (ownerType == OwnerType.QSO_REPORT) {
+        if ((ownerType == OwnerType.HEALTH_CHECK || ownerType == OwnerType.TRAINING_SESSION)
+                && !com.cosmetic.scm.security.Capability.VIEW_STAFF_FILE.granted()) {
+            throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "从业人员健康和培训档案只有管理员和质量部门能看");
+        }
+        if (ownerType == OwnerType.QSO_REPORT || ownerType == OwnerType.QSO_EVALUATION) {
             com.cosmetic.scm.qms.QsoReportAccess.require(legalReps, legalRepProxies, currentUser.usernameOrSystem(), time.today());
         }
         if (ownerType == OwnerType.BACKUP_DRILL && !com.cosmetic.scm.security.Capability.MANAGE_RECORDS.granted()) {
@@ -423,6 +430,9 @@ public class AttachmentService {
             case QSO_REPORT -> qsoReports;
             case PRODUCT_FILING -> productFilings;
             case ANNUAL_REPORT -> annualReports;
+            case QSO_EVALUATION -> qsoEvaluations;
+            case HEALTH_CHECK -> healthChecks;
+            case TRAINING_SESSION -> trainingSessions;
         };
     }
 
