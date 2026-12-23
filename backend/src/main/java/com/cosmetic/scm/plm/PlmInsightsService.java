@@ -201,8 +201,8 @@ public class PlmInsightsService {
             ing = compliance.ingredients(fgItemId);
         }
 
-        List<FilingView> fgFilings = filings.list().stream().filter(f -> fgItemId.equals(f.fgItemId())).toList();
-        List<DocView> fgDocs = compliance.list().stream().filter(d -> fgItemId.equals(d.fgItemId())).toList();
+        List<FilingView> fgFilings = filings.listByItem(fgItemId);
+        List<DocView> fgDocs = compliance.listByItem(fgItemId);
 
         Set<Long> pkIds = eff == null ? Set.of()
                 : master.versionLines(eff.getId()).stream().map(BomLine::getItemId)
