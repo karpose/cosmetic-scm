@@ -616,8 +616,10 @@ public class DemoDataLoader implements ApplicationRunner {
     }
 
     private <T> T as(String username, Supplier<T> action) {
-        SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken(username, null, List.of()));
+        // 带上真实角色：附件等在服务层按岗位判断
+        var roles = users.findByUsername(username).map(u -> u.getRoles().stream()
+                .map(r -> new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_" + r.name())).toList()).orElse(List.of());
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(username, null, roles));
         try {
             return action.get();
         } finally {

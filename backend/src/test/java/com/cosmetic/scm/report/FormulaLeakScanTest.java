@@ -88,8 +88,8 @@ class FormulaLeakScanTest {
         plm.approveFirst();
         LocalDate today = time.today();
         assertThat(ok(call(qso, "/api/opening-stock", Map.of("dryRun", false, "password", PWD, "rows", List.of(Map.of("itemCode", "LK-RM", "batchNo", "LK-LOT",
-                "status", "RELEASED", "warehouseCode", "WH-MAIN", "qty", 50, "mfgDate", today.minusDays(5).toString(), "expDate", today.plusYears(2).toString(),
-                "coaNo", "COA-LK"))))).get("applied").asBoolean()).isTrue();
+                "status", "RELEASED", "warehouseCode", "WH-MAIN", "qty", 20, "mfgDate", today.minusDays(5).toString(), "expDate", today.plusYears(2).toString(),
+                "reportNo", "COA-LK"))))).get("applied").asBoolean()).isTrue();
         long factory = partners.findByCode("OEM-A3").orElseThrow().getId();
         long issued = ok(call(admin, "/api/mfg-orders", Map.of("factoryId", factory, "fgItemId", fg, "plannedQty", 1000, "plannedDate", today.plusDays(5).toString()))).get("id").asLong();
         ok(call(admin, "/api/mfg-orders/" + issued + "/issue", Map.of()));

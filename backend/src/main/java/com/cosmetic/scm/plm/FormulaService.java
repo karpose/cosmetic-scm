@@ -400,8 +400,7 @@ public class FormulaService {
     private VersionView toView(FormulaVersion v) {
         Map<Long, Item> im = lookup.itemMap();
         Item fg = im.get(v.getFgItemId());
-        List<BomLineView> lineViews = linesOf(v).stream()
-                .map(l -> master.lineView(fg, im.get(l.getItemId()), l.getQtyPer(), l.getSupplyMode())).toList();
+        List<BomLineView> lineViews = master.checkedViews(fg, reqLines(v), im);
         List<FormulaDiff.Change> changes = changesOf(v);
         List<ChangeView> changeViews = changes.stream().map(c -> {
             Item i = im.get(c.itemId());
