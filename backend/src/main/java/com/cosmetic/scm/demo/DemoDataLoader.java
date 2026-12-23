@@ -407,8 +407,8 @@ public class DemoDataLoader implements ApplicationRunner {
                 new com.cosmetic.scm.quality.QualitySpecService.LineReq("印刷内容", "对照签样（示例）", null, null, null, "与签样一致（示例）", false)), null, null)));
         as("qso1", () -> qualitySpecService.approve(boxSpec.id(), new com.cosmetic.scm.quality.QualitySpecService.ApproveReq(DEMO_PASSWORD)));
         as("qa1", () -> qualitySpecService.create(new com.cosmetic.scm.quality.QualitySpecService.CreateReq(cream.getId(), "首版（示例）", List.of(
-                new com.cosmetic.scm.quality.QualitySpecService.LineReq("外观", "目测（示例）", null, null, null, "膏体细腻（示例）", false),
-                new com.cosmetic.scm.quality.QualitySpecService.LineReq("pH", "（示例）", null, new BigDecimal("5"), new BigDecimal("7"), null, false)), null, null)));
+                new com.cosmetic.scm.quality.QualitySpecService.LineReq("外观", "目测（示例）", null, null, null, "膏体细腻（示例）", false, true),
+                new com.cosmetic.scm.quality.QualitySpecService.LineReq("pH", "（示例）", null, new BigDecimal("5"), new BigDecimal("7"), null, false, true)), null, null)));
         // 新品立项：面膜待管理员批准；面霜在开发中，做过一次小试，上市检查还差资料、稳定性和中试
         as("qa1", () -> npdService.create(new com.cosmetic.scm.plm.NpdService.CreateReq("舒缓修护面膜（示例）", "面膜", com.cosmetic.scm.domain.FilingType.GENERAL,
                 "保湿（示例）", t.plusMonths(6), null)));

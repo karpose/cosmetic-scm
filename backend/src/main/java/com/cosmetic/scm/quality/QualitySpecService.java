@@ -20,6 +20,7 @@ import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.BatchStatus;
 import com.cosmetic.scm.attachment.AttachmentRepository;
 import com.cosmetic.scm.domain.InspectionStatus;
+import com.cosmetic.scm.domain.ItemType;
 import com.cosmetic.scm.domain.OwnerType;
 import com.cosmetic.scm.domain.PartnerKind;
 import com.cosmetic.scm.domain.ResultSource;
@@ -61,6 +62,7 @@ import org.springframework.transaction.annotation.Transactional;
  * 质量标准和批次检验。标准按物料建立，每次修改是一个新版本，QSO 签批后生效，旧版本自动替代。
  * 有生效标准的物料，放行前最近一次有效检验必须合格；没有标准的照旧按检验报告编号放行。
  * 标准里标了“可采用供方报告”的项目可以不自检，照供应商或受托厂的检验报告录入，仍按限度判定。
+ * 成品的标准要标出出厂检验项目（检查要点附 2 第 13 项），上市放行时按它核对检验记录，见 FactoryTests。
  * 规则都是默认值，见 docs/PLM-默认规则.md。
  */
 @Service
@@ -76,6 +78,7 @@ public class QualitySpecService {
     private final PartnerRepository partners;
     private final DeviationRepository deviations;
     private final DeviationService deviationService;
+    private final FactoryTests factoryTests;
     private final AttachmentRepository attachments;
     private final PurchaseOrderRepository purchaseOrders;
     private final MfgOrderRepository mfgOrders;
@@ -88,7 +91,13 @@ public class QualitySpecService {
 
     public record LineReq(@NotBlank(message = "请填写检测项目") @Size(max = 60) String name, @Size(max = 100) String method, @Size(max = 20) String unit,
                           @Digits(integer = 14, fraction = 4, message = "下限最多 4 位小数") BigDecimal minValue,
-                          @Digits(integer = 14, fraction = 4, message = "上限最多 4 位小数") BigDecimal maxValue, @Size(max = 200) String criteria, Boolean coaAllowed) {
+                          @Digits(integer = 14, fraction = 4, message = "上限最多 4 位小数") BigDecimal maxValue, @Size(max = 200) String criteria, Boolean coaAllowed,
+                          Boolean factoryTest) {
+
+        /** 不标出厂检验项目：原料、包材的标准用。 */
+        public LineReq(String name, String method, String unit, BigDecimal minValue, BigDecimal maxValue, String criteria, Boolean coaAllowed) {
+            this(name, method, unit, minValue, maxValue, criteria, coaAllowed, null);
+        }
     }
 
     public record CreateReq(@NotNull(message = "请选择物料") Long itemId, @NotBlank(message = "请写明制定或修改的原因") @Size(max = 300) String changeNote,
@@ -112,7 +121,7 @@ public class QualitySpecService {
     }
 
     public record LineView(Long id, int lineNo, String name, String method, String unit, BigDecimal minValue, BigDecimal maxValue, String criteria, String limitText, boolean judgedBySystem,
-                           boolean coaAllowed) {
+                           boolean coaAllowed, boolean factoryTest) {
     }
 
     public record SpecView(Long id, String specNo, Long itemId, String itemCode, String itemName, String itemTypeLabel, int versionNo, SpecStatus status, String statusLabel,
@@ -131,13 +140,15 @@ public class QualitySpecService {
     /**
      * 放行弹窗用：生效标准、这个批次的检验记录，以及现在放不了行的原因（能放行时为空）。
      * coaBlocker：标准里有可采用供方报告的项目、但这批不能采用时的原因；能采用或标准里没有这类项目时为空。
+     * factoryTests：成品批次的出厂检验项目核对结果，只提醒；原料、包材为空。
      */
-    public record Panel(SpecView spec, List<InspectionView> inspections, String blocker, String supplierName, String coaBlocker, String defaultCoaNo) {
+    public record Panel(SpecView spec, List<InspectionView> inspections, String blocker, String supplierName, String coaBlocker, String defaultCoaNo,
+                        FactoryTests.Check factoryTests) {
     }
 
     /** 检验结果导出：每次检验的每个项目一行。 */
     public record ExportRow(String inspectionNo, String batchNo, String itemCode, String itemName, String itemType, String supplierName, String extBatchNo, String spec,
-                            LocalDate inspectedDate, String inspector, String sampleNote, String coaNo, String testName, String method, String limits, String result, String source,
+                            LocalDate inspectedDate, String inspector, String sampleNote, String coaNo, String testName, boolean factoryTest, String method, String limits, String result, String source,
                             String judgement, String conclusion, String status, String voidReason, String deviationNo, String note) {
     }
 
@@ -162,12 +173,12 @@ public class QualitySpecService {
     public SpecSummary summary() {
         List<Item> activeItems = items.findAll().stream().filter(Item::isActive).toList();
         Set<Long> coveredIds = itemsWithSpec();
-        long rmTotal = activeItems.stream().filter(i -> i.getItemType() == com.cosmetic.scm.domain.ItemType.RM).count();
-        long rmCov = activeItems.stream().filter(i -> i.getItemType() == com.cosmetic.scm.domain.ItemType.RM && coveredIds.contains(i.getId())).count();
-        long pkTotal = activeItems.stream().filter(i -> i.getItemType() == com.cosmetic.scm.domain.ItemType.PK).count();
-        long pkCov = activeItems.stream().filter(i -> i.getItemType() == com.cosmetic.scm.domain.ItemType.PK && coveredIds.contains(i.getId())).count();
-        long fgTotal = activeItems.stream().filter(i -> i.getItemType() == com.cosmetic.scm.domain.ItemType.FG).count();
-        long fgCov = activeItems.stream().filter(i -> i.getItemType() == com.cosmetic.scm.domain.ItemType.FG && coveredIds.contains(i.getId())).count();
+        long rmTotal = activeItems.stream().filter(i -> i.getItemType() == ItemType.RM).count();
+        long rmCov = activeItems.stream().filter(i -> i.getItemType() == ItemType.RM && coveredIds.contains(i.getId())).count();
+        long pkTotal = activeItems.stream().filter(i -> i.getItemType() == ItemType.PK).count();
+        long pkCov = activeItems.stream().filter(i -> i.getItemType() == ItemType.PK && coveredIds.contains(i.getId())).count();
+        long fgTotal = activeItems.stream().filter(i -> i.getItemType() == ItemType.FG).count();
+        long fgCov = activeItems.stream().filter(i -> i.getItemType() == ItemType.FG && coveredIds.contains(i.getId())).count();
         long total = activeItems.size();
         long covered = rmCov + pkCov + fgCov;
         Double covRate = total == 0 ? null : Math.round(covered * 1000.0 / total) / 10.0;
@@ -219,6 +230,14 @@ public class QualitySpecService {
         if (req.coaMaxStreak() != null && coaLines == 0) {
             throw new BizException("没有可采用供方报告的项目，不用填连续采用的批数");
         }
+        List<String> factoryLines = req.lines().stream().filter(l -> Boolean.TRUE.equals(l.factoryTest())).map(l -> l.name().trim()).toList();
+        boolean fg = item.getItemType() == ItemType.FG;
+        if (fg && factoryLines.isEmpty()) {
+            throw new BizException("请标出哪些是出厂检验项目：成品每批上市前至少要检验这些项目");
+        }
+        if (!fg && !factoryLines.isEmpty()) {
+            throw new BizException("只有成品的标准要标出厂检验项目，" + item.getName() + " 是" + item.getItemType().getLabel());
+        }
         QualitySpec s = new QualitySpec();
         s.setSpecNo(docNo.next("QS", time.today()));
         s.setItemId(item.getId());
@@ -242,10 +261,12 @@ public class QualitySpecService {
             x.setMaxValue(l.maxValue());
             x.setCriteria(blankToNull(l.criteria()));
             x.setCoaAllowed(Boolean.TRUE.equals(l.coaAllowed()));
+            x.setFactoryTest(Boolean.TRUE.equals(l.factoryTest()));
             lines.save(x);
         }
         String coaText = coaLines == 0 ? "" : "，其中 " + coaLines + " 个可采用供方报告" + (s.getCoaMaxStreak() == null ? "" : "（最多连续 " + s.getCoaMaxStreak() + " 批）");
-        audit.log("提交质量标准", s.getSpecNo(), item.getName() + " V" + s.getVersionNo() + "，" + req.lines().size() + " 个项目" + coaText + "：" + s.getChangeNote());
+        audit.log("提交质量标准", s.getSpecNo(), item.getName() + " V" + s.getVersionNo() + "，" + req.lines().size() + " 个项目" + coaText
+                + (fg ? "，出厂检验项目：" + shorten(String.join("、", factoryLines), 300) : "") + "：" + s.getChangeNote());
         return views(List.of(s)).get(0);
     }
 
@@ -288,7 +309,8 @@ public class QualitySpecService {
         // 标准里没有可采用供方报告的项目时不用算，页面上也不显示
         String coaBlocker = view != null && view.lines().stream().anyMatch(LineView::coaAllowed) ? coaBlocker(b, spec.get(), lookup.item(b.getItemId())).orElse(null) : null;
         String supplier = b.getPartnerId() == null ? null : lookup.partner(b.getPartnerId()).getName();
-        return new Panel(view, inspectionViews(inspections.findByBatchIdOrderByIdDesc(batchId)), blocker(b).orElse(null), supplier, coaBlocker, b.getCoaNo());
+        return new Panel(view, inspectionViews(inspections.findByBatchIdOrderByIdDesc(batchId)), blocker(b).orElse(null), supplier, coaBlocker, b.getCoaNo(),
+                lookup.item(b.getItemId()).getItemType() == ItemType.FG ? factoryTests.forBatches(List.of(b)).get(b.getId()) : null);
     }
 
     /**
@@ -512,6 +534,10 @@ public class QualitySpecService {
         }
     }
 
+    private static String shorten(String s, int max) {
+        return s.length() <= max ? s : s.substring(0, max) + "…";
+    }
+
     private static String blankToNull(String s) {
         return s == null || s.isBlank() ? null : s.trim();
     }
@@ -526,7 +552,7 @@ public class QualitySpecService {
             Item i = itemMap.get(s.getItemId());
             List<LineView> lv = byspec.getOrDefault(s.getId(), List.of()).stream().sorted(java.util.Comparator.comparing(QualitySpecLine::getLineNo))
                     .map(l -> new LineView(l.getId(), l.getLineNo(), l.getName(), l.getMethod(), l.getUnit(), l.getMinValue(), l.getMaxValue(), l.getCriteria(),
-                            SpecLimit.text(l.getMinValue(), l.getMaxValue(), l.getUnit()), SpecLimit.hasLimits(l.getMinValue(), l.getMaxValue()), l.isCoaAllowed())).toList();
+                            SpecLimit.text(l.getMinValue(), l.getMaxValue(), l.getUnit()), SpecLimit.hasLimits(l.getMinValue(), l.getMaxValue()), l.isCoaAllowed(), l.isFactoryTest())).toList();
             return new SpecView(s.getId(), s.getSpecNo(), s.getItemId(), i.getCode(), i.getName(), i.getItemType().getLabel(), s.getVersionNo(), s.getStatus(), s.getStatus().getLabel(),
                     s.getChangeNote(), s.getRejectNote(), s.getCreatedBy(), s.getCreatedAt(), s.getApprovedBy(), s.getApprovedAt(), lv, s.getSamplingPlan(), s.getCoaMaxStreak());
         }).toList();
@@ -584,7 +610,7 @@ public class QualitySpecService {
                 String shown = r == null ? null : ((r.getValueNum() == null ? "" : r.getValueNum().stripTrailingZeros().toPlainString() + (l.getUnit() == null ? "" : " " + l.getUnit()))
                         + (r.getValueText() == null ? "" : (r.getValueNum() == null ? "" : " ") + r.getValueText())).trim();
                 out.add(new ExportRow(i.getInspectionNo(), b.getBatchNo(), item.getCode(), item.getName(), item.getItemType().getLabel(), p == null ? null : p.getName(), b.getExtBatchNo(),
-                        sp.getSpecNo() + " V" + sp.getVersionNo(), i.getInspectedDate(), i.getInspector(), i.getSampleNote(), i.getCoaNo(), l.getName(), l.getMethod(),
+                        sp.getSpecNo() + " V" + sp.getVersionNo(), i.getInspectedDate(), i.getInspector(), i.getSampleNote(), i.getCoaNo(), l.getName(), l.isFactoryTest(), l.getMethod(),
                         limits.isEmpty() ? l.getCriteria() : limits, shown, r == null ? null : r.getSource().getLabel(), r == null ? null : r.isPassed() ? "合格" : "不合格",
                         i.isPassed() ? "合格" : "不合格", i.getStatus().getLabel(), i.getVoidReason(), devNos.get(i.getDeviationId()), i.getNote()));
             }

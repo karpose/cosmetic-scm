@@ -74,6 +74,7 @@ public class QualityService {
 
     private final com.cosmetic.scm.plm.ComplianceService compliance;
     private final QualitySpecService specs;
+    private final FactoryTests factoryTests;
     private final com.cosmetic.scm.plm.ArtworkProofService artworkProofs;
     private final com.cosmetic.scm.plm.LabelChecks labelChecks;
     @org.springframework.beans.factory.annotation.Value("${scm.label.require-check-for-release:false}")
@@ -331,6 +332,12 @@ public class QualityService {
             d.setLabelStatus(label.status().name());
             d.setLabelNote(label.status() == LabelMakerRule.Status.OK || req.labelNote() == null || req.labelNote().isBlank() ? null : req.labelNote().trim());
         }
+        FactoryTests.Check factory = null;
+        if (req.decision() == Decision.RELEASED) {
+            // 只提醒不拦：记下放行当时的结果，之后修订标准不改变已放行批次的结论（自查第 13 项按它核对）
+            factory = factoryTests.forBatches(List.of(b)).get(b.getId());
+            d.setFactoryTestStatus(factory.status().name());
+        }
         Warehouse retainWarehouse = null;
         com.cosmetic.scm.qms.RetainSite site = null;
         if (req.decision() == Decision.RELEASED) {
@@ -422,6 +429,9 @@ public class QualityService {
         if (oem) detail += "，受托厂质量安全负责人审核 " + review.status() + "（" + review.description() + "）";
         if (label != null) {
             detail += "，标签生产企业核对 " + label.status() + (d.getLabelNote() == null ? "" : "（人工核对：" + d.getLabelNote() + "）");
+        }
+        if (factory != null) {
+            detail += "，出厂检验项目核对：" + factory.description();
         }
         audit.log(req.decision() == Decision.RELEASED ? "成品上市放行" : "成品不予放行", b.getBatchNo(), detail, req.note().trim());
         return single(b);

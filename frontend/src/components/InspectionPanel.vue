@@ -2,7 +2,8 @@
   <div class="panel">
     <div v-if="!panel" class="muted small">正在读取检验记录…</div>
     <template v-else-if="!panel.spec">
-      <p class="muted small none">这个物料没有生效的质量标准，按检验报告编号放行。</p>
+      <el-alert v-if="factoryGap" type="warning" :closable="false" show-icon :title="factoryGap" />
+      <p v-else class="muted small none">这个物料没有生效的质量标准，按检验报告编号放行。</p>
     </template>
     <template v-else>
       <div class="head">
@@ -11,6 +12,7 @@
         <el-button v-if="canRecord" size="small" type="primary" plain @click="openRecord">录入检验结果</el-button>
       </div>
       <el-alert v-if="panel.blocker" type="warning" :closable="false" show-icon :title="panel.blocker" class="blocker" />
+      <el-alert v-if="factoryGap" type="warning" :closable="false" show-icon :title="factoryGap" class="blocker" />
       <div v-for="i in panel.inspections" :key="i.id" class="row" :class="{ voided: i.status === 'VOID' }">
         <span class="mono">{{ i.inspectionNo }}</span>
         <el-tag v-if="i.status === 'VOID'" type="info" size="small" disable-transitions>已作废</el-tag>
@@ -39,7 +41,7 @@
         </el-form-item>
         <el-alert v-if="hasCoaLines && panel.coaBlocker" type="warning" :closable="false" show-icon :title="`这批不能采用供方报告：${panel.coaBlocker}`" class="coa-alert" />
         <div v-for="l in rc.lines" :key="l.line.id" class="result-line">
-          <div class="result-name"><b>{{ l.line.name }}</b> <span class="muted small">{{ l.line.limitText || l.line.criteria || '' }}<template v-if="l.line.method"> · {{ l.line.method }}</template></span></div>
+          <div class="result-name"><b>{{ l.line.name }}</b> <el-tag v-if="l.line.factoryTest" size="small" disable-transitions>出厂检验</el-tag> <span class="muted small">{{ l.line.limitText || l.line.criteria || '' }}<template v-if="l.line.method"> · {{ l.line.method }}</template></span></div>
           <template v-if="l.line.judgedBySystem">
             <el-input-number v-model="l.value" :controls="false" :aria-label="`${l.line.name}的实测值`" />
             <el-tag v-if="l.value != null" :type="failed(l) ? 'danger' : 'success'" size="small" disable-transitions>{{ failed(l) ? '超限' : '合格' }}</el-tag>
@@ -108,6 +110,18 @@ function apply(p) {
   emit('loaded', p)
 }
 watch(() => props.batchId, load, { immediate: true })
+
+// 出厂检验项目的核对只提醒。还没有检验记录时上面已经提示先录结果，不重复说
+const FACTORY_ADVICE = {
+  NO_SPEC: '这个成品没有生效的质量标准，系统核对不了出厂检验项目。请对照检验报告确认都已检验，并尽快建标准。',
+  NOT_MARKED: '质量标准还没有标出出厂检验项目。请对照检验报告确认都已检验，并尽快修订标准。'
+}
+const factoryGap = computed(() => {
+  const c = panel.value?.factoryTests
+  if (!c || c.status === 'OK') return ''
+  if (c.status !== 'NOT_TESTED') return FACTORY_ADVICE[c.status]
+  return panel.value.inspections.some((i) => i.status === 'VALID') ? `${c.description}。标准更新后加的项目，请按现行标准补录检验结果再放行。` : ''
+})
 
 const lineName = (id) => panel.value?.spec?.lines.find((l) => l.id === id)?.name || '已替代的项目'
 const lineOf = (id) => panel.value?.spec?.lines.find((l) => l.id === id)

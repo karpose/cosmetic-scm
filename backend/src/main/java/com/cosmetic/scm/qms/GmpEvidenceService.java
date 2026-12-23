@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import com.cosmetic.scm.domain.rules.FactoryTestRule;
 import com.cosmetic.scm.domain.rules.LabelMakerRule;
 import com.cosmetic.scm.domain.rules.OemQsoRule;
 import com.cosmetic.scm.oemcontract.OemRoster;
@@ -814,21 +815,39 @@ public class GmpEvidenceService {
                         .filter(x -> x.name().equals(status)).map(OemQsoRule.Status::getLabel).findFirst().orElse(status));
             }
         }
+        // 出厂检验项目同样按放行时记下的结果（V73 起）：之后补建标准不改变已放行批次的结论
+        List<String> noFactoryRecord = new ArrayList<>();
+        Map<Long, Batch> releasedById = released.stream().collect(Collectors.toMap(Batch::getId, b -> b));
+        for (QualityDecision d : c.decisionsInPeriod()) {
+            Batch b = releasedById.get(d.getBatchId());
+            if (b == null || d.getStage() != QcStage.MARKET_RELEASE || d.getDecision() != Decision.RELEASED) continue;
+            if (d.getFactoryTestStatus() == null) {
+                // 期初导入时直接放行的批次在上线前就检验过，不列
+                if (b.getSourceType() != SourceType.OPEN) noFactoryRecord.add(b.getBatchNo() + "：放行时系统还没有核对出厂检验项目，请对照检验报告人工核对");
+            } else if (!FactoryTestRule.Status.OK.name().equals(d.getFactoryTestStatus())) {
+                problems.add(b.getBatchNo() + "（" + name(c, b.getItemId()) + "）：放行时" + FactoryTestRule.Status.valueOf(d.getFactoryTestStatus()).getLabel());
+            }
+        }
         Set<String> signers = c.decisionsInPeriod().stream().filter(d -> d.getStage() == QcStage.MARKET_RELEASE && d.getDecision() == Decision.RELEASED)
                 .map(QualityDecision::getSignedByName).filter(Objects::nonNull).collect(Collectors.toCollection(java.util.TreeSet::new));
         if (!problems.isEmpty()) {
             List<String> details = new ArrayList<>(problems);
             details.addAll(unrecorded);
+            details.addAll(noFactoryRecord);
             return new Evidence(13, "WARN", problems.size() + " 项放行问题要注意。"
-                    + (unrecorded.isEmpty() ? "" : unrecorded.size() + " 批没有负责人审核核对记录，请人工核对。"), limit(details));
+                    + (unrecorded.isEmpty() ? "" : unrecorded.size() + " 批没有负责人审核核对记录，请人工核对。")
+                    + (noFactoryRecord.isEmpty() ? "" : noFactoryRecord.size() + " 批没有出厂检验项目核对记录，请人工核对。"), limit(details));
         }
         String summary = "期间内上市放行 " + released.size() + " 批，都有质量安全负责人签批" + (signers.isEmpty() ? "" : "（" + String.join("、", signers) + "）")
                 + "，委托生产的都有受托厂出厂放行";
-        if (!unrecorded.isEmpty()) {
-            return new Evidence(13, "INFO", summary + "。其中 " + unrecorded.size()
-                    + " 批委托生产在系统记录受托厂负责人审核核对结果之前放行，请对照受托厂记录人工核对。", limit(unrecorded));
+        if (!unrecorded.isEmpty() || !noFactoryRecord.isEmpty()) {
+            List<String> manual = new ArrayList<>(unrecorded);
+            manual.addAll(noFactoryRecord);
+            return new Evidence(13, "INFO", summary + "。"
+                    + (unrecorded.isEmpty() ? "" : "其中 " + unrecorded.size() + " 批委托生产在系统记录受托厂负责人审核核对结果之前放行，请对照受托厂记录人工核对。")
+                    + (noFactoryRecord.isEmpty() ? "" : "其中 " + noFactoryRecord.size() + " 批在系统核对出厂检验项目之前放行，请对照检验报告人工核对。"), limit(manual));
         }
-        return new Evidence(13, "OK", summary + "，负责人审核声明与登记一致。", List.of());
+        return new Evidence(13, "OK", summary + "，负责人审核声明与登记一致，检验都包括了标准标出的出厂检验项目。", List.of());
     }
 
     private Evidence certificates(Ctx c, List<Batch> released) {
