@@ -16,6 +16,8 @@ public interface ProductFilingRepository extends JpaRepository<ProductFiling, Lo
 
     List<ProductFiling> findTop300ByOrderByIdDesc();
 
+    List<ProductFiling> findByFgItemIdOrderByIdDesc(Long fgItemId);
+
     List<ProductFiling> findByFgItemIdAndStatusOrderByIdDesc(Long fgItemId, FilingStatus status);
 
     List<ProductFiling> findByFgItemIdInAndStatus(java.util.Collection<Long> fgItemIds, FilingStatus status);

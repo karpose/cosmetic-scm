@@ -110,6 +110,11 @@ public class FilingService {
     }
 
     @Transactional(readOnly = true)
+    public List<FilingView> listByItem(Long fgItemId) {
+        return filings.findByFgItemIdOrderByIdDesc(fgItemId).stream().map(this::toView).toList();
+    }
+
+    @Transactional(readOnly = true)
     public List<FilingView> listAll() {
         return filings.findAll(org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "id"))
                 .stream().map(this::toView).toList();

@@ -94,6 +94,16 @@ public class ComplianceService {
     }
 
     @Transactional(readOnly = true)
+    public List<DocView> listByItem(Long fgItemId) {
+        return views(docs.findByFgItemIdOrderByIdDesc(fgItemId));
+    }
+
+    @Transactional(readOnly = true)
+    public long pendingDocCount() {
+        return docs.countByStatus(ComplianceDocStatus.PENDING);
+    }
+
+    @Transactional(readOnly = true)
     public List<ProductStatus> statuses() {
         List<Item> fg = lookup.itemMap().values().stream().filter(i -> i.getItemType() == ItemType.FG && i.isActive())
                 .sorted(Comparator.comparing(Item::getCode)).toList();
