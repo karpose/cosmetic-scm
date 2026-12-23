@@ -416,7 +416,8 @@ public class DemoDataLoader implements ApplicationRunner {
                 "受托方代采的原料须提供每批检验报告（示例）")));
         as("purchase1", () -> oemContractService.submit(contract.id()));
         // 标签设计稿：面霜瓶的第一版待评审（批准前要上传设计稿文件）
-        as("qa1", () -> artworkService.create(new com.cosmetic.scm.plm.ArtworkService.CreateReq(jar.getId(), cream.getId(), "首版设计稿（示例）")));
+        as("qa1", () -> artworkService.create(new com.cosmetic.scm.plm.ArtworkService.CreateReq(jar.getId(), cream.getId(), "首版设计稿（示例）", null,
+                com.cosmetic.scm.domain.LabelMakerMark.LISTED, List.of(new com.cosmetic.scm.plm.ArtworkService.MakerReq(own.id(), null)))));
         // 询价：邀请两家，华澄已报价。截止前内部看不到价格
         var rfq = as("purchase1", () -> rfqService.create(new com.cosmetic.scm.sourcing.RfqService.CreateRfqReq("透明质酸钠年度询价（示例）", t.plusDays(7), List.of(hc.id(), mp.id()),
                 List.of(new com.cosmetic.scm.sourcing.RfqService.RfqLineReq(ha.getId(), new BigDecimal("20"))))));

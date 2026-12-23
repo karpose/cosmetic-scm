@@ -48,6 +48,12 @@ public class QualityController {
         return quality.ncrDispositions();
     }
 
+    /** 标签标注的生产企业和实际生产方的核对结果，期初导入的批次返回 204。 */
+    @GetMapping("/batches/{id}/label-check")
+    public org.springframework.http.ResponseEntity<com.cosmetic.scm.plm.LabelChecks.Check> labelCheck(@PathVariable Long id) {
+        return quality.labelCheck(id).map(org.springframework.http.ResponseEntity::ok).orElse(org.springframework.http.ResponseEntity.noContent().build());
+    }
+
     @PostMapping("/batches/{id}/material-decision")
     @PreAuthorize("hasAnyRole('QA','QSO')")
     public BatchView materialDecision(@PathVariable Long id, @Valid @RequestBody MaterialDecisionReq req) {

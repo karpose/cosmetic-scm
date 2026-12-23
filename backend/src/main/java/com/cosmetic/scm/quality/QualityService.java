@@ -16,6 +16,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 
+import com.cosmetic.scm.domain.rules.LabelMakerRule;
 import com.cosmetic.scm.domain.rules.OemQsoRule;
 import com.cosmetic.scm.oemqso.OemQsoRepository;
 import com.cosmetic.scm.oemqso.OemQsoTerms;
@@ -74,6 +75,9 @@ public class QualityService {
     private final com.cosmetic.scm.plm.ComplianceService compliance;
     private final QualitySpecService specs;
     private final com.cosmetic.scm.plm.ArtworkProofService artworkProofs;
+    private final com.cosmetic.scm.plm.LabelChecks labelChecks;
+    @org.springframework.beans.factory.annotation.Value("${scm.label.require-check-for-release:false}")
+    private boolean requireLabelCheck;
     private final com.cosmetic.scm.master.MasterService master;
 
     private final QualityDecisionRepository decisions;
@@ -112,12 +116,12 @@ public class QualityService {
                              @Min(0) Integer retainQty,
                              @Size(max = 100) String retainLocation,
                              @NotBlank(message = "请输入签批密码") String password,
-                             Long retainSiteId, Long retainWarehouseId) {
+                             Long retainSiteId, Long retainWarehouseId, @Size(max = 300) String labelNote) {
 
         /** 不选留样地点：只登记了一个在用地点时用它，没有登记地点时留空。 */
         public ReleaseReq(Decision decision, String reportNo, String note, boolean oemReleaseReviewed, boolean inspectionPassed,
                           boolean recordsComplete, boolean consistentWithFiling, Integer retainQty, String retainLocation, String password) {
-            this(decision, reportNo, note, oemReleaseReviewed, inspectionPassed, recordsComplete, consistentWithFiling, retainQty, retainLocation, password, null, null);
+            this(decision, reportNo, note, oemReleaseReviewed, inspectionPassed, recordsComplete, consistentWithFiling, retainQty, retainLocation, password, null, null, null);
         }
     }
 
@@ -321,6 +325,12 @@ public class QualityService {
         QualityDecision d = newDecision(b, QcStage.MARKET_RELEASE, req.decision(), req.reportNo(), req.note(), signer);
         // 记下放行当时的核对结果：之后作废或补登任职记录，不改变已放行批次的结论（自查第 13 项按它核对）
         d.setOemQsoStatus(oem ? review.status().name() : null);
+        var label = req.decision() == Decision.RELEASED ? labelChecks.forBatches(List.of(b)).get(b.getId()) : null;
+        if (label != null) {
+            requireLabel(label, req.labelNote());
+            d.setLabelStatus(label.status().name());
+            d.setLabelNote(label.status() == LabelMakerRule.Status.OK || req.labelNote() == null || req.labelNote().isBlank() ? null : req.labelNote().trim());
+        }
         Warehouse retainWarehouse = null;
         com.cosmetic.scm.qms.RetainSite site = null;
         if (req.decision() == Decision.RELEASED) {
@@ -410,8 +420,28 @@ public class QualityService {
                 + (d.getRetainQty() == null ? "" : "，留样 " + d.getRetainQty() + " 件存于 " + (site == null ? "" : site.getName() + " ") + d.getRetainLocation()
                 + "，扣减仓库 " + retainWarehouse.getName() + "，保存至 " + d.getRetainUntil());
         if (oem) detail += "，受托厂质量安全负责人审核 " + review.status() + "（" + review.description() + "）";
+        if (label != null) {
+            detail += "，标签生产企业核对 " + label.status() + (d.getLabelNote() == null ? "" : "（人工核对：" + d.getLabelNote() + "）");
+        }
         audit.log(req.decision() == Decision.RELEASED ? "成品上市放行" : "成品不予放行", b.getBatchNo(), detail, req.note().trim());
         return single(b);
+    }
+
+    /** 确定印错生产企业的不能放行；说不准的默认只提醒，开关打开后要写人工核对说明。 */
+    private void requireLabel(com.cosmetic.scm.plm.LabelChecks.Check label, String note) {
+        if (label.blocking()) {
+            throw new BizException(label.description() + "，不能上市放行。标签确实印错的判定不予放行；设计稿登记错了，在“标签设计稿”里更正标注的生产企业后再放行");
+        }
+        if (requireLabelCheck && label.status() != LabelMakerRule.Status.OK && (note == null || note.isBlank())) {
+            throw new BizException(label.description() + "，请对照实物核对标签上的生产企业，写明人工核对说明后再放行");
+        }
+    }
+
+    /** 成品批次标签标注的生产企业核对，放行弹窗用。期初导入的批次没有。 */
+    @Transactional(readOnly = true)
+    public java.util.Optional<com.cosmetic.scm.plm.LabelChecks.Check> labelCheck(Long batchId) {
+        Batch b = batches.findById(batchId).orElseThrow(() -> BizException.notFound("批次"));
+        return java.util.Optional.ofNullable(labelChecks.forBatches(List.of(b)).get(b.getId()));
     }
 
     /** 冻结：已冻结或不合格的批次跳过。返回实际冻结的批号。 */

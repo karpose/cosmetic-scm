@@ -3,7 +3,7 @@
     <div class="page-head">
       <div>
         <h2>标签设计稿</h2>
-        <p>印刷包材的设计稿按包材分版本，对应提交时的生效配方。质量安全负责人对照成分表逐项评审、上传设计稿后才能批准（不能是提交人）；配方变了，已批准的设计稿要重新评审。</p>
+        <p>印刷包材的设计稿按包材分版本，对应提交时的生效配方。质量安全负责人按《化妆品标签管理办法》逐项审核、上传设计稿后才能批准（不能是提交人）；配方变了，已批准的设计稿要重新评审。标签上标注的生产企业在这里登记，成品上市放行时和实际生产方核对。</p>
       </div>
       <div class="toolbar">
         <ExportButton :report="activeTab === 'compliance' ? 'artwork-compliance' : 'artworks'" :label="activeTab === 'compliance' ? '导出合规清单' : '导出台账'" />
@@ -85,7 +85,7 @@
         <el-table-column label="编号" width="160"><template #default="{ row }"><a href="#" class="mono" @click.prevent="openDetail(row)">{{ row.artworkNo }}</a><div class="muted small">第 {{ row.versionNo }} 版</div></template></el-table-column>
         <el-table-column label="包材" min-width="180"><template #default="{ row }">{{ row.pkName }}<div class="muted small mono">{{ row.pkCode }}</div></template></el-table-column>
         <el-table-column label="成品和配方" min-width="180"><template #default="{ row }">{{ row.fgName }}<div class="muted small"><span class="mono">{{ row.fgCode }}</span> · 配方 V{{ row.formulaVersionNo }}</div></template></el-table-column>
-        <el-table-column label="状态" width="150"><template #default="{ row }"><StatusTag :status="row.status" :label="row.statusLabel" /><div v-if="row.stale" class="late small">配方已变，要重新评审</div></template></el-table-column>
+        <el-table-column label="状态" width="150"><template #default="{ row }"><StatusTag :status="row.status" :label="row.statusLabel" /><div v-if="row.stale" class="late small">配方已变，要重新评审</div><div v-if="!row.makerMark && row.status !== 'REJECTED'" class="late small">没登记生产企业</div></template></el-table-column>
         <el-table-column label="" width="90" :fixed="narrow ? false : 'right'"><template #default="{ row }"><el-button size="small" text @click="openDetail(row)">详情</el-button></template></el-table-column>
       </el-table>
       <ListCapHint :count="artworks.length" />
@@ -111,6 +111,7 @@
           <p v-if="cr.required && isRevision && cr.options && !cr.options.length" class="small late" style="margin:4px 0 0">这个包材已有设计稿，改版要先到“变更控制”提出标签、包材或配方变更并批准。</p>
         </el-form-item>
         <el-form-item label="设计稿内容或改了什么"><el-input id="aw-note" v-model="cr.changeNote" maxlength="300" placeholder="如：首版；按新规改警示用语" /></el-form-item>
+        <MakerFields :form="cr" id-prefix="aw" :factories="rd.factories.value" />
         <p class="muted small">保存后上传设计稿文件，再由质量安全负责人评审。</p>
       </el-form>
       <template #footer>
@@ -134,11 +135,37 @@
           <p class="muted small">{{ ing.data.problems.join('；') }}</p>
         </template>
 
-        <div class="sub-head"><b>评审清单</b></div>
-        <div class="checks">
-          <el-checkbox v-for="c in checklist" :key="c.code" :model-value="a.status === 'PENDING' ? dt.checked.includes(c.code) : a.checked.includes(c.code)"
-                       :disabled="!(isQso && a.status === 'PENDING')" @change="(v) => toggle(c.code, v)">{{ c.label }}</el-checkbox>
+        <div class="sub-head row">
+          <b>标签上标注的生产企业</b>
+          <el-button v-if="isQso && a.status !== 'REJECTED'" size="small" @click="openMakers">{{ a.makerMark ? '更正登记' : '补登' }}</el-button>
         </div>
+        <el-alert v-if="!a.makerMark" type="warning" :closable="false" show-icon title="还没有登记标签上标注的是哪家生产企业，成品上市放行时没法核对。" />
+        <p v-else-if="!a.makers.length" class="small">这个包材不标注生产企业，标在别的包材上。</p>
+        <ul v-else class="makers small">
+          <li v-for="m in a.makers" :key="m.partnerId"><b>{{ m.name }}</b> · 地址 {{ m.address || '主数据没有登记' }} · 许可证 {{ m.licenseNo || '主数据没有登记' }}<template v-if="m.codeHint"> · 识别方式：{{ m.codeHint }}</template></li>
+        </ul>
+
+        <div class="sub-head"><b>标签审核清单</b></div>
+        <p class="muted small">按《化妆品标签管理办法》第五至七条、第十九条。备案或注册编号 <span class="mono">{{ a.fgFilingNo || '—' }}</span>，净含量 {{ a.fgNetContent || '—' }}。系统不读设计稿内容，结论由审核人判断。</p>
+        <template v-if="isQso && a.status === 'PENDING'">
+          <div v-for="c in checklist" :key="c.code" class="label-item" :data-item="c.code">
+            <div class="label-text"><b>{{ c.label }}</b> <span class="muted small">{{ c.basis }}</span><div class="muted small">{{ c.hint }}</div></div>
+            <el-radio-group v-model="dt.items[c.code].result" size="small" :aria-label="c.label">
+              <el-radio-button value="PASS">符合</el-radio-button>
+              <el-radio-button v-if="c.canOmit" value="NA">不标注</el-radio-button>
+              <el-radio-button value="FIX">要修改</el-radio-button>
+            </el-radio-group>
+            <el-input v-if="['NA', 'FIX'].includes(dt.items[c.code].result)" v-model="dt.items[c.code].note" size="small" maxlength="300" class="label-note" :aria-label="`${c.label}的说明`"
+                      :placeholder="dt.items[c.code].result === 'NA' ? '标在哪里，或为什么不用标' : '要改什么'" />
+          </div>
+        </template>
+        <el-table v-else-if="a.checks.length" :data="a.checks" size="small">
+          <el-table-column prop="label" label="审核项目" min-width="170" />
+          <el-table-column label="结果" width="120"><template #default="{ row }"><el-tag size="small" :type="row.result === 'PASS' ? 'success' : row.result === 'FIX' ? 'danger' : 'info'" disable-transitions>{{ row.resultLabel }}</el-tag></template></el-table-column>
+          <el-table-column prop="note" label="说明" min-width="160" />
+        </el-table>
+        <p v-else-if="a.checked.length" class="small">按以前的清单确认过：{{ a.checked.join('、') }}</p>
+        <p v-else class="muted small">还没有审核</p>
         <el-form v-if="isQso && a.status === 'PENDING'" label-position="top" style="margin-top:10px" @submit.prevent>
           <p v-if="a.createdBy === auth.user?.username" class="late small">这版是您提交的，要由另一位质量安全负责人批准。</p>
           <el-form-item label="签批密码"><el-input id="aw-password" v-model="dt.password" type="password" show-password autocomplete="current-password" @keydown.enter.prevent="approve" /></el-form-item>
@@ -174,9 +201,23 @@
       <template #footer>
         <template v-if="a && isQso && a.status === 'PENDING'">
           <el-button text @click="reject">退回</el-button>
-          <el-button type="primary" :loading="dt.saving" :disabled="dt.checked.length < checklist.length" @click="approve">批准</el-button>
+          <span v-if="fixCount" class="late small foot-note">有 {{ fixCount }} 项要修改，只能退回</span>
+          <el-button type="primary" :loading="dt.saving" :disabled="!canApprove" @click="approve">批准</el-button>
         </template>
         <el-button @click="dt.visible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="mk.visible" :title="`标签上标注的生产企业 ${a?.artworkNo || ''}`" width="560px" :close-on-click-modal="false" append-to-body>
+      <el-form label-position="top" @submit.prevent>
+        <p class="muted small">按印出来的标签登记，不改设计稿本身。名称、地址和许可证编号取主数据现在的值。</p>
+        <MakerFields :form="mk" id-prefix="mk" :factories="rd.factories.value" />
+        <el-form-item label="原因"><el-input id="mk-note" v-model="mk.note" maxlength="300" placeholder="如：旧设计稿补登；登记时漏选" /></el-form-item>
+        <el-form-item label="签批密码"><el-input id="mk-password" v-model="mk.password" type="password" show-password autocomplete="current-password" @keydown.enter.prevent="submitMakers" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="mk.visible = false">取消</el-button>
+        <el-button type="primary" :loading="mk.saving" @click="submitMakers">保存登记</el-button>
       </template>
     </el-dialog>
 
@@ -234,6 +275,7 @@ import ExportButton from '../components/ExportButton.vue'
 import ListCapHint from '../components/ListCapHint.vue'
 import ListPager from '../components/ListPager.vue'
 import LoadError from '../components/LoadError.vue'
+import MakerFields from '../components/MakerFields.vue'
 import StatusTag from '../components/StatusTag.vue'
 import { useAuth } from '../stores/auth'
 import { fmtQty, fmtTime } from '../utils/format'
@@ -286,12 +328,12 @@ const onResize = () => { narrow.value = window.innerWidth <= 768 }
 onMounted(() => { load(); rd.load(); window.addEventListener('resize', onResize) })
 onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 
-const cr = reactive({ visible: false, saving: false, fgItemId: null, pkItemId: null, changeNote: '', changeId: null, options: null, required: false })
+const cr = reactive({ visible: false, saving: false, fgItemId: null, pkItemId: null, changeNote: '', changeId: null, options: null, required: false, makerMark: null, makers: [] })
 // 这个包材已有设计稿就是改版；开关打开时改版要关联变更（列表只有最近 300 条，以后端为准）
 const isRevision = computed(() => !!cr.pkItemId && artworks.value.some((x) => x.pkItemId === cr.pkItemId))
 const optionsReq = latestOnly()
 async function openCreate() {
-  Object.assign(cr, { visible: true, saving: false, fgItemId: null, pkItemId: null, changeNote: '', changeId: null, options: null, required: false })
+  Object.assign(cr, { visible: true, saving: false, fgItemId: null, pkItemId: null, changeNote: '', changeId: null, options: null, required: false, makerMark: null, makers: [] })
   // 可选的变更读完之前不能保存，否则开关打开时改版一定报错
   const current = optionsReq()
   const o = await http.get('/changes/artwork-options')
@@ -302,9 +344,11 @@ async function openCreate() {
 async function submitCreate() {
   if (!cr.fgItemId || !cr.pkItemId || !cr.changeNote.trim()) return ElMessage.warning('请选择成品和包材，并写明设计稿内容')
   if (cr.required && isRevision.value && !cr.changeId) return ElMessage.warning('这个包材已有设计稿，改版请选择关联的变更')
+  const problem = makerProblem(cr)
+  if (problem) return ElMessage.warning(problem)
   cr.saving = true
   try {
-    const x = await http.post('/artworks', { fgItemId: cr.fgItemId, pkItemId: cr.pkItemId, changeNote: cr.changeNote, changeId: cr.changeId })
+    const x = await http.post('/artworks', { fgItemId: cr.fgItemId, pkItemId: cr.pkItemId, changeNote: cr.changeNote, changeId: cr.changeId, makerMark: cr.makerMark, makers: makerBody(cr) })
     ElMessage.success(`设计稿 ${x.artworkNo} 已保存，请上传文件`)
     cr.visible = false
     load()
@@ -314,12 +358,46 @@ async function submitCreate() {
   }
 }
 
-const dt = reactive({ visible: false, saving: false, row: null, checked: [], password: '' })
+// 标签上标注的生产企业：提交设计稿和更正登记共用
+function makerProblem(f) {
+  if (!f.makerMark) return '请选择这个包材的标签有没有标注生产企业'
+  if (f.makerMark !== 'LISTED') return ''
+  if (!f.makers.length) return '请选择标签上标注的生产企业'
+  if (f.makers.length > 1 && f.makers.some((m) => !m.codeHint.trim())) return '标注了多家生产企业，请写明怎么看出是哪一家生产的'
+  return ''
+}
+const makerBody = (f) => f.makerMark === 'LISTED' ? f.makers.map((m) => ({ partnerId: m.partnerId, codeHint: m.codeHint })) : []
+const mk = reactive({ visible: false, saving: false, makerMark: null, makers: [], note: '', password: '' })
+function openMakers() {
+  rd.load()
+  Object.assign(mk, { visible: true, saving: false, makerMark: a.value.makerMark, makers: a.value.makers.map((m) => ({ partnerId: m.partnerId, codeHint: m.codeHint || '' })), note: '', password: '' })
+}
+async function submitMakers() {
+  if (mk.saving) return
+  const problem = makerProblem(mk)
+  if (problem) return ElMessage.warning(problem)
+  if (!mk.note.trim() || !mk.password) return ElMessage.warning('请写明原因并输入签批密码')
+  mk.saving = true
+  try {
+    dt.row = await http.post(`/artworks/${a.value.id}/makers`, { makerMark: mk.makerMark, makers: makerBody(mk), note: mk.note, password: mk.password })
+    mk.visible = false
+    ElMessage.success('已登记标签上的生产企业')
+    load()
+  } finally {
+    mk.saving = false
+  }
+}
+
+const dt = reactive({ visible: false, saving: false, row: null, items: {}, password: '' })
+const noteMissing = (x) => ['NA', 'FIX'].includes(x.result) && !x.note.trim()
+const fixCount = computed(() => Object.values(dt.items).filter((x) => x.result === 'FIX').length)
+const canApprove = computed(() => checklist.value.length > 0 && !fixCount.value && checklist.value.every((c) => dt.items[c.code]?.result && !noteMissing(dt.items[c.code])))
+const reviewed = () => Object.entries(dt.items).filter(([, x]) => x.result).map(([item, x]) => ({ item, result: x.result, note: x.result === 'PASS' ? null : x.note }))
 const a = computed(() => dt.row)
 const ing = reactive({ data: null })
 const ingReq = latestOnly()
 async function openDetail(row) {
-  Object.assign(dt, { visible: true, saving: false, row, checked: [], password: '' })
+  Object.assign(dt, { visible: true, saving: false, row, password: '', items: Object.fromEntries(checklist.value.map((c) => [c.code, { result: '', note: '' }])) })
   ing.data = null
   loadDet(row.id)
   const current = ingReq()
@@ -392,15 +470,12 @@ async function proofAction(action, title, hint) {
   ElMessage.success(action === 'void' ? '已作废签样' : '已判不合格')
   loadDet(a.value.id)
 }
-function toggle(code, v) {
-  dt.checked = v ? [...new Set([...dt.checked, code])] : dt.checked.filter((x) => x !== code)
-}
 async function approve() {
-  if (dt.checked.length < checklist.value.length) return ElMessage.warning('请逐项确认评审清单')
+  if (!canApprove.value) return ElMessage.warning('请逐项审核，不标注的写明标在哪里')
   if (!dt.password) return ElMessage.warning('请输入签批密码')
   dt.saving = true
   try {
-    dt.row = await http.post(`/artworks/${a.value.id}/approve`, { checked: dt.checked, password: dt.password })
+    dt.row = await http.post(`/artworks/${a.value.id}/approve`, { items: reviewed(), password: dt.password })
     dt.password = ''
     ElMessage.success('已批准')
     load()
@@ -410,13 +485,15 @@ async function approve() {
   }
 }
 async function reject() {
+  if (Object.values(dt.items).some(noteMissing)) return ElMessage.warning('选了“要修改”或“不标注”的项目请写明说明')
+  const fix = checklist.value.filter((c) => dt.items[c.code]?.result === 'FIX').map((c) => `${c.label}：${dt.items[c.code].note.trim()}`).join('；').slice(0, 300)
   let note
   try {
-    note = (await ElMessageBox.prompt('写明退回原因。', `退回 ${a.value.artworkNo}`, { confirmButtonText: '退回', cancelButtonText: '不了', inputValidator: (v) => !!v?.trim() || '请写明原因' })).value
+    note = (await ElMessageBox.prompt('写明退回原因。', `退回 ${a.value.artworkNo}`, { confirmButtonText: '退回', cancelButtonText: '不了', inputValue: fix, inputValidator: (v) => (!!v?.trim() && v.length <= 300) || '请写明原因，300 字以内' })).value
   } catch {
     return
   }
-  dt.row = await http.post(`/artworks/${a.value.id}/reject`, { note })
+  dt.row = await http.post(`/artworks/${a.value.id}/reject`, { note, items: reviewed() })
   ElMessage.success('已退回')
   load()
 }
@@ -432,6 +509,11 @@ async function reject() {
 .sub-head { margin: 14px 0 6px; }
 .sub-head.row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ok { color: var(--el-color-success); }
+.makers { margin: 4px 0; padding-left: 18px; line-height: 1.8; }
+.label-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 0; border-top: 1px solid var(--lg-stroke); }
+.label-text { flex: 1 1 280px; line-height: 1.5; }
+.label-note { flex-basis: 100%; }
+.foot-note { margin-right: 12px; }
 .ing { line-height: 1.7; }
 .checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 2px 16px; }
 </style>

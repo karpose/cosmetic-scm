@@ -105,6 +105,14 @@ class GmpEvidenceTest {
     @Test
     void releasedProductsRequireArtworkEvidenceForLinkedPackaging() {
         LocalDate day = time.today();
+        // 示例放行时精华液的包材没有设计稿：标签上的生产企业要人工核对，不算问题
+        var manual = item(14, day);
+        assertThat(manual.level()).isEqualTo("INFO");
+        assertThat(manual.details().toString()).contains("没有批准过的标签设计稿，请人工核对");
+        // V71 以前的放行没有核对结果，同样只提示
+        db.update("update quality_decision set label_status = null");
+        assertThat(item(14, day).level()).isEqualTo("INFO");
+        db.update("update quality_decision set label_status = 'OK' where stage = 'MARKET_RELEASE'");
         db.update("update label_artwork set pk_item_id = (select id from item where code = 'PK-BTL-001')");
         assertThat(item(14, day).level()).isEqualTo("OK");
         // 包材放行之后才批准的设计稿：放行时无稿可核，不算缺记录

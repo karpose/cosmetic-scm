@@ -829,10 +829,13 @@ public class ReportService {
         artworks.listAll().forEach(a -> rows.add(row(
                 a.artworkNo(), a.versionNo(), a.pkCode(), a.pkName(), a.fgCode(), a.fgName(),
                 a.formulaVersionNo() == null ? null : "V" + a.formulaVersionNo(), a.statusLabel(),
-                a.stale() ? "是（需重评）" : "否", a.changeNo(), a.changeNote(),
+                a.stale() ? "是（需重评）" : "否", a.makerMark() == null ? "未登记" : a.makers().isEmpty() ? "不标注"
+                        : a.makers().stream().map(com.cosmetic.scm.plm.ArtworkService.MakerView::name).collect(java.util.stream.Collectors.joining("、")),
+                a.checks().stream().filter(c -> c.note() != null).map(c -> c.label() + "：" + c.resultLabel() + "，" + c.note()).collect(java.util.stream.Collectors.joining("；")),
+                a.changeNo(), a.changeNote(),
                 a.createdBy(), a.createdAt(), a.approvedBy(), a.approvedAt())));
         return new Table("标签设计稿台账", List.of("设计稿编号", "版本", "包材编码", "包材名称", "成品编码", "成品名称",
-                "对应配方", "状态", "配方变更失效", "关联变更", "变更说明", "提交人", "提交时间", "批准人", "批准时间"), rows);
+                "对应配方", "状态", "配方变更失效", "标注的生产企业", "审核说明", "关联变更", "变更说明", "提交人", "提交时间", "批准人", "批准时间"), rows);
     }
 
     private Table artworkComplianceReport() {
