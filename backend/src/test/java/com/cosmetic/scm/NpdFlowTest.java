@@ -180,11 +180,11 @@ class NpdFlowTest {
         long spec = ok(call(qa, "/api/quality/specs", Map.of("itemId", fg, "changeNote", "首版", "lines", List.of(Map.of("name", "外观"))))).get("id").asLong();
         ok(call(qso, "/api/quality/specs/" + spec + "/approve", Map.of("password", PWD)));
         // 包材设计稿：提交了还不算，批准后才算
-        long art = ok(call(qa, "/api/artworks", Map.of("pkItemId", pm[2], "fgItemId", fg, "changeNote", "首版"))).get("id").asLong();
+        long art = ok(call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pm[2], "fgItemId", fg, "changeNote", "首版"))).get("id").asLong();
         assertThat(read(qa, base).get("checks").toString()).contains("配方里的包材还没有已批准的设计稿");
         mvc.perform(multipart("/api/attachments").file(new MockMultipartFile("file", "art.pdf", "application/pdf", "%PDF-1.4 art".getBytes(StandardCharsets.UTF_8)))
                 .param("ownerType", "LABEL_ARTWORK").param("ownerId", String.valueOf(art)).header("Authorization", "Bearer " + qa)).andExpect(status().isOk());
-        ok(call(qso, "/api/artworks/" + art + "/approve", Map.of("checked", List.of("INGREDIENTS", "FILING", "NET", "USAGE", "WARNING", "COMPANY", "BATCH"), "password", PWD)));
+        ok(call(qso, "/api/artworks/" + art + "/approve", LabelSteps.approve(PWD)));
         assertThat(read(qa, base).get("checks").toString()).contains("包材NPD-FG1 第 1 版 已批准");
         // 中试不通过不算
         ok(call(qa, base + "/trials", trial("PILOT", v1, "FAIL")));

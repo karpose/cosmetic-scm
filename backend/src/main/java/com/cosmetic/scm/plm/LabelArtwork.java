@@ -3,6 +3,7 @@ package com.cosmetic.scm.plm;
 import java.time.LocalDateTime;
 
 import com.cosmetic.scm.domain.ArtworkStatus;
+import com.cosmetic.scm.domain.LabelMakerMark;
 
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -44,7 +45,7 @@ public class LabelArtwork {
 
     private String changeNote;
 
-    /** 批准时勾选的评审项，逗号分隔。 */
+    /** V71 以前批准时勾选的评审项，逗号分隔；之后逐项结果在 label_artwork_check。 */
     private String checklist;
 
     private String rejectNote;
@@ -59,4 +60,8 @@ public class LabelArtwork {
 
     /** 关联的变更，改版时用。 */
     private Long changeId;
+
+    /** 标签上怎么标注生产企业；V71 以前的为空，待补登。 */
+    @Enumerated(EnumType.STRING)
+    private LabelMakerMark makerMark;
 }

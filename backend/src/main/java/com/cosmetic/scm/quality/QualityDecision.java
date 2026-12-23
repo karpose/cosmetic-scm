@@ -59,4 +59,10 @@ public class QualityDecision {
 
     /** 上市放行时受托厂负责人审核的核对结果（OemQsoRule.Status 的名称）。自产、期初和 V60 以前的放行为空。 */
     private String oemQsoStatus;
+
+    /** 上市放行时标签标注生产企业的核对结果（LabelMakerRule.Status 的名称）。期初批次和 V71 以前的放行为空。 */
+    private String labelStatus;
+
+    /** 核对没通过时，质量安全负责人写的人工核对说明。 */
+    private String labelNote;
 }

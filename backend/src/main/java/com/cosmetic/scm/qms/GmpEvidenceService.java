@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import com.cosmetic.scm.domain.rules.LabelMakerRule;
 import com.cosmetic.scm.domain.rules.OemQsoRule;
 import com.cosmetic.scm.oemcontract.OemRoster;
 import com.cosmetic.scm.oemqso.OemQsoRepository;
@@ -840,9 +841,31 @@ public class GmpEvidenceService {
                         + " 有现行设计稿，放行时无设计稿核对记录");
             }
         }
-        return new Evidence(14, problems.isEmpty() ? "OK" : "WARN", "期间内上市放行 " + products.size()
-                + " 批，缺出厂检验报告编号 " + missingReports + " 条，缺包材设计稿核对记录 " + (problems.size() - missingReports)
-                + " 处。标签内容请人工核对。", limit(problems));
+        int missingArtwork = problems.size() - missingReports;
+        // 标签标注的生产企业按放行时记下的结果：之后补登设计稿不改变结论
+        List<String> manual = new ArrayList<>();
+        Map<Long, Batch> made = released.stream().filter(b -> isFg(c, b) && b.getSourceType() == SourceType.MO).collect(Collectors.toMap(Batch::getId, b -> b));
+        int labelProblems = 0;
+        for (QualityDecision d : c.decisionsInPeriod()) {
+            Batch b = made.get(d.getBatchId());
+            if (b == null || d.getStage() != QcStage.MARKET_RELEASE || d.getDecision() != Decision.RELEASED || LabelMakerRule.Status.OK.name().equals(d.getLabelStatus())) {
+                continue;
+            }
+            String text = d.getLabelStatus() == null ? "放行时系统还没有核对标签上的生产企业" : LabelMakerRule.Status.valueOf(d.getLabelStatus()).getLabel();
+            if (d.getLabelNote() != null) {
+                manual.add(b.getBatchNo() + "：" + text + "，放行时人工核对：" + d.getLabelNote());
+            } else if (LabelMakerRule.Status.CHANGED.name().equals(d.getLabelStatus()) || LabelMakerRule.Status.NOT_LABELLED.name().equals(d.getLabelStatus())) {
+                labelProblems++;
+                problems.add(b.getBatchNo() + "：放行时" + text + "，没有人工核对说明");
+            } else {
+                manual.add(b.getBatchNo() + "：" + text + "，请人工核对");
+            }
+        }
+        List<String> details = new ArrayList<>(problems);
+        details.addAll(manual);
+        return new Evidence(14, !problems.isEmpty() ? "WARN" : manual.isEmpty() ? "OK" : "INFO", "期间内上市放行 " + products.size()
+                + " 批，缺出厂检验报告编号 " + missingReports + " 条，缺包材设计稿核对记录 " + missingArtwork
+                + " 处，标签生产企业有问题 " + labelProblems + " 批、要看人工核对的 " + manual.size() + " 批。标签其他内容按设计稿审核记录抽查。", limit(details));
     }
 
     /**
