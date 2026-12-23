@@ -1,5 +1,7 @@
 package com.cosmetic.scm.plm;
 
+import com.cosmetic.scm.master.MasterImportService.ImportResult;
+import com.cosmetic.scm.plm.RawMaterialImportService.ImportReq;
 import com.cosmetic.scm.plm.RawMaterialService.ApproveReq;
 import com.cosmetic.scm.plm.RawMaterialService.FilingNoteReq;
 import com.cosmetic.scm.plm.RawMaterialService.NoteReq;
@@ -30,6 +32,13 @@ public class RawMaterialController {
     private static final String QSO = "hasRole('QSO')";
 
     private final RawMaterialService service;
+    private final RawMaterialImportService imports;
+
+    @PostMapping("/import")
+    @PreAuthorize("hasAnyRole('MASTER_DATA','PURCHASE','QA','QSO')")
+    public ImportResult importRows(@Valid @RequestBody ImportReq req) {
+        return imports.importRows(req);
+    }
 
     @GetMapping
     public Overview overview() {

@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 
 import com.cosmetic.scm.attachment.AttachmentRepository;
@@ -157,30 +158,37 @@ public class RawMaterialService {
     @Transactional
     public ProfileView register(Long itemId, RegisterReq req) {
         Item item = lockMaterial(itemId);
-        List<RawMaterialComponent> lines = toComponents(req);
+        List<RawMaterialComponent> lines = toComponents(req, (number, message) -> {
+            throw new BizException(message);
+        });
         String maker = req.makerName().trim();
         String grade = blankToNull(req.grade());
         if (profiles.findByItemIdOrderByIdDesc(itemId).stream().anyMatch(p -> p.getStatus() == RawMaterialStatus.PENDING && sameSource(p, maker, grade))) {
             throw new BizException(item.getName() + " 已有一份“" + maker + "”同规格的资料待签批，请先签批或退回");
         }
-        RawMaterialProfile p = new RawMaterialProfile();
-        p.setProfileNo(docNo.next("RMF", time.today()));
-        p.setItemId(itemId);
-        p.setKind(req.kind());
-        p.setMakerName(maker);
-        p.setTradeName(blankToNull(req.tradeName()));
-        p.setGrade(grade);
-        p.setFileRef(blankToNull(req.fileRef()));
-        p.setUseLimits(blankToNull(req.useLimits()));
-        p.setNote(blankToNull(req.note()));
-        p.setStatus(RawMaterialStatus.PENDING);
-        p.setCreatedBy(currentUser.usernameOrSystem());
-        p.setCreatedAt(time.now());
+        RawMaterialProfile p = pendingProfile(itemId, req, docNo.next("RMF", time.today()), currentUser.usernameOrSystem(), time.now());
         profiles.save(p);
         lines.forEach(c -> c.setProfileId(p.getId()));
         components.saveAll(lines);
         audit.log("登记原料资料", p.getProfileNo(), describe(item, p, lines), p.getNote());
         return view(p);
+    }
+
+    static RawMaterialProfile pendingProfile(Long itemId, RegisterReq req, String profileNo, String by, LocalDateTime now) {
+        RawMaterialProfile p = new RawMaterialProfile();
+        p.setProfileNo(profileNo);
+        p.setItemId(itemId);
+        p.setKind(req.kind());
+        p.setMakerName(req.makerName().trim());
+        p.setTradeName(blankToNull(req.tradeName()));
+        p.setGrade(blankToNull(req.grade()));
+        p.setFileRef(blankToNull(req.fileRef()));
+        p.setUseLimits(blankToNull(req.useLimits()));
+        p.setNote(blankToNull(req.note()));
+        p.setStatus(RawMaterialStatus.PENDING);
+        p.setCreatedBy(by);
+        p.setCreatedAt(now);
+        return p;
     }
 
     /** 同一生产商、同一规格的旧资料随签批停用；生产商、规格或组成有变化的，记下要维护备案信息的成品。 */
@@ -266,55 +274,77 @@ public class RawMaterialService {
 
     // ---------- 内部 ----------
 
-    private List<RawMaterialComponent> toComponents(RegisterReq req) {
+    /** 组分从 1 编号，0 表示整份资料。登记遇错即抛出，导入则继续收集其余行的问题。 */
+    static List<RawMaterialComponent> toComponents(RegisterReq req, BiConsumer<Integer, String> error) {
         List<ComponentReq> list = req.components() == null ? List.of() : req.components();
         boolean compound = req.kind() == RawMaterialKind.COMPOUND;
         if (compound && list.size() < 2) {
-            throw new BizException("复配原料要列出全部组分和含量，至少 2 个");
-        }
-        if (!compound && req.kind() != RawMaterialKind.FRAGRANCE && !list.isEmpty()) {
-            throw new BizException(req.kind().getLabel() + "不用列组分；有两种以上成分的请选“复配原料”");
+            error.accept(0, "复配原料要列出全部组分和含量，至少 2 个");
         }
         List<RawMaterialComponent> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         BigDecimal sum = BigDecimal.ZERO;
+        boolean complete = true;
         for (ComponentReq c : list) {
-            String no = "第 " + (out.size() + 1) + " 个组分";
+            int number = out.size() + 1;
+            String no = "第 " + number + " 个组分";
+            if (req.kind() == RawMaterialKind.SINGLE || req.kind() == RawMaterialKind.WATER) {
+                error.accept(number, req.kind().getLabel() + "不用列组分；有两种以上成分的请选“复配原料”");
+            }
             RawMaterialComponent line = new RawMaterialComponent();
-            line.setLineNo(out.size() + 1);
-            line.setCnName(c.cnName().trim());
-            line.setInciName(c.inciName().trim());
+            line.setLineNo(number);
+            line.setCnName(Objects.toString(c.cnName(), "").trim());
+            line.setInciName(Objects.toString(c.inciName(), "").trim());
             line.setInciKey(RegulatoryService.key(c.inciName()));
-            if (line.getInciKey().isEmpty() || line.getInciKey().length() > 200) {
-                throw new BizException(no + "的 INCI 名称不能用，请核对");
+            if (!line.getInciName().isEmpty() && (line.getInciKey().isEmpty() || line.getInciKey().length() > 200)) {
+                error.accept(number, no + "的 INCI 名称不能用，请核对");
             }
             if (c.casNo() != null && !c.casNo().isBlank()) {
-                line.setCasNo(CasNumber.normalize(c.casNo()).orElseThrow(() -> new BizException(no + "的 CAS 号 " + c.casNo().trim() + " 格式或校验位不对")));
+                line.setCasNo(CasNumber.normalize(c.casNo()).orElse(null));
+                if (line.getCasNo() == null) {
+                    error.accept(number, no + "的 CAS 号 " + c.casNo().trim() + " 格式或校验位不对");
+                }
             }
-            if (!seen.add(line.getInciKey()) || line.getCasNo() != null && !seen.add(line.getCasNo())) {
-                throw new BizException(no + "（" + line.getCnName() + "）和前面的重复，请合并成一行");
+            boolean duplicateInci = !line.getInciKey().isEmpty() && !seen.add(line.getInciKey());
+            boolean duplicateCas = line.getCasNo() != null && !seen.add(line.getCasNo());
+            if (duplicateInci || duplicateCas) {
+                error.accept(number, no + "（" + line.getCnName() + "）和前面的重复，请合并成一行");
             }
-            if (c.maxPct() != null && c.maxPct().compareTo(c.pct()) < 0) {
-                throw new BizException(no + "的含量上限不能小于含量");
+            if (c.pct() == null) {
+                complete = false;
+            } else {
+                if (c.maxPct() != null && c.maxPct().compareTo(c.pct()) < 0) {
+                    error.accept(number, no + "的含量上限不能小于含量");
+                }
+                sum = sum.add(c.pct());
             }
             line.setPct(c.pct());
             line.setMaxPct(c.maxPct());
-            sum = sum.add(c.pct());
             out.add(line);
         }
         String total = sum.stripTrailingZeros().toPlainString();
-        if (compound && sum.subtract(HUNDRED).abs().compareTo(SUM_TOLERANCE) > 0) {
-            throw new BizException("组分含量合计是 " + total + "%，应为 100%。请核对有没有漏列溶剂、防腐剂等组分");
-        }
-        if (sum.subtract(HUNDRED).compareTo(SUM_TOLERANCE) > 0) {
-            throw new BizException("组分含量合计是 " + total + "%，不能超过 100%");
+        if (complete && compound && sum.subtract(HUNDRED).abs().compareTo(SUM_TOLERANCE) > 0) {
+            error.accept(0, "组分含量合计是 " + total + "%，应为 100%。请核对有没有漏列溶剂、防腐剂等组分");
+        } else if (complete && sum.subtract(HUNDRED).compareTo(SUM_TOLERANCE) > 0) {
+            error.accept(0, "组分含量合计是 " + total + "%，不能超过 100%");
         }
         return out;
     }
 
-    /** 生产商和规格都相同的算同一来源，不分大小写。 */
+    /** 登记查重、签批替代和导入分组都按同一来源判断。 */
+    record Source(String maker, String grade) {
+        Source {
+            maker = RegulatoryService.key(maker);
+            grade = RegulatoryService.key(grade);
+        }
+    }
+
+    static Source sourceOf(RawMaterialProfile p) {
+        return new Source(p.getMakerName(), p.getGrade());
+    }
+
     private static boolean sameSource(RawMaterialProfile p, String maker, String grade) {
-        return RegulatoryService.key(p.getMakerName()).equals(RegulatoryService.key(maker)) && RegulatoryService.key(p.getGrade()).equals(RegulatoryService.key(grade));
+        return sourceOf(p).equals(new Source(maker, grade));
     }
 
     private static Set<String> content(List<RawMaterialComponent> list) {
@@ -397,7 +427,7 @@ public class RawMaterialService {
         }).toList();
     }
 
-    private static String blankToNull(String s) {
+    static String blankToNull(String s) {
         return s == null || s.isBlank() ? null : s.trim();
     }
 

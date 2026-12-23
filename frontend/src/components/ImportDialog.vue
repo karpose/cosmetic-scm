@@ -26,7 +26,7 @@
         <template v-if="result">
           <el-tag v-if="!issues.length" type="success" disable-transitions>预检通过：{{ spec.unit ? `${result.created} ${spec.unit}` : spec.sign ? `${result.created} 个批次` : `新增 ${result.created}，修改 ${result.updated}` }}{{ result.skipped ? `，已有 ${result.skipped} 条跳过` : '' }}</el-tag>
           <el-tag v-if="!issues.length && result.outOfRange" type="danger" disable-transitions>超限 {{ result.outOfRange }} 条{{ result.newExcursions ? `，新的超限 ${result.newExcursions} 次，各生成一份偏差` : '，并入还没关闭的超限' }}</el-tag>
-          <el-tag v-else type="danger" disable-transitions>{{ issues.length }} 处问题，修改文件后重新上传</el-tag>
+          <el-tag v-if="issues.length" type="danger" disable-transitions>{{ issues.length }} 处问题，修改文件后重新上传</el-tag>
         </template>
         <el-tag v-else-if="parseErrors.length" type="danger" disable-transitions>{{ parseErrors.length }} 处格式问题</el-tag>
       </div>
@@ -142,6 +142,8 @@ const datetime = (label) => (v) => {
 // 读数可能带单位：22.5℃、22.5°C、55%RH
 const reading = (label) => (v) => num(label)(String(v ?? '').replace(/℃|°\s*c|%\s*rh|rh/gi, ''))
 
+const RAW_MATERIAL_KIND = { SINGLE: '单一成分', COMPOUND: '复配原料', FRAGRANCE: '香精', WATER: '生产用水' }
+
 const SPECS = {
   items: {
     title: '物料', url: '/import/items', listUrl: '/items', file: '物料导入模板.csv',
@@ -192,6 +194,24 @@ const SPECS = {
       { header: '物料编码', key: 'itemCode', conv: text, example: 'RM-GLY-010' },
       { header: '单耗', key: 'qtyPer', conv: num('单耗'), example: '0.0015' },
       { header: '供料方式', key: 'supplyMode', conv: enumOf('供料方式', { BRAND: '品牌供料', OEM: '工厂代采' }, true), show: (v) => ({ BRAND: '品牌供料', OEM: '工厂代采' }[v]), example: '品牌供料' }
+    ]
+  },
+  rawMaterials: {
+    title: '原料资料', url: '/raw-materials/import', file: '原料资料导入模板.csv', codeKey: 'itemCode', required: ['itemCode', 'kind', 'makerName'], unit: '份原料资料',
+    hint: '一个组分写一行，同一物料、生产商和质量规格合成一份资料。单一成分和生产用水只写一行，组分列留空。复配原料的组分含量合计应为 100%。香精可只写一行不列组分。导入后资料待签批，请逐份上传安全信息文件（生产用水除外），由质量安全负责人签批后生效。全成或全不成，一次最多 5000 行。',
+    columns: [
+      { header: '物料编码', key: 'itemCode', conv: text, example: 'RM-EXAMPLE' },
+      { header: '类型', key: 'kind', conv: enumOf('类型', RAW_MATERIAL_KIND, true), show: (v) => RAW_MATERIAL_KIND[v], example: '香精' },
+      { header: '生产商', key: 'makerName', conv: text, example: '示例香料厂' },
+      { header: '商品名', key: 'tradeName', conv: text, example: '示例香精' },
+      { header: '质量规格', key: 'grade', conv: text, example: '规格 A' },
+      { header: '安全信息文件', key: 'fileRef', conv: text, example: '示例文件 V1' },
+      { header: '使用限制', key: 'useLimits', conv: text, example: '请按安全信息文件填写' },
+      { header: '组分中文名', key: 'cnName', conv: text, example: '示例组分' },
+      { header: '组分 INCI', key: 'inciName', conv: text, example: 'Example Ingredient' },
+      { header: 'CAS 号', key: 'casNo', conv: text, example: '' },
+      { header: '复配百分比', key: 'pct', conv: num('复配百分比'), example: '10' },
+      { header: '含量上限', key: 'maxPct', conv: num('含量上限'), example: '12' }
     ]
   },
   regulated: {
