@@ -37,7 +37,8 @@ public enum OwnerType {
     HEALTH_CHECK("健康检查"),
     TRAINING_SESSION("培训记录"),
     QSO_EVALUATION("质量安全负责人考核评估"),
-    CAUSE_CHECK("有因启动自查");
+    CAUSE_CHECK("有因启动自查"),
+    CONSISTENCY_REVIEW("生产一致性审核");
 
     private final String label;
 

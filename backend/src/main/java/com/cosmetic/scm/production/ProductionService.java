@@ -97,6 +97,7 @@ public class ProductionService {
     private final com.cosmetic.scm.quality.QualitySpecRepository qualitySpecs;
     private final com.cosmetic.scm.oemsupply.OemSpecAckRepository oemSpecAcks;
     private final com.cosmetic.scm.recall.RecallRepository recalls;
+    private final com.cosmetic.scm.plm.ConsistencyChecks consistency;
 
     /** 打开后，委托单必须有覆盖这个成品的有效委托生产合同（默认只提醒）。 */
     @org.springframework.beans.factory.annotation.Value("${scm.oem.require-contract-for-order:false}")
@@ -532,6 +533,8 @@ public class ProductionService {
             throw new BizException(mo.getMoNo() + " 当前状态为" + mo.getStatus().getLabel() + "，不能发料");
         }
         com.cosmetic.scm.recall.RecallStops.requireNone(recalls, mo.getFgItemId(), lookup.item(mo.getFgItemId()).getName(), "发料");
+        // 首次生产前的一致性审核（主体责任规定第十七条）：不一致的不能发料，没有有效审核的默认只写进审计和总览
+        String consistencyNote = consistency.requireForIssue(lookup.item(mo.getFgItemId()), lookup.partner(mo.getFactoryId()), mo.getMoNo());
         List<Requirement> reqs = requirements(mo);
         if (requireSpecAck && mo.getMoType() == MoType.OEM) {
             requireSpecAcks(mo, reqs);
@@ -585,7 +588,7 @@ public class ProductionService {
         orders.save(mo);
         mes.createRecord(mo);
         String oemNote = (oemWh != null && !detail.isEmpty()) ? "（入 " + oemWh.getName() + "）" : "";
-        audit.log("生产发料", mo.getMoNo(), (detail.isEmpty() ? "无品牌供料物料" : String.join("，", detail)) + oemNote);
+        audit.log("生产发料", mo.getMoNo(), (detail.isEmpty() ? "无品牌供料物料" : String.join("，", detail)) + oemNote + consistencyNote);
         return toView(mo, lookup.itemMap(), lookup.partnerMap(), Map.of());
     }
 

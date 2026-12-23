@@ -121,6 +121,7 @@ public class GmpEvidenceService {
     private final ProductFilingRepository filings;
     private final com.cosmetic.scm.plm.AnnualReportRepository annualReports;
     private final com.cosmetic.scm.plm.FilingReviewRepository filingReviews;
+    private final com.cosmetic.scm.plm.ConsistencyChecks consistency;
     private final com.cosmetic.scm.oemcontract.OemContractRepository oemContracts;
     private final com.cosmetic.scm.oemcontract.OemContractProductRepository oemContractProducts;
     private final com.cosmetic.scm.master.BomRepository boms;
@@ -372,27 +373,32 @@ public class GmpEvidenceService {
         List<String> problems = unauthorizedQso(cur, internal);
         // 主体责任规定第十六条：注册备案资料、年度报告提交前由质量安全负责人审核
         List<String> filing = com.cosmetic.scm.plm.AnnualReportChecks.problems(filings, annualReports, filingReviews, c.items(), c.from(), c.to(), c.today());
+        // 第十七条：首次生产前和定期的生产一致性审核
+        LocalDate asOf = c.to().isAfter(c.today()) ? c.today() : c.to();
+        List<String> consistent = consistency.problems(c.orders(), c.items(), c.partners(), c.start(), c.end(), asOf);
         if (cur == null) {
             details.addAll(problems);
             details.addAll(filing);
+            details.addAll(consistent);
             return new Evidence(4, "WARN", "还没有登记生效的质量安全负责人任职档案（专业、经验年限、任命文件）。", limit(details));
         }
         details.add(cur.getPersonName() + "（" + cur.getUsername() + "）：" + cur.getMajorField().getLabel()
                 + (cur.getMajorDetail() == null ? "" : " " + cur.getMajorDetail()) + "，经验 " + cur.getYearsExperience() + " 年，" + cur.getAppointedOn() + " 任职");
         details.addAll(problems);
-        QsoReportService.Check report = qsoReportService.check(c.to().isAfter(c.today()) ? c.today() : c.to());
+        QsoReportService.Check report = qsoReportService.check(asOf);
         details.add(report.detail());
         report.unreceived().forEach(r -> details.add("报告 " + r.reportNo() + "（" + r.reportOn() + "）待法定代表人签收"));
-        LocalDate asOf = c.to().isAfter(c.today()) ? c.today() : c.to();
         QsoEvaluationService.Check evaluation = qsoEvaluationService.check(asOf);
         details.add(evaluation.detail());
         details.add(evaluation.lastYearDetail());
         details.addAll(filing);
-        boolean ok = problems.isEmpty() && report.ok() && filing.isEmpty() && evaluation.ok() && !evaluation.lastYearShort();
+        details.addAll(consistent);
+        boolean ok = problems.isEmpty() && report.ok() && filing.isEmpty() && consistent.isEmpty() && evaluation.ok() && !evaluation.lastYearShort();
         return new Evidence(4, ok ? "OK" : "WARN", (problems.isEmpty() ? "现任质量安全负责人有任职档案，有质量安全负责人角色的账号都是现任或有生效授权。"
                 : problems.size() + " 个账号有质量安全负责人角色，却不是现任也没有生效授权。") + report.detail() + evaluation.detail()
                 + (evaluation.lastYearShort() ? evaluation.lastYearDetail() : "")
-                + (filing.isEmpty() ? "期间内提交的注册备案资料都有提交前审核记录，没有漏报的年度报告。" : "注册备案资料审核和年度报告有 " + filing.size() + " 处要注意。") + "其他履职情况请人工核对。", limit(details));
+                + (filing.isEmpty() ? "期间内提交的注册备案资料都有提交前审核记录，没有漏报的年度报告。" : "注册备案资料审核和年度报告有 " + filing.size() + " 处要注意。")
+                + (consistent.isEmpty() ? "期间内投产的委托产品没有发现生产一致性审核缺漏。" : "生产一致性审核有 " + consistent.size() + " 处要注意。") + "其他履职情况请人工核对。", limit(details));
     }
 
     /** 第 5 项：协助履职授权和监督记录。 */
