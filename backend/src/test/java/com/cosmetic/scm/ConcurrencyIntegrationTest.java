@@ -211,6 +211,8 @@ class ConcurrencyIntegrationTest {
     @Autowired com.cosmetic.scm.complaint.ComplaintService complaintService;
     @Autowired com.cosmetic.scm.complaint.VigilanceStaffService vigilanceStaff;
     @Autowired com.cosmetic.scm.qms.CauseCheckService causeChecks;
+    @Autowired com.cosmetic.scm.plm.ConsistencyReviewService consistency;
+    @Autowired com.cosmetic.scm.plm.ConsistencyReviewRepository consistencyReviews;
 
     @Test
     void complaintStepsAndCauseCheckTakeEffectOnlyOnce() throws Exception {
@@ -577,6 +579,30 @@ class ConcurrencyIntegrationTest {
         assertThat(master.bomLines(fgId[0])).hasSize(1);
         assertThat(formulaVersions.findByFgItemIdOrderByVersionNoDesc(fgId[0]).stream()
                 .filter(x -> x.getStatus() == com.cosmetic.scm.domain.FormulaStatus.EFFECTIVE)).hasSize(1);
+    }
+
+    /** 同时送审只成一份；同时审核只成一次，不一致的只生成一份偏差。 */
+    @Test
+    void consistencyReviewIsSubmittedAndConcludedOnce() throws Exception {
+        // 用新成品：留下“不一致”的结论会拦住别的用例发料
+        String code = "FG-YZ-" + System.nanoTime() % 100000;
+        var fgId = new Long[1];
+        as("admin", () -> {
+            fgId[0] = master.createItem(new com.cosmetic.scm.master.MasterDtos.ItemReq(code, "并发一致性", com.cosmetic.scm.domain.ItemType.FG, "瓶", null, null,
+                    false, 36, "备案" + code, new BigDecimal("30"), true, null, null)).getId();
+            imports.importBoms(new com.cosmetic.scm.master.MasterImportService.BomImportReq(List.of(
+                    new com.cosmetic.scm.master.MasterImportService.BomImportRow(code, "RM-GLY-002", new BigDecimal("0.001"), SupplyMode.BRAND)), false));
+        });
+        Long fg = fgId[0];
+        Long factory = partners.findAll().stream().filter(p -> "OEM-A3".equals(p.getCode())).findFirst().orElseThrow().getId();
+        var req = new com.cosmetic.scm.plm.ConsistencyReviewService.CreateReq(fg, factory, "并发工艺规程", null);
+        assertThat(race("prod1", i -> consistency.create(req))).isEqualTo(1);
+        Long id = consistencyReviews.findByStatusOrderById(com.cosmetic.scm.domain.ConsistencyStatus.PENDING).stream()
+                .filter(r -> r.getFgItemId().equals(fg) && r.getFactoryId().equals(factory)).findFirst().orElseThrow().getId();
+        var bad = new com.cosmetic.scm.plm.ConsistencyReviewService.ReviewReq(java.util.Arrays.stream(com.cosmetic.scm.domain.ConsistencyItem.values())
+                .map(x -> new com.cosmetic.scm.plm.ConsistencyReviewService.ItemReq(x, false, "对不上")).toList(), null, "暂停投产", com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD);
+        assertThat(race("qso1", i -> consistency.review(id, bad))).isEqualTo(1);
+        assertThat(deviationRepo.findAll().stream().filter(d -> d.getDescription().contains("已采取的措施：暂停投产") && d.getTitle().startsWith(code))).hasSize(1);
     }
 
     /** 这个竞态窗口很小，单跑一轮几乎测不出来（CI 上才偶发），所以连续多轮。 */

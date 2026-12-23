@@ -136,6 +136,13 @@ public class LabelChecks {
         return out;
     }
 
+    /** 一个成品的现行设计稿和指定生产方的核对，生产一致性审核时参考。 */
+    public LabelMakerRule.Result forFactory(Long fgItemId, Partner factory) {
+        List<LabelArtwork> list = artworks.findByFgItemIdInAndStatus(Set.of(fgItemId), ArtworkStatus.APPROVED);
+        Content content = load(list);
+        return LabelMakerRule.check(maker(factory), list.stream().map(a -> label(a, false, content)).toList());
+    }
+
     private record Content(Map<Long, LabelArtwork> byId, Map<Long, List<LabelArtworkMaker>> makers, Map<Long, List<LabelArtworkCheck>> checks) {
     }
 

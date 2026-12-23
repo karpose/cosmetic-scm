@@ -59,6 +59,7 @@ planning.PlanningService -> master.MasterService
 plm.ArtworkService -> master.MasterService
 plm.ComplianceController -> master.RegulatoryService
 plm.ComplianceService -> master.MasterService
+plm.ConsistencyReviewService -> qms.DeviationService
 plm.DocChangeController -> analytics.QualityGovernanceService
 plm.FormulaService -> master.MasterService
 plm.NpdService -> master.MasterService

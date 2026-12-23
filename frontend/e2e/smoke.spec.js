@@ -597,6 +597,56 @@ test('备案资料：送审、退回整改、审核通过才能登记提交；�
   expect(await axe(page.locator('main'))).toEqual([])
 })
 
+test('生产一致性审核：送审，不一致生成偏差，重新审核一致', async ({ page }) => {
+  const axe = async (el) => {
+    await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+    return el.evaluate(async (e) => (await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((v) => `${v.id}：${v.nodes[0].target[0]}`))
+  }
+  const pane = page.locator('.consistency')
+  const record = pane.locator('.el-card').last().locator('.el-table__row').filter({ hasText: 'FG-CRM-002' }).first()
+  const dt = page.getByRole('dialog', { name: /^一致性审核：/ })
+  const submit = async () => {
+    await login(page, 'qa1')
+    await page.goto('/formulas?tab=consistency')
+    await pane.getByRole('button', { name: /^送审 FG-CRM-002 自有工厂/ }).click()
+    const cr = dialog(page, '一致性审核送审')
+    await cr.locator('#cs-basis').fill('E2E 面霜工艺规程 第 1 版')
+    expect(await axe(cr)).toEqual([])
+    await cr.getByRole('button', { name: '送质量安全负责人审核' }).click()
+    await toast(page, '已送审')
+    await expect(dt).toContainText('等质量安全负责人审核')
+  }
+  const review = async (bad) => {
+    await login(page, 'qso1')
+    await page.goto('/formulas?tab=consistency')
+    await record.getByRole('button', { name: '审核' }).click()
+    await expect(dt).toContainText('送审时写明的工艺依据：E2E 面霜工艺规程 第 1 版')
+    for (const g of await dt.getByRole('radiogroup').all()) await g.getByText('一致', { exact: true }).click()
+    if (bad) {
+      await dt.getByRole('radiogroup', { name: '产品标签审核结果' }).getByText('不一致', { exact: true }).click()
+      await dt.getByLabel('产品标签说明').fill('E2E 标签成分表是旧版')
+      await dt.locator('#cs-measures').fill('E2E 暂停投产')
+      expect(await axe(dt)).toEqual([])
+    }
+    await dt.locator('#cs-pwd').fill(DEMO)
+    await dt.getByRole('button', { name: bad ? '签批不一致' : '签批审核一致' }).click()
+  }
+  await submit()
+  await review(true)
+  await toast(page, '已签批不一致')
+  await expect(dt).toContainText('已生成重大偏差')
+  await expect(dt).toContainText('E2E 标签成分表是旧版')
+  await submit()
+  await review(false)
+  await toast(page, '审核一致，已签批')
+  await dt.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(record).toContainText('一致')
+  expect(await axe(page.locator('main'))).toEqual([])
+  await page.setViewportSize({ width: 390, height: 844 })
+  await record.getByRole('button', { name: '详情' }).click()
+  await expect(dt).toContainText('E2E 面霜工艺规程')
+})
+
 test('偏差：CAPA 验证有效后才能关闭，完成人不能验证自己的', async ({ page }) => {
   await login(page, 'prod1')
   const batch = (await api(page, '/stock')).find((s) => s.itemType === 'FG').batchNo
