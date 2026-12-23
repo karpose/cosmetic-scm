@@ -69,8 +69,15 @@ public class ArtworkController {
 
     @PostMapping("/{id}/reject")
     @PreAuthorize("hasRole('QSO')")
-    public ArtworkService.ArtworkView reject(@PathVariable Long id, @Valid @RequestBody ArtworkService.NoteReq req) {
+    public ArtworkService.ArtworkView reject(@PathVariable Long id, @Valid @RequestBody ArtworkService.RejectReq req) {
         return artworks.reject(id, req);
+    }
+
+    /** 补登或更正标签上标注的生产企业。 */
+    @PostMapping("/{id}/makers")
+    @PreAuthorize("hasRole('QSO')")
+    public ArtworkService.ArtworkView declareMakers(@PathVariable Long id, @Valid @RequestBody ArtworkService.MakersReq req) {
+        return artworks.declareMakers(id, req);
     }
 
     /** 设计稿详情：打样记录和按这一版放行的包材批次。 */

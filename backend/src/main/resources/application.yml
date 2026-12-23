@@ -98,6 +98,9 @@ scm:
     require-qso-review-for-release: ${SCM_OEM_REQUIRE_QSO_REVIEW_FOR_RELEASE:false}
     # 有在做的委托单、超过这么多天没有监督记录的受托厂进总览待办（1–3650）
     supervision-interval-days: ${SCM_OEM_SUPERVISION_INTERVAL_DAYS:90}
+  label:
+    # 打开后，标签上的生产企业没核对清楚的，要写人工核对说明才能上市放行；确定印错的不管开关都不能放行
+    require-check-for-release: ${SCM_LABEL_REQUIRE_CHECK_FOR_RELEASE:false}
   recall:
     # 有过出库、超过这么多个月没有审核过的召回演练进总览待办，GMP 自查第 24 项同一周期（1–120）
     drill-interval-months: ${SCM_RECALL_DRILL_INTERVAL_MONTHS:12}

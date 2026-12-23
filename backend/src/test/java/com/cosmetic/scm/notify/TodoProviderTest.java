@@ -102,6 +102,7 @@ class TodoProviderTest {
         assertRoles("FILING_REVIEW", Role.QSO);
         assertRoles("FILING_FIX", Role.MASTER_DATA, Role.QA);
         assertRoles("ANNUAL_REPORT_DUE", Role.MASTER_DATA, Role.QA, Role.QSO);
+        assertRoles("LABEL_MAKER", Role.MASTER_DATA, Role.QA, Role.QSO);
         assertRoles("QSO_REPORT_RECEIPT", Role.ADMIN, Role.QSO);
     }
 

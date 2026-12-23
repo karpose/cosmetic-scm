@@ -38,8 +38,6 @@ import org.springframework.test.web.servlet.ResultActions;
 class ChangeArtworkLinkTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
-    private static final List<String> ALL = List.of("INGREDIENTS", "FILING", "NET", "USAGE", "WARNING", "COMPANY", "BATCH");
-
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
 
@@ -83,7 +81,7 @@ class ChangeArtworkLinkTest {
     private void approve(String qa, String qso, long art) throws Exception {
         mvc.perform(multipart("/api/attachments").file(new MockMultipartFile("file", "art.pdf", "application/pdf", "%PDF-1.4 art".getBytes(StandardCharsets.UTF_8)))
                 .param("ownerType", "LABEL_ARTWORK").param("ownerId", String.valueOf(art)).header("Authorization", "Bearer " + qa)).andExpect(status().isOk());
-        ok(call(qso, "/api/artworks/" + art + "/approve", Map.of("checked", ALL, "password", PWD)));
+        ok(call(qso, "/api/artworks/" + art + "/approve", LabelSteps.approve(PWD)));
     }
 
     @Test
@@ -98,23 +96,23 @@ class ChangeArtworkLinkTest {
                 Map.of("itemId", rm, "qtyPer", new BigDecimal("0.01"), "supplyMode", "BRAND"), Map.of("itemId", pk, "qtyPer", BigDecimal.ONE, "supplyMode", "BRAND")))))).andExpect(status().isOk());
 
         // 首版不是改版，不用关联
-        long v1 = ok(call(qa, "/api/artworks", Map.of("pkItemId", pk, "fgItemId", fg, "changeNote", "首版"))).get("id").asLong();
+        long v1 = ok(call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pk, "fgItemId", fg, "changeNote", "首版"))).get("id").asLong();
         approve(qa, qso, v1);
 
         // 改版：没关联、关联了别的类型、关联了没批准的，都不行
-        call(qa, "/api/artworks", Map.of("pkItemId", pk, "fgItemId", fg, "changeNote", "改警示语")).andExpect(status().isBadRequest())
+        call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pk, "fgItemId", fg, "changeNote", "改警示语")).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message", containsString("改版要先关联")));
         long process = change(qa, qa, qso, "PROCESS", true);
-        call(qa, "/api/artworks", Map.of("pkItemId", pk, "fgItemId", fg, "changeNote", "改警示语", "changeId", process)).andExpect(status().isBadRequest())
+        call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pk, "fgItemId", fg, "changeNote", "改警示语", "changeId", process)).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message", containsString("只能关联标签、包材或配方变更")));
         long draft = change(qa, qa, qso, "LABEL", false);
-        call(qa, "/api/artworks", Map.of("pkItemId", pk, "fgItemId", fg, "changeNote", "改警示语", "changeId", draft)).andExpect(status().isBadRequest())
+        call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pk, "fgItemId", fg, "changeNote", "改警示语", "changeId", draft)).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message", containsString("批准后才能关联设计稿")));
         long label = change(qa, qa, qso, "LABEL", true);
         JsonNode opts = read(qa, "/api/changes/artwork-options");
         assertThat(opts.get("required").asBoolean()).isTrue();
         assertThat(opts.get("changes").toString()).contains("\"id\":" + label).doesNotContain("\"id\":" + process + ",").doesNotContain("\"id\":" + draft + ",");
-        JsonNode v2 = ok(call(qa, "/api/artworks", Map.of("pkItemId", pk, "fgItemId", fg, "changeNote", "改警示语", "changeId", label)));
+        JsonNode v2 = ok(call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pk, "fgItemId", fg, "changeNote", "改警示语", "changeId", label)));
         assertThat(v2.get("versionNo").asInt()).isEqualTo(2);
         String changeNo = read(qa, "/api/changes/" + label).get("change").get("changeNo").asText();
         assertThat(v2.get("changeNo").asText()).isEqualTo(changeNo);
@@ -134,7 +132,7 @@ class ChangeArtworkLinkTest {
                 .andExpect(jsonPath(boardState, org.hamcrest.Matchers.contains("READY_TO_CLOSE")));
         ok(call(qso, "/api/changes/" + label + "/close", Map.of("note", "完成", "password", PWD)));
         // 关闭后不能再关联
-        call(qa, "/api/artworks", Map.of("pkItemId", pk, "fgItemId", fg, "changeNote", "再改", "changeId", label)).andExpect(status().isBadRequest())
+        call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pk, "fgItemId", fg, "changeNote", "再改", "changeId", label)).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message", containsString("不能再关联设计稿")));
         assertThat(read(admin, "/api/audit?q=" + v2.get("artworkNo").asText()).toString()).contains("关联变更 " + changeNo);
     }

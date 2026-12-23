@@ -42,8 +42,6 @@ import org.springframework.test.web.servlet.ResultActions;
 class ArtworkFlowTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
-    private static final List<String> ALL = List.of("INGREDIENTS", "FILING", "NET", "USAGE", "WARNING", "COMPANY", "BATCH");
-
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired TimeProvider time;
@@ -95,39 +93,49 @@ class ArtworkFlowTest {
         mvc.perform(put("/api/boms/" + fg).header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("lines", List.of(
                 Map.of("itemId", rm, "qtyPer", new BigDecimal("0.01"), "supplyMode", "BRAND"), Map.of("itemId", pk, "qtyPer", BigDecimal.ONE, "supplyMode", "BRAND")))))).andExpect(status().isOk());
 
-        call(qa, "/api/artworks", Map.of("pkItemId", other, "fgItemId", fg, "changeNote", "x")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("不在")));
-        call(qa, "/api/artworks", Map.of("pkItemId", rm, "fgItemId", fg, "changeNote", "x")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("不是包材")));
-        call(login("purchase1", PWD), "/api/artworks", Map.of("pkItemId", pk, "fgItemId", fg, "changeNote", "x")).andExpect(status().isForbidden());
-        JsonNode v1 = ok(call(qa, "/api/artworks", Map.of("pkItemId", pk, "fgItemId", fg, "changeNote", "首版")));
+        call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", other, "fgItemId", fg, "changeNote", "x")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("不在")));
+        call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", rm, "fgItemId", fg, "changeNote", "x")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("不是包材")));
+        call(login("purchase1", PWD), "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pk, "fgItemId", fg, "changeNote", "x")).andExpect(status().isForbidden());
+        JsonNode v1 = ok(call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pk, "fgItemId", fg, "changeNote", "首版")));
         long id1 = v1.get("id").asLong();
         assertThat(v1.get("versionNo").asInt()).isEqualTo(1);
-        call(qa, "/api/artworks", Map.of("pkItemId", pk, "fgItemId", fg, "changeNote", "又一版")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("待签批")));
+        call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pk, "fgItemId", fg, "changeNote", "又一版")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("待签批")));
         assertThat(ok(mvc.perform(get("/api/dashboard").header("Authorization", "Bearer " + qso))).get("todos").toString()).contains("标签设计稿待评审");
 
         // 只有 QSO；评审项要全勾；要有文件
-        call(qa, "/api/artworks/" + id1 + "/approve", Map.of("checked", ALL, "password", PWD)).andExpect(status().isForbidden());
-        call(qso, "/api/artworks/" + id1 + "/approve", Map.of("checked", List.of("INGREDIENTS"), "password", PWD)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("警示用语")));
-        call(qso, "/api/artworks/" + id1 + "/approve", Map.of("checked", ALL, "password", PWD)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("设计稿文件")));
+        call(qa, "/api/artworks/" + id1 + "/approve", LabelSteps.approve(PWD)).andExpect(status().isForbidden());
+        call(qso, "/api/artworks/" + id1 + "/approve", LabelSteps.approveOnly(PWD, com.cosmetic.scm.domain.LabelCheckItem.INGREDIENTS)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("安全警示用语")));
+        call(qso, "/api/artworks/" + id1 + "/approve", LabelSteps.approve(PWD)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("设计稿文件")));
         upload(qa, id1);
-        JsonNode a1 = ok(call(qso, "/api/artworks/" + id1 + "/approve", Map.of("checked", ALL, "password", PWD)));
+        // 登记了不标注生产企业，这一项不能选符合；不标注要写在哪里；一致性等不能跳过；有要修改的只能退回
+        call(qso, "/api/artworks/" + id1 + "/approve", LabelSteps.approveListed(PWD)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("登记的是不标注")));
+        call(qso, "/api/artworks/" + id1 + "/approve", LabelSteps.approveWith(PWD, com.cosmetic.scm.domain.LabelCheckItem.STANDARD, "NA", null)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("标在哪里")));
+        call(qso, "/api/artworks/" + id1 + "/approve", LabelSteps.approveWith(PWD, com.cosmetic.scm.domain.LabelCheckItem.PROHIBITED, "NA", "x")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("必须审核")));
+        call(qso, "/api/artworks/" + id1 + "/approve", LabelSteps.approveWith(PWD, com.cosmetic.scm.domain.LabelCheckItem.NET, "FIX", "字太小")).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("请退回")));
+        call(qa, "/api/artworks/" + id1 + "/makers", Map.of("makerMark", "NONE", "note", "x", "password", PWD)).andExpect(status().isForbidden());
+        JsonNode a1 = ok(call(qso, "/api/artworks/" + id1 + "/approve", LabelSteps.approve(PWD)));
         assertThat(a1.get("status").asText()).isEqualTo("APPROVED");
-        assertThat(a1.get("checked").size()).isEqualTo(7);
+        assertThat(a1.get("checks").size()).isEqualTo(15);
 
         // 提交人不能自己批
-        long own = ok(call(qso, "/api/artworks", Map.of("pkItemId", pk, "fgItemId", fg, "changeNote", "第二版"))).get("id").asLong();
+        long own = ok(call(qso, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pk, "fgItemId", fg, "changeNote", "第二版"))).get("id").asLong();
         upload(qso, own);
-        call(qso, "/api/artworks/" + own + "/approve", Map.of("checked", ALL, "password", PWD)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("提交人")));
-        ok(call(qso, "/api/artworks/" + own + "/reject", Map.of("note", "换人提交")));
+        call(qso, "/api/artworks/" + own + "/approve", LabelSteps.approve(PWD)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("提交人")));
+        ok(call(qso, "/api/artworks/" + own + "/reject", Map.of("note", "换人提交", "items", List.of(Map.of("item", "NET", "result", "FIX", "note", "字太小")))));
+        assertThat(ok(mvc.perform(get("/api/artworks/" + own).header("Authorization", "Bearer " + qa))).at("/artwork/checks/0/note").asText()).isEqualTo("字太小");
 
         // 第 3 版批准，第 1 版替代
-        long id3 = ok(call(qa, "/api/artworks", Map.of("pkItemId", pk, "fgItemId", fg, "changeNote", "改了警示语"))).get("id").asLong();
+        long id3 = ok(call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pk, "fgItemId", fg, "changeNote", "改了警示语"))).get("id").asLong();
         upload(qa, id3);
-        ok(call(qso, "/api/artworks/" + id3 + "/approve", Map.of("checked", ALL, "password", PWD)));
+        ok(call(qso, "/api/artworks/" + id3 + "/approve", LabelSteps.approve(PWD)));
         String list = ok(mvc.perform(get("/api/artworks").header("Authorization", "Bearer " + qa))).toString();
         assertThat(list).contains("SUPERSEDED").contains("\"checklist\"");
 
         // 第 4 版提交后配方变了：第 3 版要重新评审，第 4 版不能批
-        long id4 = ok(call(qa, "/api/artworks", Map.of("pkItemId", pk, "fgItemId", fg, "changeNote", "第四版"))).get("id").asLong();
+        long id4 = ok(call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pk, "fgItemId", fg, "changeNote", "第四版"))).get("id").asLong();
         upload(qa, id4);
         long draft = ok(call(admin, "/api/plm/formulas/" + fg + "/draft", Map.of("changeNote", "调整用量", "lines", List.of(
                 Map.of("itemId", rm, "qtyPer", new BigDecimal("0.02"), "supplyMode", "BRAND"), Map.of("itemId", pk, "qtyPer", BigDecimal.ONE, "supplyMode", "BRAND"))))).get("id").asLong();
@@ -137,7 +145,7 @@ class ArtworkFlowTest {
         ok(call(qa, "/api/plm/filings/" + filing + "/submit", Map.of("submittedDate", time.today().toString())));
         ok(call(qa, "/api/plm/filings/" + filing + "/complete", Map.of("filingNo", "备案AW-V2", "filedDate", time.today().toString())));
         ok(call(qso, "/api/plm/versions/" + draft + "/approve", Map.of("password", PWD)));
-        call(qso, "/api/artworks/" + id4 + "/approve", Map.of("checked", ALL, "password", PWD)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("配方变了")));
+        call(qso, "/api/artworks/" + id4 + "/approve", LabelSteps.approve(PWD)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("配方变了")));
         assertThat(ok(mvc.perform(get("/api/dashboard").header("Authorization", "Bearer " + qa))).get("todos").toString()).contains("标签设计稿要重新评审").contains("物料AW-PK");
     }
 
@@ -172,9 +180,9 @@ class ArtworkFlowTest {
         long fg = item(admin, "AWR-FG", "FG");
         mvc.perform(put("/api/boms/" + fg).header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("lines", List.of(
                 Map.of("itemId", rm, "qtyPer", new BigDecimal("0.01"), "supplyMode", "BRAND"), Map.of("itemId", pk, "qtyPer", BigDecimal.ONE, "supplyMode", "BRAND")))))).andExpect(status().isOk());
-        long art = ok(call(qa, "/api/artworks", Map.of("pkItemId", pk, "fgItemId", fg, "changeNote", "首版"))).get("id").asLong();
+        long art = ok(call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pk, "fgItemId", fg, "changeNote", "首版"))).get("id").asLong();
         upload(qa, art);
-        ok(call(qso, "/api/artworks/" + art + "/approve", Map.of("checked", ALL, "password", PWD)));
+        ok(call(qso, "/api/artworks/" + art + "/approve", LabelSteps.approve(PWD)));
         assertThat(ok(mvc.perform(get("/api/artworks/current/" + pk).header("Authorization", "Bearer " + qa))).get("versionNo").asInt()).isEqualTo(1);
         mvc.perform(get("/api/artworks/current/" + plain).header("Authorization", "Bearer " + qa)).andExpect(status().isNoContent());
 
@@ -215,12 +223,12 @@ class ArtworkFlowTest {
         long fg = item(admin, "AWP-FG", "FG");
         mvc.perform(put("/api/boms/" + fg).header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("lines", List.of(
                 Map.of("itemId", rm, "qtyPer", new BigDecimal("0.01"), "supplyMode", "BRAND"), Map.of("itemId", pk, "qtyPer", BigDecimal.ONE, "supplyMode", "BRAND")))))).andExpect(status().isOk());
-        long art = ok(call(qa, "/api/artworks", Map.of("pkItemId", pk, "fgItemId", fg, "changeNote", "首版"))).get("id").asLong();
+        long art = ok(call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pk, "fgItemId", fg, "changeNote", "首版"))).get("id").asLong();
         // 没批准的设计稿不能打样
         call(buyer, "/api/artworks/" + art + "/proofs", Map.of("supplierId", 1, "proofDate", time.today().toString())).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message", containsString("只有已批准的现行版本")));
         upload(qa, art);
-        ok(call(qso, "/api/artworks/" + art + "/approve", Map.of("checked", ALL, "password", PWD)));
+        ok(call(qso, "/api/artworks/" + art + "/approve", LabelSteps.approve(PWD)));
 
         var sups = partners.findAll().stream().filter(x -> x.getKind() == com.cosmetic.scm.domain.PartnerKind.SUPPLIER).toList();
         long s1 = sups.get(0).getId();
@@ -297,9 +305,9 @@ class ArtworkFlowTest {
                 .andExpect(jsonPath("$.message", containsString("的签样")));
 
         // 换版：旧版不能再打样，旧版的签样不再是现行；按旧版放行的批次还能查到
-        long art2 = ok(call(qa, "/api/artworks", Map.of("pkItemId", pk, "fgItemId", fg, "changeNote", "改警示用语"))).get("id").asLong();
+        long art2 = ok(call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pk, "fgItemId", fg, "changeNote", "改警示用语"))).get("id").asLong();
         upload(qa, art2);
-        ok(call(qso, "/api/artworks/" + art2 + "/approve", Map.of("checked", ALL, "password", PWD)));
+        ok(call(qso, "/api/artworks/" + art2 + "/approve", LabelSteps.approve(PWD)));
         call(buyer, "/api/artworks/" + art + "/proofs", Map.of("supplierId", s1, "proofDate", today)).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message", containsString("已替代")));
         JsonNode old = ok(mvc.perform(get("/api/artworks/" + art).header("Authorization", "Bearer " + qa)));

@@ -2921,6 +2921,9 @@ test('留样地点：住所不需要报告，其他经营场所按首次留样�
   const rel = dialog(page, '成品上市放行')
   await expect(rel.locator('.el-form-item').filter({ hasText: '留样地点' }).locator('.el-select')).toContainText('品质部留样室（住所）')
   await expect(rel.getByText('存放位置')).toBeVisible()
+  // 精华液的包材没有设计稿：提示人工核对标签上的生产企业，默认不拦
+  await expect(rel.getByText('标签上的生产企业 · 没有设计稿')).toBeVisible()
+  await expect(rel.locator('#rel-label-note')).toBeVisible()
   await rel.getByRole('button', { name: '取消' }).click()
 })
 
@@ -3197,9 +3200,20 @@ test('标签设计稿：对照成分表逐项评审，上传文件后 QSO 批准
   const dt = page.getByRole('dialog', { name: /^设计稿 LA/ })
   await expect(dt.getByText('角鲨烷').first()).toBeVisible()
   await expect(dt.getByRole('button', { name: '批准', exact: true })).toBeDisabled()
-  for (const label of ['全成分表与生效配方一致', '备案或注册编号正确', '净含量正确', '使用方法完整', '警示用语完整', '注册人和生产企业信息正确', '批号和限期使用日期的位置已留出']) {
-    await dt.getByText(label).click()
+  await expect(dt.getByText('自有工厂（示例）').first()).toBeVisible()
+  const items = dt.locator('.label-item')
+  await expect(items).toHaveCount(15)
+  await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+  expect(await dt.evaluate(async (e) => (await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((v) => `${v.id}：${v.nodes[0].target[0]}`))).toEqual([])
+  // 普通化妆品没有注册证书编号，警示用语标在彩盒上：选不标注要写说明，写了才能批准
+  for (const row of await items.all()) {
+    const omit = ['REG_NO', 'WARNING'].includes(await row.getAttribute('data-item'))
+    await row.getByText(omit ? '不标注' : '符合', { exact: true }).click()
   }
+  await expect(dt.getByRole('button', { name: '批准', exact: true })).toBeDisabled()
+  await dt.getByLabel('特殊化妆品注册证书编号的说明').fill('普通化妆品')
+  await dt.getByLabel('安全警示用语的说明').fill('标在彩盒上')
+  await expect(dt.getByRole('button', { name: '批准', exact: true })).toBeEnabled()
   await dt.locator('#aw-password').fill(DEMO)
   await dt.getByRole('button', { name: '批准', exact: true }).click()
   await toast(page, '还没有上传设计稿文件')
@@ -3208,6 +3222,7 @@ test('标签设计稿：对照成分表逐项评审，上传文件后 QSO 批准
   await dt.getByRole('button', { name: '批准', exact: true }).click()
   await toast(page, '已批准')
   await expect(dt.getByText('已批准').first()).toBeVisible()
+  await expect(dt.locator('.el-table__row').filter({ hasText: '安全警示用语' })).toContainText('标在彩盒上')
 })
 
 test('包材放行：要确认印刷内容一致，供应商送来的还要有这家的签样；放行后记入印刷批次', async ({ page }) => {
@@ -3315,6 +3330,15 @@ test('标签设计稿改版关联变更：选实施中的标签变更，两边�
   await cr.locator('.el-form-item').filter({ hasText: '关联的变更' }).locator('.el-select').click()
   await page.locator('.el-select-dropdown__item:visible').filter({ hasText: changeNo }).click()
   await cr.locator('#aw-note').fill('E2E 改警示用语')
+  await cr.getByRole('button', { name: '保存设计稿' }).click()
+  await toast(page, '请选择这个包材的标签有没有标注生产企业')
+  await cr.getByText('标注了', { exact: true }).click()
+  await cr.locator('.el-form-item').filter({ hasText: '标注的生产企业' }).locator('.el-select').click()
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: 'OWN-01' }).click()
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: 'OEM-A3' }).click()
+  await cr.locator('#aw-note').click()
+  await cr.getByLabel('怎么看出是 自有工厂（示例） 生产的').fill('批号以 OW 开头')
+  await cr.getByLabel('怎么看出是 禾川生物（示例） 生产的').fill('批号以 A3 开头')
   await cr.getByRole('button', { name: '保存设计稿' }).click()
   await toast(page, '请上传文件')
   const dt = page.getByRole('dialog', { name: /^设计稿 LA/ })
@@ -3617,6 +3641,7 @@ test('无障碍：常用弹窗 axe 无违规', async ({ page }) => {
   await audit('/storage-env', '新增区域')
   await audit('/storage-env?tab=transport', '登记运输记录')
   await audit('/qms', '登记偏差')
+  await audit('/artworks', '提交设计稿')
 })
 
 test('登录过期不丢表单：就地重新输入密码，填的内容还在，再提交成功', async ({ page }) => {

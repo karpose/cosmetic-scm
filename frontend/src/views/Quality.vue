@@ -203,6 +203,7 @@
         <el-descriptions-item label="批次追溯"><BatchNo :no="rel.batch.batchNo" /> <span class="muted small">点击查看所用物料批次</span></el-descriptions-item>
       </el-descriptions>
       <OemQsoReview :review="rel.batch?.qsoReview" :batch-id="rel.batch?.id" :can-edit="canQc" @changed="refreshReview(rel)" />
+      <LabelMakerCheck v-if="rel.batch" :key="`rel-${rel.batch.id}`" :batch-id="rel.batch.id" @loaded="(c) => { rel.label = c }" />
       <InspectionPanel v-if="rel.batch" :batch-id="rel.batch.id" :batch-no="rel.batch.batchNo" :can-record="canQc" :can-void="canRelease" @loaded="onRelPanel" />
       <el-form label-position="top" style="margin-top:12px" @submit.prevent>
         <el-form-item label="放行检查">
@@ -239,12 +240,15 @@
             <el-radio value="REJECTED">不予放行</el-radio>
           </el-radio-group>
         </el-form-item>
+        <el-form-item v-if="rel.decision === 'RELEASED' && rel.label && rel.label.status !== 'OK' && !rel.label.blocking" label="标签人工核对说明">
+          <el-input id="rel-label-note" v-model="rel.labelNote" maxlength="300" placeholder="如：已对照成品实物，彩盒上标注的是这家受托厂" />
+        </el-form-item>
         <el-form-item label="签批说明"><el-input id="rel-note" v-model="rel.note" type="textarea" :rows="2" /></el-form-item>
         <el-form-item label="签批密码（本人登录密码）"><el-input id="rel-password" v-model="rel.password" type="password" show-password autocomplete="current-password" /></el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="rel.visible = false">取消</el-button>
-        <el-button type="primary" :loading="rel.saving" :disabled="!rel.panel || (rel.decision === 'RELEASED' && (!!rel.panel.blocker || !rel.retainWarehouseId))" @click="submitRelease">签批</el-button>
+        <el-button type="primary" :loading="rel.saving" :disabled="!rel.panel || rel.label === undefined || (rel.decision === 'RELEASED' && (!!rel.label?.blocking || !!rel.panel.blocker || !rel.retainWarehouseId))" @click="submitRelease">签批</el-button>
       </template>
     </el-dialog>
 
@@ -252,6 +256,7 @@
     <el-dialog v-model="ins.visible" :title="`检验记录：${ins.batch?.batchNo || ''}`" width="560px">
       <p v-if="ins.batch" style="margin:0">{{ ins.batch.itemName }} · {{ fmtQty(ins.batch.qtyIn) }}</p>
       <OemQsoReview :review="ins.batch?.qsoReview" :batch-id="ins.batch?.id" :can-edit="canQc" @changed="refreshReview(ins)" />
+      <LabelMakerCheck v-if="ins.batch" :key="`ins-${ins.batch.id}`" :batch-id="ins.batch.id" />
       <InspectionPanel v-if="ins.batch" :batch-id="ins.batch.id" :batch-no="ins.batch.batchNo" :can-record="canQc" :can-void="canRelease" />
       <template #footer><el-button @click="ins.visible = false">关闭</el-button></template>
     </el-dialog>
@@ -280,6 +285,7 @@ import http from '../api'
 import BatchNo from '../components/BatchNo.vue'
 import AttachmentList from '../components/AttachmentList.vue'
 import ExportButton from '../components/ExportButton.vue'
+import LabelMakerCheck from '../components/LabelMakerCheck.vue'
 import InspectionPanel from '../components/InspectionPanel.vue'
 import { useAuth } from '../stores/auth'
 import { fmtDate, fmtQty, fmtTime } from '../utils/format'
@@ -328,7 +334,7 @@ async function loadArtwork(batch) {
 const rel = reactive({
   visible: false, saving: false, batch: null, panel: null, decision: 'RELEASED', reportNo: '', note: '', password: '',
   oemReleaseReviewed: false, inspectionPassed: false, recordsComplete: false, consistentWithFiling: false,
-  retainQty: null, retainLocation: '', retainSiteId: null, sites: [], retainWarehouseId: null, warehouses: []
+  retainQty: null, retainLocation: '', retainSiteId: null, sites: [], retainWarehouseId: null, warehouses: [], label: undefined, labelNote: ''
 })
 const relSite = computed(() => rel.sites.find((x) => x.id === rel.retainSiteId))
 const unf = reactive({ visible: false, saving: false, batch: null, reason: '', password: '' })
@@ -403,7 +409,7 @@ async function openRelease(batch) {
   const active = sites.filter((x) => x.active)
   const def = active.find((x) => x.defaultSite) || (active.length === 1 ? active[0] : null)
   Object.assign(rel, {
-    visible: true, batch, panel: null, decision: 'RELEASED', reportNo: '', note: '', password: '',
+    visible: true, batch, panel: null, label: undefined, labelNote: '', decision: 'RELEASED', reportNo: '', note: '', password: '',
     oemReleaseReviewed: false, inspectionPassed: false, recordsComplete: false, consistentWithFiling: false,
     retainQty: null, retainLocation: '', retainSiteId: def?.id ?? null, sites: active,
     retainWarehouseId: warehouses.length === 1 ? warehouses[0].id : null, warehouses
@@ -414,7 +420,7 @@ async function submitRelease() {
   if (!rel.note.trim() || !rel.password) return ElMessage.warning('请填写签批说明和签批密码')
   rel.saving = true
   try {
-    const { visible, saving, batch, panel, sites, warehouses, ...body } = rel
+    const { visible, saving, batch, panel, sites, warehouses, label, ...body } = rel
     await http.post(`/quality/batches/${rel.batch.id}/market-release`, body)
     ElMessage.success(rel.decision === 'RELEASED' ? '已上市放行，可以出库' : '已判定不予放行')
     rel.visible = false

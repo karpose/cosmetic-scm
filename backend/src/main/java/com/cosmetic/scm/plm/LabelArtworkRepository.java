@@ -26,6 +26,10 @@ public interface LabelArtworkRepository extends JpaRepository<LabelArtwork, Long
 
     List<LabelArtwork> findByStatusInOrderById(Collection<ArtworkStatus> statuses);
 
+    List<LabelArtwork> findByPkItemIdInAndStatus(Collection<Long> pkItemIds, ArtworkStatus status);
+
+    List<LabelArtwork> findByFgItemIdInAndStatus(Collection<Long> fgItemIds, ArtworkStatus status);
+
     Optional<LabelArtwork> findFirstByPkItemIdAndStatus(Long pkItemId, ArtworkStatus status);
 
     @Query("select coalesce(max(a.versionNo), 0) from LabelArtwork a where a.pkItemId = :pkItemId")
