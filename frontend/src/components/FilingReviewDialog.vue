@@ -8,7 +8,8 @@
       </template>
       <p v-else-if="row.note" class="text">{{ row.note }}</p>
       <p v-if="row.voidedAt" class="text"><b>作废：</b>{{ row.voidedBy }} {{ fmtTime(row.voidedAt) }}，{{ row.voidReason }}</p>
-      <AttachmentList :owner-type="annual ? 'ANNUAL_REPORT' : 'PRODUCT_FILING'" :owner-id="row.id" :can-upload="canFile && !['WITHDRAWN', 'VOID'].includes(row.status)" :title="annual ? '报告和回执' : '备案资料'" empty-text="还没有上传" />
+      <p v-if="!annual && !auth.canSeeFormula()" class="muted small">备案资料含配方，不对销售和只读账号开放。</p>
+      <AttachmentList v-else :owner-type="annual ? 'ANNUAL_REPORT' : 'PRODUCT_FILING'" :owner-id="row.id" :can-upload="canFile && !['WITHDRAWN', 'VOID'].includes(row.status)" :title="annual ? '报告和回执' : '备案资料'" empty-text="还没有上传" />
 
       <template v-if="rounds.length">
         <h4>审核记录</h4>
@@ -24,7 +25,7 @@
       <template v-if="row.status === 'REVIEWING' && isQso && !mine">
         <el-divider />
         <h4>逐项审核</h4>
-        <p class="muted small">有一项要整改就退回，整改完重新送审；审核通过前不能提交。</p>
+        <p class="muted small">有一项要整改就退回，整改完重新送审；审核通过前不能提交。<template v-if="!annual">没上传备案资料的不能通过。</template></p>
         <el-form label-position="top" @submit.prevent>
           <div v-for="i in form.items" :key="i.item" class="item">
             <div class="ihead">

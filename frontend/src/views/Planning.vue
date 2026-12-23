@@ -36,7 +36,7 @@
 
     <el-tabs v-model="tab" class="seg">
       <el-tab-pane label="成品补货与 MRP" name="replenish" />
-      <el-tab-pane :label="`待发料工单齐套预检（${kittingShortageCount} 缺料）`" name="kitting" />
+      <el-tab-pane v-if="auth.canSeeFormula()" :label="`待发料工单齐套预检（${kittingShortageCount} 缺料）`" name="kitting" />
     </el-tabs>
 
     <el-card v-if="tab === 'kitting'" shadow="never" body-style="padding:0 0 8px">
@@ -106,7 +106,7 @@
           <span><b>成品</b> <span v-if="fgPlanValue" class="muted small">勾选计划的物料成本约 <b class="mono">{{ fmtMoney(fgPlanValue) }}</b></span></span>
           <span class="toolbar">
             <span class="muted small">已选 {{ chosen.length }} 个</span>
-            <el-button :disabled="!chosen.length" :loading="m.loading" @click="calcMaterials">计算物料需求</el-button>
+            <el-button v-if="auth.canSeeFormula()" :disabled="!chosen.length" :loading="m.loading" @click="calcMaterials">计算物料需求</el-button>
             <el-button v-if="canMo" type="primary" :disabled="!chosen.length" :loading="creatingMo" @click="createMos">生成生产 / 委托单草稿</el-button>
           </span>
         </div>
@@ -217,6 +217,7 @@ const kittingFilter = ref('')
 const kittingShortageCount = computed(() => kitting.value.filter((r) => r.status !== 'READY').length)
 const filteredKitting = computed(() => !kittingFilter.value ? kitting.value : kitting.value.filter((r) => r.status === kittingFilter.value))
 async function loadKitting() {
+  if (!auth.canSeeFormula()) return
   kittingLoading.value = true
   try { kitting.value = await http.get('/planning/kitting') } finally { kittingLoading.value = false }
 }

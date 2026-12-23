@@ -1,5 +1,9 @@
 package com.cosmetic.scm.oemsupply;
 
+import java.util.List;
+
+import com.cosmetic.scm.security.FormulaAccess;
+
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -36,8 +40,10 @@ public class OemSupplyController {
 
     /** 发给受托厂的品牌供料批次的验收结果。 */
     @GetMapping("/results")
-    public java.util.List<OemResultService.Row> results() {
-        return results.list();
+    public List<OemResultService.Row> results() {
+        List<OemResultService.Row> rows = results.list();
+        // 发给受托厂的数量能推出每件用量
+        return FormulaAccess.hidden() ? rows.stream().map(OemResultService.Row::withoutQty).toList() : rows;
     }
 
     @PostMapping("/results/acks")

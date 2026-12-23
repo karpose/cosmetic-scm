@@ -63,7 +63,7 @@ public class ExpiryRiskAndReturnsService {
         LocalDate today = time.today();
         boolean canSeePrice = PriceAccess.allowed();
         Map<Long, BigDecimal> costs = canSeePrice ? master.unitCosts() : Map.of();
-        List<StockRow> stock = inventory.listStock(null, null, null, false);
+        List<StockRow> stock = inventory.listVisibleStock(null, null, null, false);
 
         long expiredCount = 0;
         long expiredUnfrozenCount = 0;

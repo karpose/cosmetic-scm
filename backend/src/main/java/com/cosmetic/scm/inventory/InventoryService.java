@@ -288,6 +288,15 @@ public class InventoryService {
                 .toList();
     }
 
+    /** 给登录的人看的库存明细。不能看配方的岗位，看不到受托厂寄存仓里的物料。 */
+    @Transactional(readOnly = true)
+    public List<StockRow> listVisibleStock(ItemType type, Long warehouseId, String q, boolean includeZero) {
+        Map<Long, Warehouse> wm = lookup.warehouseMap();
+        return listStock(type, warehouseId, q, includeZero).stream()
+                .filter(r -> !FormulaAccess.hidesStock(wm.get(r.warehouseId()).getKind(), ItemType.valueOf(r.itemType())))
+                .toList();
+    }
+
     /** 全部批次，导出用（页面列表只取最近 500 个）。 */
     @Transactional(readOnly = true)
     public List<BatchView> listAllBatches() {

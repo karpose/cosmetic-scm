@@ -401,7 +401,7 @@ async function openDetail(row) {
   ing.data = null
   loadDet(row.id)
   const current = ingReq()
-  const d = await http.get(`/compliance/products/${row.fgItemId}/ingredients`, { silent: true }).catch(() => ({ text: '', problems: ['读取成分表失败'] }))
+  const d = !auth.canSeeFormula() ? { text: '', problems: ['成分表按配方生成，不对销售和只读账号开放'] } : await http.get(`/compliance/products/${row.fgItemId}/ingredients`, { silent: true }).catch(() => ({ text: '', problems: ['读取成分表失败'] }))
   if (current()) ing.data = d
 }
 

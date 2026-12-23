@@ -66,6 +66,7 @@ public class ReportService {
             Map.entry("golive-checklist", Capability.EXPORT_GOLIVE),
             Map.entry("where-used", Capability.VIEW_FORMULA),
             Map.entry("material-variance", Capability.VIEW_FORMULA),
+            Map.entry("oem-consignment", Capability.VIEW_FORMULA),
             Map.entry("planning-kitting", Capability.VIEW_FORMULA),
             Map.entry("regulatory-violations", Capability.VIEW_FORMULA),
             Map.entry("users", Capability.ADMIN_LEDGER),
@@ -594,7 +595,7 @@ public class ReportService {
     private Table stock() {
         Map<Long, BigDecimal> costs = master.unitCosts();
         List<List<Object>> rows = new ArrayList<>();
-        inventory.listStock(null, null, null, false).forEach(s -> {
+        inventory.listVisibleStock(null, null, null, false).forEach(s -> {
             BigDecimal cost = costs.get(s.itemId());
             rows.add(row(s.batchNo(), s.itemCode(), s.itemName(), s.warehouseName(), s.qty(), s.unit(), s.statusLabel(),
                     s.mfgDate(), s.expDate(), cost, cost == null ? null : cost.multiply(s.qty()).setScale(2, java.math.RoundingMode.HALF_UP)));

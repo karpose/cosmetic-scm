@@ -38,6 +38,10 @@ export const useAuth = defineStore('auth', {
     canAttach() {
       return this.hasAny('ADMIN', 'MASTER_DATA', 'PURCHASE', 'WAREHOUSE', 'PRODUCTION', 'QA', 'QSO', 'SALES', 'FINANCE')
     },
+    // 能看配方和用量：除销售、只读外的内部岗位（与后端 Capability.VIEW_FORMULA 一致）
+    canSeeFormula() {
+      return this.hasAny('ADMIN', 'MASTER_DATA', 'PURCHASE', 'WAREHOUSE', 'PRODUCTION', 'QA', 'QSO', 'FINANCE')
+    },
     async login(username, password) {
       const resp = await http.post('/auth/login', { username, password })
       this.token = resp.token

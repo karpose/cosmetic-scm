@@ -93,6 +93,7 @@ public class ProductionController {
 
     @GetMapping("/oem-consignment")
     public List<ProductionService.OemConsignmentRow> oemConsignment() {
+        FormulaAccess.require();
         return production.oemConsignment();
     }
 

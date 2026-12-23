@@ -19,6 +19,7 @@
       <table>
         <thead><tr><th>物料</th><th>供料</th><th class="r">理论用量</th><th>批号</th></tr></thead>
         <tbody>
+          <tr v-if="!auth.canSeeFormula()"><td colspan="4">配方和用量不对销售和只读账号开放</td></tr>
           <tr v-for="r in detail.requirements" :key="r.itemId">
             <td>{{ r.itemName }}（{{ r.itemCode }}）</td><td>{{ r.supplyLabel }}</td><td class="r">{{ fmtQty(r.requiredQty) }} {{ r.unit }}</td>
             <td>{{ r.picks.map((p) => `${p.batchNo} × ${fmtQty(p.qty)}`).join('；') || r.extBatchNo || '—' }}</td>
@@ -61,8 +62,10 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { Printer } from '@element-plus/icons-vue'
 import http from '../api'
+import { useAuth } from '../stores/auth'
 import { fmtQty, fmtTime } from '../utils/format'
 
+const auth = useAuth()
 const route = useRoute()
 const rec = ref(null)
 const mo = ref(null)

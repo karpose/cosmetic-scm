@@ -241,7 +241,7 @@ public class TraceService {
         // 当前库存
         List<StockAt> stock = new ArrayList<>();
         for (Stock s : inventory.stockOfBatch(b.getId())) {
-            if (s.getQty().signum() > 0) {
+            if (s.getQty().signum() > 0 && !FormulaAccess.hidesStock(wm.get(s.getWarehouseId()).getKind(), im.get(b.getItemId()).getItemType())) {
                 stock.add(new StockAt(wm.get(s.getWarehouseId()).getName(), s.getQty()));
             }
         }

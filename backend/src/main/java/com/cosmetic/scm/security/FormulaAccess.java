@@ -1,6 +1,8 @@
 package com.cosmetic.scm.security;
 
 import com.cosmetic.scm.common.BizException;
+import com.cosmetic.scm.domain.ItemType;
+import com.cosmetic.scm.domain.WarehouseKind;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -17,6 +19,11 @@ public final class FormulaAccess {
     /** 当前登录的人不能看配方。定时任务没有登录身份，不算。 */
     public static boolean hidden() {
         return SecurityContextHolder.getContext().getAuthentication() != null && !Capability.VIEW_FORMULA.granted();
+    }
+
+    /** 受托厂寄存仓里物料的数量就是给某张单的发料量，除以生产数量能算出每件用量，和发料记录一样不给看。 */
+    public static boolean hidesStock(WarehouseKind warehouse, ItemType item) {
+        return warehouse == WarehouseKind.OEM && item != ItemType.FG && hidden();
     }
 
     public static void require() {

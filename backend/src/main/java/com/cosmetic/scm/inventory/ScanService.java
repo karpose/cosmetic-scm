@@ -17,11 +17,13 @@ import lombok.RequiredArgsConstructor;
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.BatchStatus;
+import com.cosmetic.scm.domain.ItemType;
 import com.cosmetic.scm.domain.WarehouseKind;
 import com.cosmetic.scm.domain.rules.ShelfLife;
 import com.cosmetic.scm.inventory.InventoryService.BatchView;
 import com.cosmetic.scm.master.MasterLookup;
 import com.cosmetic.scm.master.Warehouse;
+import com.cosmetic.scm.security.FormulaAccess;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -61,6 +63,7 @@ public class ScanService {
         BatchView v = inventory.toViews(List.of(b)).get(0);
         Map<Long, Warehouse> wm = lookup.warehouseMap();
         List<StockAt> stock = inventory.stockOfBatch(b.getId()).stream().filter(s -> s.getQty().signum() > 0)
+                .filter(s -> !FormulaAccess.hidesStock(wm.get(s.getWarehouseId()).getKind(), ItemType.valueOf(v.itemType())))
                 .map(s -> new StockAt(wm.get(s.getWarehouseId()).getName(), wm.get(s.getWarehouseId()).getKind().name(), s.getQty()))
                 .toList();
         List<String> warnings = new ArrayList<>();

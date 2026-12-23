@@ -36,8 +36,8 @@
     <el-tabs v-model="tab" class="seg">
       <el-tab-pane label="生产与委托单" name="orders" />
       <el-tab-pane label="投产准备" name="readiness" />
-      <el-tab-pane :label="`委外寄售料账（${consignment.length}）`" name="consignment" />
-      <el-tab-pane :label="`物料超耗与平衡（${overuseCount}）`" name="variance" />
+      <el-tab-pane v-if="auth.canSeeFormula()" :label="`委外寄售料账（${consignment.length}）`" name="consignment" />
+      <el-tab-pane v-if="auth.canSeeFormula()" :label="`物料超耗与平衡（${overuseCount}）`" name="variance" />
       <el-tab-pane label="工厂收率对比" name="efficiency" />
     </el-tabs>
 
@@ -268,8 +268,9 @@
           <el-button size="small" @click="openReturn(detail.data)">生产余料退库</el-button>
         </div>
         <ReadinessList v-if="detail.ready" :view="detail.ready" style="margin-top:12px" />
-        <p v-if="detail.data.mo.status === 'PLANNED'" class="muted small">下表是按“先到期先出”从自有仓已放行库存中预分配的批次，点“确认发料”后才实际扣减。</p>
-        <el-table :data="detail.data.requirements" size="small" style="margin-top:12px">
+        <p v-if="!auth.canSeeFormula()" class="muted small">物料需求和领料数量不对销售和只读账号开放。</p>
+        <p v-else-if="detail.data.mo.status === 'PLANNED'" class="muted small">下表是按“先到期先出”从自有仓已放行库存中预分配的批次，点“确认发料”后才实际扣减。</p>
+        <el-table v-if="auth.canSeeFormula()" :data="detail.data.requirements" size="small" style="margin-top:12px">
           <el-table-column label="物料" min-width="140"><template #default="{ row }">{{ row.itemName }} <div class="muted small mono">{{ row.itemCode }}</div></template></el-table-column>
           <el-table-column label="供料方式" width="90">
             <template #default="{ row }"><el-tag size="small" :type="row.supplyMode === 'BRAND' ? 'primary' : 'info'" disable-transitions>{{ row.supplyLabel }}</el-tag></template>
@@ -489,7 +490,7 @@ const route = useRoute()
 const rd = useRefData()
 const narrow = window.innerWidth < 640
 const VALID_TABS = new Set(['orders', 'readiness', 'consignment', 'variance', 'efficiency'])
-const tab = ref(VALID_TABS.has(route.query.tab) ? route.query.tab : 'orders')
+const tab = ref(VALID_TABS.has(route.query.tab) && (!['variance', 'consignment'].includes(route.query.tab) || auth.canSeeFormula()) ? route.query.tab : 'orders')
 const orders = ref([])
 const consignment = ref([])
 const variances = ref([])
@@ -596,8 +597,8 @@ async function load() {
     const [os, ef, cs, vs] = await Promise.all([
       http.get('/mfg-orders'),
       http.get('/analytics/production-efficiency'),
-      http.get('/mfg-orders/oem-consignment'),
-      http.get('/mfg-orders/material-variance')
+      auth.canSeeFormula() ? http.get('/mfg-orders/oem-consignment') : [],
+      auth.canSeeFormula() ? http.get('/mfg-orders/material-variance') : { rows: [], orderCount: 0, recentOrderCount: 0, overuseCount: 0 }
     ])
     orders.value = os
     eff.value = ef
