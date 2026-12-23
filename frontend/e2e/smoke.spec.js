@@ -1770,6 +1770,55 @@ test('合规资料：登记、上传、QSO 签批；全成分表；导入和停�
   await expect(rule).toContainText('已停用')
 })
 
+test('原料资料：复配原料登记组分、上传文件、QSO 签批，组分进全成分表；只读账号看不到', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page, 'purchase1')
+  await page.goto('/compliance?tab=materials')
+  const row = page.locator('.el-table__row').filter({ hasText: 'RM-SQU-005' }).filter({ hasText: '角鲨烷' })
+  await expect(row.getByText('未登记')).toBeVisible()
+  await row.getByRole('button', { name: '登记 RM-SQU-005' }).click()
+  const cr = dialog(page, '登记原料资料')
+  await cr.getByLabel('原料类型').click({ force: true })
+  await page.getByRole('option', { name: '复配原料（两种以上成分）' }).click()
+  await cr.locator('#rm-maker').fill('E2E 原料厂')
+  const fill = async (i, cn, inci, pct) => {
+    await cr.getByLabel(`第 ${i} 个组分中文名称`).fill(cn)
+    await cr.getByLabel(`第 ${i} 个组分 INCI 名称`).fill(inci)
+    await cr.getByLabel(`第 ${i} 个组分含量`, { exact: true }).fill(pct)
+  }
+  await fill(1, '角鲨烷', 'Squalane', '99')
+  await fill(2, 'E2E 抗氧剂', 'E2E Antioxidant', '0.5')
+  await cr.getByRole('button', { name: '保存资料' }).click()
+  await toast(page, '组分含量合计是 99.5%，应为 100%')
+  await fill(2, 'E2E 抗氧剂', 'E2E Antioxidant', '1')
+  await cr.getByRole('button', { name: '保存资料' }).click()
+  await toast(page, '请上传原料安全信息文件')
+  const dt = dialog(page, '原料资料：角鲨烷')
+  await dt.locator('input[type=file]').setInputFiles(pdfFile('原料安全信息-E2E.pdf'))
+  await toast(page, '已上传 原料安全信息-E2E.pdf')
+  await expect(dt.getByRole('button', { name: '签批' })).toHaveCount(0)
+  await dt.getByRole('button', { name: '关闭', exact: true }).click()
+
+  await login(page, 'qso1')
+  await page.goto('/compliance?tab=materials')
+  await page.locator('.el-table__row').filter({ hasText: 'E2E 原料厂' }).getByRole('button', { name: /^签批 RMF/ }).click()
+  await expect(dt.getByText('原料安全信息-E2E.pdf')).toBeVisible()
+  await dt.locator('#rm-password').fill(DEMO)
+  await dt.getByRole('button', { name: '签批', exact: true }).click()
+  await toast(page, '已签批')
+  await dt.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(row.getByText('已签批', { exact: true })).toBeVisible()
+  // 组分按含量折算进面霜的全成分表
+  await page.getByRole('tab', { name: /产品档案/ }).click()
+  await page.locator('.el-table__row').filter({ hasText: 'FG-CRM-002' }).getByRole('button', { name: '全成分表' }).click()
+  await expect(dialog(page, '全成分表草稿').locator('.el-table__row').filter({ hasText: 'E2E Antioxidant' })).toContainText('来自')
+
+  await login(page, 'viewer1')
+  await page.goto('/compliance?tab=materials')
+  await expect(page.getByRole('tab', { name: /产品档案/ })).toBeVisible()
+  await expect(page.getByRole('tab', { name: '原料资料' })).toHaveCount(0)
+})
+
 test('稳定性试验报告打印页：结果按时间点排列，未签批的标明仅供参考', async ({ page }) => {
   await login(page, 'qa1')
   await page.goto('/stability')
@@ -3802,7 +3851,7 @@ test('无障碍：所有页面 axe 无违规，侧栏可以用键盘走', async 
   await page.evaluate(() => localStorage.clear())
   await audit('/login')
   await login(page, 'admin', 'Admin@123456')
-  const pages = ['/', '/analytics', '/planning', '/purchase', '/compliance', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
+  const pages = ['/', '/analytics', '/planning', '/purchase', '/compliance', '/compliance?tab=materials', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
     '/dealer-orders', '/integration', '/trace', '/quality-events', '/quality-events?tab=staff', '/quality-events?tab=causeChecks', '/quality-events?tab=drills', '/qms', '/qms?tab=retainSites', '/serials', '/audit', '/master', '/formulas', '/golive', '/users', '/notifications']
   for (const p of pages) await audit(p)
   // 深色单独算一遍对比度，抽业务最常用的几页

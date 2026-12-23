@@ -21,7 +21,7 @@
         <tbody>
           <tr v-for="l in pif.formulaLines" :key="l.itemCode">
             <td class="mono">{{ l.itemCode }}</td>
-            <td>{{ l.itemName }}</td>
+            <td>{{ l.itemName }}<div v-for="m in l.sources" :key="m.profileNo" class="small">生产商：{{ [m.makerName, m.grade].filter(Boolean).join('，') }}<template v-if="m.composition">；{{ m.kindLabel }}：{{ m.composition }}</template><template v-if="m.fileRef">；安全信息文件 {{ m.fileRef }}</template></div></td>
             <td>{{ l.itemType }}</td>
             <td class="small">{{ l.inci || '—' }}<span v-if="l.casNo" class="mono"> / {{ l.casNo }}</span></td>
             <td class="r mono">{{ fmtQty(l.qtyPer, 6) }} {{ l.unit }}</td>

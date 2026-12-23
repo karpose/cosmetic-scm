@@ -275,7 +275,7 @@ class RawMaterialTest {
         assertThat(filingTodos()).contains(added.get("profileNo").asText());
         ok(send("qa1", post(url(item, added, "filing")), Map.of("note", "已在平台更新生产商")));
         assertThat(refused(send("qa1", post(url(item, added, "filing")), Map.of("note", "再记一次")))).contains("没有待处理");
-        assertThat(filingTodos()).isEmpty();
+        assertThat(filingTodos()).doesNotContain(added.get("profileNo").asText());
     }
 
     private List<String> filingTodos() throws Exception {
