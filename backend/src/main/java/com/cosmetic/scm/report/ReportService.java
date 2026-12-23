@@ -76,6 +76,7 @@ public class ReportService {
             Capability.MANAGE_RECORDS, "仅管理员和质量安全负责人可导出记录管理台账",
             Capability.VIEW_QSO_REPORT, "仅管理员和质量部门可导出质量管理体系运行报告",
             Capability.VIEW_STAFF_FILE, "仅管理员和质量部门可导出从业人员健康和培训档案",
+            Capability.VIEW_ADVERSE_PERSON, "不良反应监测记录含消费者健康信息，仅管理员、销售和质量部门可导出",
             Capability.ADMIN_LEDGER, "仅系统管理员可导出该管理台账");
 
     private final InventoryService inventory;
@@ -651,8 +652,10 @@ public class ReportService {
     private Table complaints() {
         List<List<Object>> rows = new ArrayList<>();
         complaints.listAll().forEach(c -> rows.add(row(c.complaintNo(), c.receivedDate(), c.channel(), c.customerName(), c.itemName(), c.batchNo(),
-                c.categoryLabel(), c.severityLabel(), c.description(), c.statusLabel(), c.reportDeadline(), c.reportNo(), c.reportedDate(), c.conclusion(), c.capa())));
-        return new Table("投诉记录", List.of("编号", "受理日期", "渠道", "客户", "产品", "批号", "类别", "严重程度", "内容", "状态", "上报期限", "上报编号", "上报日期", "调查结论", "纠正预防措施"), rows);
+                c.categoryLabel(), c.severityLabel(), c.description(), c.statusLabel(), c.reportDeadline(), c.reportNo(), c.reportedDate(), c.conclusion(), c.capa(),
+                c.stageLabel(), c.handlerName(), c.investigation(), c.investigatedAt(), c.relationLabel(), c.evaluation(), c.evaluatedBy(), c.evaluatedAt(), c.closedBy(), c.closedAt())));
+        return new Table("投诉记录", List.of("编号", "受理日期", "渠道", "客户", "产品", "批号", "类别", "严重程度", "内容", "状态", "上报期限", "上报编号", "上报日期", "调查结论", "纠正预防措施",
+                "处理进度", "处理人", "调查情况", "调查时间", "和产品质量的关系", "分析评价", "评价人", "评价时间", "关闭人", "关闭时间"), rows);
     }
 
     private Table deviations() {

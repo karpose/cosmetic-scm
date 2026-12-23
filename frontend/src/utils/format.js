@@ -59,6 +59,8 @@ export const STATUS_TAG = {
   RETRIEVED: 'info', LOST: 'danger', ENDED: 'info', REVOKED: 'info', TERMINATED: 'info'
 }
 export const COMPLAINT_CATEGORY = { ADVERSE: '不良反应', QUALITY: '质量问题', PACKAGE: '包装 / 标签', LOGISTICS: '物流 / 破损', OTHER: '其他' }
-export const SEVERITY = { NORMAL: '一般', SERIOUS: '严重' }
+export const SEVERITY = { NORMAL: '一般', SERIOUS: '严重', SOCIAL: '可能引发较大社会影响' }
+// 不良反应从获知起几天内上报（化妆品不良反应监测管理办法第二十三条），和后端 AdverseReportRule 一致
+export const ADVERSE_REPORT_DAYS = { NORMAL: 30, SERIOUS: 15, SOCIAL: 3 }
 export const COMPLAINT_CHANNELS = ['客服热线', '电商平台', '经销商', '私域社群', '监管部门转办', '其他']
 export const OEM_STAGES = { CONFIRMED: '已接单', SCHEDULED: '已排产', PRODUCING: '生产中', TESTING: '检验中', NOTE: '备注' }

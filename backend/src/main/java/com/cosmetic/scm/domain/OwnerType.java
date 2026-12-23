@@ -36,7 +36,8 @@ public enum OwnerType {
     ANNUAL_REPORT("年度报告"),
     HEALTH_CHECK("健康检查"),
     TRAINING_SESSION("培训记录"),
-    QSO_EVALUATION("质量安全负责人考核评估");
+    QSO_EVALUATION("质量安全负责人考核评估"),
+    CAUSE_CHECK("有因启动自查");
 
     private final String label;
 

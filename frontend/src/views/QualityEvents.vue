@@ -3,10 +3,11 @@
     <div class="page-head">
       <div>
         <h2>投诉与召回</h2>
-        <p>投诉登记后由质量人员调查；不良反应按严重程度在 7 日 / 30 日内完成监测上报后才能关闭。召回由质量安全负责人发起：同时冻结批次，并按出库记录列出每个收货客户，逐个通知、登记回收，全部通知到位后才能关闭。召回演练是模拟召回，定期检验能不能及时找到在外的产品。</p>
+        <p>投诉登记后指定处理人调查，质量部门评价后关闭；不良反应从获知起，一般的 30 日、严重的 15 日、可能引发较大社会影响的 3 日内上报监测系统。召回由质量安全负责人发起：同时冻结批次，并按出库记录列出每个收货客户，逐个通知、登记回收，全部通知到位后才能关闭。召回演练是模拟召回，定期检验能不能及时找到在外的产品。</p>
       </div>
       <div class="toolbar">
         <ExportButton v-if="tab === 'complaints'" report="complaints" />
+        <ExportButton v-if="tab === 'complaints' && canLog" report="adverse-records" label="导出不良反应记录" />
         <ExportButton v-if="tab === 'recalls'" report="recalls" label="导出召回记录" />
         <ExportButton v-if="tab === 'analytics'" report="quality-events-summary" label="导出分析汇总" />
         <ExportButton v-if="tab === 'closure'" report="quality-event-closure" label="导出闭环监控" />
@@ -59,6 +60,8 @@
                   <div><span class="muted">投诉内容：</span>{{ row.description }}</div>
                   <div v-if="row.consumer"><span class="muted">投诉人：</span>{{ row.consumer }}</div>
                   <div v-if="row.reportNo"><span class="muted">监测上报：</span>{{ row.reportNo }}（{{ row.reportedDate }}）</div>
+                  <div v-if="row.investigation"><span class="muted">调查情况：</span>{{ row.investigation }}</div>
+                  <div v-if="row.evaluation"><span class="muted">质量评价：</span>和产品质量{{ row.relationLabel }}。{{ row.evaluation }}</div>
                   <div v-if="row.conclusion"><span class="muted">调查结论：</span>{{ row.conclusion }}</div>
                   <div v-if="row.capa"><span class="muted">纠正预防措施：</span>{{ row.capa }}</div>
                   <div v-if="row.closedBy" class="muted small">{{ row.closedBy }} 于 {{ fmtTime(row.closedAt) }} 关闭</div>
@@ -75,7 +78,7 @@
             <el-table-column label="类别" width="150">
               <template #default="{ row }">
                 <el-tag :type="row.category === 'ADVERSE' ? 'danger' : 'info'" size="small" disable-transitions>{{ row.categoryLabel }}</el-tag>
-                <el-tag v-if="row.severity === 'SERIOUS'" type="danger" effect="dark" size="small" disable-transitions style="margin-left:4px">严重</el-tag>
+                <el-tag v-if="row.severity !== 'NORMAL'" type="danger" effect="dark" size="small" disable-transitions style="margin-left:4px">{{ row.severity === 'SOCIAL' ? '较大社会影响' : '严重' }}</el-tag>
               </template>
             </el-table-column>
             <el-table-column label="来源" min-width="140">
@@ -96,12 +99,14 @@
             </el-table-column>
             <el-table-column label="状态" width="130">
               <template #default="{ row }">
-                <StatusTag :status="row.status" :label="row.statusLabel" />
+                <StatusTag :status="row.status" :label="row.stageLabel" />
+                <div v-if="row.status === 'OPEN' && row.handlerName" class="muted small">{{ row.handlerName }}</div>
                 <div v-if="row.recallNo"><el-link type="danger" class="small" @click="showRecall(row.recallId)">召回 {{ row.recallNo }}</el-link></div>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="200" fixed="right">
+            <el-table-column label="操作" width="220" fixed="right">
               <template #default="{ row }">
+                <el-button size="small" @click="handle(row)">{{ row.status === 'OPEN' ? '处理' : '详情' }}</el-button>
                 <template v-if="row.status === 'OPEN'">
                   <el-button v-if="isQa && row.category === 'ADVERSE' && row.reportState !== 'DONE'" size="small" @click="openReport(row)">登记上报</el-button>
                   <el-button v-if="isQso && !row.recallId && row.batchNo" size="small" type="danger" plain @click="openRecall(row)">召回</el-button>
@@ -113,6 +118,16 @@
           <ListCapHint :count="complaints.length" />
           <ListPager v-model:page="ct.page.value" v-model:size="ct.size.value" :total="ct.total.value" />
         </el-card>
+      </el-tab-pane>
+
+      <!-- ================= 处理和监测人员 ================= -->
+      <el-tab-pane label="处理和监测人员" name="staff" lazy>
+        <VigilanceStaffPane @changed="load" />
+      </el-tab-pane>
+
+      <!-- ================= 有因启动自查 ================= -->
+      <el-tab-pane label="有因启动自查" name="causeChecks" lazy>
+        <CauseCheckPane :open-id="checkId" :complaints="complaints" @changed="load" />
       </el-tab-pane>
 
       <!-- ================= 召回 ================= -->
@@ -256,6 +271,8 @@
       </el-tab-pane>
     </el-tabs>
 
+    <ComplaintDrawer v-model="hd.visible" :complaint="hd.row" @changed="onHandled" @check="openCheck" />
+
     <!-- 登记投诉 -->
     <el-dialog v-model="cd.visible" title="登记投诉" width="680px" :close-on-click-modal="false">
       <el-form label-position="top" @submit.prevent>
@@ -288,12 +305,13 @@
             </el-select>
           </el-form-item>
           <el-form-item label="严重程度">
-            <el-radio-group v-model="cd.severity"><el-radio v-for="(v, k) in SEVERITY" :key="k" :value="k">{{ v }}</el-radio></el-radio-group>
+            <el-radio-group v-model="cd.severity" aria-label="严重程度"><el-radio v-for="(v, k) in SEVERITY" :key="k" :value="k">{{ v }}</el-radio></el-radio-group>
           </el-form-item>
         </div>
         <el-alert v-if="cd.category === 'ADVERSE'" type="warning" :closable="false" show-icon style="margin-bottom:12px"
-                  :title="`不良反应须在受理后 ${cd.severity === 'SERIOUS' ? 7 : 30} 日内完成监测上报。`" />
+                  :title="`不良反应须在受理后 ${ADVERSE_REPORT_DAYS[cd.severity]} 日内完成监测上报。${cd.severity === 'NORMAL' ? '' : '还要马上启动有因自查。'}下面的监测记录可以先填知道的，关闭前补齐。`" />
         <el-form-item label="投诉内容"><el-input v-model="cd.description" type="textarea" :rows="3" maxlength="1000" show-word-limit placeholder="症状、使用情况、包装问题等" /></el-form-item>
+        <AdverseFields v-if="cd.category === 'ADVERSE'" v-model="cd.adverse" />
       </el-form>
       <template #footer>
         <el-button @click="cd.visible = false">取消</el-button>
@@ -469,9 +487,13 @@ import StatusTag from '../components/StatusTag.vue'
 import AttachmentList from '../components/AttachmentList.vue'
 import ExportButton from '../components/ExportButton.vue'
 import ListCapHint from '../components/ListCapHint.vue'
+import AdverseFields from '../components/AdverseFields.vue'
+import CauseCheckPane from '../components/CauseCheckPane.vue'
+import ComplaintDrawer from '../components/ComplaintDrawer.vue'
+import VigilanceStaffPane from '../components/VigilanceStaffPane.vue'
 import RecallDrillPane from '../components/RecallDrillPane.vue'
 import { useAuth } from '../stores/auth'
-import { COMPLAINT_CATEGORY, COMPLAINT_CHANNELS, SEVERITY, fmtQty, fmtTime, today } from '../utils/format'
+import { ADVERSE_REPORT_DAYS, COMPLAINT_CATEGORY, COMPLAINT_CHANNELS, SEVERITY, fmtQty, fmtTime, today } from '../utils/format'
 import { latestOnly } from '../utils/latest'
 import { useLoader } from '../utils/loader'
 import { useRefData } from '../utils/refdata'
@@ -481,7 +503,7 @@ const auth = useAuth()
 const route = useRoute()
 const router = useRouter()
 const rd = useRefData()
-const tab = ref(['recalls', 'drills', 'analytics', 'closure'].includes(route.query.tab) ? route.query.tab : 'complaints')
+const tab = ref(['staff', 'causeChecks', 'recalls', 'drills', 'analytics', 'closure'].includes(route.query.tab) ? route.query.tab : 'complaints')
 const complaints = ref([])
 const recalls = ref([])
 const evReport = ref(null)
@@ -548,7 +570,7 @@ const batchesOfItem = computed(() => fgBatches.value.filter((b) => b.itemId === 
 async function openComplaint() {
   Object.assign(cd, {
     visible: true, saving: false, receivedDate: today(), channel: '电商平台', customerId: null, consumer: '',
-    itemId: null, batchNo: '', category: 'QUALITY', severity: 'NORMAL', description: ''
+    itemId: null, batchNo: '', category: 'QUALITY', severity: 'NORMAL', description: '', adverse: {}
   })
   if (!fgBatches.value.length) fgBatches.value = (await http.get('/batches')).filter((b) => b.itemType === 'FG')
 }
@@ -556,8 +578,8 @@ async function openComplaint() {
 async function submitComplaint() {
   cd.saving = true
   try {
-    const { receivedDate, channel, customerId, consumer, itemId, batchNo, category, severity, description } = cd
-    const c = await http.post('/complaints', { receivedDate, channel, customerId, consumer, itemId, batchNo, category, severity, description })
+    const { receivedDate, channel, customerId, consumer, itemId, batchNo, category, severity, description, adverse } = cd
+    const c = await http.post('/complaints', { receivedDate, channel, customerId, consumer, itemId, batchNo, category, severity, description, adverse: category === 'ADVERSE' ? adverse : null })
     ElMessage.success(`投诉 ${c.complaintNo} 已登记`)
     cd.visible = false
     cf.status = 'OPEN'
@@ -565,6 +587,23 @@ async function submitComplaint() {
   } finally {
     cd.saving = false
   }
+}
+
+// 投诉的处理步骤（指定处理人、监测记录、调查、评价、启动自查）
+const hd = reactive({ visible: false, row: null })
+const checkId = ref(Number(route.query.check) || 0)
+function handle(row) {
+  Object.assign(hd, { visible: true, row })
+}
+function onHandled(v) {
+  hd.row = v
+  load()
+}
+function openCheck(id) {
+  hd.visible = false
+  checkId.value = id
+  tab.value = 'causeChecks'
+  load()
 }
 
 const rp = reactive({ visible: false, saving: false, row: null, reportNo: '', reportedDate: '' })
@@ -585,7 +624,7 @@ async function submitReport() {
 
 const cl = reactive({ visible: false, saving: false, row: null, conclusion: '', capa: '', password: '' })
 function openClose(row) {
-  Object.assign(cl, { visible: true, saving: false, row, conclusion: '', capa: '', password: '' })
+  Object.assign(cl, { visible: true, saving: false, row, conclusion: '', capa: row.capa || '', password: '' })
 }
 async function submitClose() {
   cl.saving = true

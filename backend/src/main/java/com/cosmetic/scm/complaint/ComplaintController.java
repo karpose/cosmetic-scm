@@ -19,7 +19,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 投诉：销售和质量人员都可登记；上报和关闭由质量人员处理。 */
+/** 投诉：销售和质量人员都可登记和补充监测记录；调查由指定的处理人提交（服务里核对）；评价、上报和关闭由质量人员处理。 */
 @RestController
 @RequestMapping("/api/complaints")
 @RequiredArgsConstructor
@@ -27,6 +27,7 @@ public class ComplaintController {
 
     private final ComplaintService complaints;
     private final SignatureService signature;
+    private final VigilanceStaffService staff;
 
     @GetMapping
     public List<ComplaintView> list() {
@@ -37,6 +38,52 @@ public class ComplaintController {
     @PreAuthorize("hasAnyRole('ADMIN','SALES','QA','QSO')")
     public ComplaintView create(@Valid @RequestBody ComplaintReq req) {
         return complaints.create(req);
+    }
+
+    @GetMapping("/staff")
+    public VigilanceStaffService.Ledger staff() {
+        return staff.ledger();
+    }
+
+    @PostMapping("/staff")
+    @PreAuthorize("hasAnyRole('ADMIN','QA','QSO')")
+    public VigilanceStaffService.StaffView assignStaff(@Valid @RequestBody VigilanceStaffService.StaffReq req) {
+        return staff.assign(req);
+    }
+
+    @PostMapping("/staff/{id}/end")
+    @PreAuthorize("hasAnyRole('ADMIN','QA','QSO')")
+    public VigilanceStaffService.StaffView endStaff(@PathVariable Long id, @Valid @RequestBody VigilanceStaffService.EndReq req) {
+        return staff.end(id, req);
+    }
+
+    @PostMapping("/{id}/assign")
+    @PreAuthorize("hasAnyRole('ADMIN','QA','QSO')")
+    public ComplaintView assign(@PathVariable Long id, @Valid @RequestBody ComplaintService.AssignReq req) {
+        return complaints.assign(id, req);
+    }
+
+    @PostMapping("/{id}/classify")
+    @PreAuthorize("hasAnyRole('QA','QSO')")
+    public ComplaintView classify(@PathVariable Long id, @Valid @RequestBody ComplaintService.ClassifyReq req) {
+        return complaints.classify(id, req);
+    }
+
+    @PostMapping("/{id}/adverse-record")
+    @PreAuthorize("hasAnyRole('ADMIN','SALES','QA','QSO')")
+    public ComplaintView saveRecord(@PathVariable Long id, @Valid @RequestBody ComplaintService.AdverseReq req) {
+        return complaints.saveRecord(id, req);
+    }
+
+    @PostMapping("/{id}/investigate")
+    public ComplaintView investigate(@PathVariable Long id, @Valid @RequestBody ComplaintService.InvestigateReq req) {
+        return complaints.investigate(id, req);
+    }
+
+    @PostMapping("/{id}/evaluate")
+    @PreAuthorize("hasAnyRole('QA','QSO')")
+    public ComplaintView evaluate(@PathVariable Long id, @Valid @RequestBody ComplaintService.EvaluateReq req) {
+        return complaints.evaluate(id, req);
     }
 
     @PostMapping("/{id}/report")

@@ -274,7 +274,7 @@ public class QualityEventAnalyticsService {
                 .map(e -> {
                     List<ComplaintView> items = e.getValue();
                     long adv = items.stream().filter(c -> c.category() == ComplaintCategory.ADVERSE).count();
-                    long ser = items.stream().filter(c -> c.severity() == Severity.SERIOUS).count();
+                    long ser = items.stream().filter(c -> c.severity() != Severity.NORMAL).count();
                     long op = items.stream().filter(c -> c.status() == CaseStatus.OPEN).count();
                     return new DimensionRow(e.getKey(), labels.get(e.getKey()), items.size(), adv, ser, op, pct(items.size(), total));
                 })

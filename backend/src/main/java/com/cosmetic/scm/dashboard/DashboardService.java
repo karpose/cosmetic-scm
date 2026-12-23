@@ -165,7 +165,7 @@ public class DashboardService {
                         (overdue ? "应于 " : "须于 ") + c.reportDeadline() + " 前上报", "/quality-events"));
             } else {
                 todos.add(new Todo("COMPLAINT", "投诉待处理", "muted", c.itemName(), c.complaintNo(),
-                        c.categoryLabel() + " · " + c.channel(), "/quality-events"));
+                        c.categoryLabel() + " · " + c.channel() + " · " + c.stageLabel(), "/quality-events"));
             }
         }
         addQualitySystemTodos(todos);
