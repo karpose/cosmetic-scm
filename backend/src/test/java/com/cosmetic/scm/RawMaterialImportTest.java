@@ -122,7 +122,7 @@ class RawMaterialImportTest {
 
         assertThat(upload(rows, false).get("applied").asBoolean()).isTrue();
         assertThat(audit.count()).isEqualTo(logs + 1);
-        assertThat(audit.findFirstByActionOrderByIdDesc("批量导入原料资料").orElseThrow().getDetail()).contains("4 行", "待签批");
+        assertThat(audit.findFirstByActionOrderByIdDesc("批量导入原料资料").orElseThrow().getDetail()).contains("4 行", "待质量安全负责人签批");
         var all = profiles.findByItemIdOrderByIdDesc(id);
         assertThat(all).extracting(RawMaterialProfile::getKind).containsExactly(RawMaterialKind.WATER, RawMaterialKind.FRAGRANCE,
                 RawMaterialKind.COMPOUND, RawMaterialKind.SINGLE);

@@ -1813,6 +1813,18 @@ test('原料资料：复配原料登记组分、上传文件、QSO 签批，组�
   await page.locator('.el-table__row').filter({ hasText: 'FG-CRM-002' }).getByRole('button', { name: '全成分表' }).click()
   await expect(dialog(page, '全成分表草稿').locator('.el-table__row').filter({ hasText: 'E2E Antioxidant' })).toContainText('来自')
 
+  // 批量导入：每行一个组分，预检按行报错；导入后待签批
+  await page.goto('/compliance?tab=materials')
+  await page.getByRole('button', { name: '批量导入' }).click()
+  const im = dialog(page, '批量导入原料资料')
+  const csv = (pct) => ({ name: 'rm.csv', mimeType: 'text/csv', buffer: Buffer.from('\ufeff' + ['物料编码,类型,生产商,商品名,质量规格,安全信息文件,使用限制,组分中文名,组分 INCI,CAS 号,复配百分比,含量上限', `RM-HA-003,复配原料,E2E 导入厂,,,,,透明质酸钠,Sodium Hyaluronate,,1,`, `RM-HA-003,复配原料,E2E 导入厂,,,,,水,Water,,${pct},`].join('\r\n') + '\r\n') })
+  await im.locator('input[type=file]').setInputFiles(csv('98'))
+  await expect(im.getByText(/组分含量合计是 99%/)).toBeVisible()
+  await im.locator('input[type=file]').setInputFiles(csv('99'))
+  await im.getByRole('button', { name: /确认导入/ }).click()
+  await toast(page, '已导入')
+  await expect(page.locator('.el-table__row').filter({ hasText: 'E2E 导入厂' }).first()).toContainText('透明质酸钠')
+
   await login(page, 'viewer1')
   await page.goto('/compliance?tab=materials')
   await expect(page.getByRole('tab', { name: /产品档案/ })).toBeVisible()

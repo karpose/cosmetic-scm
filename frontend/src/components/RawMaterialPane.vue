@@ -5,6 +5,7 @@
       <div class="toolbar head">
         <p class="status">{{ data.missing ? `生效配方用到 ${data.used} 种原料，${data.missing} 种还没有签批过的资料` : `生效配方用到的 ${data.used} 种原料都有签批过的资料` }}</p>
         <ExportButton report="raw-materials" label="导出原料资料" />
+        <el-button v-if="canRegister" @click="importOpen = true">批量导入</el-button>
         <el-button v-if="canRegister" type="primary" @click="openCreate()">登记原料资料</el-button>
       </div>
       <p class="muted small">注册备案时只填原料生产商名称，原料安全信息文件由企业存档备查。每种原料按生产商和质量规格各登记一份，附上文件，由质量安全负责人签批。复配原料要列出全部组分，签批后组分按含量折算，计入禁用、限用原料的配方校验。</p>
@@ -125,6 +126,8 @@
       </template>
     </el-dialog>
 
+    <ImportDialog v-model="importOpen" kind="rawMaterials" @done="changed" />
+
     <el-dialog v-model="rt.visible" title="停用原料资料" width="440px" :close-on-click-modal="false" @closed="Object.assign(rt, { reason: '', password: '' })">
       <p class="small" style="margin-top:0">停用后，这份资料的组成不再计入配方校验，记录会保留。</p>
       <el-form label-position="top" @submit.prevent>
@@ -149,6 +152,7 @@ import { useLoader } from '../utils/loader'
 import { usePaged } from '../utils/table'
 import AttachmentList from './AttachmentList.vue'
 import ExportButton from './ExportButton.vue'
+import ImportDialog from './ImportDialog.vue'
 import ListPager from './ListPager.vue'
 import LoadError from './LoadError.vue'
 
@@ -174,6 +178,7 @@ onMounted(load)
 
 const todo = computed(() => data.value.rows.flatMap((r) => r.profiles).filter((p) => p.status === 'PENDING' || p.filingPending))
 const todoAction = (p) => (p.status === 'PENDING' ? (isQso.value ? '签批' : '查看') : canFile.value ? '处理' : '查看')
+const importOpen = ref(false)
 const onlyMissing = ref(false)
 const rows = computed(() => (data.value?.rows || []).filter((r) => !onlyMissing.value || (r.usedBy.length && r.state !== 'OK')))
 const pt = usePaged(rows, {
@@ -284,6 +289,7 @@ async function recordFiling() {
 .status { margin: 0; flex: 1 1 260px; font-weight: 600; }
 .title { margin: 0; padding: 12px 16px 4px; font-size: 15px; }
 .profile { overflow-wrap: anywhere; }
+.profile a { color: var(--el-color-primary); }
 h4 { margin: 12px 0 6px; }
 .comp { display: grid; grid-template-columns: 1.2fr 1.4fr 1fr 0.8fr 1fr auto; gap: 6px; margin-bottom: 8px; }
 .comp .el-input-number { width: 100%; }
