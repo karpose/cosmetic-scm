@@ -268,7 +268,63 @@ test('登录后看到总览和各项待办', async ({ page }) => {
   await login(page, 'qa1')
   await expect(page.getByRole('heading', { name: '总览' })).toBeVisible()
   await expect(page.getByText('投诉处理中')).toBeVisible()
+  // 默认只看自己岗位的，切到全部才看到销售、生产的待办
+  await expect(page.locator('.list li').first()).toBeVisible()
+  await expect(page.getByText('经销商订单待审核')).toHaveCount(0)
+  await page.getByText(/^全部待办 \d+$/).click()
   await expect(page.getByText('受托厂已申报完工').or(page.getByText('经销商订单待审核')).first()).toBeVisible()
+  // 管理员管所有岗位的，不区分
+  await login(page, 'admin', 'Admin@123456')
+  await expect(page.locator('.list li').first()).toBeVisible()
+  await expect(page.getByText(/^我的待办/)).toHaveCount(0)
+})
+
+test('投产准备：下单时列出还缺什么，没完工的单子集中看，不能发料的不让发', async ({ page }) => {
+  await login(page, 'prod1')
+  await page.goto('/production')
+  await page.getByRole('button', { name: '新建生产 / 委托单' }).click()
+  const mo = dialog(page, '新建生产 / 委托单')
+  const save = mo.getByRole('button', { name: '保存', exact: true })
+  const choose = async (id, name) => {
+    await mo.locator('.el-form-item').filter({ has: page.locator(id) }).locator('.el-select').click()
+    await page.getByRole('option', { name }).click()
+  }
+  await choose('#mo-factory', /禾川生物/)
+  await choose('#mo-fg', /FG-SER-001/)
+  const box = mo.getByRole('region', { name: '投产准备' })
+  await expect(box.getByText(/没准备好|都准备好了/)).toBeVisible()
+  await expect(box).toContainText('没有覆盖这个成品的有效委托生产合同')
+  await expect(save).toBeEnabled()
+  await box.getByText(/^已就绪 \d+ 项$/).click()
+  await expect(box.getByText(/^注册备案：/)).toBeVisible()
+  await mo.getByRole('button', { name: '取消' }).click()
+
+  await page.getByRole('tab', { name: '投产准备' }).click()
+  const rows = page.locator('main .el-table__row:visible')
+  await expect(rows.first()).toContainText('MO')
+  await rows.first().locator('.el-table__expand-icon').click()
+  await expect(page.locator('main').getByRole('region', { name: '投产准备' })).toBeVisible()
+  await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+  const bad = await page.locator('main').evaluate(async (e) => {
+    const r = await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })
+    return r.violations.map((v) => `${v.id} ×${v.nodes.length}：${v.nodes[0].target[0]}`)
+  })
+  expect(bad).toEqual([])
+
+  // 后端说会卡在下单的，保存按钮不能点
+  await page.route('**/api/mfg-orders/readiness?**', async (route) => {
+    const res = await route.fetch()
+    const v = await res.json()
+    v.gate = 'ORDER'
+    v.gateLabel = '不能下单'
+    Object.assign(v.checks.find((c) => c.key === 'FILING'), { ok: false, gate: 'ORDER', gateLabel: '不能下单', detail: '注册证已到期', owner: '质量', route: '/formulas?tab=filings' })
+    await route.fulfill({ response: res, json: v })
+  })
+  await page.getByRole('button', { name: '新建生产 / 委托单' }).click()
+  await choose('#mo-factory', /禾川生物/)
+  await choose('#mo-fg', /FG-SER-001/)
+  await expect(box).toContainText('注册证已到期')
+  await expect(save).toBeDisabled()
 })
 
 test('质量检验员签批放行物料', async ({ page }) => {
@@ -3708,7 +3764,7 @@ test('无障碍：所有页面 axe 无违规，侧栏可以用键盘走', async 
   await page.evaluate(() => localStorage.clear())
   await audit('/login')
   await login(page, 'admin', 'Admin@123456')
-  const pages = ['/', '/analytics', '/planning', '/purchase', '/compliance', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
+  const pages = ['/', '/analytics', '/planning', '/purchase', '/compliance', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
     '/dealer-orders', '/integration', '/trace', '/quality-events', '/quality-events?tab=staff', '/quality-events?tab=causeChecks', '/quality-events?tab=drills', '/qms', '/qms?tab=retainSites', '/serials', '/audit', '/master', '/formulas', '/golive', '/users', '/notifications']
   for (const p of pages) await audit(p)
   // 深色单独算一遍对比度，抽业务最常用的几页

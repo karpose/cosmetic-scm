@@ -24,10 +24,14 @@
           <div class="card-h">
             <span class="toolbar">
               <b>待办</b>
-              <span class="muted small">{{ filteredTodos.length }} / {{ data.todoTotal }} 项</span>
+              <span class="muted small">{{ filteredTodos.length }} / {{ scopeTotal }} 项</span>
+              <el-radio-group v-if="data.personal" v-model="scope" size="small" aria-label="待办范围">
+                <el-radio-button value="mine">我的待办 {{ data.mineTotal }}</el-radio-button>
+                <el-radio-button value="all">全部待办 {{ data.todoTotal }}</el-radio-button>
+              </el-radio-group>
             </span>
             <span class="toolbar">
-              <el-radio-group v-model="todoLevel" size="small">
+              <el-radio-group v-model="todoLevel" size="small" aria-label="紧急程度">
                 <el-radio-button value="">全部</el-radio-button>
                 <el-radio-button value="bad">紧急 {{ levelCounts.bad }}</el-radio-button>
                 <el-radio-button value="warn">警告 {{ levelCounts.warn }}</el-radio-button>
@@ -37,7 +41,7 @@
             </span>
           </div>
         </template>
-        <el-empty v-if="!filteredTodos.length" description="没有符合条件的待办事项" :image-size="60" />
+        <el-empty v-if="!filteredTodos.length" :description="scope === 'mine' && !todoLevel && data.todoTotal ? '没有需要你处理的待办，其他岗位的可以切到“全部待办”看' : '没有符合条件的待办事项'" :image-size="60" />
         <ul v-else class="list">
           <li v-for="(t, i) in filteredTodos" :key="i">
             <span class="t">
@@ -85,18 +89,24 @@ const data = ref(null)
 const loading = ref(false)
 const error = ref('')
 const todoLevel = ref('')
-const levelCounts = computed(() => {
+// 默认只看自己岗位要处理的；管理员管所有的，不区分
+const scope = ref('mine')
+const SEVERITY = { bad: 0, warn: 1, info: 2 }
+const scoped = computed(() => {
   const list = data.value?.todos || []
-  return {
-    bad: list.filter((t) => t.level === 'bad').length,
-    warn: list.filter((t) => t.level === 'warn').length
-  }
+  const mine = data.value?.personal && scope.value === 'mine' ? list.filter((t) => t.mine) : list
+  // sort 是稳定的：同一程度内保持后端的先后
+  return [...mine].sort((a, b) => (SEVERITY[a.level] ?? 3) - (SEVERITY[b.level] ?? 3))
 })
+const scopeTotal = computed(() => data.value?.personal && scope.value === 'mine' ? data.value.mineTotal : data.value?.todoTotal)
+const levelCounts = computed(() => ({
+  bad: scoped.value.filter((t) => t.level === 'bad').length,
+  warn: scoped.value.filter((t) => t.level === 'warn').length
+}))
 const filteredTodos = computed(() => {
-  const list = data.value?.todos || []
-  if (!todoLevel.value) return list
-  if (todoLevel.value === 'info') return list.filter((t) => t.level !== 'bad' && t.level !== 'warn')
-  return list.filter((t) => t.level === todoLevel.value)
+  if (!todoLevel.value) return scoped.value
+  if (todoLevel.value === 'info') return scoped.value.filter((t) => t.level !== 'bad' && t.level !== 'warn')
+  return scoped.value.filter((t) => t.level === todoLevel.value)
 })
 
 const stages = computed(() => {
@@ -144,7 +154,7 @@ onMounted(load)
 .tile.warn.hot::before { color: var(--el-color-warning); }
 .tile.bad.hot::before { color: var(--el-color-danger); }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
-.card-h { display: flex; justify-content: space-between; align-items: center; }
+.card-h { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 .list { list-style: none; margin: -8px -20px; padding: 0; }
 .list li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 11px 20px; border-bottom: 1px solid var(--lg-hairline); flex-wrap: wrap; transition: background .2s ease; }
 .list li:hover { background: var(--lg-fill); }

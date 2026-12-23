@@ -136,6 +136,41 @@ public class LabelChecks {
         return out;
     }
 
+    /** 一批成品现在的设计稿，投产准备用：一次查好，再逐单和生产方核对。 */
+    public CurrentArtworks current(Collection<Long> fgItemIds) {
+        List<LabelArtwork> list = fgItemIds.isEmpty() ? List.of() : artworks.findByFgItemIdInAndStatus(fgItemIds, ArtworkStatus.APPROVED);
+        Map<Long, Long> effective = list.isEmpty() ? Map.of() : versions.findByFgItemIdInAndStatus(fgItemIds, FormulaStatus.EFFECTIVE).stream()
+                .collect(Collectors.toMap(FormulaVersion::getFgItemId, FormulaVersion::getId, Math::max));
+        return new CurrentArtworks(list, effective, load(list));
+    }
+
+    public static final class CurrentArtworks {
+
+        private final List<LabelArtwork> list;
+        private final Map<Long, Long> effective;
+        private final Content content;
+
+        private CurrentArtworks(List<LabelArtwork> list, Map<Long, Long> effective, Content content) {
+            this.list = list;
+            this.effective = effective;
+            this.content = content;
+        }
+
+        /** 配方变了、要重新评审的设计稿编号。 */
+        public List<String> stale(Long fgItemId) {
+            return list.stream().filter(a -> a.getFgItemId().equals(fgItemId) && !upToDate(a)).map(LabelArtwork::getArtworkNo).toList();
+        }
+
+        /** 和生效配方对应的设计稿有没有标注这家生产方。 */
+        public LabelMakerRule.Result check(Long fgItemId, Partner factory) {
+            return LabelMakerRule.check(maker(factory), list.stream().filter(a -> a.getFgItemId().equals(fgItemId) && upToDate(a)).map(a -> label(a, false, content)).toList());
+        }
+
+        private boolean upToDate(LabelArtwork a) {
+            return a.getFormulaVersionId() != null && a.getFormulaVersionId().equals(effective.get(a.getFgItemId()));
+        }
+    }
+
     /** 一个成品的现行设计稿和指定生产方的核对，生产一致性审核时参考。 */
     public LabelMakerRule.Result forFactory(Long fgItemId, Partner factory) {
         List<LabelArtwork> list = artworks.findByFgItemIdInAndStatus(Set.of(fgItemId), ArtworkStatus.APPROVED);

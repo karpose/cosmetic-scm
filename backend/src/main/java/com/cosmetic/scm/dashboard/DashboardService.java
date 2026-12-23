@@ -5,6 +5,8 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
 
 import lombok.RequiredArgsConstructor;
 
@@ -23,6 +25,7 @@ import com.cosmetic.scm.domain.MoStatus;
 import com.cosmetic.scm.domain.OemReportStatus;
 import com.cosmetic.scm.domain.PartnerKind;
 import com.cosmetic.scm.domain.PoStatus;
+import com.cosmetic.scm.domain.Role;
 import com.cosmetic.scm.domain.StatementStatus;
 import com.cosmetic.scm.domain.rules.SettlementRule;
 import com.cosmetic.scm.integration.IntegrationService;
@@ -116,20 +119,36 @@ public class DashboardService {
     /** 总览每类待办最多显示这么多条。几千条放在一个页面上没人看得完，响应还会很大。 */
     static final int MAX_TODOS_PER_KIND = 30;
 
+    /** 页面上的一条待办。mine：归当前账号的岗位处理。 */
+    public record TodoItem(String kind, String label, String level, String title, String ref, String detail, String route, boolean mine) {
+    }
+
+    /** todoTotal、mineTotal 是截断之前的数量；personal：这个账号的岗位会收到待办，页面默认只看“我的”。 */
+    public record Display(Counts counts, List<TodoItem> todos, List<AuditLog> recent, int todoTotal, int mineTotal, boolean personal) {
+    }
+
+    /** 当前账号看到的总览：待办都能看，标出哪些归自己的岗位处理。管理员和只读账号默认看全部。 */
+    public Display displayFor(Summary s, Set<Role> roles) {
+        Predicate<String> mine = kind -> TodoRouting.concerns(kind, roles, todoProviders);
+        int mineTotal = (int) s.todos().stream().filter(t -> mine.test(t.kind())).count();
+        return new Display(s.counts(), shown(s, mine), s.recent(), s.todoTotal(), mineTotal,
+                roles.stream().noneMatch(r -> r == Role.ADMIN || r == Role.VIEWER));
+    }
+
     /** 给页面显示：每类超出的部分合并成一行“还有 N 条”。todoTotal 仍是全部数量；每日提醒直接用 summary()，不受影响。 */
-    public static Summary forDisplay(Summary s) {
+    public static List<TodoItem> shown(Summary s, Predicate<String> mine) {
         Map<String, Long> totals = s.todos().stream().collect(java.util.stream.Collectors.groupingBy(Todo::kind, java.util.stream.Collectors.counting()));
         Map<String, Integer> shown = new java.util.HashMap<>();
-        List<Todo> out = new ArrayList<>();
+        List<TodoItem> out = new ArrayList<>();
         for (Todo t : s.todos()) {
             int n = shown.merge(t.kind(), 1, Integer::sum);
             if (n <= MAX_TODOS_PER_KIND) {
-                out.add(t);
+                out.add(new TodoItem(t.kind(), t.label(), t.level(), t.title(), t.ref(), t.detail(), t.route(), mine.test(t.kind())));
             } else if (n == MAX_TODOS_PER_KIND + 1) {
-                out.add(new Todo("MORE", t.label(), "muted", "还有 " + (totals.get(t.kind()) - MAX_TODOS_PER_KIND) + " 条", "—", "到对应页面查看全部", t.route()));
+                out.add(new TodoItem("MORE", t.label(), "muted", "还有 " + (totals.get(t.kind()) - MAX_TODOS_PER_KIND) + " 条", "—", "到对应页面查看全部", t.route(), mine.test(t.kind())));
             }
         }
-        return new Summary(s.counts(), out, s.recent(), s.todoTotal());
+        return out;
     }
 
     @Transactional(readOnly = true)

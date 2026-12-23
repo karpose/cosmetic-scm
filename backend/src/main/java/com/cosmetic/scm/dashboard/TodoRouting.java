@@ -1,14 +1,13 @@
-package com.cosmetic.scm.notify;
+package com.cosmetic.scm.dashboard;
 
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import com.cosmetic.scm.dashboard.TodoProvider;
 import com.cosmetic.scm.domain.Role;
 
-/** 总览待办由哪些岗位处理。个人邮件只收自己岗位的事项；岗位由这里和各模块的 TodoProvider 指定。 */
-final class TodoRouting {
+/** 总览待办由哪些岗位处理。总览的“我的待办”和个人邮件都只取自己岗位的事项；岗位由这里和各模块的 TodoProvider 指定。 */
+public final class TodoRouting {
 
     private static final Set<Role> QUALITY = Set.of(Role.QA, Role.QSO);
 
@@ -55,11 +54,11 @@ final class TodoRouting {
     private TodoRouting() {
     }
 
-    static Set<String> kinds() {
+    public static Set<String> kinds() {
         return ROUTES.keySet();
     }
 
-    static boolean concerns(String kind, Set<Role> roles, List<TodoProvider> providers) {
+    public static boolean concerns(String kind, Set<Role> roles, List<TodoProvider> providers) {
         if (concerns(kind, roles)) {
             return true;
         }

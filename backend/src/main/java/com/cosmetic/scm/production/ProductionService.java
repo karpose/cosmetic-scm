@@ -99,6 +99,7 @@ public class ProductionService {
     private final com.cosmetic.scm.recall.RecallRepository recalls;
     private final com.cosmetic.scm.oemsupervision.OemChangeRepository oemChanges;
     private final com.cosmetic.scm.plm.ConsistencyChecks consistency;
+    private final com.cosmetic.scm.plm.ProductFilingRepository filings;
 
     /** 打开后，委托单必须有覆盖这个成品的有效委托生产合同（默认只提醒）。 */
     @org.springframework.beans.factory.annotation.Value("${scm.oem.require-contract-for-order:false}")
@@ -452,12 +453,7 @@ public class ProductionService {
         if (factory.getKind() != PartnerKind.OEM && factory.getKind() != PartnerKind.OWN_FACTORY) {
             throw new BizException(factory.getName() + " 不是生产方，请选择受托生产企业或自有工厂");
         }
-        if (!factory.isQualified()) {
-            throw new BizException(factory.getName() + " 不在合格名录内，不能下单");
-        }
-        if (factory.licenseExpired(today)) {
-            throw new BizException(factory.getName() + " 的生产许可证已于 " + factory.getLicenseExpiry() + " 过期，不能下单");
-        }
+        requireUsable(factory, today, "下单");
         Item fg = lookup.item(req.fgItemId());
         if (fg.getItemType() != ItemType.FG) {
             throw new BizException(fg.getName() + " 不是成品");
@@ -465,6 +461,8 @@ public class ProductionService {
         if (master.bomLines(fg.getId()).isEmpty()) {
             throw new BizException(fg.getName() + " 还没有维护 BOM，不能下生产单");
         }
+        // 特殊化妆品注册后方可生产（化妆品监督管理条例第十七条），没有开关；普通化妆品没备案只在投产准备里提醒
+        com.cosmetic.scm.plm.ProductRegistrations.requireProducible(filings, fg, today, "下生产单");
         // 召回停止生产（检查要点第 24 项）
         com.cosmetic.scm.recall.RecallStops.requireNone(recalls, fg.getId(), fg.getName(), "下生产单");
         // 评估后停止委托的受托厂（检查要点第 10 项）
@@ -512,7 +510,16 @@ public class ProductionService {
         return toView(mo, lookup.itemMap(), lookup.partnerMap(), Map.of());
     }
 
-    /** 品牌供料部分按 FEFO 从自有仓发料；若委外厂配置了寄存仓，则同步入寄存仓形成委外寄售料账。任何一种物料不足，整单不发。 */
+    /** 生产方要在合格名录内、许可证没过期：下单和首次发料都核对。 */
+    private static void requireUsable(Partner factory, LocalDate today, String action) {
+        if (!factory.isQualified()) {
+            throw new BizException(factory.getName() + " 不在合格名录内，不能" + action);
+        }
+        if (factory.licenseExpired(today)) {
+            throw new BizException(factory.getName() + " 的生产许可证已于 " + factory.getLicenseExpiry() + " 过期，不能" + action);
+        }
+    }
+
     /** 开关打开时：品牌供料的物料都要有现行质量标准，受托厂确认过这一版，否则不能发料。 */
     private void requireSpecAcks(MfgOrder mo, List<Requirement> reqs) {
         List<Long> brand = reqs.stream().filter(r -> r.mode() == SupplyMode.BRAND).map(r -> r.item().getId()).distinct().toList();
@@ -529,6 +536,7 @@ public class ProductionService {
         throw new BizException("已开启“受托厂确认验收标准后才能发料”，" + mo.getMoNo() + " 还不能发料：" + list + "。请在“质量标准 → 提供给受托厂”处理");
     }
 
+    /** 品牌供料部分按 FEFO 从自有仓发料；若委外厂配置了寄存仓，则同步入寄存仓形成委外寄售料账。任何一种物料不足，整单不发。 */
     @Transactional
     public MoView issue(Long moId) {
         MfgOrder mo = lock(moId);
@@ -537,6 +545,9 @@ public class ProductionService {
         }
         com.cosmetic.scm.recall.RecallStops.requireNone(recalls, mo.getFgItemId(), lookup.item(mo.getFgItemId()).getName(), "发料");
         com.cosmetic.scm.oemsupervision.OemStops.requireNone(oemChanges, lookup.partner(mo.getFactoryId()), "发料");
+        // 下单以后许可证过期、被移出名录、注册证过期的，同样不能开始生产
+        requireUsable(lookup.partner(mo.getFactoryId()), time.today(), "发料");
+        com.cosmetic.scm.plm.ProductRegistrations.requireProducible(filings, lookup.item(mo.getFgItemId()), time.today(), "发料");
         // 首次生产前的一致性审核（主体责任规定第十七条）：不一致的不能发料，没有有效审核的默认只写进审计和总览
         String consistencyNote = consistency.requireForIssue(lookup.item(mo.getFgItemId()), lookup.partner(mo.getFactoryId()), mo.getMoNo());
         List<Requirement> reqs = requirements(mo);

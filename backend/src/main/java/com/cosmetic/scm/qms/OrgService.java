@@ -489,7 +489,7 @@ public class OrgService {
         return new Person(username, u == null ? username : nameOf(u), u != null && usable(u));
     }
 
-    static Set<OrgFunction> parseFunctions(String s) {
+    public static Set<OrgFunction> parseFunctions(String s) {
         if (s == null || s.isBlank()) {
             return EnumSet.noneOf(OrgFunction.class);
         }

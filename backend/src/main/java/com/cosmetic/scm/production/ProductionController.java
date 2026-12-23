@@ -25,10 +25,29 @@ public class ProductionController {
 
     private final ProductionService production;
     private final com.cosmetic.scm.common.ShortCache cache;
+    private final OrderReadiness readiness;
 
     @GetMapping
     public List<MoView> list() {
         return production.list();
+    }
+
+    /** 下单之前：这个成品在这家生产方还差什么。 */
+    @GetMapping("/readiness")
+    public OrderReadiness.View readiness(@org.springframework.web.bind.annotation.RequestParam Long factoryId,
+                                         @org.springframework.web.bind.annotation.RequestParam Long fgItemId) {
+        return readiness.preview(factoryId, fgItemId);
+    }
+
+    /** 没完工的生产单各差什么。 */
+    @GetMapping("/readiness/open")
+    public List<OrderReadiness.View> openReadiness() {
+        return readiness.open();
+    }
+
+    @GetMapping("/{id}/readiness")
+    public OrderReadiness.View orderReadiness(@PathVariable Long id) {
+        return readiness.forOrder(id);
     }
 
     @GetMapping("/{id}")
