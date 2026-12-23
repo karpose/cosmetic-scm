@@ -155,5 +155,10 @@ public final class MasterDtos {
     public record BomView(Long fgItemId, String fgCode, String fgName, BigDecimal netG,
                           LocalDateTime updatedAt, String updatedBy, List<BomLineView> lines,
                           BigDecimal materialCost, boolean costComplete, String firstVersion) {
+
+        /** 不能看配方的岗位只知道有没有 BOM。 */
+        public BomView withoutFormula() {
+            return new BomView(fgItemId, fgCode, fgName, netG, updatedAt, updatedBy, List.of(), null, false, firstVersion);
+        }
     }
 }

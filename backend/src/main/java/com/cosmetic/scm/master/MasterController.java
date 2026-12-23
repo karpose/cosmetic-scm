@@ -16,6 +16,7 @@ import com.cosmetic.scm.master.MasterDtos.WarehouseView;
 import com.cosmetic.scm.master.MasterImportService.ImportResult;
 import com.cosmetic.scm.master.MasterImportService.ItemImportReq;
 import com.cosmetic.scm.master.MasterImportService.PartnerImportReq;
+import com.cosmetic.scm.security.FormulaAccess;
 
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -89,16 +90,17 @@ public class MasterController {
 
     @GetMapping("/boms")
     public List<BomView> boms() {
-        return master.listBoms();
+        return FormulaAccess.hidden() ? master.listBoms().stream().map(BomView::withoutFormula).toList() : master.listBoms();
     }
 
     @GetMapping("/boms/{fgItemId}")
     public BomView bom(@PathVariable Long fgItemId) {
-        return master.getBom(fgItemId);
+        return FormulaAccess.hidden() ? master.getBom(fgItemId).withoutFormula() : master.getBom(fgItemId);
     }
 
     @PostMapping("/boms/{fgItemId}/check")
     public List<BomLineView> checkBom(@PathVariable Long fgItemId, @Valid @RequestBody BomReq req) {
+        FormulaAccess.require();
         return master.checkBom(fgItemId, req);
     }
 

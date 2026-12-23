@@ -208,6 +208,11 @@ public class ProductionService {
 
     public record MoDetail(MoView mo, List<RequirementView> requirements, Integer formulaVersionNo,
                            String oemWarehouseName, List<IssueLogView> issueLogs) {
+
+        /** 不能看配方的岗位不给物料需求和领料明细：除以计划数量就是每件用量。 */
+        public MoDetail withoutFormula() {
+            return new MoDetail(mo, List.of(), formulaVersionNo, oemWarehouseName, List.of());
+        }
     }
 
     private record Requirement(BomLine line, Item item, SupplyMode mode, BigDecimal qty) {

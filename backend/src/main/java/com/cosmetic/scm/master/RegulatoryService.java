@@ -96,6 +96,11 @@ public class RegulatoryService {
 
     /** 生效配方里，按当前目录已经不合规的物料。 */
     public record Violation(Long fgItemId, String fgCode, String fgName, String itemCode, String message) {
+
+        /** 不能看配方的岗位只知道哪个成品有问题，不给物料和浓度。 */
+        Violation withoutFormula() {
+            return new Violation(fgItemId, fgCode, fgName, null, "有物料不符合法规目录");
+        }
     }
 
     public record Comparison(long activeRules, List<ItemGap> gaps, List<Violation> violations) {

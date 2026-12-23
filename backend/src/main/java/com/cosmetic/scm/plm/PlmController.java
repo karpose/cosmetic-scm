@@ -18,6 +18,7 @@ import com.cosmetic.scm.plm.PlmInsightsService.ProductReadinessRow;
 import com.cosmetic.scm.plm.PlmInsightsService.VersionDiffView;
 import com.cosmetic.scm.plm.PlmInsightsService.WhereUsedRow;
 import com.cosmetic.scm.security.SignatureService;
+import com.cosmetic.scm.security.FormulaAccess;
 
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -47,21 +48,24 @@ public class PlmController {
 
     @GetMapping("/formulas")
     public List<VersionView> formulas() {
-        return formulas.list();
+        return FormulaAccess.hidden() ? formulas.list().stream().map(VersionView::withoutFormula).toList() : formulas.list();
     }
 
     @GetMapping("/formulas/compare")
     public VersionDiffView compare(@RequestParam Long fromVersionId, @RequestParam Long toVersionId) {
+        FormulaAccess.require();
         return insights.compareVersions(fromVersionId, toVersionId);
     }
 
     @GetMapping("/pif/{fgItemId}")
     public PifView pif(@PathVariable Long fgItemId) {
+        FormulaAccess.require();
         return insights.pif(fgItemId);
     }
 
     @GetMapping("/where-used/{itemId}")
     public List<WhereUsedRow> whereUsed(@PathVariable Long itemId) {
+        FormulaAccess.require();
         return insights.whereUsed(itemId);
     }
 

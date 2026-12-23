@@ -42,6 +42,7 @@ import com.cosmetic.scm.salesreturn.SalesReturn;
 import com.cosmetic.scm.salesreturn.SalesReturnLine;
 import com.cosmetic.scm.salesreturn.SalesReturnLineRepository;
 import com.cosmetic.scm.salesreturn.SalesReturnRepository;
+import com.cosmetic.scm.security.FormulaAccess;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -168,7 +169,7 @@ public class TraceService {
                 Batch pb = g.getParentBatchId() == null ? null : parents.get(g.getParentBatchId());
                 Partner sup = pb == null || pb.getPartnerId() == null ? null : pm.get(pb.getPartnerId());
                 upstream.add(new UpstreamView(pb == null ? null : pb.getId(), pb == null ? null : pb.getBatchNo(),
-                        gi.getCode(), gi.getName(), gi.getUnit(), g.getQty(), g.getSupplyMode().getLabel(),
+                        gi.getCode(), gi.getName(), gi.getUnit(), FormulaAccess.hidden() ? null : g.getQty(), g.getSupplyMode().getLabel(),
                         sup == null ? (pb == null ? "受托厂代采" : null) : sup.getName(),
                         pb == null ? g.getExtBatchNo() : pb.getExtBatchNo(), pb == null ? null : pb.getSourceNo()));
             }
@@ -196,7 +197,7 @@ public class TraceService {
                 if (out != null) {
                     finishedIds.add(out.getId());
                 }
-                downstream.add(new DownstreamMoView(m.getMoNo(), m.getMoType().getLabel(), netUsed,
+                downstream.add(new DownstreamMoView(m.getMoNo(), m.getMoType().getLabel(), FormulaAccess.hidden() ? null : netUsed,
                         out == null ? null : out.getBatchNo(), im.get(m.getFgItemId()).getName(), m.getStatus().getLabel()));
             }
         }

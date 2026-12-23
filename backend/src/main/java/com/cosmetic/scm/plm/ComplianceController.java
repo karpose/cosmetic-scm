@@ -8,6 +8,7 @@ import com.cosmetic.scm.plm.ComplianceService.DocView;
 import com.cosmetic.scm.plm.ComplianceService.IngredientList;
 import com.cosmetic.scm.plm.ComplianceService.NoteReq;
 import com.cosmetic.scm.plm.ComplianceService.ProductStatus;
+import com.cosmetic.scm.security.FormulaAccess;
 
 import jakarta.validation.Valid;
 
@@ -62,6 +63,7 @@ public class ComplianceController {
 
     @GetMapping("/products/{fgItemId}/ingredients")
     public IngredientList ingredients(@PathVariable Long fgItemId) {
+        FormulaAccess.require();
         return compliance.ingredients(fgItemId);
     }
 

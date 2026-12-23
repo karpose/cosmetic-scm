@@ -33,6 +33,7 @@ import com.cosmetic.scm.master.MasterLookup;
 import com.cosmetic.scm.master.Partner;
 import com.cosmetic.scm.master.Warehouse;
 import com.cosmetic.scm.security.CurrentUser;
+import com.cosmetic.scm.security.FormulaAccess;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -344,7 +345,9 @@ public class InventoryService {
     public List<TxnView> txnsOfBatch(Long batchId) {
         Map<Long, Warehouse> wm = lookup.warehouseMap();
         return txns.findByBatchIdOrderByIdDesc(batchId).stream()
-                .map(t -> new TxnView(t.getId(), wm.get(t.getWarehouseId()).getName(), t.getQtyDelta(),
+                .map(t -> new TxnView(t.getId(), wm.get(t.getWarehouseId()).getName(),
+                        // 发料数量除以生产数量就是每件用量
+                        (t.getTxnType() == TxnType.ISSUE || t.getTxnType() == TxnType.ISSUE_BACK) && FormulaAccess.hidden() ? null : t.getQtyDelta(),
                         t.getTxnType().getLabel(), t.getRefNo(), t.getOperator(), t.getCreatedAt()))
                 .toList();
     }

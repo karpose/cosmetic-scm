@@ -164,6 +164,10 @@ public class AttachmentService {
                 && !com.cosmetic.scm.security.Capability.VIEW_STAFF_FILE.granted()) {
             throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "从业人员健康和培训档案只有管理员和质量部门能看");
         }
+        // 备案资料和安全评估里有完整配方
+        if (ownerType == OwnerType.PRODUCT_FILING || ownerType == OwnerType.COMPLIANCE_DOC) {
+            com.cosmetic.scm.security.FormulaAccess.require();
+        }
         if (ownerType == OwnerType.QSO_REPORT || ownerType == OwnerType.QSO_EVALUATION || ownerType == OwnerType.DEPT_ASSESSMENT) {
             com.cosmetic.scm.qms.QsoReportAccess.require(legalReps, legalRepProxies, currentUser.usernameOrSystem(), time.today());
         }

@@ -9,6 +9,7 @@ import com.cosmetic.scm.planning.PlanningService.FgRow;
 import com.cosmetic.scm.planning.PlanningService.MaterialReq;
 import com.cosmetic.scm.planning.PlanningService.MaterialRow;
 import com.cosmetic.scm.planning.PlanningService.PlanParams;
+import com.cosmetic.scm.security.FormulaAccess;
 
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -45,11 +46,13 @@ public class PlanningController {
 
     @PostMapping("/materials")
     public List<MaterialRow> materials(@Valid @RequestBody MaterialReq req) {
+        FormulaAccess.require();
         return planning.materials(req);
     }
 
     @GetMapping("/kitting")
     public List<PlanningService.KittingOrderRow> kitting() {
+        FormulaAccess.require();
         return planning.kittingCheck();
     }
 

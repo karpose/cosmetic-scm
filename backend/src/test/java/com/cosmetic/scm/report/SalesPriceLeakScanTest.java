@@ -11,12 +11,10 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.demo.DemoDataLoader;
@@ -43,7 +41,6 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 /**
@@ -59,7 +56,6 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 class SalesPriceLeakScanTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
-    private static final Pattern PATH_VAR = Pattern.compile("\\{([^}/]+)}");
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
@@ -89,19 +85,6 @@ class SalesPriceLeakScanTest {
 
     private JsonNode body(ResultActions r) throws Exception {
         return json.readTree(r.andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8));
-    }
-
-    private static String readable(byte[] body) throws java.io.IOException {
-        if (body.length > 4 && body[0] == 'P' && body[1] == 'K') {
-            StringBuilder out = new StringBuilder();
-            try (java.util.zip.ZipInputStream z = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(body))) {
-                while (z.getNextEntry() != null) {
-                    out.append(new String(z.readAllBytes(), StandardCharsets.UTF_8));
-                }
-            }
-            return out.toString();
-        }
-        return new String(body, StandardCharsets.UTF_8);
     }
 
     private void internalUser(String username, Role role) {
@@ -162,19 +145,7 @@ class SalesPriceLeakScanTest {
             values.put("batchNo", List.of(batchNo));
         }
 
-        Set<String> urls = new LinkedHashSet<>();
-        mappings.getHandlerMethods().forEach((info, h) -> {
-            if (!info.getMethodsCondition().getMethods().contains(RequestMethod.GET)) {
-                return;
-            }
-            for (String p : info.getPatternValues()) {
-                if (!p.startsWith("/api/") || p.startsWith("/api/portal") || p.startsWith("/api/integration")
-                        || p.startsWith("/api/public") || p.startsWith("/api/reports/")) {
-                    continue;
-                }
-                urls.addAll(expand(p, values));
-            }
-        });
+        Set<String> urls = ApiScan.getUrls(mappings, values);
         for (String key : reports.registeredReportKeys()) {
             urls.add("/api/reports/" + key + "?from=" + d(-1) + "&to=" + d(1));
         }
@@ -185,7 +156,7 @@ class SalesPriceLeakScanTest {
         assertThat(urls.size()).isGreaterThan(100);
 
         // 有这项能力的岗位确实看得到，扫描才有意义
-        String seen = readable(mvc.perform(get("/api/reports/ar-statements").header("Authorization", "Bearer " + fin))
+        String seen = ApiScan.readable(mvc.perform(get("/api/reports/ar-statements").header("Authorization", "Bearer " + fin))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
         assertThat(seen).contains(total);
 
@@ -212,7 +183,7 @@ class SalesPriceLeakScanTest {
                     continue;
                 }
                 scanned++;
-                String text = readable(r.getContentAsByteArray());
+                String text = ApiScan.readable(r.getContentAsByteArray());
                 for (String m : markers) {
                     if (text.contains(m)) {
                         leaks.add(u + " " + url + " 含 " + m);
@@ -222,28 +193,5 @@ class SalesPriceLeakScanTest {
         }
         assertThat(scanned).isGreaterThan(300);
         assertThat(leaks).isEmpty();
-    }
-
-    /** 把模式里的路径参数换成候选值；有参数没有候选值的不扫。 */
-    private static List<String> expand(String pattern, Map<String, List<String>> values) {
-        List<String> out = new ArrayList<>();
-        out.add(pattern);
-        Matcher m = PATH_VAR.matcher(pattern);
-        while (m.find()) {
-            String token = m.group(0);
-            String name = m.group(1).split(":")[0];
-            List<String> cands = values.get(name);
-            if (cands == null) {
-                return List.of();
-            }
-            List<String> next = new ArrayList<>();
-            for (String u : out) {
-                for (String c : cands) {
-                    next.add(u.replace(token, c));
-                }
-            }
-            out = next;
-        }
-        return out;
     }
 }

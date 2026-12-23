@@ -103,6 +103,12 @@ public class FormulaService {
                               LocalDateTime approvedAt, List<BomLineView> lines, List<ChangeView> changes,
                               boolean needsFiling, String filingNo, Long changeId, String changeNo,
                               boolean firstVersion, boolean filingLocked) {
+
+        /** 不能看配方的岗位只知道有哪些版本、什么状态；变更说明里常写用量，一并去掉。 */
+        public VersionView withoutFormula() {
+            return new VersionView(id, fgItemId, fgCode, fgName, versionNo, status, statusLabel, null, null, createdBy, createdAt, submittedAt,
+                    approvedBy, approvedAt, List.of(), List.of(), needsFiling, filingNo, changeId, changeNo, firstVersion, filingLocked);
+        }
     }
 
     public record FormulaSummary(

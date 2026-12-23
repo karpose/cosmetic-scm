@@ -64,6 +64,10 @@ public class ReportService {
             Map.entry("ar-collection", Capability.VIEW_SALES_PRICE),
             Map.entry("customer-prices", Capability.VIEW_SALES_PRICE),
             Map.entry("golive-checklist", Capability.EXPORT_GOLIVE),
+            Map.entry("where-used", Capability.VIEW_FORMULA),
+            Map.entry("material-variance", Capability.VIEW_FORMULA),
+            Map.entry("planning-kitting", Capability.VIEW_FORMULA),
+            Map.entry("regulatory-violations", Capability.VIEW_FORMULA),
             Map.entry("users", Capability.ADMIN_LEDGER),
             Map.entry("notification-logs", Capability.ADMIN_LEDGER));
 
@@ -77,6 +81,7 @@ public class ReportService {
             Capability.VIEW_QSO_REPORT, "仅管理员和质量部门可导出质量管理体系运行报告",
             Capability.VIEW_STAFF_FILE, "仅管理员和质量部门可导出从业人员健康和培训档案",
             Capability.VIEW_ADVERSE_PERSON, "不良反应监测记录含消费者健康信息，仅管理员、销售和质量部门可导出",
+            Capability.VIEW_FORMULA, "配方和用量不对销售和只读账号开放",
             Capability.ADMIN_LEDGER, "仅系统管理员可导出该管理台账");
 
     private final InventoryService inventory;
