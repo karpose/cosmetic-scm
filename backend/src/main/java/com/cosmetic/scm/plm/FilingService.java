@@ -1,23 +1,19 @@
 package com.cosmetic.scm.plm;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.stream.Collectors;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 
+import com.cosmetic.scm.attachment.AttachmentRepository;
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.LocksFirst;
@@ -30,6 +26,7 @@ import com.cosmetic.scm.domain.FilingStatus;
 import com.cosmetic.scm.domain.FilingType;
 import com.cosmetic.scm.domain.FormulaStatus;
 import com.cosmetic.scm.domain.ItemType;
+import com.cosmetic.scm.domain.OwnerType;
 import com.cosmetic.scm.domain.SpecStatus;
 import com.cosmetic.scm.master.Item;
 import com.cosmetic.scm.master.ItemRepository;
@@ -60,6 +57,7 @@ public class FilingService {
     private final FilingReviews reviews;
     private final ComplianceService compliance;
     private final QualitySpecRepository specs;
+    private final AttachmentRepository attachments;
     private final SignatureService signature;
     private final MasterLookup lookup;
     private final AuditService audit;
@@ -151,7 +149,7 @@ public class FilingService {
         return toView(f);
     }
 
-    /** 质量安全负责人逐项审核。有一项要整改就退回，整改后重新送审；没审核通过不能登记提交。 */
+    /** 质量安全负责人逐项审核。有一项要整改就退回，整改后重新送审；没审核通过不能登记提交。没上传资料的不能通过，退回不受限制。 */
     @LocksFirst
     @Transactional
     public FilingView review(Long id, FilingReviews.ReviewReq req) {
@@ -163,6 +161,9 @@ public class FilingService {
         }
         LocalDateTime now = time.now();
         FilingReview r = reviews.record(FilingReviewSubject.FILING, id, req, signer.getUsername(), now);
+        if (r.isPassed() && !attachments.existsByOwnerTypeAndOwnerId(OwnerType.PRODUCT_FILING, id)) {
+            throw new BizException("还没有上传备案资料，不能审核通过。请先在这条备案的附件里上传资料");
+        }
         f.setStatus(r.isPassed() ? FilingStatus.APPROVED : FilingStatus.REJECTED);
         f.setReviewedBy(r.isPassed() ? signer.getUsername() : null);
         f.setReviewedAt(r.isPassed() ? now : null);
@@ -282,17 +283,7 @@ public class FilingService {
     }
 
     private String formulaHash(ProductFiling f) {
-        if (f.getFormulaVersionId() == null) {
-            return null;
-        }
-        String text = lines.findByVersionIdOrderByLineNo(f.getFormulaVersionId()).stream()
-                .map(l -> l.getItemId() + ":" + l.getQtyPer().stripTrailingZeros().toPlainString() + ":" + l.getSupplyMode()).sorted()
-                .collect(Collectors.joining(","));
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        return f.getFormulaVersionId() == null ? null : FormulaDigest.of(lines.findByVersionIdOrderByLineNo(f.getFormulaVersionId()));
     }
 
     private static void requireStatus(ProductFiling f, FilingStatus need, String action) {
@@ -306,6 +297,9 @@ public class FilingService {
         ProductFiling f = require(id);
         if (f.getStatus() != FilingStatus.SUBMITTED) {
             throw new BizException("这条备案当前为" + f.getStatus().getLabel() + "，不能登记完成");
+        }
+        if (f.getFormulaVersionId() != null && !FormulaDigest.matches(f, lines.findByVersionIdOrderByLineNo(f.getFormulaVersionId()))) {
+            throw new BizException("提交备案后配方又改过，和审核通过的资料不一致。请撤回这条备案，按现在的配方重新送审和提交");
         }
         checkDates(f.getFilingType(), req.filedDate(), req.expiryDate());
         f.setFilingNo(req.filingNo().trim());

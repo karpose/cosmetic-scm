@@ -10,12 +10,15 @@ import java.util.stream.Collectors;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
+import com.cosmetic.scm.domain.ComplianceDocStatus;
 import com.cosmetic.scm.domain.FilingStatus;
 import com.cosmetic.scm.domain.FormulaStatus;
 import com.cosmetic.scm.domain.ItemType;
@@ -35,8 +38,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 配方版本管理。成品的第一版配方在主数据里录入后直接生效（上线初始化）；之后的任何修改都要走
- * 草稿 → 提交 → 质量安全负责人签批：原料有变化的，还必须先完成对应版本的备案。
+ * 配方版本管理。成品的第一版配方在主数据里录入（或批量导入）后待签批；之后的任何修改都要走
+ * 草稿 → 提交 → 质量安全负责人签批：原料有变化的，还必须先完成对应版本的备案。首版不要求先备案，上市放行会查。
  * 生效时写入 bom / bom_line，所以补货、成本等读当前 BOM 的模块不受影响；
  * 还没发料的生产单改用新版本，已发料的单子保留当时的版本。
  */
@@ -50,6 +53,7 @@ public class FormulaService {
     private final com.cosmetic.scm.master.ItemRepository items;
     private final FormulaLineRepository lines;
     private final ProductFilingRepository filings;
+    private final ComplianceDocRepository complianceDocs;
     private final MfgOrderRepository orders;
     private final MasterService master;
     private final MasterLookup lookup;
@@ -73,6 +77,14 @@ public class FormulaService {
     public record ApproveReq(@NotBlank(message = "请输入签批密码") String password) {
     }
 
+    public record ApproveFirstReq(@NotEmpty(message = "请选择要签批的配方") @Size(max = 300, message = "一次最多签批 300 个") List<@NotNull(message = "请选择要签批的配方") Long> ids,
+                                  @NotBlank(message = "请输入签批密码") String password) {
+    }
+
+    /** 待签批的首版配方。content 是逐行的物料和单耗，签批人要看过再签。 */
+    public record FirstVersionRow(Long id, String fgCode, String fgName, int versionNo, String content, String createdBy, LocalDateTime createdAt) {
+    }
+
     public record RejectReq(@NotBlank(message = "请填写退回原因") @Size(max = 300) String reason,
                             @NotBlank(message = "请输入签批密码") String password) {
     }
@@ -81,12 +93,16 @@ public class FormulaService {
                              BigDecimal oldQty, BigDecimal newQty, boolean affectsFormula) {
     }
 
-    /** needsFiling：相对生效版本改了原料；filingNo：这个版本已完成的备案编号，还没有则为空。 */
+    /**
+     * needsFiling：相对生效版本改了原料；filingNo：这个版本已完成的备案编号，还没有则为空；
+     * firstVersion：这个成品还没有生效过配方；filingLocked：备案已提交或完成，配方行不能再改。
+     */
     public record VersionView(Long id, Long fgItemId, String fgCode, String fgName, int versionNo, FormulaStatus status,
                               String statusLabel, String changeNote, String rejectNote, String createdBy,
                               LocalDateTime createdAt, LocalDateTime submittedAt, String approvedBy,
                               LocalDateTime approvedAt, List<BomLineView> lines, List<ChangeView> changes,
-                              boolean needsFiling, String filingNo, Long changeId, String changeNo) {
+                              boolean needsFiling, String filingNo, Long changeId, String changeNo,
+                              boolean firstVersion, boolean filingLocked) {
     }
 
     public record FormulaSummary(
@@ -163,7 +179,7 @@ public class FormulaService {
         v.setCreatedBy(currentUser.usernameOrSystem());
         v.setCreatedAt(time.now());
         versions.save(v);
-        saveLines(v, req.lines());
+        lines.saveAll(toLines(v, req.lines()));
         audit.log("新建配方变更", fg.getCode() + " V" + next, describe(req.lines()) + (change == null ? "" : "，关联变更 " + change.getChangeNo()), v.getChangeNote());
         return toView(v);
     }
@@ -174,11 +190,23 @@ public class FormulaService {
         requireStatus(v, FormulaStatus.DRAFT, "修改");
         Item fg = requireFg(v.getFgItemId());
         master.validateBomLines(fg, req.lines());
+        List<FormulaLine> next = toLines(v, req.lines());
+        // 备案提交后配方就定了：改配方要先撤回备案；已完成备案的要另起一版
+        boolean contentChanged = !FormulaDigest.of(next).equals(FormulaDigest.of(linesOf(v)));
+        if (contentChanged && filingLocked(v)) {
+            throw new BizException(filings.findByFormulaVersionIdAndStatus(v.getId(), FilingStatus.FILED).isEmpty()
+                    ? "V" + v.getVersionNo() + " 的备案已提交，配方不能再改。要改请先在“备案登记”撤回这条备案"
+                    : "V" + v.getVersionNo() + " 已完成备案，配方不能再改。要改请作废这个版本，重新发起变更并备案");
+        }
+        // 安全评估、标签等资料是按这个版本的内容做的
+        if (contentChanged && complianceDocs.existsByFormulaVersionIdAndStatusIn(v.getId(), List.of(ComplianceDocStatus.PENDING, ComplianceDocStatus.APPROVED))) {
+            throw new BizException("V" + v.getVersionNo() + " 已登记安全评估、标签或功效资料，改配方后这些资料就对不上了。请先在“合规资料”退回或作废，再改配方");
+        }
         v.setChangeNote(req.changeNote().trim());
         versions.save(v);
         lines.deleteByVersionId(v.getId());
         lines.flush();
-        saveLines(v, req.lines());
+        lines.saveAll(next);
         audit.log("修改配方变更", fg.getCode() + " V" + v.getVersionNo(), describe(req.lines()), v.getChangeNote());
         return toView(v);
     }
@@ -204,14 +232,62 @@ public class FormulaService {
     @Transactional
     public VersionView approve(Long id, AppUser signer) {
         FormulaVersion v = require(id);
+        makeEffective(v, signer);
+        return toView(v);
+    }
+
+    /** 上线时一次签批多个成品的首版配方，全部通过才生效。只限首版：配方变更要逐个看变化。 */
+    @LocksFirst
+    @Transactional
+    public int approveFirst(List<Long> ids, AppUser signer) {
+        // 按固定顺序先锁住全部版本，再逐个判断
+        List<FormulaVersion> locked = ids.stream().distinct().sorted().map(this::require).toList();
+        for (FormulaVersion v : locked) {
+            Item fg = requireFg(v.getFgItemId());
+            if (!isFirst(v)) {
+                throw new BizException(fg.getName() + " V" + v.getVersionNo() + " 不是首版配方，请逐个签批");
+            }
+            try {
+                makeEffective(v, signer);
+            } catch (BizException e) {
+                throw new BizException(fg.getName() + "：" + e.getMessage());
+            }
+        }
+        return locked.size();
+    }
+
+    @Transactional(readOnly = true)
+    public List<FirstVersionRow> pendingFirst() {
+        Map<Long, Item> im = lookup.itemMap();
+        List<FormulaVersion> pending = versions.findByStatus(FormulaStatus.PENDING);
+        java.util.Set<Long> effective = versions.findByFgItemIdInAndStatus(pending.stream().map(FormulaVersion::getFgItemId).toList(), FormulaStatus.EFFECTIVE)
+                .stream().map(FormulaVersion::getFgItemId).collect(Collectors.toSet());
+        return pending.stream().filter(v -> !effective.contains(v.getFgItemId())).map(v -> {
+            Item fg = im.get(v.getFgItemId());
+            String content = linesOf(v).stream().map(l -> {
+                Item m = im.get(l.getItemId());
+                return m.getName() + " " + l.getQtyPer().stripTrailingZeros().toPlainString() + " " + m.getUnit() + "（" + l.getSupplyMode().getLabel() + "）";
+            }).collect(Collectors.joining("；"));
+            return new FirstVersionRow(v.getId(), fg.getCode(), fg.getName(), v.getVersionNo(), content, v.getCreatedBy(), v.getCreatedAt());
+        }).sorted(java.util.Comparator.comparing(FirstVersionRow::fgCode)).toList();
+    }
+
+    private void makeEffective(FormulaVersion v, AppUser signer) {
         requireStatus(v, FormulaStatus.PENDING, "签批");
         if (signer.getUsername().equals(v.getCreatedBy())) {
-            throw new BizException("配方变更不能由发起人本人批准");
+            throw new BizException(isFirst(v) ? "首版配方不能由录入人本人签批" : "配方变更不能由发起人本人批准");
         }
         Item fg = requireFg(v.getFgItemId());
         List<FormulaDiff.Change> changes = FormulaDiff.diff(toDiffLines(effectiveLines(v.getFgItemId())), toDiffLines(linesOf(v)));
-        if (FormulaDiff.needsFiling(changes) && filings.findByFormulaVersionIdAndStatus(v.getId(), FilingStatus.FILED).isEmpty()) {
+        List<ProductFiling> filed = filings.findByFormulaVersionIdAndStatus(v.getId(), FilingStatus.FILED);
+        boolean first = isFirst(v);
+        // 首版不要求先备案：普通化妆品上市前备案，上市放行会查备案编号；特殊化妆品没注册的不能下生产单
+        if (!first && FormulaDiff.needsFiling(changes) && filed.isEmpty()) {
             throw new BizException("这个版本改了原料，产品配方发生变化，请先在“备案登记”完成 V" + v.getVersionNo() + " 的备案，再签批生效");
+        }
+        List<FormulaLine> content = linesOf(v);
+        if (!filed.isEmpty() && filed.stream().noneMatch(f -> FormulaDigest.matches(f, content))) {
+            throw new BizException("V" + v.getVersionNo() + " 的配方和备案审核时的不一致，不能签批。请退回后作废这个版本，按要用的配方重新发起并备案");
         }
         List<BomLineReq> req = reqLines(v);
         master.validateBomLines(fg, req);
@@ -234,9 +310,8 @@ public class FormulaService {
                 moved.add(m.getMoNo());
             }
         }
-        audit.log("配方变更生效", fg.getCode() + " V" + v.getVersionNo(), "签批人 " + signer.getDisplayName()
+        audit.log(first ? "首版配方生效" : "配方变更生效", fg.getCode() + " V" + v.getVersionNo(), "签批人 " + signer.getDisplayName()
                 + (moved.isEmpty() ? "" : "；未发料的生产单改用新版本：" + String.join("、", moved)), v.getChangeNote());
-        return toView(v);
     }
 
     @Transactional
@@ -264,7 +339,18 @@ public class FormulaService {
 
     // ---------- 内部 ----------
 
-    private void saveLines(FormulaVersion v, List<BomLineReq> req) {
+    /** 这个成品还没有生效过的配方。 */
+    private boolean isFirst(FormulaVersion v) {
+        return IN_PROGRESS.contains(v.getStatus()) && versions.findFirstByFgItemIdAndStatus(v.getFgItemId(), FormulaStatus.EFFECTIVE).isEmpty();
+    }
+
+    private boolean filingLocked(FormulaVersion v) {
+        return !filings.findByFormulaVersionIdAndStatus(v.getId(), FilingStatus.SUBMITTED).isEmpty()
+                || !filings.findByFormulaVersionIdAndStatus(v.getId(), FilingStatus.FILED).isEmpty();
+    }
+
+    private static List<FormulaLine> toLines(FormulaVersion v, List<BomLineReq> req) {
+        List<FormulaLine> out = new ArrayList<>();
         int no = 1;
         for (BomLineReq l : req) {
             FormulaLine line = new FormulaLine();
@@ -273,8 +359,9 @@ public class FormulaService {
             line.setItemId(l.itemId());
             line.setQtyPer(l.qtyPer());
             line.setSupplyMode(l.supplyMode());
-            lines.save(line);
+            out.add(line);
         }
+        return out;
     }
 
     private List<FormulaLine> linesOf(FormulaVersion v) {
@@ -315,13 +402,15 @@ public class FormulaService {
             return new ChangeView(i.getId(), i.getCode(), i.getName(), i.getUnit(), c.kind().name(), kindLabel(c.kind()),
                     c.oldQty(), c.newQty(), c.affectsFormula());
         }).toList();
+        boolean first = isFirst(v);
         String filingNo = filings.findByFormulaVersionIdAndStatus(v.getId(), FilingStatus.FILED).stream()
                 .map(ProductFiling::getFilingNo).findFirst().orElse(null);
         return new VersionView(v.getId(), v.getFgItemId(), fg.getCode(), fg.getName(), v.getVersionNo(), v.getStatus(),
                 v.getStatus().getLabel(), v.getChangeNote(), v.getRejectNote(), v.getCreatedBy(), v.getCreatedAt(),
                 v.getSubmittedAt(), v.getApprovedBy(), v.getApprovedAt(), lineViews, changeViews,
-                FormulaDiff.needsFiling(changes), filingNo, v.getChangeId(),
-                v.getChangeId() == null ? null : changeRequests.findById(v.getChangeId()).map(ChangeRequest::getChangeNo).orElse(null));
+                !first && FormulaDiff.needsFiling(changes), filingNo, v.getChangeId(),
+                v.getChangeId() == null ? null : changeRequests.findById(v.getChangeId()).map(ChangeRequest::getChangeNo).orElse(null),
+                first, IN_PROGRESS.contains(v.getStatus()) && filingLocked(v));
     }
 
     private static String kindLabel(FormulaDiff.Kind k) {

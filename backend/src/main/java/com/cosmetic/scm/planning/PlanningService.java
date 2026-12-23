@@ -277,7 +277,7 @@ public class PlanningService {
                     && pm.get(l.factoryId()).getKind() == PartnerKind.OWN_FACTORY;
             List<BomLine> bom = master.bomLines(fg.getId());
             if (bom.isEmpty()) {
-                throw new BizException(fg.getName() + " 还没有维护 BOM");
+                throw new BizException(fg.getName() + " 没有生效配方，首版配方录入后要质量安全负责人签批才生效");
             }
             for (BomLine b : bom) {
                 if (own || b.getSupplyMode() == SupplyMode.BRAND) {

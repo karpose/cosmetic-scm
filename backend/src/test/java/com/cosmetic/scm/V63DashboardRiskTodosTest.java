@@ -50,6 +50,7 @@ class V63DashboardRiskTodosTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
 
+    @Autowired PlmSteps plm;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired MasterService master;
@@ -90,6 +91,7 @@ class V63DashboardRiskTodosTest {
                     "备案-V63", new BigDecimal("30"), true, new BigDecimal("60.00"), null));
             imports.importBoms(new MasterImportService.BomImportReq(List.of(
                     new MasterImportService.BomImportRow("FG-V63", "RM-V63", new BigDecimal("0.1"), SupplyMode.BRAND)), false));
+            plm.approveFirst();
             return new long[] {oemId, rm.getId(), fg.getId()};
         });
 

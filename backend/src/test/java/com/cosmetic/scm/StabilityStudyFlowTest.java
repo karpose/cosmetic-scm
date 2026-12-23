@@ -45,6 +45,7 @@ class StabilityStudyFlowTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
 
+    @Autowired PlmSteps plm;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired TimeProvider time;
@@ -79,6 +80,7 @@ class StabilityStudyFlowTest {
         long f = body(call(admin, "/api/items", Map.of("code", code, "name", "成品" + code, "itemType", "FG", "unit", "瓶", "banned", false, "active", true, "shelfMonths", 36, "netG", 100, "filingNo", "备案" + code)).andExpect(status().isOk())).get("id").asLong();
         mvc.perform(put("/api/boms/" + f).header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON)
                 .content(json.writeValueAsString(Map.of("lines", List.of(line(m, "0.01")))))).andExpect(status().isOk());
+        plm.approveFirst();
         return f;
     }
 
@@ -357,6 +359,7 @@ class StabilityStudyFlowTest {
         long draft = body(call(admin, "/api/plm/formulas/" + f + "/draft", Map.of("changeNote", "调整用量", "lines", List.of(line(m, "0.02")))).andExpect(status().isOk())).get("id").asLong();
         call(admin, "/api/plm/versions/" + draft + "/submit", Map.of()).andExpect(status().isOk());
         long filing = body(call(qa, "/api/plm/filings", Map.of("fgItemId", f, "filingType", "GENERAL", "formulaVersionId", draft, "applyKind", "CHANGE")).andExpect(status().isOk())).get("id").asLong();
+        plm.attach(com.cosmetic.scm.domain.OwnerType.PRODUCT_FILING, filing);
         call(qso, "/api/plm/filings/" + filing + "/review", FilingSteps.allPass(com.cosmetic.scm.domain.FilingReviewSubject.FILING, PWD)).andExpect(status().isOk());
         call(qa, "/api/plm/filings/" + filing + "/submit", Map.of("submittedDate", today.toString())).andExpect(status().isOk());
         call(qa, "/api/plm/filings/" + filing + "/complete", Map.of("filingNo", "备案ST-FG5-V2", "filedDate", today.toString())).andExpect(status().isOk());

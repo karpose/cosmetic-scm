@@ -21,6 +21,8 @@ public interface ComplianceDocRepository extends JpaRepository<ComplianceDoc, Lo
 
     List<ComplianceDoc> findByFgItemIdOrderByIdDesc(Long fgItemId);
 
+    boolean existsByFormulaVersionIdAndStatusIn(Long formulaVersionId, Collection<ComplianceDocStatus> statuses);
+
     /** 只在写事务里用。 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select x from ComplianceDoc x where x.id = :id")

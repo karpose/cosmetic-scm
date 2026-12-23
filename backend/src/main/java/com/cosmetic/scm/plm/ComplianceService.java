@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import com.cosmetic.scm.attachment.AttachmentRepository;
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.DocNoService;
@@ -19,6 +20,7 @@ import com.cosmetic.scm.domain.ComplianceDocStatus;
 import com.cosmetic.scm.domain.ComplianceDocType;
 import com.cosmetic.scm.domain.FormulaStatus;
 import com.cosmetic.scm.domain.ItemType;
+import com.cosmetic.scm.domain.OwnerType;
 import com.cosmetic.scm.domain.rules.FormulaCompliance;
 import com.cosmetic.scm.master.BomLine;
 import com.cosmetic.scm.master.Item;
@@ -51,6 +53,7 @@ public class ComplianceService {
     private final FormulaVersionRepository versions;
     private final MasterService master;
     private final MasterLookup lookup;
+    private final AttachmentRepository attachments;
     private final SignatureService signature;
     private final DocNoService docNo;
     private final AuditService audit;
@@ -186,6 +189,9 @@ public class ComplianceService {
         AppUser signer = signature.verify(req.password());
         if (signer.getUsername().equals(d.getCreatedBy())) {
             throw new BizException("签批人不能是登记人");
+        }
+        if (!attachments.existsByOwnerTypeAndOwnerId(OwnerType.COMPLIANCE_DOC, id)) {
+            throw new BizException("还没有上传" + d.getDocType().getLabel() + "的文件，不能签批。请先在这份资料的附件里上传");
         }
         d.setStatus(ComplianceDocStatus.APPROVED);
         d.setSignedBy(signer.getUsername());

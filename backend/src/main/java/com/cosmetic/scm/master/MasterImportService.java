@@ -131,7 +131,9 @@ public class MasterImportService {
             }
         }
         int created = 0;
-        for (Map.Entry<String, List<BomLineReq>> e : byFg.entrySet()) {
+        // 每个成品保存时都锁成品行，按固定顺序，两个人同时导入不会互相等死
+        for (Map.Entry<String, List<BomLineReq>> e : byFg.entrySet().stream()
+                .sorted(java.util.Comparator.comparing((Map.Entry<String, List<BomLineReq>> x) -> byCode.get(x.getKey()).getId())).toList()) {
             try {
                 master.saveBom(byCode.get(e.getKey()).getId(), new BomReq(e.getValue()));
                 created++;
@@ -142,7 +144,7 @@ public class MasterImportService {
         errors.sort(java.util.Comparator.comparingInt(RowError::line));
         boolean apply = errors.isEmpty() && !req.dryRun();
         if (apply) {
-            audit.log("批量导入配方", created + " 个成品", req.rows().size() + " 行");
+            audit.log("批量导入配方", created + " 个成品", req.rows().size() + " 行，待质量安全负责人签批");
         } else {
             TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
         }

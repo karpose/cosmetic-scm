@@ -43,6 +43,7 @@ class FilingReviewTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
 
+    @Autowired PlmSteps plm;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired TimeProvider time;
@@ -114,11 +115,14 @@ class FilingReviewTest {
                 .map(i -> Map.of("item", i.name(), "result", i == FilingReviewItem.EFFICACY ? "NA" : "PASS")).toList());
         rejected(call(qso, url + "/review", noNote), "为什么不适用");
 
+        // 没上传资料不能审核通过，退回不受限制
+        rejected(call(qso, url + "/review", FilingSteps.allPass(FilingReviewSubject.FILING, PWD)), "还没有上传备案资料");
         // 有一项要整改就退回，整改情况留在那一轮上
         assertThat(ok(call(qso, url + "/review", FilingSteps.review(FilingReviewSubject.FILING, PWD, List.of(FilingReviewItem.LABEL)))).get("status").asText()).isEqualTo("REJECTED");
         rejected(call(qa, url + "/submit", Map.of("submittedDate", today)), "审核通过后才能提交");
         assertThat(todos(qa)).contains("备案资料待整改");
         ok(call(qa, url + "/resubmit", Map.of("fixNote", "标签已改成新成分表")));
+        plm.attach(com.cosmetic.scm.domain.OwnerType.PRODUCT_FILING, f.get("id").asLong());
         assertThat(ok(call(qso, url + "/review", FilingSteps.allPass(FilingReviewSubject.FILING, PWD))).get("status").asText()).isEqualTo("APPROVED");
         JsonNode rounds = read(qa, url + "/reviews");
         assertThat(rounds).hasSize(2);

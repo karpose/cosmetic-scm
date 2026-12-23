@@ -44,6 +44,7 @@ class NpdFlowTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
 
+    @Autowired PlmSteps plm;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired TimeProvider time;
@@ -100,6 +101,7 @@ class NpdFlowTest {
         mvc.perform(put("/api/boms/" + f).header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON)
                 .content(json.writeValueAsString(Map.of("lines", List.of(Map.of("itemId", m, "qtyPer", new BigDecimal("0.01"), "supplyMode", "BRAND"),
                         Map.of("itemId", pk, "qtyPer", BigDecimal.ONE, "supplyMode", "BRAND")))))).andExpect(status().isOk());
+        plm.approveFirst();
         return new long[] {f, m, pk};
     }
 
@@ -166,6 +168,7 @@ class NpdFlowTest {
         // 补齐：合规资料
         for (String type : List.of("SAFETY", "LABEL")) {
             long doc = ok(call(qa, "/api/compliance/docs", Map.of("fgItemId", fg, "docType", type, "title", type, "evaluator", "测试", "docDate", today.toString()))).get("id").asLong();
+            plm.attach(com.cosmetic.scm.domain.OwnerType.COMPLIANCE_DOC, doc);
             ok(call(qso, "/api/compliance/docs/" + doc + "/approve", Map.of("password", PWD)));
         }
         // 稳定性：支持 24 个月，等于标的保质期
@@ -218,6 +221,7 @@ class NpdFlowTest {
         ok(call(qso, "/api/compliance/docs/" + label + "/void", Map.of("note", "标签改版")));
         call(qso, base + "/launch", Map.of("password", PWD)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("安全评估和标签")));
         long label2 = ok(call(qa, "/api/compliance/docs", Map.of("fgItemId", fg, "docType", "LABEL", "title", "新标签", "evaluator", "测试", "docDate", today.toString()))).get("id").asLong();
+        plm.attach(com.cosmetic.scm.domain.OwnerType.COMPLIANCE_DOC, label2);
         ok(call(qso, "/api/compliance/docs/" + label2 + "/approve", Map.of("password", PWD)));
         d = ok(call(qso, base + "/launch", Map.of("password", PWD)));
         assertThat(d.get("project").get("status").asText()).isEqualTo("LAUNCHED");

@@ -14,6 +14,7 @@ import lombok.RequiredArgsConstructor;
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.FieldDiff;
 import com.cosmetic.scm.common.BizException;
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.FilingStatus;
 import com.cosmetic.scm.domain.FilingType;
@@ -403,27 +404,31 @@ public class MasterService {
     }
 
     /**
-     * 录入成品的第一版配方，直接生效（上线初始化）。已有生效配方后不能在这里改，
-     * 要走“配方与备案”的变更流程，由质量安全负责人签批。
+     * 录入成品的第一版配方，保存后待质量安全负责人签批，签批后才写入 BOM、才能下生产单。
+     * 已有配方的不能在这里改，要走“配方与备案”的变更流程。
      */
+    @LocksFirst
     @Transactional
     public BomView saveBom(Long fgItemId, BomReq req) {
+        // 先锁成品行再检查，同时录入只成一份；和发起配方变更（FormulaService.createDraft）互斥
+        items.lockById(fgItemId).orElseThrow(() -> BizException.notFound("成品"));
         Item fg = requireFg(fgItemId);
         if (formulaVersions.findFirstByFgItemIdAndStatus(fgItemId, FormulaStatus.EFFECTIVE).isPresent()) {
             throw new BizException(fg.getName() + " 已有生效配方，修改请到“配方与备案”发起变更，经质量安全负责人签批后生效");
         }
+        if (formulaVersions.existsByFgItemIdAndStatusIn(fgItemId, List.of(FormulaStatus.DRAFT, FormulaStatus.PENDING))) {
+            throw new BizException(fg.getName() + " 的首版配方已经录入，还没有签批生效；要修改请到“配方与备案”，由质量安全负责人退回后改");
+        }
         validateBomLines(fg, req.lines());
-        applyBom(fg, req.lines());
         FormulaVersion v = new FormulaVersion();
         v.setFgItemId(fgItemId);
         v.setVersionNo(formulaVersions.findByFgItemIdOrderByVersionNoDesc(fgItemId).stream()
                 .mapToInt(FormulaVersion::getVersionNo).max().orElse(0) + 1);
-        v.setStatus(FormulaStatus.EFFECTIVE);
+        v.setStatus(FormulaStatus.PENDING);
         v.setChangeNote("首版配方录入");
         v.setCreatedBy(currentUser.usernameOrSystem());
         v.setCreatedAt(time.now());
-        v.setApprovedBy(currentUser.usernameOrSystem());
-        v.setApprovedAt(time.now());
+        v.setSubmittedAt(v.getCreatedAt());
         formulaVersions.save(v);
         int no = 1;
         for (BomLineReq l : req.lines()) {
@@ -435,7 +440,9 @@ public class MasterService {
             line.setSupplyMode(l.supplyMode());
             formulaLines.save(line);
         }
-        return buildBomView(fg, lookup.itemMap());
+        Map<Long, Item> im = lookup.itemMap();
+        audit.log("录入首版配方", fg.getCode() + " V" + v.getVersionNo(), describe(req.lines(), im), "待质量安全负责人签批");
+        return buildBomView(fg, im);
     }
 
     /** 禁用、超限和重复物料的校验。配方变更的提交和生效都要过这一关。 */
@@ -481,9 +488,13 @@ public class MasterService {
             line.setSupplyMode(l.supplyMode());
             bomLines.save(line);
         }
-        audit.log("保存 BOM", fg.getCode(), lines.stream()
+        audit.log("保存 BOM", fg.getCode(), describe(lines, im));
+    }
+
+    private static String describe(List<BomLineReq> lines, Map<Long, Item> im) {
+        return lines.stream()
                 .map(l -> im.get(l.itemId()).getCode() + "×" + l.qtyPer().stripTrailingZeros().toPlainString() + "(" + l.supplyMode().getLabel() + ")")
-                .collect(Collectors.joining("，")));
+                .collect(Collectors.joining("，"));
     }
 
     /** 当前生效的配方版本号（ID）；还没录入配方时为空。 */
@@ -520,9 +531,12 @@ public class MasterService {
                     Cost cost = materialCost(ls, im);
                     return new BomView(fg.getId(), fg.getCode(), fg.getName(), fg.getNetG(), b.getUpdatedAt(), b.getUpdatedBy(),
                             ls.stream().map(l -> lineView(fg, im.get(l.getItemId()), l.getQtyPer(), l.getSupplyMode())).toList(),
-                            cost.value(), cost.complete());
+                            cost.value(), cost.complete(), null);
                 })
-                .orElseGet(() -> new BomView(fg.getId(), fg.getCode(), fg.getName(), fg.getNetG(), null, null, List.of(), null, false));
+                .orElseGet(() -> new BomView(fg.getId(), fg.getCode(), fg.getName(), fg.getNetG(), null, null, List.of(), null, false,
+                        formulaVersions.findByFgItemIdOrderByVersionNoDesc(fg.getId()).stream()
+                                .filter(v -> v.getStatus() == FormulaStatus.DRAFT || v.getStatus() == FormulaStatus.PENDING)
+                                .map(v -> v.getStatus().getLabel()).findFirst().orElse(null)));
     }
 
     private record Cost(BigDecimal value, boolean complete) {

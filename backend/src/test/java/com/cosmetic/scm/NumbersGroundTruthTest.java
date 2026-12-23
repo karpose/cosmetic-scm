@@ -56,6 +56,7 @@ import org.springframework.test.context.TestPropertySource;
 @TestPropertySource(properties = {"spring.datasource.url=jdbc:h2:mem:scm-numbers;MODE=MySQL;DB_CLOSE_DELAY=-1", "scm.demo-data=false"})
 class NumbersGroundTruthTest {
 
+    @Autowired PlmSteps plm;
     @Autowired MasterService master;
     @Autowired com.cosmetic.scm.master.MasterImportService imports;
     @Autowired com.cosmetic.scm.master.ItemRepository itemRepo;
@@ -178,8 +179,9 @@ class NumbersGroundTruthTest {
         assertThat(row.available()).isEqualByComparingTo("112");
         as("admin", () -> {
             master.createItem(new MasterDtos.ItemReq("Q", "成品 Q", ItemType.FG, "瓶", null, null, false, 36, "备案-Q", new BigDecimal("30"), true, null, null));
-            return imports.importBoms(new com.cosmetic.scm.master.MasterImportService.BomImportReq(List.of(
+            imports.importBoms(new com.cosmetic.scm.master.MasterImportService.BomImportReq(List.of(
                     new com.cosmetic.scm.master.MasterImportService.BomImportRow("Q", "M", BigDecimal.ONE, com.cosmetic.scm.domain.SupplyMode.BRAND)), false));
+            return plm.approveFirst();
         });
         Long q = itemRepo.findAll().stream().filter(i -> i.getCode().equals("Q")).findFirst().orElseThrow().getId();
         var mat = planning.materials(new PlanningService.MaterialReq(List.of(new PlanningService.PlanLine(q, new BigDecimal("20"), null))))
@@ -281,6 +283,7 @@ class NumbersGroundTruthTest {
             var fg = master.createItem(new MasterDtos.ItemReq("T", "成品 T", ItemType.FG, "瓶", null, null, false, 36, "备案-T", new BigDecimal("30"), true, new BigDecimal("30"), null));
             imports.importBoms(new com.cosmetic.scm.master.MasterImportService.BomImportReq(List.of(
                     new com.cosmetic.scm.master.MasterImportService.BomImportRow("T", "MT", new BigDecimal("0.01"), com.cosmetic.scm.domain.SupplyMode.OEM)), false));
+            plm.approveFirst();
             return new Object[] {fid, fg};
         });
         Long factory = (Long) ids[0];

@@ -42,6 +42,7 @@ class ComplianceRegulatoryTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
 
+    @Autowired PlmSteps plm;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired PartnerRepository partners;
@@ -211,6 +212,7 @@ class ComplianceRegulatoryTest {
         importRules(qa, false, List.of(aliased("BANNED", "Fake Alias Base", "Fake Old Name"), aliased("RESTRICTED", "Fake Other", "Fake Older")));
         // 现在 Fake Older 按限用（没有上限）校验，不再算禁用
         saveBom(admin, f, m, "0.001").andExpect(status().isOk());
+        plm.approveFirst();
         assertThat(text(read(qa, "/api/audit?q=修改法规条目"))).contains("别名");
         for (String n : List.of("Fake Alias Base", "Fake Other")) {
             call(qa, "/api/regulatory/" + ruleId(qa, n) + "/retire", Map.of("reason", "测试")).andExpect(status().isOk());
@@ -248,6 +250,7 @@ class ComplianceRegulatoryTest {
         importRules(qa, false, List.of(moved));
         // 现在只剩限用 5% 对得上：0.001 kg / 100 g = 1%，不超
         saveBom(admin, f, rmId, "0.001").andExpect(status().isOk());
+        plm.approveFirst();
         Map<String, Object> upd = new HashMap<>(m);
         upd.put("casNo", "2345-67-7");
         mvc.perform(put("/api/items/" + rmId).header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(upd))).andExpect(status().isOk());
@@ -278,6 +281,7 @@ class ComplianceRegulatoryTest {
             // 净含量 100g：2g = 2%。物料写的上限 5%，目录 1%，按目录
             saveBom(admin, f1, limited, "0.002").andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("超出限量 1%")));
             saveBom(admin, f1, limited, "0.001").andExpect(status().isOk());
+            plm.approveFirst();
             // 目录里没有的不受影响
             call(buyer, "/api/purchase-orders", Map.of("supplierId", sup, "lines", List.of(Map.of("itemId", free, "qty", 1)))).andExpect(status().isOk());
 
@@ -290,6 +294,7 @@ class ComplianceRegulatoryTest {
         }
         // 停用后不再拦
         saveBom(admin, fg(admin, "RG-FG2"), banned, "0.001").andExpect(status().isOk());
+        plm.approveFirst();
     }
 
     /** 法规一变，已上市的产品就可能不合规，要有人看到。 */
@@ -300,6 +305,7 @@ class ComplianceRegulatoryTest {
         long m = rm(admin, "RG-VIO", "Fake Later Banned", null);
         long f = fg(admin, "RG-FG3");
         saveBom(admin, f, m, "0.001").andExpect(status().isOk());
+        plm.approveFirst();
         assertThat(body(read(qa, "/api/dashboard")).get("todos").toString()).doesNotContain("RG-FG3");
         importRules(qa, false, List.of(rule("BANNED", "Fake Later Banned", null)));
         try {
@@ -338,6 +344,7 @@ class ComplianceRegulatoryTest {
         // 没有配方不能登记
         call(qa, "/api/compliance/docs", doc(f, "SAFETY")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("还没有生效配方")));
         saveBom(admin, f, m, "0.01").andExpect(status().isOk());
+        plm.approveFirst();
         assertThat(statusOf(qa, f).get("safety").asText()).isEqualTo("MISSING");
 
         // 校验：功效要写宣称、日期不能晚于今天、岗位
@@ -357,8 +364,12 @@ class ComplianceRegulatoryTest {
         call(qso, "/api/compliance/docs/" + own + "/reject", Map.of("note", "标签有误")).andExpect(status().isOk());
         assertThat(statusOf(qa, f).get("label").asText()).isEqualTo("MISSING");
 
+        call(qso, "/api/compliance/docs/" + safety + "/approve", Map.of("password", PWD)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("还没有上传")));
+        plm.attach(com.cosmetic.scm.domain.OwnerType.COMPLIANCE_DOC, safety);
         call(qso, "/api/compliance/docs/" + safety + "/approve", Map.of("password", PWD)).andExpect(status().isOk());
         long label = body(call(qa, "/api/compliance/docs", doc(f, "LABEL")).andExpect(status().isOk())).get("id").asLong();
+        plm.attach(com.cosmetic.scm.domain.OwnerType.COMPLIANCE_DOC, label);
         call(qso, "/api/compliance/docs/" + label + "/approve", Map.of("password", PWD)).andExpect(status().isOk());
         JsonNode st = statusOf(qa, f);
         assertThat(st.get("safety").asText()).isEqualTo("OK");
@@ -376,6 +387,7 @@ class ComplianceRegulatoryTest {
         assertThat(statusOf(qa, f).get("safety").asText()).isEqualTo("OK");
         // 配方变了要先完成备案
         long filing = body(call(qa, "/api/plm/filings", Map.of("fgItemId", f, "filingType", "GENERAL", "formulaVersionId", draft, "applyKind", "CHANGE")).andExpect(status().isOk())).get("id").asLong();
+        plm.attach(com.cosmetic.scm.domain.OwnerType.PRODUCT_FILING, filing);
         call(qso, "/api/plm/filings/" + filing + "/review", FilingSteps.allPass(com.cosmetic.scm.domain.FilingReviewSubject.FILING, PWD)).andExpect(status().isOk());
         call(qa, "/api/plm/filings/" + filing + "/submit", Map.of("submittedDate", time.today().toString())).andExpect(status().isOk());
         call(qa, "/api/plm/filings/" + filing + "/complete", Map.of("filingNo", "备案RG-FG4-V2", "filedDate", time.today().toString())).andExpect(status().isOk());
@@ -385,6 +397,7 @@ class ComplianceRegulatoryTest {
         assertThat(st.get("safety").asText()).isEqualTo("PENDING");
         assertThat(st.get("label").asText()).isEqualTo("STALE");
         assertThat(text(read(qa, "/api/dashboard"))).contains("合规资料要重新评估").contains("RG-FG4");
+        plm.attach(com.cosmetic.scm.domain.OwnerType.COMPLIANCE_DOC, earlyDoc);
         call(qso, "/api/compliance/docs/" + earlyDoc + "/approve", Map.of("password", PWD)).andExpect(status().isOk());
         assertThat(statusOf(qa, f).get("safety").asText()).isEqualTo("OK");
 
@@ -409,6 +422,7 @@ class ComplianceRegulatoryTest {
                 Map.of("itemId", a, "qtyPer", new BigDecimal("0.005"), "supplyMode", "BRAND"),
                 Map.of("itemId", pk, "qtyPer", 1, "supplyMode", "BRAND"),
                 Map.of("itemId", c, "qtyPer", new BigDecimal("0.001"), "supplyMode", "BRAND")))))).andExpect(status().isOk());
+        plm.approveFirst();
         JsonNode list = body(read(login("qa1"), "/api/compliance/products/" + f + "/ingredients").andExpect(status().isOk()));
         assertThat(list.get("lines").size()).isEqualTo(3);
         assertThat(list.get("lines").get(0).get("itemCode").asText()).isEqualTo("RG-INA");

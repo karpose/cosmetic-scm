@@ -100,6 +100,19 @@ public class PlmController {
         return formulas.approve(id, signature.verify(req.password()));
     }
 
+    /** 待签批的首版配方，供质量安全负责人批量签批。 */
+    @GetMapping("/versions/pending-first")
+    @PreAuthorize("hasRole('QSO')")
+    public List<FormulaService.FirstVersionRow> pendingFirst() {
+        return formulas.pendingFirst();
+    }
+
+    @PostMapping("/versions/approve-first")
+    @PreAuthorize("hasRole('QSO')")
+    public java.util.Map<String, Integer> approveFirst(@Valid @RequestBody FormulaService.ApproveFirstReq req) {
+        return java.util.Map.of("approved", formulas.approveFirst(req.ids(), signature.verify(req.password())));
+    }
+
     @PostMapping("/versions/{id}/reject")
     @PreAuthorize("hasRole('QSO')")
     public VersionView reject(@PathVariable Long id, @Valid @RequestBody RejectReq req) {

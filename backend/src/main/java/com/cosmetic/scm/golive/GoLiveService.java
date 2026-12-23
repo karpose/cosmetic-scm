@@ -162,8 +162,14 @@ public class GoLiveService {
         String g = "配方与备案";
         List<Item> fg = items.findAll().stream().filter(i -> i.isActive() && i.getItemType() == ItemType.FG).toList();
         List<Item> noFormula = fg.stream().filter(i -> formulas.findFirstByFgItemIdAndStatus(i.getId(), FormulaStatus.EFFECTIVE).isEmpty()).toList();
-        c.add(noFormula.isEmpty() ? new Check(g, "成品配方", "OK", fg.isEmpty() ? "还没有成品，导入后再检查" : "都已录入", "/master")
-                : new Check(g, "成品配方", "BLOCK", noFormula.size() + " 个成品没有配方，不能下生产单：" + codes(noFormula), "/master"));
+        List<Item> unsigned = noFormula.stream()
+                .filter(i -> formulas.existsByFgItemIdAndStatusIn(i.getId(), List.of(FormulaStatus.DRAFT, FormulaStatus.PENDING))).toList();
+        List<Item> missing = noFormula.stream().filter(i -> !unsigned.contains(i)).toList();
+        c.add(noFormula.isEmpty() ? new Check(g, "成品配方", "OK", fg.isEmpty() ? "还没有成品，导入后再检查" : "都已录入并签批", "/master")
+                : new Check(g, "成品配方", "BLOCK", String.join("；", java.util.stream.Stream.of(
+                        missing.isEmpty() ? null : missing.size() + " 个成品没有配方：" + codes(missing),
+                        unsigned.isEmpty() ? null : unsigned.size() + " 个成品的首版配方还没有签批：" + codes(unsigned))
+                        .filter(java.util.Objects::nonNull).toList()) + "。签批生效后才能下生产单", missing.isEmpty() ? "/formulas" : "/master"));
         List<Item> noFiling = fg.stream().filter(i -> i.getFilingNo() == null).toList();
         c.add(noFiling.isEmpty() ? new Check(g, "备案编号", "OK", fg.isEmpty() ? "还没有成品，导入后再检查" : "都已登记", "/formulas?tab=filings")
                 : new Check(g, "备案编号", "BLOCK", noFiling.size() + " 个成品没有备案编号，不能上市放行：" + codes(noFiling), "/formulas?tab=filings"));
