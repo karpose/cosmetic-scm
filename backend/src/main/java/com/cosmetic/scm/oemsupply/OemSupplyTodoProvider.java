@@ -21,9 +21,11 @@ import org.springframework.stereotype.Component;
 public class OemSupplyTodoProvider implements TodoProvider {
 
     private static final Map<String, Set<Role>> ROUTES = Map.ofEntries(
-            Map.entry("OEM_SPEC_ACK", Set.of(Role.QA, Role.QSO)));
+            Map.entry("OEM_SPEC_ACK", Set.of(Role.QA, Role.QSO)),
+            Map.entry("OEM_RESULT_ACK", Set.of(Role.QA, Role.QSO)));
 
     private final OemSupplyService oemSupply;
+    private final OemResultService oemResults;
 
     @Override
     public List<Todo> todos() {
@@ -34,6 +36,11 @@ public class OemSupplyTodoProvider implements TodoProvider {
                     "受托厂 " + r.factoryName() + "，现行第 " + r.specVersion() + " 版" + (r.state() == com.cosmetic.scm.domain.rules.SupplySpecRule.State.OUTDATED
                             ? "，确认的还是第 " + r.lastAck().specVersion() + " 版" : "") + "，委托单 " + String.join("、", r.moNos()), "/specs?tab=oem"));
         }
+        // 验收结果：没完工的委托单里还没确认的批次，一家受托厂合成一条（一张单就有好几批）
+        oemResults.awaitingAck().stream().collect(java.util.stream.Collectors.groupingBy(OemResultService.Row::factoryName, java.util.TreeMap::new,
+                java.util.stream.Collectors.toList())).forEach((factory, list) -> todos.add(new Todo("OEM_RESULT_ACK", "受托厂没确认物料验收结果", "warn", factory,
+                        list.get(0).batchNo() + (list.size() > 1 ? " 等 " + list.size() + " 批" : ""),
+                        "品牌供料已发给受托厂，还没确认收到这些批次的验收结果", "/specs?tab=oemResults")));
         return todos;
     }
 

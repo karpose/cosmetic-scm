@@ -141,6 +141,8 @@ public class GmpEvidenceService {
     private final com.cosmetic.scm.plm.FormulaLineRepository formulaLines;
     private final com.cosmetic.scm.quality.QualitySpecRepository qualitySpecs;
     private final com.cosmetic.scm.oemsupply.OemSpecAckRepository oemSpecAcks;
+    private final com.cosmetic.scm.oemsupply.OemResultAckRepository oemResultAcks;
+    private final com.cosmetic.scm.production.MfgIssueRepository mfgIssues;
     private final com.cosmetic.scm.transport.TransportReqRepository transportReqs;
     private final com.cosmetic.scm.transport.TransportRecordRepository transportRecords;
     private final com.cosmetic.scm.transport.TransportDocRepository transportDocs;
@@ -772,9 +774,10 @@ public class GmpEvidenceService {
                 problems.add(i.getName() + "：原料没有登记 INCI 名称，提供给受托方的原料成分不明确");
             }
         }
+        problems.addAll(0, unsentResults(c));
         String scope = "期间内委托生产用到品牌供料 " + itemIds.size() + " 种（" + factoryIds.size() + " 家受托厂）";
         if (problems.isEmpty()) {
-            return new Evidence(12, "OK", scope + "，都有生效的质量标准，受托厂都确认收到了期间结束时的现行版本，原料都登记了 INCI 名称。" + qc
+            return new Evidence(12, "OK", scope + "，都有生效的质量标准，受托厂都确认收到了期间结束时的现行版本和已发料批次的验收结果，原料都登记了 INCI 名称。" + qc
                     + "供应商遴选、进货查验的执行情况请对照采购和检验放行记录核对。", List.of());
         }
         return new Evidence(12, "WARN", scope + "，" + problems.size() + " 处要注意。" + qc, limit(problems));
@@ -787,6 +790,30 @@ public class GmpEvidenceService {
         Set<Long> ids = c.decisionsInPeriod().stream().filter(d -> d.getStage() == QcStage.MARKET_RELEASE && d.getDecision() == Decision.RELEASED)
                 .map(QualityDecision::getBatchId).collect(Collectors.toSet());
         return batches.findAllById(ids).stream().sorted(Comparator.comparing(Batch::getBatchNo)).toList();
+    }
+
+    /** 第 12 项第 2 点：期间内的委托单用到的品牌供料批次，到期间结束时受托厂还没确认收到验收结果的，每家受托厂合成一条。 */
+    private List<String> unsentResults(Ctx c) {
+        List<com.cosmetic.scm.oemsupply.SuppliedBatches.Sent> sent = com.cosmetic.scm.oemsupply.SuppliedBatches.of(c.orders(), mfgIssues);
+        if (sent.isEmpty()) {
+            return List.of();
+        }
+        Set<String> acked = oemResultAcks.findByFactoryIdInAndBatchIdIn(
+                        sent.stream().map(com.cosmetic.scm.oemsupply.SuppliedBatches.Sent::factoryId).collect(Collectors.toSet()),
+                        sent.stream().map(com.cosmetic.scm.oemsupply.SuppliedBatches.Sent::batchId).collect(Collectors.toSet())).stream()
+                .filter(a -> a.getCreatedAt().isBefore(c.end()))
+                .map(a -> com.cosmetic.scm.oemsupply.SuppliedBatches.key(a.getFactoryId(), a.getBatchId())).collect(Collectors.toSet());
+        Map<Long, List<Long>> missing = sent.stream()
+                .filter(x -> !acked.contains(com.cosmetic.scm.oemsupply.SuppliedBatches.key(x.factoryId(), x.batchId())))
+                .collect(Collectors.groupingBy(com.cosmetic.scm.oemsupply.SuppliedBatches.Sent::factoryId, java.util.TreeMap::new,
+                        Collectors.mapping(com.cosmetic.scm.oemsupply.SuppliedBatches.Sent::batchId, Collectors.toList())));
+        List<String> out = new ArrayList<>();
+        missing.forEach((factoryId, ids) -> {
+            String nos = batches.findAllById(ids.stream().limit(5).toList()).stream().map(Batch::getBatchNo).sorted().collect(Collectors.joining("、"));
+            Partner f = c.partners().get(factoryId);
+            out.add((f == null ? "#" + factoryId : f.getName()) + "：" + ids.size() + " 批品牌供料的验收结果没有确认收到（" + nos + (ids.size() > 5 ? " 等" : "") + "）");
+        });
+        return out;
     }
 
     private Evidence marketRelease(Ctx c, List<Batch> released) {

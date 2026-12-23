@@ -39,6 +39,7 @@
       <el-tab-pane :label="`已结束（${finished.length}）`" name="done" />
       <el-tab-pane :label="`委外对账（${statements.length}）`" name="statements" />
       <el-tab-pane :label="`物料验收标准${specsToAck ? `（${specsToAck} 份待确认）` : `（${specs.length}）`}`" name="specs" />
+      <el-tab-pane :label="`物料验收结果${resultsToAck.length ? `（${resultsToAck.length} 批待确认）` : `（${results.length}）`}`" name="results" />
     </el-tabs>
 
     <LoadError v-if="loader.error.value" :message="loader.error.value" :loading="loader.loading.value" @retry="load" />
@@ -74,6 +75,29 @@
             </footer>
           </template>
           <p v-else class="muted small" style="margin:0">品牌方还没有为这个物料制定验收标准，有疑问请联系品牌方质量部。</p>
+        </section>
+      </div>
+    </template>
+    <template v-else-if="tab === 'results'">
+      <p class="muted small">品牌方发给本厂的每一批原料、包材的检验放行结论和检验结果。请和到货批号核对，收到后点“确认收到结果”；有疑问请联系品牌方质量部。</p>
+      <div v-if="resultsToAck.length > 1" class="toolbar"><el-button type="primary" size="small" :loading="ackingResult === 'all'" @click="ackResults(resultsToAck, 'all')">确认收到全部 {{ resultsToAck.length }} 批的结果</el-button></div>
+      <el-empty v-if="!results.length && !loader.loading.value" description="还没有发给本厂的品牌供料" />
+      <div v-else class="cards">
+        <section v-for="r in results" :key="r.batchId" class="order glass">
+          <header class="oh">
+            <div>
+              <div class="mono muted small">{{ r.itemCode }} · {{ r.itemTypeLabel }} · 委托单 {{ r.moNos.join('、') }}</div>
+              <h3>{{ r.itemName }}</h3>
+              <div class="small">批号 <span class="mono">{{ r.batchNo }}</span><template v-if="r.extBatchNo">（原厂批号 <span class="mono">{{ r.extBatchNo }}</span>）</template> · {{ fmtQty(r.qty) }} {{ r.unit }}<template v-if="r.expDate"> · 有效期至 {{ r.expDate }}</template></div>
+              <div class="small">{{ r.releasedOn ? `${r.releasedOn} 检验合格放行，报告 ${r.reportNo || '—'}` : '没有放行记录，请联系品牌方质量部' }}</div>
+            </div>
+            <div class="tags"><el-tag :type="r.acked ? 'success' : 'warning'" size="small" disable-transitions>{{ r.acked ? '已确认' : '待确认' }}</el-tag></div>
+          </header>
+          <MaterialResultLines :row="r" />
+          <footer class="toolbar">
+            <el-button v-if="!r.acked" type="primary" size="small" :loading="ackingResult === r.batchId" @click="ackResults([r], r.batchId)">确认收到结果</el-button>
+            <span v-else class="muted small">{{ r.receiver }} 于 {{ fmtTime(r.ackedAt) }} 确认收到（{{ r.ackMethodLabel }}）</span>
+          </footer>
         </section>
       </div>
     </template>
@@ -254,6 +278,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
 import LoadError from '../components/LoadError.vue'
+import MaterialResultLines from '../components/MaterialResultLines.vue'
 import StatusTag from '../components/StatusTag.vue'
 import AttachmentList from '../components/AttachmentList.vue'
 import { useAuth } from '../stores/auth'
@@ -264,14 +289,16 @@ const auth = useAuth()
 const orders = ref([])
 const statements = ref([])
 const specs = ref([])
+const results = ref([])
 const ACK_TAG = { ACKED: 'success', UNACKED: 'warning', OUTDATED: 'warning', NO_SPEC: 'info' }
 const tab = ref('active')
 const keyword = ref('')
 const loader = useLoader(async () => {
-  const [o, s, m] = await Promise.all([http.get('/portal/oem/orders'), http.get('/portal/oem/statements'), http.get('/portal/oem/material-specs')])
+  const [o, s, m, r] = await Promise.all([http.get('/portal/oem/orders'), http.get('/portal/oem/statements'), http.get('/portal/oem/material-specs'), http.get('/portal/oem/material-results')])
   orders.value = o
   statements.value = s
   specs.value = m
+  results.value = r
 })
 const load = () => loader.run()
 
@@ -297,6 +324,18 @@ async function ackSpec(m) {
     ElMessage.success(`已确认收到 ${m.itemName} 第 ${m.specVersion} 版验收标准`)
   } finally {
     ackingId.value = null
+  }
+}
+const resultsToAck = computed(() => results.value.filter((r) => !r.acked))
+const ackingResult = ref(null)
+async function ackResults(rows, key) {
+  if (ackingResult.value) return
+  ackingResult.value = key
+  try {
+    results.value = await http.post('/portal/oem/material-results/ack', { batchIds: rows.map((r) => r.batchId).slice(0, 200) })
+    ElMessage.success(rows.length > 1 ? '已确认收到这些批次的验收结果' : `已确认收到 ${rows[0].batchNo} 的验收结果`)
+  } finally {
+    ackingResult.value = null
   }
 }
 const stopNote = reactive({})

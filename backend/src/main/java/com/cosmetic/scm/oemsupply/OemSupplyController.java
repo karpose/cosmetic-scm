@@ -21,6 +21,7 @@ import lombok.RequiredArgsConstructor;
 public class OemSupplyController {
 
     private final OemSupplyService service;
+    private final OemResultService results;
 
     @GetMapping
     public OemSupplyService.Overview overview() {
@@ -31,5 +32,17 @@ public class OemSupplyController {
     @PreAuthorize("hasAnyRole('QA','QSO')")
     public OemSupplyService.AckView recordOffline(@PathVariable Long specId, @Valid @RequestBody OemSupplyService.OfflineReq req) {
         return service.recordOffline(specId, req);
+    }
+
+    /** 发给受托厂的品牌供料批次的验收结果。 */
+    @GetMapping("/results")
+    public java.util.List<OemResultService.Row> results() {
+        return results.list();
+    }
+
+    @PostMapping("/results/acks")
+    @PreAuthorize("hasAnyRole('QA','QSO')")
+    public java.util.List<OemResultService.Row> recordResultsOffline(@Valid @RequestBody OemResultService.OfflineReq req) {
+        return results.recordOffline(req);
     }
 }

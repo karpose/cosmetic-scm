@@ -153,6 +153,7 @@
           </el-card>
         </template>
       </el-tab-pane>
+      <el-tab-pane label="验收结果" name="oemResults" lazy><OemResultPane /></el-tab-pane>
     </el-tabs>
 
     <el-dialog v-model="cr.visible" :title="cr.from?.specNo ? `修订标准：${cr.from.itemName}` : '新建质量标准'" width="720px" :close-on-click-modal="false">
@@ -252,6 +253,7 @@ import ExportButton from '../components/ExportButton.vue'
 import ListCapHint from '../components/ListCapHint.vue'
 import ListPager from '../components/ListPager.vue'
 import LoadError from '../components/LoadError.vue'
+import OemResultPane from '../components/OemResultPane.vue'
 import StatusTag from '../components/StatusTag.vue'
 import { useAuth } from '../stores/auth'
 import { fmtTime } from '../utils/format'
@@ -268,7 +270,7 @@ const canCreate = computed(() => auth.hasAny('MASTER_DATA', 'QA', 'QSO'))
 const isQso = computed(() => auth.hasAny('QSO'))
 const canRecordAck = computed(() => auth.hasAny('QA', 'QSO'))
 const route = useRoute()
-const tab = ref(['oem', 'factory'].includes(route.query.tab) ? route.query.tab : 'specs')
+const tab = ref(['oem', 'factory', 'oemResults'].includes(route.query.tab) ? route.query.tab : 'specs')
 const specs = ref([])
 const summary = ref(null)
 const currentOnly = ref(true)

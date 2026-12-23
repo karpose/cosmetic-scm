@@ -114,6 +114,7 @@ public class DemoDataLoader implements ApplicationRunner {
     private final com.cosmetic.scm.plm.StabilityService stabilityService;
     private final com.cosmetic.scm.quality.QualitySpecService qualitySpecService;
     private final com.cosmetic.scm.oemsupply.OemSupplyService oemSupplyService;
+    private final com.cosmetic.scm.oemsupply.OemResultService oemResultService;
     private final com.cosmetic.scm.plm.NpdService npdService;
     private final com.cosmetic.scm.plm.DocControlService docControlService;
     private final com.cosmetic.scm.plm.ChangeService changeService;
@@ -450,6 +451,8 @@ public class DemoDataLoader implements ApplicationRunner {
         as("oem1", () -> oemPortal.addProgress(mo4.id(), new OemPortalService.ProgressReq(OemStage.CONFIRMED, t.plusDays(9), "已收到品牌方发料（示例）")));
         as("oem1", () -> oemPortal.addProgress(mo4.id(), new OemPortalService.ProgressReq(OemStage.SCHEDULED, null, "排在 3 号灌装线（示例）")));
         as("oem1", () -> oemSupplyService.ack(btlSpec.id(), new com.cosmetic.scm.oemsupply.OemSupplyService.PortalAckReq("已发给来料检验（示例）")));
+        // 验收结果：禾川在门户确认了第一批来料，其余的还没确认
+        as("oem1", () -> oemResultService.ack(new com.cosmetic.scm.oemsupply.OemResultService.PortalReq(List.of(oemResultService.mine().get(0).batchId()))));
 
         // ---------- 受托生产监督：第一批精华液驻厂监督（一个一般问题当场纠正）已审核；第二批的批记录调阅已提交，等质量安全负责人审核 ----------
         var sv1 = as("qa1", () -> oemSupervisionService.create(new com.cosmetic.scm.oemsupervision.OemSupervisionService.SaveReq(a3.id(), mo1.id(),
