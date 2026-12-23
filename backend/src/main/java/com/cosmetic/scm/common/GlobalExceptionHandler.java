@@ -70,7 +70,7 @@ public class GlobalExceptionHandler {
             java.util.Map.entry("licenseNo", "资质编号"), java.util.Map.entry("licenseScope", "许可范围"), java.util.Map.entry("contact", "联系人"),
             java.util.Map.entry("address", "地址"), java.util.Map.entry("channel", "渠道"), java.util.Map.entry("filingNo", "备案编号"),
             java.util.Map.entry("shelfMonths", "保质期"), java.util.Map.entry("minShelfPct", "剩余效期接收标准"), java.util.Map.entry("supplyMode", "供料方式"),
-            java.util.Map.entry("qtyPer", "单耗"), java.util.Map.entry("lines", "明细"), java.util.Map.entry("warehouseId", "仓库"),
+            java.util.Map.entry("qtyPer", "单耗"), java.util.Map.entry("contentPct", "含量"), java.util.Map.entry("quotePrice", "试算单价"), java.util.Map.entry("lossPct", "损耗率"), java.util.Map.entry("processingFee", "加工费"), java.util.Map.entry("lines", "明细"), java.util.Map.entry("warehouseId", "仓库"),
             java.util.Map.entry("reason", "原因"), java.util.Map.entry("note", "说明"), java.util.Map.entry("area", "区域"),
             java.util.Map.entry("level", "等级"), java.util.Map.entry("sourceType", "来源"), java.util.Map.entry("actionType", "措施类型"),
             java.util.Map.entry("disposition", "处置方式"), java.util.Map.entry("decision", "结论"), java.util.Map.entry("filingType", "备案类型"),
