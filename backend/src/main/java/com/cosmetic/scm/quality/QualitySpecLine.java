@@ -42,4 +42,7 @@ public class QualitySpecLine {
 
     /** 可以不自检、采用供方（供应商或受托厂）的检验报告。 */
     private boolean coaAllowed;
+
+    /** 出厂检验项目：成品每批上市前都要检验合格的项目，由企业标出。只有成品的标准能标。 */
+    private boolean factoryTest;
 }

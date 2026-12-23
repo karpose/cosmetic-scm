@@ -65,4 +65,7 @@ public class QualityDecision {
 
     /** 核对没通过时，质量安全负责人写的人工核对说明。 */
     private String labelNote;
+
+    /** 上市放行时出厂检验项目的核对结果（FactoryTestRule.Status 的名称）。期初导入时直接放行的和 V73 以前的放行为空。 */
+    private String factoryTestStatus;
 }

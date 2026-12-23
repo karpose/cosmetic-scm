@@ -52,6 +52,8 @@ class QualitySpecInspectionTest {
     @Autowired ObjectMapper json;
     @Autowired TimeProvider time;
     @Autowired BatchRepository batches;
+    @Autowired
+    private com.cosmetic.scm.master.MasterLookup lookup;
 
     private String login(String u) throws Exception {
         return login(u, PWD);
@@ -99,7 +101,9 @@ class QualitySpecInspectionTest {
     }
 
     private Map<String, Object> spec(long itemId, String note) {
-        return Map.of("itemId", itemId, "changeNote", note, "lines", List.of(Map.of("name", "外观", "criteria", "测试"),
+        // 成品的标准要标出出厂检验项目，原料、包材的不能标
+        boolean fg = lookup.item(itemId).getItemType() == com.cosmetic.scm.domain.ItemType.FG;
+        return Map.of("itemId", itemId, "changeNote", note, "lines", List.of(Map.of("name", "外观", "criteria", "测试", "factoryTest", fg),
                 Map.of("name", "含量", "unit", "%", "minValue", new BigDecimal("98"))));
     }
 

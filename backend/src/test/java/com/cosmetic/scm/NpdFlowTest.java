@@ -177,7 +177,7 @@ class NpdFlowTest {
         ok(call(qa, sid + "/conclude", Map.of("conclusion", "测试", "supportedMonths", 24)));
         ok(call(qso, sid + "/approve", Map.of("password", PWD)));
         // 质量标准
-        long spec = ok(call(qa, "/api/quality/specs", Map.of("itemId", fg, "changeNote", "首版", "lines", List.of(Map.of("name", "外观"))))).get("id").asLong();
+        long spec = ok(call(qa, "/api/quality/specs", Map.of("itemId", fg, "changeNote", "首版", "lines", List.of(Map.of("name", "外观", "factoryTest", true))))).get("id").asLong();
         ok(call(qso, "/api/quality/specs/" + spec + "/approve", Map.of("password", PWD)));
         // 包材设计稿：提交了还不算，批准后才算
         long art = ok(call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pm[2], "fgItemId", fg, "changeNote", "首版"))).get("id").asLong();

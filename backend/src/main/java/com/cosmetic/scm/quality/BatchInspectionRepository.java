@@ -18,6 +18,8 @@ public interface BatchInspectionRepository extends JpaRepository<BatchInspection
 
     Optional<BatchInspection> findFirstByBatchIdAndStatusOrderByIdDesc(Long batchId, InspectionStatus status);
 
+    List<BatchInspection> findByBatchIdInAndStatus(java.util.Collection<Long> batchIds, InspectionStatus status);
+
     boolean existsByBatchIdAndStatusAndPassedFalse(Long batchId, InspectionStatus status);
 
     /** 这家供方这个物料的全项自检记录，新的在前。 */

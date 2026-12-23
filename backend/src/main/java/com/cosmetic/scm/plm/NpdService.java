@@ -347,7 +347,8 @@ public class NpdService {
         boolean stabOk = sc != null && "OK".equals(sc.state());
         out.add(new Check("稳定性依据", stabOk, stabOk ? "支持 " + sc.supportedMonths() + " 个月" : "当前配方版本没有足够的已签批结论", "/stability?tab=products"));
         var spec = specs.effective(fgId);
-        out.add(new Check("质量标准", spec.isPresent(), spec.map(s -> s.specNo() + " V" + s.versionNo()).orElse("成品还没有生效的质量标准"), "/specs"));
+        out.add(new Check("质量标准", spec.isPresent(), spec.map(s -> s.specNo() + " V" + s.versionNo()
+                + (s.lines().stream().anyMatch(QualitySpecService.LineView::factoryTest) ? "" : "，还没标出出厂检验项目")).orElse("成品还没有生效的质量标准"), "/specs"));
         Long effId = eff.map(FormulaVersion::getId).orElse(null);
         boolean pilot = effId != null && trials.findByProjectIdOrderByTrialDateDescIdDesc(p.getId()).stream()
                 .anyMatch(t -> t.getKind() == TrialKind.PILOT && t.getResult() == TrialResult.PASS && effId.equals(t.getFormulaVersionId()));
