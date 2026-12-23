@@ -189,11 +189,7 @@ public class QsoReportService {
         QsoReport r = lockPending(id);
         AppUser signer = signature.verify(req.password());
         LocalDate today = time.today();
-        Receiver who = receiverOf(signer.getUsername(), today)
-                .orElseThrow(() -> new BizException("只有在任的法定代表人或生效中的被委托人能签收；他们没有关联系统账号的，请打印签字后上传扫描件，再登记签收"));
-        if (signer.getUsername().equals(r.getSubmittedBy())) {
-            throw new BizException("签收人不能是报告人");
-        }
+        Receiver who = LegalRepReceipts.online(legalReps, proxies, signer.getUsername(), today, r.getSubmittedBy());
         receive(r, who, today, req.opinion(), true);
         return view(r);
     }
@@ -204,15 +200,7 @@ public class QsoReportService {
     public ReportView registerReceipt(Long id, ReceiptReq req) {
         QsoReport r = lockPending(id);
         LocalDate day = req.receivedOn();
-        if (day.isAfter(time.today())) {
-            throw new BizException("签收日期不能晚于今天");
-        }
-        if (day.isBefore(r.getReportOn())) {
-            throw new BizException("签收日期不能早于报告日期 " + r.getReportOn());
-        }
-        Receiver who = (req.byProxy() ? proxyOn(day).map(p -> new Receiver(QsoReportAccess.PROXY_TITLE, p.getPersonName()))
-                : repOn(day).map(p -> new Receiver(p.getTitle().getLabel(), p.getPersonName())))
-                .orElseThrow(() -> new BizException(day + " 没有在任的" + (req.byProxy() ? "被委托人" : "法定代表人") + "，请先在“组织机构”里登记，或核对签收日期"));
+        Receiver who = LegalRepReceipts.paper(legalReps, proxies, day, req.byProxy(), r.getReportOn(), time.today());
         if (!attachments.existsByOwnerTypeAndOwnerId(OwnerType.QSO_REPORT, r.getId())) {
             throw new BizException("请先上传" + who.title() + "签字的报告扫描件");
         }
@@ -283,16 +271,6 @@ public class QsoReportService {
     /** 只给管理层和质量部看：列表、详情、统计数字都要核对。 */
     private void requireView() {
         QsoReportAccess.require(legalReps, proxies, currentUser.usernameOrSystem(), time.today());
-    }
-
-    /** 那天在任的法定代表人；换人当天前后任都算，取新任。 */
-    private Optional<LegalRep> repOn(LocalDate day) {
-        return legalReps.findAllByOrderByIdDesc().stream()
-                .filter(p -> !day.isBefore(p.getAppointedOn()) && (p.getEndedOn() == null || !day.isAfter(p.getEndedOn()))).findFirst();
-    }
-
-    private Optional<LegalRepProxy> proxyOn(LocalDate day) {
-        return proxies.findAllByOrderByIdDesc().stream().filter(p -> QsoReportAccess.covers(p, day)).findFirst();
     }
 
     private static String blankToNull(String s) {

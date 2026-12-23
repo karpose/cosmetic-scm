@@ -45,7 +45,7 @@
         </div>
         <el-form-item label="质量管理体系运行情况"><el-input id="qr-operation" v-model="sb.operation" type="textarea" :rows="4" maxlength="2000" show-word-limit placeholder="制度执行、受托生产监督、物料和产品放行、留样、培训等的情况" /></el-form-item>
         <el-form-item label="发现的问题和风险（没有的写“无”）"><el-input id="qr-problems" v-model="sb.problems" type="textarea" :rows="3" maxlength="2000" show-word-limit /></el-form-item>
-        <el-form-item label="各部门落实质量安全责任制的评估（选填）"><el-input id="qr-dept" v-model="sb.deptAssessment" type="textarea" :rows="2" maxlength="2000" placeholder="主体责任规定第十三条要求定期评估并报告法定代表人，可以一并写在这里" /></el-form-item>
+        <el-form-item label="各部门落实质量安全责任制的评估（选填）"><el-input id="qr-dept" v-model="sb.deptAssessment" type="textarea" :rows="2" maxlength="2000" placeholder="逐个部门的评估在“部门责任制评估”页签做，这里可以写结论" /></el-form-item>
         <el-form-item label="意见和建议（选填）"><el-input id="qr-suggest" v-model="sb.suggestions" type="textarea" :rows="2" maxlength="2000" placeholder="需要法定代表人决定或提供资源的事项" /></el-form-item>
         <el-form-item label="签批密码"><el-input id="qr-pwd" v-model="sb.password" type="password" show-password autocomplete="current-password" @keydown.enter.prevent="submit" /></el-form-item>
         <p class="muted small">提交后内容不能修改，写错的作废后重新提交。</p>

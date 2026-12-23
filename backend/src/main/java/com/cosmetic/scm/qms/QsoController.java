@@ -24,6 +24,7 @@ public class QsoController {
 
     private final QsoService qso;
     private final QsoReportService reports;
+    private final DeptAssessmentService deptAssessments;
     private final QsoEvaluationService evaluations;
 
     @GetMapping
@@ -110,6 +111,40 @@ public class QsoController {
     @PreAuthorize("hasAnyRole('ADMIN','QSO')")
     public QsoReportService.ReportView voidReport(@PathVariable Long id, @Valid @RequestBody QsoReportService.VoidReq req) {
         return reports.voidReport(id, req);
+    }
+
+    @GetMapping("/dept-assessments")
+    public DeptAssessmentService.Ledger deptAssessments() {
+        return deptAssessments.ledger();
+    }
+
+    @GetMapping("/dept-assessments/{id}")
+    public DeptAssessmentService.AssessmentView deptAssessment(@PathVariable Long id) {
+        return deptAssessments.get(id);
+    }
+
+    @PostMapping("/dept-assessments")
+    @PreAuthorize("hasRole('QSO')")
+    public DeptAssessmentService.AssessmentView submitDeptAssessment(@Valid @RequestBody DeptAssessmentService.SubmitReq req) {
+        return deptAssessments.submit(req);
+    }
+
+    /** 是不是法定代表人本人由服务层核对。 */
+    @PostMapping("/dept-assessments/{id}/sign")
+    public DeptAssessmentService.AssessmentView signDeptAssessment(@PathVariable Long id, @Valid @RequestBody QsoReportService.SignReq req) {
+        return deptAssessments.sign(id, req);
+    }
+
+    @PostMapping("/dept-assessments/{id}/receipt")
+    @PreAuthorize("hasAnyRole('ADMIN','QSO')")
+    public DeptAssessmentService.AssessmentView registerDeptAssessmentReceipt(@PathVariable Long id, @Valid @RequestBody QsoReportService.ReceiptReq req) {
+        return deptAssessments.registerReceipt(id, req);
+    }
+
+    @PostMapping("/dept-assessments/{id}/void")
+    @PreAuthorize("hasAnyRole('ADMIN','QSO')")
+    public DeptAssessmentService.AssessmentView voidDeptAssessment(@PathVariable Long id, @Valid @RequestBody QsoReportService.VoidReq req) {
+        return deptAssessments.voidAssessment(id, req);
     }
 
     @GetMapping("/evaluations")

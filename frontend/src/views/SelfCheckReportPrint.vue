@@ -18,6 +18,12 @@
           <tr><th>发起</th><td>{{ c.createdBy }} / {{ fmtTime(c.createdAt) }}</td><th>提交</th><td>{{ c.submittedBy ? `${c.submittedBy} / ${fmtTime(c.submittedAt)}` : '—' }}</td></tr>
           <tr><th>签批（质量安全负责人）</th><td>{{ c.approvedBy || '未签批' }}</td><th>签批时间</th><td>{{ c.approvedAt ? fmtTime(c.approvedAt) : '—' }}</td></tr>
           <tr><th>自查总结</th><td colspan="3">{{ d.summary || '—' }}</td></tr>
+          <tr v-if="d.qualityEvaluation"><th>产品质量安全评价</th><td colspan="3">{{ d.qualityEvaluation }}</td></tr>
+          <template v-if="d.report.required">
+            <tr><th>法定代表人（或被委托人）批示意见</th><td colspan="3" class="sign">{{ d.report.receiverOpinion || '' }}</td></tr>
+            <tr><th>签收人 / 日期</th><td colspan="3" class="sign"><template v-if="d.report.receivedOn">{{ d.report.receiverTitle }} {{ d.report.receiverName }}　{{ d.report.receivedOn }}{{ d.report.receiptOnline ? ' 在系统签收' : ' 在纸质报告上签字' }}</template></td></tr>
+            <tr v-if="d.report.feedbackOn"><th>反馈相关部门</th><td colspan="3">{{ d.report.feedbackOn }}　{{ d.report.feedbackNote }}</td></tr>
+          </template>
         </tbody>
       </table>
 
@@ -92,6 +98,7 @@ th { background: #f0f0f0; font-weight: 600; }
 .items .res { width: 9%; }
 .items .capa { width: 14%; }
 .bad td { font-weight: 600; }
+.sign { height: 34px; white-space: pre-wrap; }
 .muted { color: #555; font-weight: 400; }
 .mono { font-family: ui-monospace, Menlo, monospace; }
 .draft { margin: 0 0 8px; padding: 4px 8px; border: 2px solid #111; font-weight: 600; text-align: center; }

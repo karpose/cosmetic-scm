@@ -91,6 +91,7 @@
         </el-tab-pane>
         <el-tab-pane v-if="data.reportsVisible" label="书面报告" name="reports" lazy><QsoReportPane :is-current="isCurrent" /></el-tab-pane>
         <el-tab-pane v-if="data.reportsVisible" label="考核评估和学时" name="evaluation" lazy><QsoEvaluationPane :is-current="isCurrent" /></el-tab-pane>
+        <el-tab-pane v-if="data.reportsVisible" label="部门责任制评估" name="deptAssessments" lazy><DeptAssessmentPane :is-current="isCurrent" /></el-tab-pane>
       </el-tabs>
     </template>
 
@@ -225,6 +226,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
 import AttachmentList from '../components/AttachmentList.vue'
 import LoadError from '../components/LoadError.vue'
+import DeptAssessmentPane from '../components/DeptAssessmentPane.vue'
 import QsoEvaluationPane from '../components/QsoEvaluationPane.vue'
 import QsoReportPane from '../components/QsoReportPane.vue'
 import StatusTag from '../components/StatusTag.vue'
@@ -242,9 +244,9 @@ const onResize = () => { narrow.value = window.innerWidth <= 768 }
 
 const data = ref(null)
 const route = useRoute()
-const TABS = ['delegations', 'appointments', 'reports', 'evaluation']
+const TABS = ['delegations', 'appointments', 'reports', 'evaluation', 'deptAssessments']
 // 只给管理层和质量部看的页签
-const RESTRICTED = ['reports', 'evaluation']
+const RESTRICTED = ['reports', 'evaluation', 'deptAssessments']
 const tab = ref(TABS.includes(route.query.tab) ? route.query.tab : 'delegations')
 watch(() => route.query.tab, (t) => { if (TABS.includes(t) && (!RESTRICTED.includes(t) || data.value?.reportsVisible !== false)) tab.value = t })
 const cur = computed(() => data.value?.current || null)

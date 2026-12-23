@@ -97,6 +97,9 @@ public class AttachmentService {
     private final com.cosmetic.scm.qms.BackupDrillRepository backupDrills;
     private final com.cosmetic.scm.qms.RetainSiteRepository retainSites;
     private final com.cosmetic.scm.qms.LegalRepRepository legalReps;
+    private final com.cosmetic.scm.qms.DeptAssessmentRepository deptAssessments;
+    private final com.cosmetic.scm.qms.GmpSelfCheckRepository selfChecks;
+    private final com.cosmetic.scm.oemsupervision.OemChangeRepository oemChanges;
     private final com.cosmetic.scm.qms.LegalRepProxyRepository legalRepProxies;
     private final com.cosmetic.scm.qms.QsoDelegationRepository qsoDelegations;
     private final com.cosmetic.scm.qms.QsoReportRepository qsoReports;
@@ -161,7 +164,7 @@ public class AttachmentService {
                 && !com.cosmetic.scm.security.Capability.VIEW_STAFF_FILE.granted()) {
             throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "从业人员健康和培训档案只有管理员和质量部门能看");
         }
-        if (ownerType == OwnerType.QSO_REPORT || ownerType == OwnerType.QSO_EVALUATION) {
+        if (ownerType == OwnerType.QSO_REPORT || ownerType == OwnerType.QSO_EVALUATION || ownerType == OwnerType.DEPT_ASSESSMENT) {
             com.cosmetic.scm.qms.QsoReportAccess.require(legalReps, legalRepProxies, currentUser.usernameOrSystem(), time.today());
         }
         if (ownerType == OwnerType.BACKUP_DRILL && !com.cosmetic.scm.security.Capability.MANAGE_RECORDS.granted()) {
@@ -435,6 +438,9 @@ public class AttachmentService {
             case QSO_EVALUATION -> qsoEvaluations;
             case CAUSE_CHECK -> causeChecks;
             case CONSISTENCY_REVIEW -> consistencyReviews;
+            case DEPT_ASSESSMENT -> deptAssessments;
+            case SELF_CHECK -> selfChecks;
+            case OEM_CHANGE -> oemChanges;
             case HEALTH_CHECK -> healthChecks;
             case TRAINING_SESSION -> trainingSessions;
         };

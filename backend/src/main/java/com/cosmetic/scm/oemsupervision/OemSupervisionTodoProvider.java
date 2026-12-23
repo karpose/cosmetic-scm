@@ -22,9 +22,12 @@ public class OemSupervisionTodoProvider implements TodoProvider {
 
     private static final Map<String, Set<Role>> ROUTES = Map.ofEntries(
             Map.entry("OEM_SUPERVISION_REVIEW", Set.of(Role.QSO)),
+            Map.entry("OEM_CHANGE_ASSESS", Set.of(Role.QSO)),
+            Map.entry("OEM_STOPPED_ORDERS", Set.of(Role.QA, Role.QSO, Role.PRODUCTION)),
             Map.entry("OEM_SUPERVISION_DUE", Set.of(Role.QA, Role.QSO, Role.PRODUCTION)));
 
     private final OemSupervisionService oemSupervision;
+    private final OemChangeService oemChanges;
 
     @Override
     public List<Todo> todos() {
@@ -38,6 +41,17 @@ public class OemSupervisionTodoProvider implements TodoProvider {
             todos.add(new Todo("OEM_SUPERVISION_DUE", "受托厂监督到期", "warn", f.factoryName(), f.factoryCode(),
                     f.openOrders() + " 张委托单在做，" + (f.lastSupervised() == null ? "还没有监督记录" : "最近一次监督 " + f.lastSupervised() + "，超过 "
                             + oemSupervision.intervalDays() + " 天"), "/oem-supervision?tab=factories"));
+        }
+        // 受托厂条件变化（检查要点第 10 项）：待评估的；停止委托后还有没完工的委托单
+        for (OemChangeService.ChangeView c : oemChanges.byStatus(com.cosmetic.scm.domain.OemChangeStatus.PENDING)) {
+            todos.add(new Todo("OEM_CHANGE_ASSESS", "受托厂条件变化待评估", "warn", c.factoryName(), c.changeNo(), c.foundOn() + " 发现，" + c.typeLabels(),
+                    "/oem-supervision?tab=changes"));
+        }
+        for (OemChangeService.ChangeView c : oemChanges.byStatus(com.cosmetic.scm.domain.OemChangeStatus.STOPPED)) {
+            if (!c.openOrders().isEmpty()) {
+                todos.add(new Todo("OEM_STOPPED_ORDERS", "停止委托的受托厂还有没完成的委托单", "bad", c.factoryName(), c.changeNo(),
+                        "委托单 " + String.join("、", c.openOrders()) + "。处理安排：" + c.ordersPlan(), "/oem-supervision?tab=changes"));
+            }
         }
         return todos;
     }

@@ -115,6 +115,8 @@ scm:
     report-interval-months: ${SCM_QSO_REPORT_INTERVAL_MONTHS:6}
     # 企业对质量安全负责人履职能力和履行职责情况的考核评估周期（月），法规只写“定期”
     evaluation-interval-months: ${SCM_QSO_EVALUATION_INTERVAL_MONTHS:12}
+    # 质量安全负责人评估各部门落实质量安全责任制的周期（月），法规只写“定期”
+    dept-assessment-interval-months: ${SCM_QSO_DEPT_ASSESSMENT_INTERVAL_MONTHS:12}
   retain:
     # 留样观察周期：在库留样距上次观察（没观察过的从留样日起）超过这么多个月进总览待办，使用期限届满时再观察一次，GMP 自查第 16 项同一周期（1–60）
     observe-interval-months: ${SCM_RETAIN_OBSERVE_INTERVAL_MONTHS:6}

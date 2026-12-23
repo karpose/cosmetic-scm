@@ -91,6 +91,8 @@ class TodoProviderTest {
         assertRoles("REG_VIOLATION", Role.QA, Role.QSO);
         assertRoles("SALES_RECORD_GAPS", Role.SALES, Role.MASTER_DATA, Role.ADMIN);
         assertRoles("OEM_CONTRACT_EXPIRING", Role.PURCHASE, Role.PRODUCTION, Role.QSO);
+        assertRoles("OEM_CHANGE_ASSESS", Role.QSO);
+        assertRoles("OEM_STOPPED_ORDERS", Role.QA, Role.QSO, Role.PRODUCTION);
         assertRoles("OEM_SUPERVISION_DUE", Role.QA, Role.QSO, Role.PRODUCTION);
         assertRoles("RETAIN_SITE_UNASSIGNED", Role.QA);
         assertRoles("NPD_LATE", Role.MASTER_DATA);
@@ -102,6 +104,9 @@ class TodoProviderTest {
         assertRoles("TRAINING_PLAN_APPROVE", Role.QSO);
         assertRoles("QSO_EVALUATION", Role.ADMIN);
         assertRoles("QSO_REPORT_DUE", Role.QSO);
+        assertRoles("DEPT_ASSESSMENT_DUE", Role.QSO);
+        assertRoles("DEPT_ASSESSMENT_RECEIPT", Role.ADMIN, Role.QSO);
+        assertRoles("SELF_CHECK_REPORT", Role.ADMIN, Role.QA, Role.QSO);
         assertRoles("FILING_REVIEW", Role.QSO);
         assertRoles("FILING_FIX", Role.MASTER_DATA, Role.QA);
         assertRoles("ANNUAL_REPORT_DUE", Role.MASTER_DATA, Role.QA, Role.QSO);

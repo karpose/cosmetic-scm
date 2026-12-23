@@ -38,7 +38,10 @@ public enum OwnerType {
     TRAINING_SESSION("培训记录"),
     QSO_EVALUATION("质量安全负责人考核评估"),
     CAUSE_CHECK("有因启动自查"),
-    CONSISTENCY_REVIEW("生产一致性审核");
+    CONSISTENCY_REVIEW("生产一致性审核"),
+    DEPT_ASSESSMENT("部门责任制评估"),
+    SELF_CHECK("GMP 自查"),
+    OEM_CHANGE("受托厂条件变化");
 
     private final String label;
 

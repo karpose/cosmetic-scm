@@ -89,6 +89,7 @@
             </el-table>
           </el-card>
         </el-tab-pane>
+        <el-tab-pane label="条件变化" name="changes" lazy><OemChangePane /></el-tab-pane>
       </el-tabs>
     </template>
 
@@ -231,6 +232,7 @@ import AttachmentList from '../components/AttachmentList.vue'
 import ExportButton from '../components/ExportButton.vue'
 import ListCapHint from '../components/ListCapHint.vue'
 import LoadError from '../components/LoadError.vue'
+import OemChangePane from '../components/OemChangePane.vue'
 import StatusTag from '../components/StatusTag.vue'
 import { useAuth } from '../stores/auth'
 import { useRefData } from '../utils/refdata'
@@ -239,7 +241,7 @@ import { daysFromToday, fmtTime, startOfBusinessDay, today } from '../utils/form
 
 const STATUS_TAG = { DRAFT: 'info', SUBMITTED: 'warning', CONFIRMED: 'success', CANCELLED: 'info' }
 const CONCLUSION_TAG = { NONE: 'success', MINOR: 'warning', MAJOR: 'danger' }
-const TABS = ['records', 'factories', 'orders']
+const TABS = ['records', 'factories', 'orders', 'changes']
 
 const auth = useAuth()
 const route = useRoute()

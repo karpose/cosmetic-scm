@@ -94,6 +94,9 @@ public class GmpEvidenceService {
     private final QsoDelegationRepository qsoDelegations;
     private final QsoDelegationReviewRepository qsoReviews;
     private final QsoReportService qsoReportService;
+    private final DeptAssessmentService deptAssessments;
+    private final GmpSelfCheckRepository selfCheckRepo;
+    private final GmpSelfCheckItemRepository selfCheckItems;
     private final QsoEvaluationService qsoEvaluationService;
     private final com.cosmetic.scm.staff.StaffMemberRepository staffMembers;
     private final com.cosmetic.scm.staff.HealthCheckRepository healthChecks;
@@ -130,6 +133,7 @@ public class GmpEvidenceService {
     private final com.cosmetic.scm.master.BomLineRepository bomLines;
     private final com.cosmetic.scm.oemsupervision.OemSupervisionRepository oemSupervisions;
     private final com.cosmetic.scm.oemsupervision.OemSupervisionFindingRepository oemFindings;
+    private final com.cosmetic.scm.oemsupervision.OemChangeRepository oemChanges;
     private final CapaRepository capas;
     private final DeviationRepository deviationRepo;
     private final com.cosmetic.scm.storage.StorageAreaRepository storageAreas;
@@ -188,7 +192,7 @@ public class GmpEvidenceService {
         List<AppUser> internal = users.enabledInternalCandidates().stream().filter(u -> !u.isPortal()).toList();
         out.add(organization(internal));
         out.add(qualification(c));
-        out.add(responsibility());
+        out.add(responsibility(c));
         out.add(qso(c, internal));
         out.add(qsoDelegation(internal));
         out.add(oemAudit(c));
@@ -342,16 +346,23 @@ public class GmpEvidenceService {
 
     /**
      * 第 3 项：法定代表人（主体责任规定第五条）已登记、有任职证明；被委托人有授权委托书扫描件（第六条）；
-     * 在用部门都写了书面职责（部门登记要求必填）。制度覆盖（质量安全责任制）由 withProcedures 并进来。
+     * 在用部门都写了书面职责（部门登记要求必填）；质量安全负责人定期评估各部门落实责任制的情况并报告法定代表人（第十二条）。制度覆盖（质量安全责任制）由 withProcedures 并进来。
      */
-    private Evidence responsibility() {
+    private Evidence responsibility(Ctx c) {
         OrgService.RepCheck rep = org.repCheck();
         OrgService.DeptCheck depts = org.deptCheck();
         List<String> problems = new ArrayList<>(rep.problems());
         if (depts.active().isEmpty()) {
             problems.add("还没有登记部门和书面职责");
         }
+        DeptAssessmentService.Check assessed = deptAssessments.check(c.to().isAfter(c.today()) ? c.today() : c.to());
+        if (!assessed.ok()) {
+            problems.add(assessed.detail());
+        }
         List<String> details = new ArrayList<>(problems);
+        if (assessed.ok()) {
+            details.add(assessed.detail());
+        }
         if (rep.current() != null) {
             details.add(rep.current().titleLabel() + " " + rep.current().personName() + "，" + rep.current().appointedOn() + " 任职");
         }
@@ -657,7 +668,7 @@ public class GmpEvidenceService {
     }
 
     /**
-     * 第 10 项：已停用的受托厂不能还有没完成的委托单；期间内监督发现重大问题、CAPA 还没验证、又还有在做的委托单的受托厂，要评估是否停止委托。
+     * 第 10 项：受托厂条件变化都要评估，停止委托的不能还有没完成的委托单；已停用的受托厂不能还有没完成的委托单；期间内监督发现重大问题、CAPA 还没验证、又还有在做的委托单的受托厂，要评估是否停止委托。
      */
     private Evidence oemDisqualified(Ctx c, Supervisions sv) {
         List<MfgOrder> open = c.orders().stream().filter(m -> m.getMoType() == MoType.OEM && (m.getStatus() == MoStatus.PLANNED || m.getStatus() == MoStatus.ISSUED)).toList();
@@ -680,9 +691,27 @@ public class GmpEvidenceService {
             problems.add((p == null ? String.valueOf(id) : p.getName()) + "：监督发现的重大问题（" + String.join("、", list)
                     + "）整改还没验证，还有在做的委托单，请评估是否需要停止委托");
         });
+        List<String> details = new ArrayList<>();
+        // 期间结束后才评估的，按那天还没评估算；撤回的不算
+        for (com.cosmetic.scm.oemsupervision.OemChange x : oemChanges.findByFoundOnBetweenOrderByIdDesc(LocalDate.of(1000, 1, 1), c.to())) {
+            if (x.getStatus() == com.cosmetic.scm.domain.OemChangeStatus.CANCELLED) {
+                continue;
+            }
+            String line = x.getChangeNo() + "：" + c.partners().get(x.getFactoryId()).getName() + " " + x.getFoundOn() + " 发现条件变化，";
+            boolean assessed = x.getAssessedAt() != null && x.getAssessedAt().isBefore(c.end());
+            if (!assessed) {
+                problems.add(line + "期间结束时还没有评估");
+            } else if (x.getStatus() == com.cosmetic.scm.domain.OemChangeStatus.STOPPED && withOpen.contains(x.getFactoryId())) {
+                problems.add(line + "已停止委托，还有没完成的委托单，处理安排：" + x.getOrdersPlan());
+            } else if (!x.getFoundOn().isBefore(c.from())) {
+                details.add(line + "评估结论：" + x.getStatus().getLabel());
+            }
+        }
+        details.addAll(0, problems);
         return problems.isEmpty()
-                ? new Evidence(10, "OK", "没有已停用的受托厂还有未完成的委托单；在做委托单的受托厂没有未验证整改的重大监督问题。", List.of())
-                : new Evidence(10, "WARN", problems.size() + " 处要注意。", limit(problems));
+                ? new Evidence(10, "OK", "没有已停用的受托厂还有未完成的委托单；在做委托单的受托厂没有未验证整改的重大监督问题；登记的受托厂条件变化都已评估。"
+                        + "有没有漏登记的变化请人工核对。", limit(details))
+                : new Evidence(10, "WARN", problems.size() + " 处要注意。", limit(details));
     }
 
     /** 第 18 项：期间内调阅或检查受托方生产质量记录的监督（方式“调阅记录”或环节含“生产质量记录”）。 */
@@ -717,13 +746,41 @@ public class GmpEvidenceService {
         List<String> people = com.cosmetic.scm.staff.StaffChecks.problems(staffMembers, healthChecks, trainingAttendees, trainingPlans, trainingItems,
                 trainingSessions, c.from(), day);
         // 期间内的有因启动自查（主体责任规定第十九条），只列出来，不改结论
-        List<String> details = new ArrayList<>(people);
+        List<String> annual = annualSelfCheck(day);
+        List<String> details = new ArrayList<>(annual);
+        details.addAll(people);
         causeChecks.findByHappenedOnBetweenOrderByIdDesc(c.from(), c.to()).stream().filter(k -> k.getStatus() != com.cosmetic.scm.domain.CauseCheckStatus.CANCELLED)
                 .forEach(k -> details.add("有因启动自查 " + k.getCheckNo() + "：" + k.getCause().getLabel() + "，" + k.getStatus().getLabel()));
         details.addAll(byCat.entrySet().stream().sorted(Map.Entry.comparingByKey()).map(e -> e.getKey() + " " + e.getValue() + " 份").toList());
         String docsText = active.isEmpty() ? "系统里还没有在用的受控文件，制度都还没有登记。" : "在用受控文件 " + active.size() + " 份。";
         String peopleText = people.isEmpty() ? "从业人员健康检查、上岗考核和培训计划没有发现问题。" : "从业人员健康和培训 " + people.size() + " 处要注意。";
-        return new Evidence(11, active.isEmpty() || !people.isEmpty() ? "WARN" : "INFO", docsText + peopleText + "各项制度的执行情况、注册备案产品档案是否齐全请人工核对。", details);
+        return new Evidence(11, active.isEmpty() || !people.isEmpty() || !annual.isEmpty() ? "WARN" : "INFO", docsText + peopleText + (annual.isEmpty() ? "" : "年度自查 " + annual.size() + " 处要注意。") + "各项制度的执行情况、注册备案产品档案是否齐全请人工核对。", details);
+    }
+
+    /** 上一次签批的年度自查（主体责任规定第二十条）：超过 12 个月没做新的、没报告法定代表人、没反馈部门、整改没验证。从没做过的不算（可能就是这一次）。 */
+    private List<String> annualSelfCheck(LocalDate day) {
+        GmpSelfCheck last = selfCheckRepo.findFirstByStatusAndApprovedAtLessThanOrderByApprovedAtDesc(com.cosmetic.scm.domain.SelfCheckStatus.APPROVED,
+                day.plusDays(1).atStartOfDay()).orElse(null);
+        if (last == null) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>();
+        LocalDate due = last.getApprovedAt().toLocalDate().plusMonths(12);
+        if (due.isBefore(day)) {
+            out.add("上次年度自查 " + last.getCheckNo() + " 是 " + last.getApprovedAt().toLocalDate() + " 签批的，超过 12 个月没有完成新的自查");
+        }
+        if (last.mustReport() && (last.getReceivedOn() == null || last.getReceivedOn().isAfter(day))) {
+            out.add("上次年度自查 " + last.getCheckNo() + " 还没有报告法定代表人");
+        }
+        if (last.mustReport() && (last.getFeedbackOn() == null || last.getFeedbackOn().isAfter(day))) {
+            out.add("上次年度自查 " + last.getCheckNo() + " 还没有反馈质量安全相关部门");
+        }
+        List<String> late = capas.findAllById(selfCheckItems.findByCheckIdOrderByItemNo(last.getId()).stream().map(GmpSelfCheckItem::getCapaId).filter(Objects::nonNull).toList())
+                .stream().filter(x -> x.getStatus() != com.cosmetic.scm.domain.CapaStatus.VERIFIED && x.getDueDate().isBefore(day)).map(Capa::getCapaNo).toList();
+        if (!late.isEmpty()) {
+            out.add("上次年度自查 " + last.getCheckNo() + " 的整改过了期限还没验证：CAPA " + String.join("、", late));
+        }
+        return out;
     }
 
     /**
