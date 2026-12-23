@@ -186,6 +186,28 @@ class ConcurrencyIntegrationTest {
         })).isEqualTo(1);
     }
 
+    @Autowired com.cosmetic.scm.staff.StaffService staffService;
+    @Autowired com.cosmetic.scm.staff.TrainingService trainingService;
+
+    @Test
+    void healthCheckAndTrainingPlanAreRegisteredOnlyOnce() throws Exception {
+        var today = recordTime.today();
+        Long[] ids = new Long[3];
+        as("qa1", () -> {
+            ids[0] = staffService.create(new com.cosmetic.scm.staff.StaffService.StaffReq("RACE-01", "并发人员", null, null, "并发岗位", true, today, today)).id();
+            ids[1] = trainingService.createPlan(new com.cosmetic.scm.staff.TrainingService.PlanReq(today.getYear() + 1)).id();
+        });
+        // 同一天的健康检查只留一条，作废也只成功一次
+        assertThat(race("qa1", i -> ids[2] = staffService.registerHealth(ids[0],
+                new com.cosmetic.scm.staff.StaffService.HealthReq(today, null, "机构" + i, null, true, null)).id())).isEqualTo(1);
+        assertThat(race("qa1", i -> staffService.voidHealth(ids[0], ids[2], new com.cosmetic.scm.staff.StaffService.VoidReq("误登" + i)))).isEqualTo(1);
+        // 同一份计划只能提交一次；同一年只能有一份
+        as("qa1", () -> trainingService.addItem(ids[1], new com.cosmetic.scm.staff.TrainingService.ItemReq(com.cosmetic.scm.domain.TrainingKind.ONBOARD,
+                com.cosmetic.scm.domain.TrainingCategory.SKILL, "上岗培训", "新入职人员", null, BigDecimal.ONE)));
+        assertThat(race("qa1", i -> trainingService.submit(ids[1]))).isEqualTo(1);
+        assertThat(race("qa1", i -> trainingService.createPlan(new com.cosmetic.scm.staff.TrainingService.PlanReq(today.getYear() - 1)))).isEqualTo(1);
+    }
+
     @Test
     void bomImportDryRunWritesNothingAndValidApplies() {
         // 这条要真实的独立事务才能验证回滚，所以放在不套事务的这个类里

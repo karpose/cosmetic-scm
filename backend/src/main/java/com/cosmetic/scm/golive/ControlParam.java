@@ -30,6 +30,8 @@ public enum ControlParam {
             "记录管理", "备份恢复演练周期", "默认值需质量部确认。没有成功演练、已超期或最近失败时提醒，自查第 17 项同步核对"),
     QSO_REPORT_INTERVAL("scm.qso.report-interval-months", "SCM_QSO_REPORT_INTERVAL_MONTHS", Kind.MONTHS, "6", 1, 60,
             "质量安全负责人", "向法定代表人书面报告周期", "默认值需质量部确认。快到期、逾期和没有签收时提醒，自查第 4 项同步核对"),
+    QSO_EVALUATION_INTERVAL("scm.qso.evaluation-interval-months", "SCM_QSO_EVALUATION_INTERVAL_MONTHS", Kind.MONTHS, "12", 1, 60,
+            "质量安全负责人", "质量安全负责人考核评估周期", "默认值需质量部确认。快到期、逾期和考核不符合要求时提醒，自查第 4 项同步核对"),
     RETAIN_OBSERVE_INTERVAL("scm.retain.observe-interval-months", "SCM_RETAIN_OBSERVE_INTERVAL_MONTHS", Kind.MONTHS, "6", 1, 60,
             "留样", "留样观察周期",
             "在库留样距上次观察（没观察过的从留样日起）超过这么多个月进总览待办，使用期限届满时再观察一次；GMP 自查第 16 项按同一周期核对。按留样管理制度填"),

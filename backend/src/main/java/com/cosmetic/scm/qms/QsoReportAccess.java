@@ -11,7 +11,7 @@ import com.cosmetic.scm.security.Capability;
 import org.springframework.http.HttpStatus;
 
 /**
- * 质量管理体系运行报告谁能看（2026-12-22 用户确认：只给管理层和质量部）：管理员、质量检验、质量安全负责人，
+ * 质量管理体系运行报告、对质量安全负责人的考核评估谁能看（2026-12-22 用户确认：只给管理层和质量部）：管理员、质量检验、质量安全负责人，
  * 以及在任的法定代表人、生效中的被委托人本人（按关联的账号认，不看岗位）。页面、接口和附件共用，静态方法，不注入服务。
  */
 public final class QsoReportAccess {
@@ -31,7 +31,7 @@ public final class QsoReportAccess {
 
     public static void require(LegalRepRepository reps, LegalRepProxyRepository proxies, String username, LocalDate today) {
         if (!allowed(reps, proxies, username, today)) {
-            throw new BizException(HttpStatus.FORBIDDEN, "质量管理体系运行报告只有管理员、质量部门和法定代表人（或被委托人）能看");
+            throw new BizException(HttpStatus.FORBIDDEN, "质量管理体系运行报告和考核评估只有管理员、质量部门和法定代表人（或被委托人）能看");
         }
     }
 

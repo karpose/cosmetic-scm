@@ -160,6 +160,8 @@ const groups = computed(() => {
   }
   // 审计日志只给管理员、质量检验和质量安全负责人
   if (auth.hasAny('ADMIN', 'QA', 'QSO')) list[2].items.push({ path: '/audit', title: '审计日志', icon: Document })
+  // 从业人员档案含个人健康信息，只给管理员和质量部门
+  if (auth.hasAny('ADMIN', 'QA', 'QSO')) list[2].items.splice(list[2].items.findIndex((i) => i.path === '/org') + 1, 0, { path: '/staff', title: '人员健康和培训', icon: User })
   if (auth.hasAny('ADMIN', 'MASTER_DATA', 'QA', 'QSO')) list[3].items.push({ path: '/golive', title: '上线检查', icon: Finished })
   if (auth.hasAny('ADMIN')) {
     list[3].items.push({ path: '/users', title: '账号与权限', icon: User })

@@ -93,6 +93,13 @@ public class GmpEvidenceService {
     private final QsoDelegationRepository qsoDelegations;
     private final QsoDelegationReviewRepository qsoReviews;
     private final QsoReportService qsoReportService;
+    private final QsoEvaluationService qsoEvaluationService;
+    private final com.cosmetic.scm.staff.StaffMemberRepository staffMembers;
+    private final com.cosmetic.scm.staff.HealthCheckRepository healthChecks;
+    private final com.cosmetic.scm.staff.TrainingAttendeeRepository trainingAttendees;
+    private final com.cosmetic.scm.staff.TrainingPlanRepository trainingPlans;
+    private final com.cosmetic.scm.staff.TrainingPlanItemRepository trainingItems;
+    private final com.cosmetic.scm.staff.TrainingSessionRepository trainingSessions;
     private final QualityDecisionRepository decisions;
     private final BatchRepository batches;
     private final com.cosmetic.scm.inventory.GenealogyRepository genealogy;
@@ -183,7 +190,7 @@ public class GmpEvidenceService {
         out.add(oemSupervision(c, sv));
         out.add(oemDisqualified(c, sv));
         out.add(oemRecords(c, sv));
-        out.add(procedures());
+        out.add(procedures(c));
         out.add(suppliedMaterials(c));
         List<Batch> released = releasedFgBatches(c);
         out.add(marketRelease(c, released));
@@ -349,7 +356,7 @@ public class GmpEvidenceService {
 
     /**
      * 第 4 项：现任质量安全负责人的任职档案；有质量安全负责人角色的账号要么是现任、要么有生效授权（第 5 项另列授权）；
-     * 按自查期间结束日（最晚今天）核对向法定代表人的书面报告有没有逾期、有没有签收。
+     * 按自查期间结束日（最晚今天）核对向法定代表人的书面报告有没有逾期、有没有签收，以及企业对其考核评估、上一年 40 学时培训（主体责任规定第二十一、二十二条）。
      */
     private Evidence qso(Ctx c, List<AppUser> internal) {
         var cur = qsoAppointments.findFirstByStatus(com.cosmetic.scm.domain.AppointmentStatus.ACTIVE).orElse(null);
@@ -368,10 +375,15 @@ public class GmpEvidenceService {
         QsoReportService.Check report = qsoReportService.check(c.to().isAfter(c.today()) ? c.today() : c.to());
         details.add(report.detail());
         report.unreceived().forEach(r -> details.add("报告 " + r.reportNo() + "（" + r.reportOn() + "）待法定代表人签收"));
+        LocalDate asOf = c.to().isAfter(c.today()) ? c.today() : c.to();
+        QsoEvaluationService.Check evaluation = qsoEvaluationService.check(asOf);
+        details.add(evaluation.detail());
+        details.add(evaluation.lastYearDetail());
         details.addAll(filing);
-        boolean ok = problems.isEmpty() && report.ok() && filing.isEmpty();
+        boolean ok = problems.isEmpty() && report.ok() && filing.isEmpty() && evaluation.ok() && !evaluation.lastYearShort();
         return new Evidence(4, ok ? "OK" : "WARN", (problems.isEmpty() ? "现任质量安全负责人有任职档案，有质量安全负责人角色的账号都是现任或有生效授权。"
-                : problems.size() + " 个账号有质量安全负责人角色，却不是现任也没有生效授权。") + report.detail()
+                : problems.size() + " 个账号有质量安全负责人角色，却不是现任也没有生效授权。") + report.detail() + evaluation.detail()
+                + (evaluation.lastYearShort() ? evaluation.lastYearDetail() : "")
                 + (filing.isEmpty() ? "期间内提交的注册备案资料都有提交前审核记录，没有漏报的年度报告。" : "注册备案资料审核和年度报告有 " + filing.size() + " 处要注意。") + "其他履职情况请人工核对。", limit(details));
     }
 
@@ -676,12 +688,21 @@ public class GmpEvidenceService {
 
     // ---- 制度和物料 ----
 
-    private Evidence procedures() {
+    /**
+     * 第 11 项：在用受控文件；从业人员健康检查、上岗考核和培训计划（GMP 第十、十一条），按期间结束日（最晚今天）核对。
+     * 自查所有内部岗位都能看，只写人数，不带姓名和健康结论。制度覆盖由 withProcedures 并进来。
+     */
+    private Evidence procedures(Ctx c) {
         List<ControlledDoc> active = docs.findByStatus(DocStatus.ACTIVE);
         Map<String, Long> byCat = active.stream().collect(Collectors.groupingBy(d -> d.getCategory().getLabel(), Collectors.counting()));
-        List<String> details = byCat.entrySet().stream().sorted(Map.Entry.comparingByKey()).map(e -> e.getKey() + " " + e.getValue() + " 份").toList();
-        return new Evidence(11, active.isEmpty() ? "WARN" : "INFO", active.isEmpty() ? "系统里还没有在用的受控文件，制度都还没有登记。"
-                : "在用受控文件 " + active.size() + " 份；各项制度（注册备案、健康、培训、自查、放行、留样、销售记录、贮存运输、退货、投诉、召回、不良反应）是否齐全请人工核对。", details);
+        LocalDate day = c.to().isAfter(c.today()) ? c.today() : c.to();
+        List<String> people = com.cosmetic.scm.staff.StaffChecks.problems(staffMembers, healthChecks, trainingAttendees, trainingPlans, trainingItems,
+                trainingSessions, c.from(), day);
+        List<String> details = new ArrayList<>(people);
+        details.addAll(byCat.entrySet().stream().sorted(Map.Entry.comparingByKey()).map(e -> e.getKey() + " " + e.getValue() + " 份").toList());
+        String docsText = active.isEmpty() ? "系统里还没有在用的受控文件，制度都还没有登记。" : "在用受控文件 " + active.size() + " 份。";
+        String peopleText = people.isEmpty() ? "从业人员健康检查、上岗考核和培训计划没有发现问题。" : "从业人员健康和培训 " + people.size() + " 处要注意。";
+        return new Evidence(11, active.isEmpty() || !people.isEmpty() ? "WARN" : "INFO", docsText + peopleText + "各项制度的执行情况、注册备案产品档案是否齐全请人工核对。", details);
     }
 
     /**
