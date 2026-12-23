@@ -186,7 +186,7 @@ const SPECS = {
   },
   boms: {
     title: '首版配方', url: '/import/boms', file: '配方导入模板.csv', codeKey: 'fgCode', required: ['fgCode', 'itemCode', 'qtyPer', 'supplyMode'], unit: '个成品的配方',
-    hint: '一个成品写多行，一起作为它的首版配方，保存后立即生效。单耗按物料单位填（原料通常是 kg/件）。走和界面相同的合规校验；已有生效配方的成品要走配方变更，这里会拒绝。',
+    hint: '一个成品写多行，一起作为它的首版配方，导入后由质量安全负责人签批才生效。单耗按物料单位填（原料通常是 kg/件）。走和界面相同的合规校验；已有生效配方的成品要走配方变更，这里会拒绝。',
     columns: [
       { header: '成品编码', key: 'fgCode', conv: text, example: 'FG-001' },
       { header: '物料编码', key: 'itemCode', conv: text, example: 'RM-GLY-010' },

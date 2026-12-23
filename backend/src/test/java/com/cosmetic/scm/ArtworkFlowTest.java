@@ -42,6 +42,7 @@ import org.springframework.test.web.servlet.ResultActions;
 class ArtworkFlowTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
+    @Autowired PlmSteps plm;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired TimeProvider time;
@@ -92,6 +93,7 @@ class ArtworkFlowTest {
         long fg = item(admin, "AW-FG", "FG");
         mvc.perform(put("/api/boms/" + fg).header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("lines", List.of(
                 Map.of("itemId", rm, "qtyPer", new BigDecimal("0.01"), "supplyMode", "BRAND"), Map.of("itemId", pk, "qtyPer", BigDecimal.ONE, "supplyMode", "BRAND")))))).andExpect(status().isOk());
+        plm.approveFirst();
 
         call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", other, "fgItemId", fg, "changeNote", "x")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("不在")));
         call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", rm, "fgItemId", fg, "changeNote", "x")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("不是包材")));
@@ -141,6 +143,7 @@ class ArtworkFlowTest {
                 Map.of("itemId", rm, "qtyPer", new BigDecimal("0.02"), "supplyMode", "BRAND"), Map.of("itemId", pk, "qtyPer", BigDecimal.ONE, "supplyMode", "BRAND"))))).get("id").asLong();
         ok(call(admin, "/api/plm/versions/" + draft + "/submit", Map.of()));
         long filing = ok(call(qa, "/api/plm/filings", Map.of("fgItemId", fg, "filingType", "GENERAL", "formulaVersionId", draft, "applyKind", "CHANGE"))).get("id").asLong();
+        plm.attach(com.cosmetic.scm.domain.OwnerType.PRODUCT_FILING, filing);
         ok(call(qso, "/api/plm/filings/" + filing + "/review", FilingSteps.allPass(com.cosmetic.scm.domain.FilingReviewSubject.FILING, PWD)));
         ok(call(qa, "/api/plm/filings/" + filing + "/submit", Map.of("submittedDate", time.today().toString())));
         ok(call(qa, "/api/plm/filings/" + filing + "/complete", Map.of("filingNo", "备案AW-V2", "filedDate", time.today().toString())));
@@ -180,6 +183,7 @@ class ArtworkFlowTest {
         long fg = item(admin, "AWR-FG", "FG");
         mvc.perform(put("/api/boms/" + fg).header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("lines", List.of(
                 Map.of("itemId", rm, "qtyPer", new BigDecimal("0.01"), "supplyMode", "BRAND"), Map.of("itemId", pk, "qtyPer", BigDecimal.ONE, "supplyMode", "BRAND")))))).andExpect(status().isOk());
+        plm.approveFirst();
         long art = ok(call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pk, "fgItemId", fg, "changeNote", "首版"))).get("id").asLong();
         upload(qa, art);
         ok(call(qso, "/api/artworks/" + art + "/approve", LabelSteps.approve(PWD)));
@@ -201,6 +205,7 @@ class ArtworkFlowTest {
                 Map.of("itemId", rm, "qtyPer", new BigDecimal("0.02"), "supplyMode", "BRAND"), Map.of("itemId", pk, "qtyPer", BigDecimal.ONE, "supplyMode", "BRAND"))))).get("id").asLong();
         ok(call(admin, "/api/plm/versions/" + draft + "/submit", Map.of()));
         long filing = ok(call(qa, "/api/plm/filings", Map.of("fgItemId", fg, "filingType", "GENERAL", "formulaVersionId", draft, "applyKind", "CHANGE"))).get("id").asLong();
+        plm.attach(com.cosmetic.scm.domain.OwnerType.PRODUCT_FILING, filing);
         ok(call(qso, "/api/plm/filings/" + filing + "/review", FilingSteps.allPass(com.cosmetic.scm.domain.FilingReviewSubject.FILING, PWD)));
         ok(call(qa, "/api/plm/filings/" + filing + "/submit", Map.of("submittedDate", time.today().toString())));
         ok(call(qa, "/api/plm/filings/" + filing + "/complete", Map.of("filingNo", "备案AWR-V2", "filedDate", time.today().toString())));
@@ -223,6 +228,7 @@ class ArtworkFlowTest {
         long fg = item(admin, "AWP-FG", "FG");
         mvc.perform(put("/api/boms/" + fg).header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("lines", List.of(
                 Map.of("itemId", rm, "qtyPer", new BigDecimal("0.01"), "supplyMode", "BRAND"), Map.of("itemId", pk, "qtyPer", BigDecimal.ONE, "supplyMode", "BRAND")))))).andExpect(status().isOk());
+        plm.approveFirst();
         long art = ok(call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pk, "fgItemId", fg, "changeNote", "首版"))).get("id").asLong();
         // 没批准的设计稿不能打样
         call(buyer, "/api/artworks/" + art + "/proofs", Map.of("supplierId", 1, "proofDate", time.today().toString())).andExpect(status().isBadRequest())

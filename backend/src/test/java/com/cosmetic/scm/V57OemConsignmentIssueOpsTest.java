@@ -53,6 +53,7 @@ class V57OemConsignmentIssueOpsTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
 
+    @Autowired PlmSteps plm;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired MasterService master;
@@ -98,6 +99,7 @@ class V57OemConsignmentIssueOpsTest {
                     "备案-V57", new BigDecimal("30"), true, new BigDecimal("20.00"), null));
             imports.importBoms(new MasterImportService.BomImportReq(List.of(
                     new MasterImportService.BomImportRow("FG-V57", "RM-V57", new BigDecimal("0.1"), SupplyMode.BRAND)), false));
+            plm.approveFirst();
             return new long[] {oemId, oemWhId, rm.getId(), fg.getId()};
         });
         long oemId = ctx[0];

@@ -150,9 +150,15 @@ public final class MasterDtos {
                               BigDecimal concentrationPct, String checkMessage) {
     }
 
-    /** materialCost：按 BOM 和物料标准成本算出的每件物料成本；costComplete 为 false 表示有物料没填标准成本 */
+    /** firstVersion：还没有生效配方、但首版已录入时的状态（草稿、待签批），没有录入或已生效为空。
+     *  materialCost：按 BOM 和物料标准成本算出的每件物料成本；costComplete 为 false 表示有物料没填标准成本 */
     public record BomView(Long fgItemId, String fgCode, String fgName, BigDecimal netG,
                           LocalDateTime updatedAt, String updatedBy, List<BomLineView> lines,
-                          BigDecimal materialCost, boolean costComplete) {
+                          BigDecimal materialCost, boolean costComplete, String firstVersion) {
+
+        /** 不能看配方的岗位只知道有没有 BOM。 */
+        public BomView withoutFormula() {
+            return new BomView(fgItemId, fgCode, fgName, netG, updatedAt, updatedBy, List.of(), null, false, firstVersion);
+        }
     }
 }

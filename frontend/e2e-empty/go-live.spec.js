@@ -100,7 +100,7 @@ test('建账号和仓库', async ({ page }) => {
   }
 })
 
-test('主数据岗位下载模板导入物料、往来单位和配方，上线检查通过', async ({ page }) => {
+test('主数据岗位下载模板导入物料、往来单位和配方，质量安全负责人签批首版配方，上线检查通过', async ({ page }) => {
   await login(page, 'md_zhou')
   await page.goto('/master')
   await importCsv(page, '批量导入', '批量导入物料', '编码,名称,类型,单位,INCI 名称,限用浓度上限（%）,禁用,保质期（月）,备案编号,净含量（g）,启用,标准成本（元）,指导价（元）,CAS 号,标签净含量,眼部护肤类,儿童护肤类', [
@@ -128,6 +128,15 @@ test('主数据岗位下载模板导入物料、往来单位和配方，上线�
     'FG-A,RM-NIA,0.01,品牌供料', 'FG-A,PK-BOT,1,品牌供料', 'FG-A,RM-OEM,0.02,工厂代采',
     'FG-B,RM-NIA,0.02,品牌供料', 'FG-B,PK-BOT,1,品牌供料'
   ])
+  await page.goto('/golive')
+  await expect(page.locator('.row').filter({ hasText: '成品配方' })).toContainText('2 个成品的首版配方还没有签批')
+  await login(page, 'qso_li')
+  await page.goto('/formulas')
+  await page.getByRole('button', { name: '批量签批首版配方（2）' }).click()
+  await dialog(page).locator('.el-table__header .el-checkbox').click()
+  await page.locator('#ff-pwd').fill(SIGN)
+  await dialog(page).getByRole('button', { name: '签批 2 个首版配方' }).click()
+  await toast(page, '2 个首版配方已生效')
   await page.goto('/golive')
   await expect(page.getByText('必须处理，系统还不能投入使用')).toHaveCount(0)
 })

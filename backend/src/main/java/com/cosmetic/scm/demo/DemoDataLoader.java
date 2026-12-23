@@ -122,6 +122,7 @@ public class DemoDataLoader implements ApplicationRunner {
     private final com.cosmetic.scm.oemcontract.OemContractService oemContractService;
     private final com.cosmetic.scm.oemsupervision.OemSupervisionService oemSupervisionService;
     private final com.cosmetic.scm.recall.RecallDrillService recallDrills;
+    private final com.cosmetic.scm.attachment.AttachmentService attachments;
     private final QualityService quality;
     private final ProductionService production;
     private final SalesService sales;
@@ -270,6 +271,8 @@ public class DemoDataLoader implements ApplicationRunner {
                 new BomLineReq(phe.getId(), new BigDecimal("0.0004"), SupplyMode.BRAND),
                 new BomLineReq(jar.getId(), BigDecimal.ONE, SupplyMode.BRAND),
                 new BomLineReq(box4.getId(), BigDecimal.ONE, SupplyMode.BRAND)))));
+        // 首版配方由质量安全负责人签批后才生效
+        as("qso1", () -> formulas.approveFirst(formulas.pendingFirst().stream().map(FormulaService.FirstVersionRow::id).toList(), qso));
 
         // ---------- 采购收货 ----------
         List<String> received = new java.util.ArrayList<>();
@@ -378,6 +381,7 @@ public class DemoDataLoader implements ApplicationRunner {
         // 合规资料：精华液的安全评估和标签已签批，面霜还没有
         for (var type : List.of(com.cosmetic.scm.domain.ComplianceDocType.SAFETY, com.cosmetic.scm.domain.ComplianceDocType.LABEL)) {
             var doc = as("qa1", () -> complianceService.create(new com.cosmetic.scm.plm.ComplianceService.CreateReq(serum.getId(), type, null, "精华液" + type.getLabel() + "（示例）", null, "质量部（示例）", t.minusDays(30), null)));
+            sampleFile("qa1", com.cosmetic.scm.domain.OwnerType.COMPLIANCE_DOC, doc.id(), "精华液" + type.getLabel() + "（示例）.txt");
             as("qso1", () -> complianceService.approve(doc.id(), new com.cosmetic.scm.plm.ComplianceService.ApproveReq(DEMO_PASSWORD)));
         }
         // 稳定性：精华液长期试验进行到 3 个月，6 个月的还没到；面霜加速试验 1 个月的快到期了。样品是示例，不是真实结果
@@ -520,6 +524,7 @@ public class DemoDataLoader implements ApplicationRunner {
         as("admin", () -> formulas.submit(v2.id()));
         FilingService.FilingView filing2 = as("admin", () -> filings.create(new FilingService.FilingReq(serum.getId(), FilingType.GENERAL,
                 com.cosmetic.scm.domain.FilingApplyKind.CHANGE, v2.id(), "配方变更备案（示例）")));
+        sampleFile("admin", com.cosmetic.scm.domain.OwnerType.PRODUCT_FILING, filing2.id(), "精华液配方变更备案资料（示例）.txt");
         as("qso1", () -> filings.review(filing2.id(), com.cosmetic.scm.plm.FilingReviews.allPass(com.cosmetic.scm.domain.FilingReviewSubject.FILING,
                 "资料齐全，与配方 V2 一致（示例）", DEMO_PASSWORD)));
         as("admin", () -> filings.submit(filing2.id(), new FilingService.SubmitReq(t)));
@@ -606,9 +611,15 @@ public class DemoDataLoader implements ApplicationRunner {
         }
     }
 
+    private void sampleFile(String by, com.cosmetic.scm.domain.OwnerType type, Long id, String name) {
+        as(by, () -> attachments.upload(type, id, new DemoFile(name, "示例文件，不是真实资料。"), null));
+    }
+
     private <T> T as(String username, Supplier<T> action) {
-        SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken(username, null, List.of()));
+        // 带上真实角色：附件等在服务层按岗位判断
+        var roles = users.findByUsername(username).map(u -> u.getRoles().stream()
+                .map(r -> new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_" + r.name())).toList()).orElse(List.of());
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(username, null, roles));
         try {
             return action.get();
         } finally {

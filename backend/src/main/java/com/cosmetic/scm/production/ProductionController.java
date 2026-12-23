@@ -9,6 +9,7 @@ import com.cosmetic.scm.production.ProductionService.CompleteReq;
 import com.cosmetic.scm.production.ProductionService.CreateMoReq;
 import com.cosmetic.scm.production.ProductionService.MoDetail;
 import com.cosmetic.scm.production.ProductionService.MoView;
+import com.cosmetic.scm.security.FormulaAccess;
 
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -52,7 +53,7 @@ public class ProductionController {
 
     @GetMapping("/{id}")
     public MoDetail detail(@PathVariable Long id) {
-        return production.detail(id);
+        return FormulaAccess.hidden() ? production.detail(id).withoutFormula() : production.detail(id);
     }
 
     @PostMapping
@@ -92,11 +93,13 @@ public class ProductionController {
 
     @GetMapping("/oem-consignment")
     public List<ProductionService.OemConsignmentRow> oemConsignment() {
+        FormulaAccess.require();
         return production.oemConsignment();
     }
 
     @GetMapping("/material-variance")
     public ProductionService.MaterialVarianceView materialVariance() {
+        FormulaAccess.require();
         return production.materialVarianceView();
     }
 

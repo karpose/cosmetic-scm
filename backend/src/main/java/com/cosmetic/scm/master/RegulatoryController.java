@@ -6,6 +6,7 @@ import com.cosmetic.scm.master.RegulatoryService.Comparison;
 import com.cosmetic.scm.master.RegulatoryService.ImportReq;
 import com.cosmetic.scm.master.RegulatoryService.RetireReq;
 import com.cosmetic.scm.master.RegulatoryService.SubstanceView;
+import com.cosmetic.scm.security.FormulaAccess;
 
 import jakarta.validation.Valid;
 
@@ -36,7 +37,8 @@ public class RegulatoryController {
 
     @GetMapping("/comparison")
     public Comparison compare() {
-        return regulatory.compare();
+        Comparison c = regulatory.compare();
+        return FormulaAccess.hidden() ? new Comparison(c.activeRules(), c.gaps(), c.violations().stream().map(RegulatoryService.Violation::withoutFormula).toList()) : c;
     }
 
     @PostMapping("/import")

@@ -118,6 +118,7 @@ class QmsPlmMesReportTest {
 
     private static final String DEMO = "Demo@12345";
 
+    @Autowired PlmSteps plm;
     @Autowired MockMvc mvc;
     @Autowired FormulaService formulas;
     @Autowired FormulaVersionRepository versions;
@@ -296,6 +297,7 @@ class QmsPlmMesReportTest {
         try {
             org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
                     new org.springframework.security.authentication.TestingAuthenticationToken("qso1", null, "ROLE_QSO"));
+            plm.attach(com.cosmetic.scm.domain.OwnerType.PRODUCT_FILING, filingId);
             filings.review(filingId, com.cosmetic.scm.plm.FilingReviews.allPass(com.cosmetic.scm.domain.FilingReviewSubject.FILING, null, DEMO));
         } finally {
             org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(before);
@@ -959,6 +961,12 @@ class QmsPlmMesReportTest {
                 new MasterImportService.BomImportRow(b.getCode(), "RM-GLY-002", new BigDecimal("0.002"), SupplyMode.OEM));
         var done = imports.importBoms(new MasterImportService.BomImportReq(ok, false));
         assertThat(done.applied()).isTrue();
+        // 导入的首版待签批，签批前没有 BOM，再导一次也不行
+        assertThat(master.bomLines(a.getId())).isEmpty();
+        assertThat(versions.findFirstByFgItemIdAndStatus(a.getId(), FormulaStatus.PENDING)).isPresent();
+        assertThat(golive.checklist().checks().stream().filter(c -> c.title().equals("成品配方")).findFirst().orElseThrow().detail())
+                .contains("首版配方还没有签批").contains(a.getCode());
+        plm.approveFirst();
         assertThat(master.bomLines(a.getId())).hasSize(2);
         assertThat(versions.findFirstByFgItemIdAndStatus(a.getId(), FormulaStatus.EFFECTIVE)).isPresent();
 
@@ -1059,7 +1067,7 @@ class QmsPlmMesReportTest {
         verify(mail, org.mockito.Mockito.times(2)).send(captor.capture());
         SimpleMailMessage personal = captor.getAllValues().stream()
                 .filter(m -> List.of(m.getTo()).contains("qso-person@test.invalid")).findFirst().orElseThrow();
-        assertThat(personal.getText()).contains("配方变更待签批").doesNotContain("电商订单出库失败");
+        assertThat(personal.getText()).contains("配方待签批").doesNotContain("电商订单出库失败");
         assertThat(notifyLogs.findTop50ByOrderByIdDesc()).extracting(l -> l.getRecipient()).contains("qso-person@test.invalid");
     }
 

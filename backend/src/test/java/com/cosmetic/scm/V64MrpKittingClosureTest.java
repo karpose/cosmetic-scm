@@ -46,6 +46,7 @@ class V64MrpKittingClosureTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
 
+    @Autowired PlmSteps plm;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired MasterService master;
@@ -84,6 +85,7 @@ class V64MrpKittingClosureTest {
                     "备案-V64", new BigDecimal("50"), true, new BigDecimal("40"), null));
             imports.importBoms(new MasterImportService.BomImportReq(List.of(
                     new MasterImportService.BomImportRow("FG-V64", "RM-V64", new BigDecimal("0.1"), SupplyMode.BRAND)), false));
+            plm.approveFirst();
             return new long[] {oemId, fg.getId()};
         });
 

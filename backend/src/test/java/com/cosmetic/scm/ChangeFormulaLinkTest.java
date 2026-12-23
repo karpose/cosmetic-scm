@@ -37,6 +37,7 @@ class ChangeFormulaLinkTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
 
+    @Autowired PlmSteps plm;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
 
@@ -74,6 +75,7 @@ class ChangeFormulaLinkTest {
         // 首版配方走主数据，不受开关影响
         mvc.perform(put("/api/boms/" + f).header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON)
                 .content(json.writeValueAsString(Map.of("lines", List.of(Map.of("itemId", m, "qtyPer", new BigDecimal("0.01"), "supplyMode", "BRAND")))))).andExpect(status().isOk());
+        plm.approveFirst();
         Map<String, Object> draft = new HashMap<>(Map.of("changeNote", "调整用量", "lines", List.of(Map.of("itemId", m, "qtyPer", new BigDecimal("0.02"), "supplyMode", "BRAND"))));
         String url = "/api/plm/formulas/" + f + "/draft";
 

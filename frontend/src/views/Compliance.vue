@@ -7,7 +7,7 @@
       </div>
       <div class="toolbar">
         <ExportButton v-if="tab === 'products'" report="compliance-status" label="导出合规台账" />
-        <ExportButton v-else report="regulatory-violations" label="导出冲突清单" />
+        <ExportButton v-else-if="auth.canSeeFormula()" report="regulatory-violations" label="导出冲突清单" />
         <el-button :loading="loader.loading.value" @click="load">刷新</el-button>
         <el-button v-if="tab === 'products' && canRegister" type="primary" @click="openCreate()">登记资料</el-button>
         <el-button v-if="tab === 'regulatory' && canEditCatalog" type="primary" @click="importOpen = true">导入法规目录</el-button>
@@ -51,7 +51,7 @@
           <el-table-column label="标签" width="130"><template #default="{ row }"><el-tag :type="STATE[row.label].tag" size="small" disable-transitions>{{ STATE[row.label].label }}</el-tag></template></el-table-column>
           <el-table-column label="" width="190" :fixed="narrow ? false : 'right'">
             <template #default="{ row }">
-              <el-button v-if="row.versionId" size="small" text @click="openIngredients(row)">全成分表</el-button>
+              <el-button v-if="row.versionId && auth.canSeeFormula()" size="small" text @click="openIngredients(row)">全成分表</el-button>
               <el-button v-if="row.versionId && canRegister" size="small" text @click="openCreate(row)">登记</el-button>
             </template>
           </el-table-column>
@@ -150,7 +150,7 @@
     <el-dialog v-model="ap.visible" :title="`签批：${ap.row?.docNo || ''}`" width="480px" :close-on-click-modal="false">
       <el-form label-position="top" @submit.prevent>
         <p style="margin-top:0">{{ ap.row?.fgName }} V{{ ap.row?.versionNo }}：{{ ap.row?.docTypeLabel }} {{ ap.row?.title }}</p>
-        <AttachmentList v-if="ap.row" owner-type="COMPLIANCE_DOC" :owner-id="ap.row.id" title="报告文件" empty-text="还没有上传文件，签批前请确认" />
+        <AttachmentList v-if="ap.row" owner-type="COMPLIANCE_DOC" :owner-id="ap.row.id" title="报告文件" empty-text="还没有上传文件，上传后才能签批" />
         <p v-if="ap.row?.createdBy === auth.user?.username" class="late small">这份资料是您登记的，要由另一位质量安全负责人签批。</p>
         <el-form-item label="签批密码"><el-input id="cd-password" v-model="ap.password" type="password" show-password autocomplete="current-password" /></el-form-item>
       </el-form>
@@ -161,7 +161,8 @@
     </el-dialog>
 
     <el-dialog v-model="fl.visible" :title="`报告文件：${fl.row?.docNo || ''}`" width="560px">
-      <AttachmentList v-if="fl.row" owner-type="COMPLIANCE_DOC" :owner-id="fl.row.id" :can-upload="auth.canAttach() && fl.row.status !== 'VOID'" title="报告文件" />
+      <p v-if="!auth.canSeeFormula()" class="muted small">安全评估等报告含配方，不对销售和只读账号开放。</p>
+      <AttachmentList v-else-if="fl.row" owner-type="COMPLIANCE_DOC" :owner-id="fl.row.id" :can-upload="auth.canAttach() && fl.row.status !== 'VOID'" title="报告文件" />
       <template #footer><el-button @click="fl.visible = false">关闭</el-button></template>
     </el-dialog>
 

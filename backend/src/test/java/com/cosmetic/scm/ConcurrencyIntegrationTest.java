@@ -60,6 +60,7 @@ class ConcurrencyIntegrationTest {
         MySqlTestDb.register(registry, "scm_race");
     }
 
+    @Autowired PlmSteps plm;
     @Autowired ProductionService production;
     @Autowired PurchaseService purchases;
     @Autowired RetainService retains;
@@ -247,6 +248,7 @@ class ConcurrencyIntegrationTest {
             assertThat(master.bomLines(fg.getId())).isEmpty();
             // 预检之后真的导入，不会被刚才那次判成“已有配方”
             assertThat(imports.importBoms(new com.cosmetic.scm.master.MasterImportService.BomImportReq(rows, false)).applied()).isTrue();
+            plm.approveFirst();
             assertThat(master.bomLines(fg.getId())).hasSize(1);
         });
     }
@@ -556,6 +558,7 @@ class ConcurrencyIntegrationTest {
                     false, 36, null, new BigDecimal("30"), true, null, null)).getId();
             imports.importBoms(new com.cosmetic.scm.master.MasterImportService.BomImportReq(List.of(
                     new com.cosmetic.scm.master.MasterImportService.BomImportRow(code, "RM-GLY-002", new BigDecimal("0.001"), SupplyMode.BRAND)), false));
+            plm.approveFirst();
         });
         var draftReq = new com.cosmetic.scm.plm.FormulaService.DraftReq("调整用量", List.of(
                 new com.cosmetic.scm.master.MasterDtos.BomLineReq(rm, new BigDecimal("0.002"), SupplyMode.BRAND)));
@@ -569,6 +572,7 @@ class ConcurrencyIntegrationTest {
         var filing = new com.cosmetic.scm.plm.FilingService.FilingView[1];
         as("qa1", () -> filing[0] = filings.create(new com.cosmetic.scm.plm.FilingService.FilingReq(fgId[0], com.cosmetic.scm.domain.FilingType.GENERAL,
                 com.cosmetic.scm.domain.FilingApplyKind.CHANGE, v, null)));
+        plm.attach(com.cosmetic.scm.domain.OwnerType.PRODUCT_FILING, filing[0].id());
         // 同时审核、同时登记提交都只成一次
         assertThat(race("qso1", i -> filings.review(filing[0].id(), com.cosmetic.scm.plm.FilingReviews.allPass(
                 com.cosmetic.scm.domain.FilingReviewSubject.FILING, null, com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD)))).isEqualTo(1);
@@ -592,6 +596,7 @@ class ConcurrencyIntegrationTest {
                     false, 36, "备案" + code, new BigDecimal("30"), true, null, null)).getId();
             imports.importBoms(new com.cosmetic.scm.master.MasterImportService.BomImportReq(List.of(
                     new com.cosmetic.scm.master.MasterImportService.BomImportRow(code, "RM-GLY-002", new BigDecimal("0.001"), SupplyMode.BRAND)), false));
+            plm.approveFirst();
         });
         Long fg = fgId[0];
         Long factory = partners.findAll().stream().filter(p -> "OEM-A3".equals(p.getCode())).findFirst().orElseThrow().getId();
@@ -617,6 +622,7 @@ class ConcurrencyIntegrationTest {
                         false, 36, null, new BigDecimal("30"), true, null, null)).getId();
                 imports.importBoms(new com.cosmetic.scm.master.MasterImportService.BomImportReq(List.of(
                         new com.cosmetic.scm.master.MasterImportService.BomImportRow(code, "RM-GLY-002", new BigDecimal("0.001"), SupplyMode.BRAND)), false));
+                plm.approveFirst();
             });
             var req = new com.cosmetic.scm.plm.FormulaService.DraftReq("调整用量", List.of(
                     new com.cosmetic.scm.master.MasterDtos.BomLineReq(rm, new BigDecimal("0.002"), SupplyMode.BRAND)));

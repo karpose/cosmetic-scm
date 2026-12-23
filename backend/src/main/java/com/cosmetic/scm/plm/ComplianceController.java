@@ -8,6 +8,7 @@ import com.cosmetic.scm.plm.ComplianceService.DocView;
 import com.cosmetic.scm.plm.ComplianceService.IngredientList;
 import com.cosmetic.scm.plm.ComplianceService.NoteReq;
 import com.cosmetic.scm.plm.ComplianceService.ProductStatus;
+import com.cosmetic.scm.security.FormulaAccess;
 
 import jakarta.validation.Valid;
 
@@ -47,8 +48,7 @@ public class ComplianceController {
         long complete = ps.stream().filter(ProductStatus::complete).count();
         long incomplete = total - complete;
         long stale = ps.stream().filter(p -> "STALE".equals(p.safety()) || "STALE".equals(p.label())).count();
-        long pendingDocs = compliance.list().stream()
-                .filter(d -> d.status() == com.cosmetic.scm.domain.ComplianceDocStatus.PENDING).count();
+        long pendingDocs = compliance.pendingDocCount();
         var cmp = regulatory.compare();
         Double rate = total == 0 ? null : Math.round(complete * 1000.0 / total) / 10.0;
         return new ComplianceSummary(total, complete, incomplete, stale, pendingDocs,
@@ -62,6 +62,7 @@ public class ComplianceController {
 
     @GetMapping("/products/{fgItemId}/ingredients")
     public IngredientList ingredients(@PathVariable Long fgItemId) {
+        FormulaAccess.require();
         return compliance.ingredients(fgItemId);
     }
 

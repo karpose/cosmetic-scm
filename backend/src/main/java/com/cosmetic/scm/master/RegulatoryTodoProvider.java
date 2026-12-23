@@ -10,6 +10,7 @@ import lombok.RequiredArgsConstructor;
 import com.cosmetic.scm.dashboard.DashboardService.Todo;
 import com.cosmetic.scm.dashboard.TodoProvider;
 import com.cosmetic.scm.domain.Role;
+import com.cosmetic.scm.security.FormulaAccess;
 
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -30,7 +31,7 @@ public class RegulatoryTodoProvider implements TodoProvider {
         List<Todo> todos = new ArrayList<>();
         // 法规目录变了，生效配方可能已经不合规
         for (com.cosmetic.scm.master.RegulatoryService.Violation v : regulatory.violations()) {
-            todos.add(new Todo("REG_VIOLATION", "配方不符合法规目录", "bad", v.fgName(), v.fgCode(), v.message(), "/compliance?tab=regulatory"));
+            todos.add(new Todo("REG_VIOLATION", "配方不符合法规目录", "bad", v.fgName(), v.fgCode(), (FormulaAccess.hidden() ? v.withoutFormula() : v).message(), "/compliance?tab=regulatory"));
         }
         return todos;
     }

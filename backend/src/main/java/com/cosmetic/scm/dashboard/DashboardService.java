@@ -434,7 +434,7 @@ public class DashboardService {
         }
         long pendingFormula = formulas.pendingCount();
         if (pendingFormula > 0) {
-            todos.add(new Todo("FORMULA", "配方变更待签批", "warn", pendingFormula + " 个配方版本", "—", "由质量安全负责人签批后生效", "/formulas"));
+            todos.add(new Todo("FORMULA", "配方待签批", "warn", pendingFormula + " 个配方版本", "—", "由质量安全负责人签批后生效", "/formulas"));
         }
         for (FilingService.FilingView f : filings.expiring()) {
             boolean expired = f.expiryDaysLeft() < 0;

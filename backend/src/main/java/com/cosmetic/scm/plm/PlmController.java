@@ -18,6 +18,7 @@ import com.cosmetic.scm.plm.PlmInsightsService.ProductReadinessRow;
 import com.cosmetic.scm.plm.PlmInsightsService.VersionDiffView;
 import com.cosmetic.scm.plm.PlmInsightsService.WhereUsedRow;
 import com.cosmetic.scm.security.SignatureService;
+import com.cosmetic.scm.security.FormulaAccess;
 
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -47,21 +48,24 @@ public class PlmController {
 
     @GetMapping("/formulas")
     public List<VersionView> formulas() {
-        return formulas.list();
+        return FormulaAccess.hidden() ? formulas.list().stream().map(VersionView::withoutFormula).toList() : formulas.list();
     }
 
     @GetMapping("/formulas/compare")
     public VersionDiffView compare(@RequestParam Long fromVersionId, @RequestParam Long toVersionId) {
+        FormulaAccess.require();
         return insights.compareVersions(fromVersionId, toVersionId);
     }
 
     @GetMapping("/pif/{fgItemId}")
     public PifView pif(@PathVariable Long fgItemId) {
+        FormulaAccess.require();
         return insights.pif(fgItemId);
     }
 
     @GetMapping("/where-used/{itemId}")
     public List<WhereUsedRow> whereUsed(@PathVariable Long itemId) {
+        FormulaAccess.require();
         return insights.whereUsed(itemId);
     }
 
@@ -98,6 +102,19 @@ public class PlmController {
     @PreAuthorize("hasRole('QSO')")
     public VersionView approve(@PathVariable Long id, @Valid @RequestBody ApproveReq req) {
         return formulas.approve(id, signature.verify(req.password()));
+    }
+
+    /** 待签批的首版配方，供质量安全负责人批量签批。 */
+    @GetMapping("/versions/pending-first")
+    @PreAuthorize("hasRole('QSO')")
+    public List<FormulaService.FirstVersionRow> pendingFirst() {
+        return formulas.pendingFirst();
+    }
+
+    @PostMapping("/versions/approve-first")
+    @PreAuthorize("hasRole('QSO')")
+    public java.util.Map<String, Integer> approveFirst(@Valid @RequestBody FormulaService.ApproveFirstReq req) {
+        return java.util.Map.of("approved", formulas.approveFirst(req.ids(), signature.verify(req.password())));
     }
 
     @PostMapping("/versions/{id}/reject")

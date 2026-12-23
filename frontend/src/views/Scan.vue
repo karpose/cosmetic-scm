@@ -9,7 +9,7 @@
 
     <el-tabs v-model="mode" class="seg" @tab-change="reset">
       <el-tab-pane label="批次查询" name="lookup" />
-      <el-tab-pane label="发料核对" name="MO" />
+      <el-tab-pane v-if="auth.canSeeFormula()" label="发料核对" name="MO" />
       <el-tab-pane label="出库核对" name="SO" />
     </el-tabs>
 
@@ -99,6 +99,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'v
 import { ElMessage } from 'element-plus'
 import { Camera, CircleCheckFilled, CircleCloseFilled, Printer, Remove, WarningFilled } from '@element-plus/icons-vue'
 import http from '../api'
+import { useAuth } from '../stores/auth'
 import BatchNo from '../components/BatchNo.vue'
 import ShelfBar from '../components/ShelfBar.vue'
 import { fmtQty, fmtTime } from '../utils/format'
@@ -108,6 +109,7 @@ const ICONS = { ok: CircleCheckFilled, warn: WarningFilled, bad: CircleCloseFill
 const ROW_ICONS = { ok: CircleCheckFilled, todo: Remove, bad: CircleCloseFilled }
 const STATE_LABEL = { ok: '已扫，一致', todo: '待扫', bad: '不是本单的批次' }
 
+const auth = useAuth()
 const mode = ref('lookup')
 const code = ref('')
 const input = ref(null)

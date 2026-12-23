@@ -63,6 +63,7 @@ import org.springframework.test.context.TestPropertySource;
 @TestPropertySource(properties = "spring.datasource.url=jdbc:h2:mem:scm-drill;MODE=MySQL;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=20000")
 class TraceRecallDrillTest {
 
+    @Autowired PlmSteps plm;
     @Autowired MasterService master;
     @Autowired MasterImportService imports;
     @Autowired OpeningStockService opening;
@@ -162,6 +163,7 @@ class TraceRecallDrillTest {
             imports.importBoms(new MasterImportService.BomImportReq(List.of(
                     new MasterImportService.BomImportRow("FG-DRILL", "RM-DRILL-A", new BigDecimal("0.01"), SupplyMode.BRAND),
                     new MasterImportService.BomImportRow("FG-DRILL", "RM-DRILL-B", new BigDecimal("0.02"), SupplyMode.OEM)), false));
+            plm.approveFirst();
             return null;
         });
         fg = items.findAll().stream().filter(i -> "FG-DRILL".equals(i.getCode())).findFirst().orElseThrow();

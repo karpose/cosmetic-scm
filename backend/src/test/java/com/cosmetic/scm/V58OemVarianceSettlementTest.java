@@ -51,6 +51,7 @@ class V58OemVarianceSettlementTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
 
+    @Autowired PlmSteps plm;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired TimeProvider time;
@@ -95,6 +96,7 @@ class V58OemVarianceSettlementTest {
                     "备案-V58", new BigDecimal("30"), true, new BigDecimal("50.00"), null));
             imports.importBoms(new MasterImportService.BomImportReq(List.of(
                     new MasterImportService.BomImportRow("FG-V58", "RM-V58", new BigDecimal("0.1"), SupplyMode.BRAND)), false));
+            plm.approveFirst();
             return new long[] {oemId, rm.getId(), fg.getId()};
         });
         long oemId = ctx[0];

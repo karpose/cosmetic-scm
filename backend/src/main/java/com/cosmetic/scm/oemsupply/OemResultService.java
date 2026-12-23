@@ -104,6 +104,11 @@ public class OemResultService {
                       String itemTypeLabel, String unit, BigDecimal qty, LocalDate expDate, String reportNo, LocalDate releasedOn, LocalDate inspectedOn,
                       List<ResultLine> results, List<String> moNos, boolean openOrder, boolean acked, String ackMethodLabel, String receiver, String ackNote,
                       LocalDateTime ackedAt) {
+
+        Row withoutQty() {
+            return new Row(factoryId, factoryName, batchId, batchNo, extBatchNo, itemId, itemCode, itemName, itemTypeLabel, unit, null, expDate, reportNo,
+                    releasedOn, inspectedOn, results, moNos, openOrder, acked, ackMethodLabel, receiver, ackNote, ackedAt);
+        }
     }
 
     public record AckView(LocalDateTime createdAt, String factoryName, String batchNo, String itemCode, String itemName, String reportNo, String methodLabel,

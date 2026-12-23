@@ -3,13 +3,14 @@
     <div class="page-head">
       <div>
         <h2>配方与备案</h2>
-        <p>配方修改走版本：发起变更 → 提交 → 质量安全负责人签批后生效。原料有变化时，要先完成这个版本的备案；备案资料由质量安全负责人审核通过才能提交；只换包材不需要。还没发料的生产单改用新版本，已发料的保留当时的版本。</p>
+        <p>配方修改走版本：发起变更 → 提交 → 质量安全负责人签批后生效。原料有变化时，要先完成这个版本的备案；备案资料由质量安全负责人审核通过才能提交；只换包材不需要。首版配方在主数据录入后也要签批才生效。还没发料的生产单改用新版本，已发料的保留当时的版本。</p>
       </div>
       <div class="toolbar">
         <ExportButton v-if="tab === 'versions'" report="plm-readiness" label="导出合规就绪度" />
         <ExportButton v-if="tab === 'versions'" report="pqr" label="导出年度质量回顾" />
         <ExportButton v-if="tab === 'filings'" report="filings" label="导出备案台账" />
         <ExportButton v-if="tab === 'where-used'" report="where-used" label="导出反查清单" />
+        <el-button v-if="tab === 'versions' && isQso && firstPending" type="primary" @click="openFirst">批量签批首版配方（{{ firstPending }}）</el-button>
         <el-button v-if="tab === 'filings' && canFile" type="primary" @click="openFiling()">备案资料送审</el-button>
       </div>
     </div>
@@ -42,16 +43,17 @@
       <el-tab-pane :label="`配方版本（${pendingCount} 个待签批）`" name="versions">
         <LoadError v-if="loader.error.value" :message="loader.error.value" :loading="loader.loading.value" @retry="load" />
         <div v-else v-loading="loader.loading.value" class="products">
+          <el-alert v-if="!canSee" type="info" :closable="false" title="配方和用量不对销售和只读账号开放，这里只显示版本和状态" />
           <el-empty v-if="!products.length" description="还没有录入配方：先到主数据的 BOM 录入首版" :image-size="60" />
           <el-card v-for="p in products" :key="p.fgItemId" shadow="never">
             <template #header>
               <div class="ph">
                 <span><b>{{ p.fgName }}</b> <span class="mono muted small">{{ p.fgCode }}</span></span>
                 <span class="toolbar">
-                  <el-button v-if="p.versions.length >= 2" size="small" @click="openCompare(p)">版本对比</el-button>
-                  <el-button size="small" @click="openPif(p.fgItemId)">打印 PIF 档案</el-button>
+                  <el-button v-if="canSee && p.versions.length >= 2" size="small" @click="openCompare(p)">版本对比</el-button>
+                  <el-button v-if="canSee" size="small" @click="openPif(p.fgItemId)">打印 PIF 档案</el-button>
                   <el-button size="small" @click="openPqr(p.fgItemId)">打印 PQR</el-button>
-                  <el-button v-if="canEdit && !p.inProgress" size="small" @click="openDraft(p)">发起配方变更</el-button>
+                  <el-button v-if="canEdit && !p.inProgress && p.versions.some((v) => v.status === 'EFFECTIVE')" size="small" @click="openDraft(p)">发起配方变更</el-button>
                 </span>
               </div>
             </template>
@@ -66,13 +68,16 @@
 
               <!-- 进行中的版本：显示和生效版本的差异 -->
               <template v-if="v.status === 'DRAFT' || v.status === 'PENDING'">
-                <el-table v-if="v.changes.length" :data="v.changes" size="small" class="changes">
+                <template v-if="!canSee" />
+                <el-table v-else-if="v.changes.length" :data="v.changes" size="small" class="changes">
                   <el-table-column label="变化" width="120"><template #default="{ row }">{{ row.kindLabel }}</template></el-table-column>
                   <el-table-column label="物料" min-width="180"><template #default="{ row }">{{ row.itemName }} <span class="mono muted small">{{ row.itemCode }}</span></template></el-table-column>
                   <el-table-column label="单耗" min-width="170"><template #default="{ row }"><span class="mono">{{ qty(row.oldQty) }} → {{ qty(row.newQty) }} {{ row.unit }}</span></template></el-table-column>
                   <el-table-column label="涉及配方" width="90"><template #default="{ row }"><el-tag v-if="row.affectsFormula" type="warning" size="small" disable-transitions>是</el-tag><span v-else class="muted">否</span></template></el-table-column>
                 </el-table>
                 <p v-else class="muted small">和生效版本没有区别。</p>
+                <p v-if="v.firstVersion" class="muted small">首版配方，签批后才能下生产单；备案可以在签批后办，没有备案编号不能上市放行。</p>
+                <p v-if="v.filingLocked && v.status === 'DRAFT'" class="muted small">备案已提交或完成，配方行不能再改，只能改变更说明。</p>
                 <div v-if="v.needsFiling" class="filing small">
                   <template v-if="v.filingNo"><el-icon class="ok"><CircleCheckFilled /></el-icon> 备案已完成：<span class="mono">{{ v.filingNo }}</span></template>
                   <template v-else><el-icon class="warn"><WarningFilled /></el-icon> 改了原料，需要先完成这个版本的备案才能生效。
@@ -92,7 +97,7 @@
                 </div>
               </template>
 
-              <el-collapse v-else class="lines">
+              <el-collapse v-else-if="canSee" class="lines">
                 <el-collapse-item :title="`配方明细（${v.lines.length} 行）· 批准人 ${v.approvedBy || '—'}`">
                   <div v-for="l in v.lines" :key="l.itemId" class="line small"><span>{{ l.itemName }} <span class="mono muted">{{ l.itemCode }}</span></span><span class="mono">{{ qty(l.qtyPer) }} {{ l.unit }}</span></div>
                 </el-collapse-item>
@@ -174,7 +179,7 @@
       </el-tab-pane>
 
       <!-- ================= 原料反查 ================= -->
-      <el-tab-pane label="原料反查" name="where-used">
+      <el-tab-pane v-if="canSee" label="原料反查" name="where-used">
         <el-card shadow="never" body-style="padding:0 0 8px">
           <template #header>
             <div class="ph">
@@ -206,15 +211,16 @@
           <p v-if="dr.changeRequired && dr.options && !dr.options.length" class="small bad" style="margin:4px 0 0">要先到“变更控制”提出配方变更并批准。</p>
         </el-form-item>
         <el-form-item label="变更内容和原因"><el-input id="dr-note" v-model="dr.changeNote" type="textarea" :rows="2" maxlength="500" show-word-limit /></el-form-item>
+        <p v-if="dr.locked" class="muted small">这个版本的备案已提交或完成，配方行不能改。</p>
         <div v-for="(l, i) in dr.lines" :key="i" class="bom-row">
-          <el-select aria-label="物料" v-model="l.itemId" placeholder="选择物料" filterable @change="check">
+          <el-select aria-label="物料" :disabled="dr.locked" v-model="l.itemId" placeholder="选择物料" filterable @change="check">
             <el-option v-for="m in rd.materials.value" :key="m.id" :value="m.id" :label="`${m.code} ${m.name}${m.banned ? '（禁用）' : ''}`" />
           </el-select>
-          <el-input-number aria-label="每件单耗" v-model="l.qtyPer" :min="0" :precision="6" :controls="false" placeholder="每件单耗" @change="check" />
-          <el-select aria-label="供料方式" v-model="l.supplyMode"><el-option value="BRAND" label="品牌供料" /><el-option value="OEM" label="工厂代采" /></el-select>
-          <el-button text :disabled="dr.lines.length === 1" @click="dr.lines.splice(i, 1); check()">删除</el-button>
+          <el-input-number aria-label="每件单耗" :disabled="dr.locked" v-model="l.qtyPer" :min="0" :precision="6" :controls="false" placeholder="每件单耗" @change="check" />
+          <el-select aria-label="供料方式" :disabled="dr.locked" v-model="l.supplyMode"><el-option value="BRAND" label="品牌供料" /><el-option value="OEM" label="工厂代采" /></el-select>
+          <el-button text :disabled="dr.locked || dr.lines.length === 1" @click="dr.lines.splice(i, 1); check()">删除</el-button>
         </div>
-        <el-button size="small" @click="dr.lines.push({ itemId: null, qtyPer: null, supplyMode: 'BRAND' })">添加一行</el-button>
+        <el-button size="small" :disabled="dr.locked" @click="dr.lines.push({ itemId: null, qtyPer: null, supplyMode: 'BRAND' })">添加一行</el-button>
         <div class="checks">
           <div v-for="c in dr.problems" :key="c.itemId" class="small bad">{{ c.itemName }}：{{ c.checkMessage }}</div>
         </div>
@@ -262,6 +268,24 @@
     </el-dialog>
 
     <FilingReviewDialog ref="filingDialog" @changed="load" />
+
+    <!-- 批量签批首版 -->
+    <el-dialog v-model="ff.visible" title="批量签批首版配方" width="860px">
+      <p class="muted small" style="margin-top:0">逐个核对物料和每件单耗，不对的不要勾选，到版本卡片上退回。签批后写入 BOM，才能下生产单。</p>
+      <el-table ref="ffTable" :data="ff.rows" v-loading="ff.loading" max-height="50vh" scrollbar-tabindex="0" row-key="id" empty-text="没有待签批的首版配方" @selection-change="(s) => (ff.chosen = s)">
+        <el-table-column type="selection" width="44" />
+        <el-table-column label="成品" min-width="150"><template #default="{ row }">{{ row.fgName }}<div class="muted small mono">{{ row.fgCode }} · V{{ row.versionNo }}</div></template></el-table-column>
+        <el-table-column label="配方" min-width="320"><template #default="{ row }"><span class="small">{{ row.content }}</span></template></el-table-column>
+        <el-table-column label="录入" width="120"><template #default="{ row }"><span class="small">{{ row.createdBy }}</span><div class="muted small">{{ fmtTime(row.createdAt) }}</div></template></el-table-column>
+      </el-table>
+      <el-form label-position="top" style="margin-top:12px" @submit.prevent>
+        <el-form-item label="签批密码"><el-input id="ff-pwd" v-model="ff.password" type="password" show-password autocomplete="current-password" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="ff.visible = false">取消</el-button>
+        <el-button type="primary" :loading="ff.saving" :disabled="!ff.chosen.length" @click="signFirst">签批 {{ ff.chosen.length }} 个首版配方</el-button>
+      </template>
+    </el-dialog>
 
     <!-- 备案完成 -->
     <el-dialog v-model="fc.visible" :title="`${fc.fill ? '补登类型和日期' : '备案完成'}：${fc.row?.fgName || ''}`" width="480px">
@@ -339,6 +363,7 @@ const canEdit = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA'))
 const canFile = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA', 'QA', 'QSO'))
 const canRoute = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA', 'PRODUCTION'))
 const isQso = computed(() => auth.hasAny('QSO'))
+const canSee = computed(() => auth.canSeeFormula())
 const nextLabel = (row) => (row.status === 'REVIEWING' ? isQso.value : canFile.value) && NEXT[row.status] || '详情'
 const narrow = window.innerWidth <= 768
 const filingDialog = ref(null)
@@ -379,12 +404,12 @@ const loader = useLoader(async () => {
 const load = () => loader.run()
 
 // ---------- 配方草稿 ----------
-const dr = reactive({ visible: false, saving: false, id: null, fgItemId: null, fgName: '', changeNote: '', lines: [], problems: [], changeId: null, options: null, changeRequired: false })
+const dr = reactive({ visible: false, saving: false, id: null, locked: false, fgItemId: null, fgName: '', changeNote: '', lines: [], problems: [], changeId: null, options: null, changeRequired: false })
 const optionsReq = latestOnly()
 function openDraft(p, v) {
   const source = v || p.versions.find((x) => x.status === 'EFFECTIVE')
   Object.assign(dr, {
-    visible: true, id: v?.id ?? null, fgItemId: p.fgItemId, fgName: p.fgName, changeNote: v?.changeNote ?? '', problems: [], changeId: null, options: null, changeRequired: false,
+    visible: true, id: v?.id ?? null, locked: !!v?.filingLocked, fgItemId: p.fgItemId, fgName: p.fgName, changeNote: v?.changeNote ?? '', problems: [], changeId: null, options: null, changeRequired: false,
     lines: (source?.lines || []).map((l) => ({ itemId: l.itemId, qtyPer: Number(l.qtyPer), supplyMode: l.supplyMode }))
   })
   check()
@@ -461,10 +486,34 @@ async function sign() {
   }
 }
 
+// 上线时一批首版配方一起签；配方变更要逐个看变化，不在这里
+const firstPending = computed(() => versions.value.filter((v) => v.status === 'PENDING' && v.firstVersion).length)
+const ffTable = ref(null)
+const ff = reactive({ visible: false, loading: false, saving: false, rows: [], chosen: [], password: '' })
+async function openFirst() {
+  Object.assign(ff, { visible: true, loading: true, rows: [], chosen: [], password: '' })
+  try {
+    ff.rows = await http.get('/plm/versions/pending-first')
+  } finally {
+    ff.loading = false
+  }
+}
+async function signFirst() {
+  ff.saving = true
+  try {
+    const r = await http.post('/plm/versions/approve-first', { ids: ff.chosen.map((v) => v.id), password: ff.password })
+    ElMessage.success(`${r.approved} 个首版配方已生效`)
+    ff.visible = false
+    load()
+  } finally {
+    ff.saving = false
+  }
+}
+
 // ---------- 备案 ----------
 const fl = reactive({ visible: false, saving: false, lockVersion: false, fgItemId: null, formulaVersionId: null, filingType: 'GENERAL', applyKind: null, note: '' })
 function openFiling(v) {
-  Object.assign(fl, { visible: true, lockVersion: !!v, fgItemId: v?.fgItemId ?? null, formulaVersionId: v?.id ?? null, filingType: 'GENERAL', applyKind: v ? 'CHANGE' : null, note: '' })
+  Object.assign(fl, { visible: true, lockVersion: !!v, fgItemId: v?.fgItemId ?? null, formulaVersionId: v?.id ?? null, filingType: 'GENERAL', applyKind: v ? (v.firstVersion ? 'INITIAL' : 'CHANGE') : null, note: '' })
 }
 async function saveFiling() {
   if (!fl.fgItemId || !fl.applyKind) return ElMessage.warning('请选择成品和申请类别')

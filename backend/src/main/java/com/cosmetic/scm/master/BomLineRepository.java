@@ -30,6 +30,13 @@ public interface BomLineRepository extends JpaRepository<BomLine, Long> {
             """)
     java.util.List<Object[]> findLinesMatchedByCas();
 
+    /** 没有对上目录，也要检查物料自身填写的限量。 */
+    @Query("""
+            select distinct l.bomId from BomLine l, Item i
+            where l.itemId = i.id and i.itemType = com.cosmetic.scm.domain.ItemType.RM and i.limitPct is not null
+            """)
+    List<Long> findBomIdsWithLimitedRawMaterials();
+
     List<BomLine> findByBomIdOrderByLineNo(Long bomId);
 
     List<BomLine> findByBomIdInOrderByBomIdAscLineNoAsc(java.util.Collection<Long> bomIds);

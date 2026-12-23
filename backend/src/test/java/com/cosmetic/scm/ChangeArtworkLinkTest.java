@@ -38,6 +38,7 @@ import org.springframework.test.web.servlet.ResultActions;
 class ChangeArtworkLinkTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
+    @Autowired PlmSteps plm;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
 
@@ -94,6 +95,7 @@ class ChangeArtworkLinkTest {
         long fg = item(admin, "AC-FG", "FG");
         mvc.perform(put("/api/boms/" + fg).header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("lines", List.of(
                 Map.of("itemId", rm, "qtyPer", new BigDecimal("0.01"), "supplyMode", "BRAND"), Map.of("itemId", pk, "qtyPer", BigDecimal.ONE, "supplyMode", "BRAND")))))).andExpect(status().isOk());
+        plm.approveFirst();
 
         // 首版不是改版，不用关联
         long v1 = ok(call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pk, "fgItemId", fg, "changeNote", "首版"))).get("id").asLong();

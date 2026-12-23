@@ -565,6 +565,24 @@ test('配方变更：备案没完成不能生效，完成后质量安全负责�
   await expect(page.getByText('生效中').first()).toBeVisible()
 })
 
+test('销售和只读账号看不到配方和用量，页面照常打开', async ({ page }) => {
+  for (const u of ['sales1', 'viewer1']) {
+    await login(page, u)
+    await page.goto('/formulas')
+    await expect(page.getByText('配方和用量不对销售和只读账号开放').first()).toBeVisible()
+    await expect(page.locator('.ver').first()).toBeVisible()
+    await expect(page.getByText('配方明细')).toHaveCount(0)
+    await expect(page.getByRole('tab', { name: '原料反查' })).toHaveCount(0)
+    await page.goto('/planning')
+    await expect(page.getByRole('tab', { name: '成品补货与 MRP' })).toBeVisible()
+    await expect(page.getByRole('tab', { name: /齐套预检/ })).toHaveCount(0)
+    await page.goto('/production')
+    await page.locator('.el-table__row').first().getByRole('button', { name: /明细|详情/ }).click()
+    await expect(page.getByText('物料需求和领料数量不对销售和只读账号开放')).toBeVisible()
+    await expect(page.locator('.el-message--error')).toHaveCount(0)
+  }
+})
+
 test('备案资料：送审、退回整改、审核通过才能登记提交；年度报告审核后登记', async ({ page }) => {
   const axe = async (el) => {
     await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
@@ -616,6 +634,8 @@ test('备案资料：送审、退回整改、审核通过才能登记提交；�
   await page.goto('/formulas?tab=filings')
   await row.getByRole('button', { name: '整改' }).click()
   await expect(dt).toContainText('E2E 成分表顺序不对')
+  await dt.locator('input[type=file]').setInputFiles(pdfFile('备案资料-E2E.pdf'))
+  await toast(page, '已上传 备案资料-E2E.pdf')
   await dt.locator('#fr-fix').fill('E2E 已按含量重排')
   await dt.getByRole('button', { name: '整改完成，重新送审' }).click()
   await toast(page, '已重新送审')
@@ -3718,8 +3738,26 @@ test('上线准备：批量导入首版配方，上线检查列出还缺什么',
   await d.getByRole('button', { name: /确认导入/ }).click()
   await toast(page, '已导入 1 个成品的配方')
 
+  await expect(page.locator('.boms .el-card').filter({ hasText: 'FG-E2E-NEW' })).toContainText('首版待签批')
+
+  // 导入的首版还没生效，质量安全负责人看过再批量签批
   await page.goto('/golive')
-  await expect(page.locator('.row').filter({ hasText: '成品配方' }).getByText('都已录入')).toBeVisible()
+  await expect(formula).toContainText('首版配方还没有签批')
+  await login(page, 'qso1')
+  await page.goto('/formulas')
+  await page.getByRole('button', { name: /^批量签批首版配方/ }).click()
+  const first = dialog(page, '批量签批首版配方')
+  const line = first.locator('.el-table__row').filter({ hasText: 'FG-E2E-NEW' })
+  await expect(line).toContainText('0.001 kg')
+  await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+  expect(await first.evaluate(async (e) => (await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`))).toEqual([])
+  await line.locator('.el-checkbox').click()
+  await first.locator('#ff-pwd').fill(DEMO)
+  await first.getByRole('button', { name: '签批 1 个首版配方' }).click()
+  await toast(page, '1 个首版配方已生效')
+
+  await page.goto('/golive')
+  await expect(page.locator('.row').filter({ hasText: '成品配方' }).getByText('都已录入并签批')).toBeVisible()
   // 管控参数只读显示生效值和环境变量，没有修改入口
   const controls = page.locator('.controls')
   const sup = controls.locator('tr').filter({ hasText: '受托生产监督周期' })

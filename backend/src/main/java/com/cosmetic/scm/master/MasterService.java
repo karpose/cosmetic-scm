@@ -14,6 +14,7 @@ import lombok.RequiredArgsConstructor;
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.FieldDiff;
 import com.cosmetic.scm.common.BizException;
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.FilingStatus;
 import com.cosmetic.scm.domain.FilingType;
@@ -30,6 +31,7 @@ import com.cosmetic.scm.master.MasterDtos.PartnerReq;
 import com.cosmetic.scm.master.MasterDtos.PartnerView;
 import com.cosmetic.scm.master.MasterDtos.WarehouseReq;
 import com.cosmetic.scm.master.MasterDtos.WarehouseView;
+import com.cosmetic.scm.master.RegulatoryService.MaterialLine;
 import com.cosmetic.scm.plm.FormulaLine;
 import com.cosmetic.scm.plm.FormulaLineRepository;
 import com.cosmetic.scm.plm.FormulaVersion;
@@ -398,32 +400,69 @@ public class MasterService {
     @Transactional(readOnly = true)
     public List<BomLineView> checkBom(Long fgItemId, BomReq req) {
         Item fg = requireFg(fgItemId);
-        Map<Long, Item> im = lookup.itemMap();
-        return req.lines().stream().map(l -> lineView(fg, requireMaterial(im, l.itemId()), l.qtyPer(), l.supplyMode())).toList();
+        return checkedViews(fg, req.lines(), materials(req.lines()));
+    }
+
+    private Map<Long, Item> materials(List<BomLineReq> lines) {
+        if (lines.isEmpty()) return Map.of();
+        return items.findAllById(lines.stream().map(BomLineReq::itemId).distinct().toList()).stream()
+                .collect(Collectors.toMap(Item::getId, m -> m));
+    }
+
+    private List<MaterialLine> materialLines(List<BomLineReq> lines, Map<Long, Item> im) {
+        var materials = lines.stream().map(l -> requireMaterial(im, l.itemId())).toList();
+        var rules = regulatory.materialRules(materials);
+        return lines.stream().map(l -> new MaterialLine(im.get(l.itemId()), l.qtyPer(), rules.get(l.itemId()))).toList();
+    }
+
+    /** 逐行的合规结果，同一物质分在几行里的按合计判断。预检、当前配方和配方版本都用它，和保存、签批时的拦截一致。 */
+    public List<BomLineView> checkedViews(Item fg, List<BomLineReq> lines, Map<Long, Item> im) {
+        List<MaterialLine> formula = materialLines(lines, im);
+        List<FormulaCompliance.Check> checks = new ArrayList<>();
+        formula.forEach(l -> checks.add(l.check(fg)));
+        for (var excess : RegulatoryService.excesses(fg, formula)) {
+            for (int index : excess.indices()) {
+                var own = checks.get(index);
+                if (!own.blocking()) {
+                    checks.set(index, new FormulaCompliance.Check(FormulaCompliance.Level.OVER_LIMIT,
+                            own.concentrationPct(), excess.limitPct(), excess.message()));
+                }
+            }
+        }
+        List<BomLineView> views = new ArrayList<>();
+        for (int i = 0; i < lines.size(); i++) {
+            MaterialLine l = formula.get(i);
+            views.add(lineView(l.item(), l.qtyPer(), lines.get(i).supplyMode(), checks.get(i)));
+        }
+        return views;
     }
 
     /**
-     * 录入成品的第一版配方，直接生效（上线初始化）。已有生效配方后不能在这里改，
-     * 要走“配方与备案”的变更流程，由质量安全负责人签批。
+     * 录入成品的第一版配方，保存后待质量安全负责人签批，签批后才写入 BOM、才能下生产单。
+     * 已有配方的不能在这里改，要走“配方与备案”的变更流程。
      */
+    @LocksFirst
     @Transactional
     public BomView saveBom(Long fgItemId, BomReq req) {
+        // 先锁成品行再检查，同时录入只成一份；和发起配方变更（FormulaService.createDraft）互斥
+        items.lockById(fgItemId).orElseThrow(() -> BizException.notFound("成品"));
         Item fg = requireFg(fgItemId);
         if (formulaVersions.findFirstByFgItemIdAndStatus(fgItemId, FormulaStatus.EFFECTIVE).isPresent()) {
             throw new BizException(fg.getName() + " 已有生效配方，修改请到“配方与备案”发起变更，经质量安全负责人签批后生效");
         }
+        if (formulaVersions.existsByFgItemIdAndStatusIn(fgItemId, List.of(FormulaStatus.DRAFT, FormulaStatus.PENDING))) {
+            throw new BizException(fg.getName() + " 的首版配方已经录入，还没有签批生效；要修改请到“配方与备案”，由质量安全负责人退回后改");
+        }
         validateBomLines(fg, req.lines());
-        applyBom(fg, req.lines());
         FormulaVersion v = new FormulaVersion();
         v.setFgItemId(fgItemId);
         v.setVersionNo(formulaVersions.findByFgItemIdOrderByVersionNoDesc(fgItemId).stream()
                 .mapToInt(FormulaVersion::getVersionNo).max().orElse(0) + 1);
-        v.setStatus(FormulaStatus.EFFECTIVE);
+        v.setStatus(FormulaStatus.PENDING);
         v.setChangeNote("首版配方录入");
         v.setCreatedBy(currentUser.usernameOrSystem());
         v.setCreatedAt(time.now());
-        v.setApprovedBy(currentUser.usernameOrSystem());
-        v.setApprovedAt(time.now());
+        v.setSubmittedAt(v.getCreatedAt());
         formulaVersions.save(v);
         int no = 1;
         for (BomLineReq l : req.lines()) {
@@ -435,25 +474,30 @@ public class MasterService {
             line.setSupplyMode(l.supplyMode());
             formulaLines.save(line);
         }
-        return buildBomView(fg, lookup.itemMap());
+        Map<Long, Item> im = lookup.itemMap();
+        audit.log("录入首版配方", fg.getCode() + " V" + v.getVersionNo(), describe(req.lines(), im), "待质量安全负责人签批");
+        return buildBomView(fg, im);
     }
 
     /** 禁用、超限和重复物料的校验。配方变更的提交和生效都要过这一关。 */
     public void validateBomLines(Item fg, List<BomLineReq> lines) {
-        Map<Long, Item> im = lookup.itemMap();
+        List<MaterialLine> formula = materialLines(lines, materials(lines));
         List<String> problems = new ArrayList<>();
-        for (BomLineReq l : lines) {
-            Item m = requireMaterial(im, l.itemId());
-            FormulaCompliance.Check c = check(fg, m, l.qtyPer());
+        for (MaterialLine line : formula) {
+            FormulaCompliance.Check c = line.check(fg);
             if (c.blocking()) {
                 problems.add(c.message());
             }
         }
+        // 同一物料重复录入不算“几个原料”，按重复报
+        boolean repeated = lines.stream().map(BomLineReq::itemId).distinct().count() != lines.size();
+        if (!repeated) {
+            RegulatoryService.excesses(fg, formula).forEach(e -> problems.add(e.message()));
+        }
         if (!problems.isEmpty()) {
             throw new BizException("配方合规校验未通过：" + String.join("；", problems));
         }
-        long distinct = lines.stream().map(BomLineReq::itemId).distinct().count();
-        if (distinct != lines.size()) {
+        if (repeated) {
             throw new BizException("同一物料在 BOM 中只能出现一次");
         }
     }
@@ -481,9 +525,13 @@ public class MasterService {
             line.setSupplyMode(l.supplyMode());
             bomLines.save(line);
         }
-        audit.log("保存 BOM", fg.getCode(), lines.stream()
+        audit.log("保存 BOM", fg.getCode(), describe(lines, im));
+    }
+
+    private static String describe(List<BomLineReq> lines, Map<Long, Item> im) {
+        return lines.stream()
                 .map(l -> im.get(l.itemId()).getCode() + "×" + l.qtyPer().stripTrailingZeros().toPlainString() + "(" + l.supplyMode().getLabel() + ")")
-                .collect(Collectors.joining("，")));
+                .collect(Collectors.joining("，"));
     }
 
     /** 当前生效的配方版本号（ID）；还没录入配方时为空。 */
@@ -519,10 +567,13 @@ public class MasterService {
                     List<BomLine> ls = bomLines.findByBomIdOrderByLineNo(b.getId());
                     Cost cost = materialCost(ls, im);
                     return new BomView(fg.getId(), fg.getCode(), fg.getName(), fg.getNetG(), b.getUpdatedAt(), b.getUpdatedBy(),
-                            ls.stream().map(l -> lineView(fg, im.get(l.getItemId()), l.getQtyPer(), l.getSupplyMode())).toList(),
-                            cost.value(), cost.complete());
+                            checkedViews(fg, ls.stream().map(l -> new BomLineReq(l.getItemId(), l.getQtyPer(), l.getSupplyMode())).toList(), im),
+                            cost.value(), cost.complete(), null);
                 })
-                .orElseGet(() -> new BomView(fg.getId(), fg.getCode(), fg.getName(), fg.getNetG(), null, null, List.of(), null, false));
+                .orElseGet(() -> new BomView(fg.getId(), fg.getCode(), fg.getName(), fg.getNetG(), null, null, List.of(), null, false,
+                        formulaVersions.findByFgItemIdOrderByVersionNoDesc(fg.getId()).stream()
+                                .filter(v -> v.getStatus() == FormulaStatus.DRAFT || v.getStatus() == FormulaStatus.PENDING)
+                                .map(v -> v.getStatus().getLabel()).findFirst().orElse(null)));
     }
 
     private record Cost(BigDecimal value, boolean complete) {
@@ -567,8 +618,12 @@ public class MasterService {
         return out;
     }
 
+    /** 只看这一行，不和同一配方的其它行合计；原料反查用。 */
     public BomLineView lineView(Item fg, Item m, BigDecimal qtyPer, com.cosmetic.scm.domain.SupplyMode mode) {
-        FormulaCompliance.Check c = check(fg, m, qtyPer);
+        return lineView(m, qtyPer, mode, check(fg, m, qtyPer));
+    }
+
+    private static BomLineView lineView(Item m, BigDecimal qtyPer, com.cosmetic.scm.domain.SupplyMode mode, FormulaCompliance.Check c) {
         return new BomLineView(m.getId(), m.getCode(), m.getName(), m.getItemType().name(), m.getUnit(), qtyPer, mode,
                 c.level().name(), c.concentrationPct(), c.message());
     }

@@ -208,6 +208,11 @@ public class ProductionService {
 
     public record MoDetail(MoView mo, List<RequirementView> requirements, Integer formulaVersionNo,
                            String oemWarehouseName, List<IssueLogView> issueLogs) {
+
+        /** 不能看配方的岗位不给物料需求和领料明细：除以计划数量就是每件用量。 */
+        public MoDetail withoutFormula() {
+            return new MoDetail(mo, List.of(), formulaVersionNo, oemWarehouseName, List.of());
+        }
     }
 
     private record Requirement(BomLine line, Item item, SupplyMode mode, BigDecimal qty) {
@@ -459,7 +464,7 @@ public class ProductionService {
             throw new BizException(fg.getName() + " 不是成品");
         }
         if (master.bomLines(fg.getId()).isEmpty()) {
-            throw new BizException(fg.getName() + " 还没有维护 BOM，不能下生产单");
+            throw new BizException(fg.getName() + " 没有生效配方，不能下生产单。首版配方录入后要质量安全负责人签批才生效");
         }
         // 特殊化妆品注册后方可生产（化妆品监督管理条例第十七条），没有开关；普通化妆品没备案只在投产准备里提醒
         com.cosmetic.scm.plm.ProductRegistrations.requireProducible(filings, fg, today, "下生产单");

@@ -33,6 +33,7 @@ import com.cosmetic.scm.master.MasterLookup;
 import com.cosmetic.scm.master.Partner;
 import com.cosmetic.scm.master.Warehouse;
 import com.cosmetic.scm.security.CurrentUser;
+import com.cosmetic.scm.security.FormulaAccess;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -287,6 +288,15 @@ public class InventoryService {
                 .toList();
     }
 
+    /** 给登录的人看的库存明细。不能看配方的岗位，看不到受托厂寄存仓里的物料。 */
+    @Transactional(readOnly = true)
+    public List<StockRow> listVisibleStock(ItemType type, Long warehouseId, String q, boolean includeZero) {
+        Map<Long, Warehouse> wm = lookup.warehouseMap();
+        return listStock(type, warehouseId, q, includeZero).stream()
+                .filter(r -> !FormulaAccess.hidesStock(wm.get(r.warehouseId()).getKind(), ItemType.valueOf(r.itemType())))
+                .toList();
+    }
+
     /** 全部批次，导出用（页面列表只取最近 500 个）。 */
     @Transactional(readOnly = true)
     public List<BatchView> listAllBatches() {
@@ -344,7 +354,9 @@ public class InventoryService {
     public List<TxnView> txnsOfBatch(Long batchId) {
         Map<Long, Warehouse> wm = lookup.warehouseMap();
         return txns.findByBatchIdOrderByIdDesc(batchId).stream()
-                .map(t -> new TxnView(t.getId(), wm.get(t.getWarehouseId()).getName(), t.getQtyDelta(),
+                .map(t -> new TxnView(t.getId(), wm.get(t.getWarehouseId()).getName(),
+                        // 发料数量除以生产数量就是每件用量
+                        (t.getTxnType() == TxnType.ISSUE || t.getTxnType() == TxnType.ISSUE_BACK) && FormulaAccess.hidden() ? null : t.getQtyDelta(),
                         t.getTxnType().getLabel(), t.getRefNo(), t.getOperator(), t.getCreatedAt()))
                 .toList();
     }
