@@ -93,7 +93,7 @@
         <p class="muted small">{{ dt.row.createdBy }} {{ fmtTime(dt.row.createdAt) }} 登记</p>
         <template v-if="dt.row.assessedBy">
           <p class="small pre"><b>评估意见：</b>{{ dt.row.opinion }}</p>
-          <p v-if="dt.row.capaNo" class="small"><router-link to="/qms?tab=capas">CAPA {{ dt.row.capaNo }}</router-link>（{{ dt.row.capaStatusLabel }}）</p>
+          <p v-if="dt.row.capaNo" class="small"><router-link class="link" to="/qms?tab=capas">CAPA {{ dt.row.capaNo }}</router-link>（{{ dt.row.capaStatusLabel }}）</p>
           <p v-if="dt.row.ordersPlan" class="small pre"><b>在做的委托单：</b>{{ dt.row.ordersPlan }}</p>
           <p v-if="dt.row.replacement" class="small pre"><b>更换受托厂：</b>{{ dt.row.replacement }}</p>
           <p class="muted small">{{ dt.row.assessedBy }} {{ fmtTime(dt.row.assessedAt) }} 签批</p>
@@ -221,6 +221,7 @@ async function withdraw() {
 </script>
 
 <style scoped>
+.link { color: var(--el-color-primary); }
 .intro { margin: 12px 16px; line-height: 1.7; }
 .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
 .form-row { display: flex; flex-wrap: wrap; gap: 0 12px; }

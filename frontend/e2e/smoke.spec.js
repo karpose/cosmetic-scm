@@ -2210,6 +2210,7 @@ test('GMP 自查（委托生产版）：逐项登记、瑕疵转 CAPA、另一�
   await dt.getByRole('button', { name: '提交签批' }).click()
   const sb = page.getByRole('dialog', { name: '提交签批' })
   await sb.locator('#sc-summary').fill('E2E 年度自查，发现 1 处瑕疵已转 CAPA')
+  await sb.locator('#sc-quality').fill('E2E 期间产品质量安全可控')
   await sb.getByRole('button', { name: '提交签批' }).click()
   await toast(page, '等待质量安全负责人签批')
 
@@ -4005,4 +4006,77 @@ test('质量安全负责人从直达链接打开记录管理两本台账', async
   await expect(page.getByRole('tab', { name: '记录管理' })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('button', { name: '登记账号权限复核' })).toBeVisible()
   await expect(page.getByRole('button', { name: '登记备份恢复演练' })).toBeVisible()
+})
+
+test('受托厂条件变化、在库检查、部门评估、验收结果：页签能打开，停止委托和恢复', async ({ page }) => {
+  test.setTimeout(120_000)
+  const axe = async (el) => {
+    await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+    return el.evaluate(async (e) => (await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((v) => `${v.id}：${v.nodes[0].target[0]}`))
+  }
+  const main = page.locator('main')
+  const rows = page.locator('main .el-table__row:visible')
+
+  await login(page, 'qa1')
+  // 在库检查：登记一次，全部正常
+  await page.goto('/storage-env?tab=stockChecks')
+  await rows.filter({ has: page.getByRole('button', { name: '登记检查' }) }).first().getByRole('button', { name: '登记检查' }).click()
+  const ck = page.getByRole('dialog', { name: /^登记在库检查/ })
+  await expect(ck.locator('.el-table__row').first()).toBeVisible()
+  expect(await axe(ck)).toEqual([])
+  await ck.getByRole('button', { name: '取消' }).click()
+  expect(await axe(main)).toEqual([])
+  // 验收结果
+  await page.goto('/specs?tab=oemResults')
+  await expect(page.getByRole('tab', { name: /验收结果/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(rows.first()).toBeVisible()
+  expect(await axe(main)).toEqual([])
+
+  // 登记一次变化，QSO 停止委托，再恢复（不影响后面的用例）
+  await page.goto('/oem-supervision?tab=changes')
+  await page.getByRole('button', { name: '登记变化' }).click()
+  const cr = dialog(page, '登记受托厂条件变化')
+  await cr.locator('.el-form-item').filter({ hasText: '受托生产企业' }).locator('.el-select').click()
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: '禾川' }).click()
+  await cr.getByText('产能和人手', { exact: true }).click()
+  await cr.locator('.el-form-item').filter({ hasText: '怎么知道的' }).locator('.el-select').click()
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: '监督检查发现' }).click()
+  await cr.locator('#oc-desc').fill('E2E 灌装人员减少一半')
+  expect(await axe(cr)).toEqual([])
+  await cr.getByRole('button', { name: '登记变化' }).click()
+  await toast(page, '等质量安全负责人评估')
+
+  await login(page, 'qso1')
+  await page.goto('/oem-supervision?tab=changes')
+  const row = rows.filter({ hasText: '产能和人手' }).first()
+  await row.getByRole('button', { name: '评估' }).click()
+  const as = page.getByRole('dialog', { name: /^评估 BH/ })
+  await as.getByText('停止委托', { exact: true }).click()
+  await as.locator('#oc-opinion').fill('E2E 人手不够，不能保证灌装质量')
+  await as.locator('#oc-orders').fill('E2E 已发料的做完')
+  await as.locator('#oc-replace').fill('E2E 先不更换')
+  await as.locator('#oc-pwd').fill(DEMO)
+  expect(await axe(as)).toEqual([])
+  await as.getByRole('button', { name: '签批停止委托' }).click()
+  await toast(page, '已评估：停止委托')
+  await expect(row).toContainText('停止委托')
+  await row.getByRole('button', { name: '详情' }).click()
+  const dt = page.getByRole('dialog', { name: /^受托厂条件变化 BH/ })
+  await dt.locator('#oc-resume').fill('E2E 已补齐人员并现场复核')
+  await dt.locator('#oc-resume-pwd').fill(DEMO)
+  expect(await axe(dt)).toEqual([])
+  await dt.getByRole('button', { name: '签批恢复委托' }).click()
+  await toast(page, '已恢复委托')
+  await dt.getByRole('button', { name: '关闭', exact: true }).last().click()
+  expect(await axe(main)).toEqual([])
+
+  // 部门责任制评估
+  await page.goto('/qso?tab=deptAssessments')
+  await expect(page.getByRole('tab', { name: '部门责任制评估' })).toHaveAttribute('aria-selected', 'true')
+  expect(await axe(main)).toEqual([])
+
+  // 受托厂门户的验收结果
+  await login(page, 'oem1')
+  await page.getByRole('tab', { name: /物料验收结果/ }).click()
+  expect(await axe(main)).toEqual([])
 })

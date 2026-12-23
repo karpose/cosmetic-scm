@@ -8,7 +8,7 @@
           <ExportButton v-if="canExport" report="dept-assessments" label="导出部门评估" />
           <el-button v-if="isCurrent" type="primary" @click="openSubmit">评估各部门</el-button>
         </div>
-        <p class="muted small">质量安全负责人要定期评估各部门落实质量安全责任制的情况，把结果报告法定代表人（主体责任规定第十二条）。法规没有写多久一次，周期按质量部确认的填。部门和职责取自<router-link to="/org">组织机构</router-link>。评估只有管理员、质量部门和法定代表人（或被委托人）能看。</p>
+        <p class="muted small">质量安全负责人要定期评估各部门落实质量安全责任制的情况，把结果报告法定代表人（主体责任规定第十二条）。法规没有写多久一次，周期按质量部确认的填。部门和职责取自<router-link class="link" to="/org">组织机构</router-link>。评估只有管理员、质量部门和法定代表人（或被委托人）能看。</p>
       </el-card>
       <el-card shadow="never" body-style="padding:0 0 8px">
         <el-table :data="table.paged.value" row-key="id" scrollbar-tabindex="0" empty-text="还没有部门责任制评估">
@@ -212,6 +212,7 @@ async function invalidate() {
 </script>
 
 <style scoped>
+.link { color: var(--el-color-primary); }
 .reports { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
 .head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .status { margin: 0; flex: 1 1 260px; }
