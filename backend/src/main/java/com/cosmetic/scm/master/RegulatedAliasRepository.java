@@ -2,7 +2,6 @@ package com.cosmetic.scm.master;
 
 import java.util.Collection;
 import java.util.List;
-import java.util.Optional;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
@@ -10,8 +9,6 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface RegulatedAliasRepository extends JpaRepository<RegulatedAlias, Long> {
-
-    Optional<RegulatedAlias> findByAliasKey(String aliasKey);
 
     List<RegulatedAlias> findByAliasKeyIn(Collection<String> aliasKeys);
 

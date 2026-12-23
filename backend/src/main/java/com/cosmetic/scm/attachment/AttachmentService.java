@@ -108,6 +108,7 @@ public class AttachmentService {
     private final com.cosmetic.scm.qms.QsoEvaluationRepository qsoEvaluations;
     private final com.cosmetic.scm.qms.CauseCheckRepository causeChecks;
     private final com.cosmetic.scm.plm.ConsistencyReviewRepository consistencyReviews;
+    private final com.cosmetic.scm.master.RawMaterialProfileRepository rawMaterials;
     private final com.cosmetic.scm.staff.HealthCheckRepository healthChecks;
     private final com.cosmetic.scm.staff.TrainingSessionRepository trainingSessions;
 
@@ -164,8 +165,8 @@ public class AttachmentService {
                 && !com.cosmetic.scm.security.Capability.VIEW_STAFF_FILE.granted()) {
             throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "从业人员健康和培训档案只有管理员和质量部门能看");
         }
-        // 备案资料和安全评估里有完整配方
-        if (ownerType == OwnerType.PRODUCT_FILING || ownerType == OwnerType.COMPLIANCE_DOC) {
+        // 备案资料和安全评估里有完整配方，原料安全信息里有组成
+        if (ownerType == OwnerType.PRODUCT_FILING || ownerType == OwnerType.RAW_MATERIAL || ownerType == OwnerType.COMPLIANCE_DOC) {
             com.cosmetic.scm.security.FormulaAccess.require();
         }
         if (ownerType == OwnerType.QSO_REPORT || ownerType == OwnerType.QSO_EVALUATION || ownerType == OwnerType.DEPT_ASSESSMENT) {
@@ -445,6 +446,7 @@ public class AttachmentService {
             case DEPT_ASSESSMENT -> deptAssessments;
             case SELF_CHECK -> selfChecks;
             case OEM_CHANGE -> oemChanges;
+            case RAW_MATERIAL -> rawMaterials;
             case HEALTH_CHECK -> healthChecks;
             case TRAINING_SESSION -> trainingSessions;
         };

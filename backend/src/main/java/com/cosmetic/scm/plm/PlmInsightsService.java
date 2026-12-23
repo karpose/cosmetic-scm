@@ -63,6 +63,7 @@ public class PlmInsightsService {
     private final NpdService npdService;
     private final MasterService master;
     private final MasterLookup lookup;
+    private final com.cosmetic.scm.master.RawMaterialCompositions compositions;
     private final TimeProvider time;
 
     // ---------- 1. 配方版本对比 ----------
@@ -165,7 +166,11 @@ public class PlmInsightsService {
     // ---------- 2. 产品信息档案 (PIF) ----------
 
     public record PifFormulaLine(String itemCode, String itemName, String itemType, String inci, String casNo,
-                                 BigDecimal qtyPer, String unit, BigDecimal concentrationPct, String supplyModeLabel) {
+                                 BigDecimal qtyPer, String unit, BigDecimal concentrationPct, String supplyModeLabel, List<PifSource> sources) {
+    }
+
+    /** 使用中的原料资料：生产商、规格、组成。 */
+    public record PifSource(String profileNo, String makerName, String grade, String kindLabel, String composition, String fileRef) {
     }
 
     public record PifVersionSummary(int versionNo, String statusLabel, String changeNote,
@@ -193,10 +198,15 @@ public class PlmInsightsService {
         List<PifFormulaLine> fLines = new ArrayList<>();
         IngredientList ing = null;
         if (eff != null) {
-            for (BomLine l : master.versionLines(eff.getId())) {
+            List<BomLine> formula = master.versionLines(eff.getId());
+            var composed = compositions.approved(formula.stream().map(BomLine::getItemId).toList());
+            for (BomLine l : formula) {
                 Item m = items.get(l.getItemId());
                 fLines.add(new PifFormulaLine(m.getCode(), m.getName(), m.getItemType().name(), m.getInci(), m.getCasNo(),
-                        l.getQtyPer(), m.getUnit(), pctOf(fg, m, l.getQtyPer()), l.getSupplyMode().getLabel()));
+                        l.getQtyPer(), m.getUnit(), pctOf(fg, m, l.getQtyPer()), l.getSupplyMode().getLabel(),
+                        composed.getOrDefault(m.getId(), List.of()).stream().map(c -> new PifSource(c.profile().getProfileNo(), c.profile().getMakerName(), c.profile().getGrade(),
+                                c.profile().getKind().getLabel(), c.components().stream().map(x -> x.getCnName() + "（" + x.getInciName() + "）" + x.getPct().stripTrailingZeros().toPlainString() + "%")
+                                .collect(Collectors.joining("、")), c.profile().getFileRef())).toList()));
             }
             ing = compliance.ingredients(fgItemId);
         }

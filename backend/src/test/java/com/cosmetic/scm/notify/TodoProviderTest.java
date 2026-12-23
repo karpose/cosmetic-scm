@@ -64,7 +64,7 @@ class TodoProviderTest {
     @Test
     void providersKeepTheOriginalDashboardOrder() {
         assertThat(providers).extracting(p -> p.getClass().getSimpleName()).containsExactly(
-                "RegulatoryTodoProvider", "PlmReviewTodoProvider", "FilingTodoProvider", "ConsistencyTodoProvider", "SalesRecordTodoProvider", "OrgTodoProvider", "StaffTodoProvider", "QsoTodoProvider",
+                "RegulatoryTodoProvider", "RawMaterialTodoProvider", "PlmReviewTodoProvider", "FilingTodoProvider", "ConsistencyTodoProvider", "SalesRecordTodoProvider", "OrgTodoProvider", "StaffTodoProvider", "QsoTodoProvider",
                 "OemContractTodoProvider", "OemSupervisionTodoProvider", "OemSupplyTodoProvider",
                 "StorageTodoProvider", "TransportTodoProvider", "BatchCorrectionTodoProvider", "RetainSiteTodoProvider", "RetainObservationTodoProvider",
                 "RecordTodoProvider", "RecallReportTodoProvider", "RecallDrillTodoProvider", "ComplaintTodoProvider", "CauseCheckTodoProvider", "SelfCheckTodoProvider", "PlmControlTodoProvider", "QualitySpecTodoProvider",
@@ -78,6 +78,9 @@ class TodoProviderTest {
 
     @Test
     void routesToExactlyTheResponsibleRoles() {
+        assertRoles("RAW_MATERIAL_APPROVE", Role.QSO);
+        assertRoles("RAW_MATERIAL_FILING", Role.QA, Role.QSO);
+        assertRoles("RAW_MATERIAL_MISSING", Role.MASTER_DATA, Role.PURCHASE, Role.QA);
         assertRoles("OEM_RESULT_ACK", Role.QA, Role.QSO);
         assertRoles("STORAGE_EXCURSION", Role.WAREHOUSE, Role.QA, Role.QSO);
         assertRoles("STOCK_CHECK_DUE", Role.WAREHOUSE, Role.QA);

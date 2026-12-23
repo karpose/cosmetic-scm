@@ -37,6 +37,16 @@ public interface BomLineRepository extends JpaRepository<BomLine, Long> {
             """)
     List<Long> findBomIdsWithLimitedRawMaterials();
 
+    /** 用到的原料里，签批过的组成有组分和目录对得上的配方。 */
+    @Query("""
+            select distinct l.bomId from BomLine l, RawMaterialProfile p, RawMaterialComponent c
+            where l.itemId = p.itemId and c.profileId = p.id and p.status = com.cosmetic.scm.domain.RawMaterialStatus.APPROVED
+              and (exists (select r.id from RegulatedSubstance r where r.active = true and r.inciKey = c.inciKey)
+                or exists (select a.id from RegulatedAlias a where a.aliasKey = c.inciKey)
+                or exists (select n.id from RegulatedCas n where n.cas = c.casNo))
+            """)
+    List<Long> findBomIdsWithRegulatedComponents();
+
     List<BomLine> findByBomIdOrderByLineNo(Long bomId);
 
     List<BomLine> findByBomIdInOrderByBomIdAscLineNoAsc(java.util.Collection<Long> bomIds);

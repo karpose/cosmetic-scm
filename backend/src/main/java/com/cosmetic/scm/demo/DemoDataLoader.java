@@ -123,6 +123,7 @@ public class DemoDataLoader implements ApplicationRunner {
     private final com.cosmetic.scm.oemsupervision.OemSupervisionService oemSupervisionService;
     private final com.cosmetic.scm.recall.RecallDrillService recallDrills;
     private final com.cosmetic.scm.attachment.AttachmentService attachments;
+    private final com.cosmetic.scm.plm.RawMaterialService rawMaterials;
     private final QualityService quality;
     private final ProductionService production;
     private final SalesService sales;
@@ -378,6 +379,16 @@ public class DemoDataLoader implements ApplicationRunner {
         as("qa1", () -> regulatoryService.importRows(new com.cosmetic.scm.master.RegulatoryService.ImportReq(List.of(
                 new com.cosmetic.scm.master.RegulatoryService.RowReq(com.cosmetic.scm.domain.RegulatedCatalog.RESTRICTED, "Phenoxyethanol", "苯氧乙醇", null, new BigDecimal("1.0"), "（示例）", demoSource),
                 new com.cosmetic.scm.master.RegulatoryService.RowReq(com.cosmetic.scm.domain.RegulatedCatalog.BANNED, "Demo Banned Substance", "示例禁用物质", null, null, "（示例）", demoSource)), false)));
+        // 原料资料：甘油已签批；苯氧乙醇是复配原料，待签批；其余原料还没登记。组成是演示用的，不是真实产品
+        var glycerin = as("purchase1", () -> rawMaterials.register(gly.getId(), new com.cosmetic.scm.plm.RawMaterialService.RegisterReq(com.cosmetic.scm.domain.RawMaterialKind.SINGLE,
+                "示例油脂化工", "甘油 99（示例）", "含量 ≥ 99%（示例）", "安全信息 2026 版（示例）", null, null, List.of())));
+        sampleFile("purchase1", com.cosmetic.scm.domain.OwnerType.RAW_MATERIAL, glycerin.id(), "甘油安全信息（示例）.txt");
+        as("qso1", () -> rawMaterials.approve(gly.getId(), glycerin.id(), new com.cosmetic.scm.plm.RawMaterialService.ApproveReq(DEMO_PASSWORD)));
+        var preservative = as("purchase1", () -> rawMaterials.register(phe.getId(), new com.cosmetic.scm.plm.RawMaterialService.RegisterReq(com.cosmetic.scm.domain.RawMaterialKind.COMPOUND,
+                "示例防腐剂厂", "复配防腐剂 P9（示例）", null, "安全信息 V3（示例）", "建议添加量 0.5%–1.0%（示例）", null, List.of(
+                new com.cosmetic.scm.plm.RawMaterialService.ComponentReq("苯氧乙醇", "Phenoxyethanol", null, new BigDecimal("90"), new BigDecimal("92")),
+                new com.cosmetic.scm.plm.RawMaterialService.ComponentReq("乙基己基甘油", "Ethylhexylglycerin", null, new BigDecimal("10"), null)))));
+        sampleFile("purchase1", com.cosmetic.scm.domain.OwnerType.RAW_MATERIAL, preservative.id(), "复配防腐剂安全信息（示例）.txt");
         // 合规资料：精华液的安全评估和标签已签批，面霜还没有
         for (var type : List.of(com.cosmetic.scm.domain.ComplianceDocType.SAFETY, com.cosmetic.scm.domain.ComplianceDocType.LABEL)) {
             var doc = as("qa1", () -> complianceService.create(new com.cosmetic.scm.plm.ComplianceService.CreateReq(serum.getId(), type, null, "精华液" + type.getLabel() + "（示例）", null, "质量部（示例）", t.minusDays(30), null)));
