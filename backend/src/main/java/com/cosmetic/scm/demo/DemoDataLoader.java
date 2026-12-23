@@ -140,6 +140,7 @@ public class DemoDataLoader implements ApplicationRunner {
     private final DeviationService deviations;
     private final StorageMonitorService storageMonitor;
     private final TransportService transport;
+    private final com.cosmetic.scm.storage.StockCheckService stockCheckService;
     private final com.cosmetic.scm.qms.RetainSiteService retainSites;
     private final com.cosmetic.scm.qms.OrgService org;
     private final com.cosmetic.scm.staff.StaffService staffService;
@@ -562,6 +563,10 @@ public class DemoDataLoader implements ApplicationRunner {
         as("sales1", () -> transport.create(new TransportService.CreateReq(com.cosmetic.scm.domain.TransportDirection.OUTBOUND, List.of(soJd.id()),
                 com.cosmetic.scm.domain.TransportMode.EXPRESS, "顺丰速运（示例）", "SF1000000001（示例）", shipAt, null,
                 true, new BigDecimal("18.5"), new BigDecimal("24.0"), "顺丰温度标签（示例）", false, null, null)));
+
+        // ---------- 在库成品定期检查：华东主仓今天查过一遍，都正常 ----------
+        as("qa1", () -> stockCheckService.create(new com.cosmetic.scm.storage.StockCheckService.CreateReq(main.id(), t, "外观、包装密封、标签逐批看过（示例）",
+                stockCheckService.batches(main.id()).stream().map(b -> new com.cosmetic.scm.storage.StockCheckService.LineReq(b.batchId(), false, null)).toList())));
 
         // ---------- 自产面霜：有工艺路线；已计划，待发料。发料后在生产单明细里填批生产记录 ----------
         for (String[] e : new String[][] {{"EQ-EM-01", "乳化锅 A（示例）", "2 号车间", "200"}, {"EQ-FL-01", "灌装机 1（示例）", "2 号车间", "120"}, {"EQ-SC-01", "电子秤 1（示例）", "称量间", "20"}}) {

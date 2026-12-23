@@ -126,6 +126,8 @@ scm:
     excursion-merge-hours: ${SCM_STORAGE_ENV_EXCURSION_MERGE_HOURS:24}
     # 温湿度超限自动生成的偏差等级：MINOR 微小、MAJOR 重大、CRITICAL 严重
     excursion-deviation-level: ${SCM_STORAGE_ENV_EXCURSION_DEVIATION_LEVEL:MINOR}
+    # 在库成品定期检查的周期（月，1–60），法规只写“定期”，要质量部确认
+    stock-check-interval-months: ${SCM_STORAGE_ENV_STOCK_CHECK_INTERVAL_MONTHS:3}
   transport:
     # 设了运输条件的成品出库或完工后超过这么多天没登记运输记录进总览待办，GMP 自查第 20 项同一期限（0–365）
     record-grace-days: ${SCM_TRANSPORT_RECORD_GRACE_DAYS:3}

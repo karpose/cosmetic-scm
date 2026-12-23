@@ -79,6 +79,8 @@ class TodoProviderTest {
     void routesToExactlyTheResponsibleRoles() {
         assertRoles("OEM_RESULT_ACK", Role.QA, Role.QSO);
         assertRoles("STORAGE_EXCURSION", Role.WAREHOUSE, Role.QA, Role.QSO);
+        assertRoles("STOCK_CHECK_DUE", Role.WAREHOUSE, Role.QA);
+        assertRoles("STOCK_CHECK_ABNORMAL", Role.QA, Role.QSO);
         assertRoles("STORAGE_RECORD_MISSING", Role.WAREHOUSE, Role.QA);
         assertRoles("TRANSPORT_NONCONFORM", Role.WAREHOUSE, Role.QA, Role.QSO);
         assertRoles("TRANSPORT_RECORD_MISSING", Role.WAREHOUSE, Role.SALES, Role.PRODUCTION, Role.QA);

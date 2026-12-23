@@ -110,6 +110,7 @@ public class GmpEvidenceService {
     private final OrgService org;
     private final com.cosmetic.scm.sales.SalesRecordService salesRecordService;
     private final StockRepository stocks;
+    private final com.cosmetic.scm.storage.StockCheckFacts stockChecks;
     private final ComplaintRepository complaints;
     private final com.cosmetic.scm.complaint.VigilanceStaffRepository vigilanceStaff;
     private final CauseCheckRepository causeChecks;
@@ -1048,10 +1049,12 @@ public class GmpEvidenceService {
         StorageCheck sc = storageCheck(c, storage, false);
         StorageCheck tc = transportCheck(c);
         List<String> details = new ArrayList<>(problems);
+        com.cosmetic.scm.storage.StockCheckFacts.Check kc = stockChecks.check(c.from(), c.to(), time.today());
+        details.addAll(kc.details());
         details.addAll(tc.lines());
         details.addAll(sc.lines());
         String head = problems.isEmpty() ? "没有过期的成品还在库。" : problems.size() + " 批过期成品还在库，没有处理。";
-        return new Evidence(20, problems.isEmpty() && !sc.warn() && !tc.warn() ? "OK" : "WARN", head + sc.summary() + tc.summary(), limit(details));
+        return new Evidence(20, problems.isEmpty() && !kc.warn() && !sc.warn() && !tc.warn() ? "OK" : "WARN", head + kc.summary() + sc.summary() + tc.summary(), limit(details));
     }
 
     /**
