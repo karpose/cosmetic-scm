@@ -126,6 +126,7 @@ public class DemoDataLoader implements ApplicationRunner {
     private final SalesService sales;
     private final ReturnService returns;
     private final ComplaintService complaints;
+    private final com.cosmetic.scm.complaint.VigilanceStaffService vigilanceStaff;
     private final OemPortalService oemPortal;
     private final com.cosmetic.scm.oemqso.OemQsoService oemQsos;
     private static final String OEM_QSO = "林清（示例）";
@@ -331,10 +332,17 @@ public class DemoDataLoader implements ApplicationRunner {
         as("sales1", () -> returns.create(new ReturnReq(tm.id(), rtn.id(), null, "物流外箱破损，客户拒收（示例）",
                 List.of(new ReturnLineReq(fg1, new BigDecimal("20"))))));
 
-        // ---------- 一条消费者不良反应投诉：待调查、待上报 ----------
-        as("sales1", () -> complaints.create(new ComplaintReq(t.minusDays(3), "电商平台", tm.id(), "王女士（示例）138****0000",
+        // ---------- 一条消费者不良反应投诉：已指定处理人，待调查、待上报 ----------
+        // 质量检验员同时是投诉处理人和不良反应监测人员
+        for (com.cosmetic.scm.domain.VigilanceDuty duty : com.cosmetic.scm.domain.VigilanceDuty.values()) {
+            as("admin", () -> vigilanceStaff.assign(new com.cosmetic.scm.complaint.VigilanceStaffService.StaffReq(duty, "qa1",
+                    "药学专业，参加过不良反应监测和投诉处理培训（示例）", t.minusYears(1))));
+        }
+        var adverse = as("sales1", () -> complaints.create(new ComplaintReq(t.minusDays(3), "电商平台", tm.id(), "王女士（示例）138****0000",
                 serum.getId(), done1.outBatchNo(), ComplaintCategory.ADVERSE, Severity.NORMAL,
-                "使用两天后面部轻微泛红、刺痛，已停用（示例）")));
+                "使用两天后面部轻微泛红、刺痛，已停用（示例）", new ComplaintService.AdverseReq(null, "本人，女，32 岁（示例）", "面部轻微泛红、刺痛（示例）",
+                t.minusDays(4), t.minusDays(6), t.minusDays(4), null))));
+        as("qso1", () -> complaints.assign(adverse.id(), new ComplaintService.AssignReq("qa1")));
 
         // ---------- 一张部分收货的采购单，产生待检批次 ----------
         PoView po4 = as("purchase1", () -> purchase.create(new CreatePoReq(hc.id(), List.of(line(nia, "20"), line(gly, "50")))));

@@ -103,6 +103,7 @@ public class AttachmentService {
     private final com.cosmetic.scm.plm.ProductFilingRepository productFilings;
     private final com.cosmetic.scm.plm.AnnualReportRepository annualReports;
     private final com.cosmetic.scm.qms.QsoEvaluationRepository qsoEvaluations;
+    private final com.cosmetic.scm.qms.CauseCheckRepository causeChecks;
     private final com.cosmetic.scm.staff.HealthCheckRepository healthChecks;
     private final com.cosmetic.scm.staff.TrainingSessionRepository trainingSessions;
 
@@ -431,6 +432,7 @@ public class AttachmentService {
             case PRODUCT_FILING -> productFilings;
             case ANNUAL_REPORT -> annualReports;
             case QSO_EVALUATION -> qsoEvaluations;
+            case CAUSE_CHECK -> causeChecks;
             case HEALTH_CHECK -> healthChecks;
             case TRAINING_SESSION -> trainingSessions;
         };

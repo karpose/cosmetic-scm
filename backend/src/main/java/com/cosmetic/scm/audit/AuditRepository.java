@@ -81,6 +81,8 @@ public interface AuditRepository extends JpaRepository<AuditLog, Long> {
             union
             select cast(x.createdAt as LocalDate) from Capa x where x.createdAt >= :start and x.createdAt < :end
             union
+            select cast(x.createdAt as LocalDate) from CauseCheck x where x.createdAt >= :start and x.createdAt < :end
+            union
             select cast(x.openedAt as LocalDate) from Recall x where x.openedAt >= :start and x.openedAt < :end
             union
             select cast(x.signedAt as LocalDate) from QualityDecision x where x.signedAt >= :start and x.signedAt < :end

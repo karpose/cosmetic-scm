@@ -74,14 +74,14 @@ class V68QualityEventClosureTest {
             return fg.getId();
         });
 
-        // 1) 严重不良反应（7日内须上报），10天前受理 -> 已超期 3 天
+        // 1) 严重不良反应（15日内须上报），18天前受理 -> 已超期 3 天
         var overdueCp = as("qa1", () -> complaintService.create(new ComplaintService.ComplaintReq(
-                today.minusDays(10), "电商平台", null, "陈女士", fgId, null,
+                today.minusDays(18), "电商平台", null, "陈女士", fgId, null,
                 ComplaintCategory.ADVERSE, Severity.SERIOUS, "使用后出现明显红肿刺痛")));
 
-        // 2) 严重不良反应（7日内须上报），5天前受理 -> 剩余 2 天（3天内临期）
+        // 2) 严重不良反应（15日内须上报），13天前受理 -> 剩余 2 天（3天内临期）
         var dueSoonCp = as("qa1", () -> complaintService.create(new ComplaintService.ComplaintReq(
-                today.minusDays(5), "线下门店", null, "林女士", fgId, null,
+                today.minusDays(13), "线下门店", null, "林女士", fgId, null,
                 ComplaintCategory.ADVERSE, Severity.SERIOUS, "涂抹后皮肤泛红起疹")));
 
         String qaToken = login("qa1");

@@ -208,6 +208,29 @@ class ConcurrencyIntegrationTest {
         assertThat(race("qa1", i -> trainingService.createPlan(new com.cosmetic.scm.staff.TrainingService.PlanReq(today.getYear() - 1)))).isEqualTo(1);
     }
 
+    @Autowired com.cosmetic.scm.complaint.ComplaintService complaintService;
+    @Autowired com.cosmetic.scm.complaint.VigilanceStaffService vigilanceStaff;
+    @Autowired com.cosmetic.scm.qms.CauseCheckService causeChecks;
+
+    @Test
+    void complaintStepsAndCauseCheckTakeEffectOnlyOnce() throws Exception {
+        var today = recordTime.today();
+        // 同一人同一职责只留一条在任
+        assertThat(race("admin", i -> vigilanceStaff.assign(new com.cosmetic.scm.complaint.VigilanceStaffService.StaffReq(
+                com.cosmetic.scm.domain.VigilanceDuty.ADVERSE, "qso1", "知识" + i, today)))).isEqualTo(1);
+        Long[] ids = new Long[2];
+        Long fg = items.findAll().stream().filter(x -> x.getItemType() == com.cosmetic.scm.domain.ItemType.FG).findFirst().orElseThrow().getId();
+        as("qa1", () -> ids[0] = complaintService.create(new com.cosmetic.scm.complaint.ComplaintService.ComplaintReq(today, "电话", null, "并发", fg, null,
+                com.cosmetic.scm.domain.ComplaintCategory.ADVERSE, com.cosmetic.scm.domain.Severity.SERIOUS, "并发测试")).id());
+        // 同一件投诉同时启动自查，只生成一次；提交、批准各成功一次
+        assertThat(race("qa1", i -> ids[1] = causeChecks.createFromComplaint(ids[0],
+                new com.cosmetic.scm.qms.CauseCheckService.FromComplaintReq("原因" + i, "控制")).id())).isEqualTo(1);
+        as("qa1", () -> causeChecks.save(ids[1], new com.cosmetic.scm.qms.CauseCheckService.ContentReq("控制", "方案",
+                java.util.Set.of(com.cosmetic.scm.domain.CauseCheckAspect.MATERIAL), "问题", "评价", "措施")));
+        assertThat(race("qa1", i -> causeChecks.submit(ids[1]))).isEqualTo(1);
+        assertThat(race("qso1", i -> causeChecks.approve(ids[1], new com.cosmetic.scm.qms.CauseCheckService.SignReq("Demo@12345")))).isEqualTo(1);
+    }
+
     @Test
     void bomImportDryRunWritesNothingAndValidApplies() {
         // 这条要真实的独立事务才能验证回滚，所以放在不套事务的这个类里

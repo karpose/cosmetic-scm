@@ -35,7 +35,6 @@ import com.cosmetic.scm.domain.QcStage;
 import com.cosmetic.scm.domain.ReturnDisposition;
 import com.cosmetic.scm.domain.Role;
 import com.cosmetic.scm.domain.SourceType;
-import com.cosmetic.scm.domain.rules.AdverseReportRule;
 import com.cosmetic.scm.inventory.Batch;
 import com.cosmetic.scm.inventory.BatchRepository;
 import com.cosmetic.scm.inventory.Stock;
@@ -110,6 +109,9 @@ public class GmpEvidenceService {
     private final com.cosmetic.scm.sales.SalesRecordService salesRecordService;
     private final StockRepository stocks;
     private final ComplaintRepository complaints;
+    private final com.cosmetic.scm.complaint.VigilanceStaffRepository vigilanceStaff;
+    private final CauseCheckRepository causeChecks;
+    private final OrgDepartmentRepository departments;
     private final RecallRepository recalls;
     private final SalesReturnRepository returns;
     private final SalesReturnLineRepository returnLines;
@@ -203,8 +205,13 @@ public class GmpEvidenceService {
         out.add(expiredStock(c, storage));
         out.add(salesReturns(c));
         List<Complaint> cs = complaints.findByReceivedDateBetween(from, to);
-        out.add(complaintsCheck(c, cs));
-        out.add(adverse(cs));
+        // 按期间结束日（最晚今天）在任、账号还在用的指定人员
+        Set<String> usable = internal.stream().map(AppUser::getUsername).collect(Collectors.toSet());
+        List<com.cosmetic.scm.complaint.VigilanceStaff> assigned = vigilanceStaff.findAllByOrderByEndedOnAscIdDesc().stream()
+                .filter(x -> usable.contains(x.getUsername())).toList();
+        LocalDate asOf = to.isAfter(time.today()) ? time.today() : to;
+        out.add(complaintsCheck(c, cs, com.cosmetic.scm.complaint.ComplaintChecks.onDuty(assigned, com.cosmetic.scm.domain.VigilanceDuty.COMPLAINT, asOf)));
+        out.add(adverse(cs, com.cosmetic.scm.complaint.ComplaintChecks.onDuty(assigned, com.cosmetic.scm.domain.VigilanceDuty.ADVERSE, asOf), asOf));
         out.add(recallCheck(c));
         out = withProcedures(out, c.today());
         out.sort(Comparator.comparingInt(Evidence::itemNo));
@@ -698,7 +705,10 @@ public class GmpEvidenceService {
         LocalDate day = c.to().isAfter(c.today()) ? c.today() : c.to();
         List<String> people = com.cosmetic.scm.staff.StaffChecks.problems(staffMembers, healthChecks, trainingAttendees, trainingPlans, trainingItems,
                 trainingSessions, c.from(), day);
+        // 期间内的有因启动自查（主体责任规定第十九条），只列出来，不改结论
         List<String> details = new ArrayList<>(people);
+        causeChecks.findByHappenedOnBetweenOrderByIdDesc(c.from(), c.to()).stream().filter(k -> k.getStatus() != com.cosmetic.scm.domain.CauseCheckStatus.CANCELLED)
+                .forEach(k -> details.add("有因启动自查 " + k.getCheckNo() + "：" + k.getCause().getLabel() + "，" + k.getStatus().getLabel()));
         details.addAll(byCat.entrySet().stream().sorted(Map.Entry.comparingByKey()).map(e -> e.getKey() + " " + e.getValue() + " 份").toList());
         String docsText = active.isEmpty() ? "系统里还没有在用的受控文件，制度都还没有登记。" : "在用受控文件 " + active.size() + " 份。";
         String peopleText = people.isEmpty() ? "从业人员健康检查、上岗考核和培训计划没有发现问题。" : "从业人员健康和培训 " + people.size() + " 处要注意。";
@@ -1160,31 +1170,76 @@ public class GmpEvidenceService {
         return gaps;
     }
 
-    private Evidence complaintsCheck(Ctx c, List<Complaint> cs) {
-        List<String> late = cs.stream().filter(x -> x.getStatus() == CaseStatus.OPEN && x.getReceivedDate().plusDays(COMPLAINT_OPEN_DAYS).isBefore(c.today()))
-                .map(x -> x.getComplaintNo() + "：" + x.getReceivedDate() + " 收到，超过 " + COMPLAINT_OPEN_DAYS + " 天还没关闭").toList();
-        return late.isEmpty()
-                ? new Evidence(22, "OK", "期间内投诉 " + cs.size() + " 件，没有超过 " + COMPLAINT_OPEN_DAYS + " 天还没处理完的。", List.of())
-                : new Evidence(22, "WARN", "期间内投诉 " + cs.size() + " 件，" + late.size() + " 件超过 " + COMPLAINT_OPEN_DAYS + " 天还没关闭。", limit(late));
+    /**
+     * 第 22 项：指定的处理人，期间内投诉的调查、评价和是否拖太久。没有调查记录就关闭的只会是 V72 以前的，请人工核对当时的记录，不算问题。
+     */
+    private Evidence complaintsCheck(Ctx c, List<Complaint> cs, List<com.cosmetic.scm.complaint.VigilanceStaff> handlers) {
+        List<String> problems = new ArrayList<>();
+        if (handlers.isEmpty()) {
+            problems.add("没有指定投诉处理人员");
+        }
+        cs.stream().filter(x -> x.getStatus() == CaseStatus.OPEN && x.getReceivedDate().plusDays(COMPLAINT_OPEN_DAYS).isBefore(c.today()))
+                .forEach(x -> problems.add(x.getComplaintNo() + "：" + x.getReceivedDate() + " 收到，超过 " + COMPLAINT_OPEN_DAYS + " 天还没关闭"));
+        List<String> details = new ArrayList<>(problems);
+        handlers.forEach(h -> details.add("投诉处理人员 " + h.getPersonName() + "，" + h.getStartedOn() + " 起"));
+        long legacy = cs.stream().filter(x -> x.getStatus() == CaseStatus.CLOSED && x.getInvestigatedAt() == null).count();
+        if (legacy > 0) {
+            details.add(legacy + " 件关闭时系统还没有调查和评价记录，请人工核对当时的记录");
+        }
+        long related = cs.stream().filter(x -> x.getRelation() == com.cosmetic.scm.domain.CauseRelation.RELATED).count();
+        String summary = "期间内投诉 " + cs.size() + " 件，质量部门评价和产品质量有关的 " + related + " 件";
+        return problems.isEmpty()
+                ? new Evidence(22, "OK", summary + "，没有超过 " + COMPLAINT_OPEN_DAYS + " 天还没处理完的。处理人员的知识和人数是否够用请人工核对。", limit(details))
+                : new Evidence(22, "WARN", summary + "，" + problems.size() + " 处要注意。", limit(details));
     }
 
-    private Evidence adverse(List<Complaint> cs) {
+    /**
+     * 第 23 项：监测部门和人员，上报时限，监测记录是否完整，严重和较大社会影响的自查报告（《化妆品不良反应监测管理办法》第十三、二十三、二十四、二十六条）。
+     */
+    private Evidence adverse(List<Complaint> cs, List<com.cosmetic.scm.complaint.VigilanceStaff> monitors, LocalDate asOf) {
         List<Complaint> ad = cs.stream().filter(x -> x.getCategory() == ComplaintCategory.ADVERSE).toList();
         List<String> problems = new ArrayList<>();
+        if (departments.findByActiveTrueOrderByNameAsc().stream().noneMatch(d -> OrgService.parseFunctions(d.getFunctions()).contains(com.cosmetic.scm.domain.OrgFunction.ADVERSE))) {
+            problems.add("没有负责投诉和不良反应监测的部门（在“组织机构”里登记）");
+        }
+        if (monitors.isEmpty()) {
+            problems.add("没有指定不良反应监测人员");
+        }
         int pending = 0;
+        int late = 0;
         for (Complaint x : ad) {
-            LocalDate due = AdverseReportRule.deadline(x.getReceivedDate(), x.getSeverity());
+            LocalDate due = com.cosmetic.scm.complaint.ComplaintService.reportDeadline(x);
             if (x.getReportedDate() == null) {
                 pending++;
                 problems.add(x.getComplaintNo() + "：" + x.getReceivedDate() + " 收到，还没上报，截止日 " + due);
             } else if (x.getReportedDate().isAfter(due)) {
+                late++;
                 problems.add(x.getComplaintNo() + "：迟报，截止日 " + due + "，上报日期 " + x.getReportedDate());
             }
         }
+        Map<Long, CauseCheck> checks = causeChecks.findAllById(ad.stream().map(Complaint::getCauseCheckId).filter(java.util.Objects::nonNull).distinct().toList())
+                .stream().filter(k -> k.getStatus() != com.cosmetic.scm.domain.CauseCheckStatus.CANCELLED).collect(Collectors.toMap(CauseCheck::getId, k -> k));
+        for (Complaint x : ad) {
+            List<String> missing = com.cosmetic.scm.complaint.ComplaintChecks.missingRecord(x);
+            if (!missing.isEmpty()) {
+                problems.add(x.getComplaintNo() + "：监测记录缺" + String.join("、", missing));
+            }
+            if (com.cosmetic.scm.complaint.ComplaintChecks.needsCauseCheck(x)) {
+                LocalDate due = com.cosmetic.scm.complaint.ComplaintChecks.analysisDeadline(x);
+                CauseCheck k = x.getCauseCheckId() == null ? null : checks.get(x.getCauseCheckId());
+                if (k == null) {
+                    problems.add(x.getComplaintNo() + "：" + x.getSeverity().getLabel() + "，还没有启动自查，自查报告截止日 " + due);
+                } else if ((k.getAuthorityOn() == null ? asOf : k.getAuthorityOn()).isAfter(due)) {
+                    problems.add(x.getComplaintNo() + "：自查报告 " + k.getCheckNo() + (k.getAuthorityOn() == null ? " 逾期没有报送" : " " + k.getAuthorityOn() + " 报送，晚于截止日") + "，截止日 " + due);
+                }
+            }
+        }
+        List<String> details = new ArrayList<>(problems);
+        monitors.forEach(m -> details.add("不良反应监测人员 " + m.getPersonName() + "，" + m.getStartedOn() + " 起"));
         String summary = "期间内不良反应 " + ad.size() + " 件，";
         return problems.isEmpty()
-                ? new Evidence(23, "OK", summary + "均按时上报。", List.of())
-                : new Evidence(23, "WARN", summary + pending + " 件还没上报，迟报 " + (problems.size() - pending) + " 件。", limit(problems));
+                ? new Evidence(23, "OK", summary + "均按时上报，监测记录完整。监测机构和人员是否和产品品种、数量相适应请人工核对。", limit(details))
+                : new Evidence(23, "WARN", summary + pending + " 件还没上报，迟报 " + late + " 件，共 " + problems.size() + " 处要注意。", limit(details));
     }
 
     /**

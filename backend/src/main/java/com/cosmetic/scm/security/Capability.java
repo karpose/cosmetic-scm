@@ -33,6 +33,9 @@ public enum Capability {
     /** 管理员、质量检验、质量安全负责人可查看、登记和导出从业人员健康和培训档案（含个人健康信息）。 */
     VIEW_STAFF_FILE("ROLE_ADMIN", "ROLE_QA", "ROLE_QSO"),
 
+    /** 管理员、销售、质量检验、质量安全负责人可查看和导出发生不良反应者的信息和诊疗情况（消费者个人健康信息）。 */
+    VIEW_ADVERSE_PERSON("ROLE_ADMIN", "ROLE_SALES", "ROLE_QA", "ROLE_QSO"),
+
     /** 只有管理员可导出账号、提醒发送记录等管理台账。 */
     ADMIN_LEDGER("ROLE_ADMIN");
 

@@ -44,8 +44,8 @@ class GmpEvidenceTest {
     @Test
     void adverseIncludesLateReportsOnlyAfterDeadline() {
         LocalDate day = time.today().minusDays(60);
-        var reports = java.util.stream.IntStream.of(7, 8, 30, 31, 0)
-                .mapToObj(days -> new Object[]{"TEST-" + days, day, days < 10 ? "SERIOUS" : "NORMAL",
+        var reports = java.util.stream.IntStream.of(15, 16, 30, 31, 0)
+                .mapToObj(days -> new Object[]{"TEST-" + days, day, days < 20 ? "SERIOUS" : "NORMAL",
                         days == 0 ? null : day.plusDays(days), day.atStartOfDay()}).toList();
         db.batchUpdate("""
                     insert into complaint (complaint_no, received_date, channel, item_id, category, severity,
@@ -55,7 +55,9 @@ class GmpEvidenceTest {
         var result = item(23, day);
         assertThat(result.level()).isEqualTo("WARN");
         assertThat(result.summary()).contains("1 件还没上报", "迟报 2 件");
-        assertThat(result.details().toString()).contains("TEST-8：迟报", "TEST-31：迟报").doesNotContain("TEST-7：", "TEST-30：");
+        assertThat(result.details().toString()).contains("TEST-16：迟报", "TEST-31：迟报").doesNotContain("TEST-15：迟报", "TEST-30：迟报")
+                // 监测记录和自查报告也核对
+                .contains("TEST-15：监测记录缺报告者信息", "TEST-15：严重，还没有启动自查").doesNotContain("TEST-30：严重");
         // 只有迟报，没有待报，也应警告。
         db.update("update complaint set received_date = ? where complaint_no = 'TEST-0'", day.minusDays(1));
         assertThat(item(23, day).level()).isEqualTo("WARN");

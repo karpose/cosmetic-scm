@@ -3,7 +3,7 @@
     <div class="page-head">
       <div>
         <h2>GMP 自查</h2>
-        <p>按《化妆品生产质量管理规范检查要点（委托生产版）》24 项逐项自查：关键项目 1 项、其他重点项目 8 项、一般项目 15 项。系统能核对的项目给出自动核对结果，结论按判定原则自动算出；存在瑕疵或不符合的要转 CAPA，由另一位质量安全负责人签批。每年至少做一次。</p>
+        <p>按《化妆品生产质量管理规范检查要点（委托生产版）》24 项逐项自查：关键项目 1 项、其他重点项目 8 项、一般项目 15 项。系统能核对的项目给出自动核对结果，结论按判定原则自动算出；存在瑕疵或不符合的要转 CAPA，由另一位质量安全负责人签批。每年至少做一次。抽检不合格、严重不良反应等情形要另外做<router-link to="/quality-events?tab=causeChecks">有因启动自查</router-link>。</p>
       </div>
       <div class="toolbar">
         <el-button :loading="loader.loading.value" @click="load">刷新</el-button>

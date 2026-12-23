@@ -10,6 +10,7 @@ public enum CapaSource {
     SUPERVISION("受托生产监督"),
     /** 召回演练没达标。列宽 12，名字不能再长 */
     RECALL_DRILL("召回演练"),
+    CAUSE_CHECK("有因启动自查"),
     OTHER("其他");
 
     private final String label;

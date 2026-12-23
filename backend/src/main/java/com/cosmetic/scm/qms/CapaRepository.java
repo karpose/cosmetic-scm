@@ -20,6 +20,8 @@ public interface CapaRepository extends JpaRepository<Capa, Long> {
 
     List<Capa> findByDeviationId(Long deviationId);
 
+    List<Capa> findBySourceTypeAndSourceNoInOrderById(com.cosmetic.scm.domain.CapaSource sourceType, Collection<String> sourceNos);
+
     List<Capa> findByStatusIn(Collection<CapaStatus> statuses);
 
     /** 状态流转前先锁行：并发时第二个请求排队，读到新状态后按业务规则拒绝。只在写事务里用。 */
