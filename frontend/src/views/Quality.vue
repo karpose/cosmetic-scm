@@ -78,7 +78,7 @@
           <template #default="{ row }">
             <div class="toolbar">
               <router-link v-if="row.sourceType === 'PO' && Number(row.onHand) > 0" to="/supplier-returns" class="small">发起退供</router-link>
-              <router-link v-if="row.closureState !== 'CLOSED'" to="/deviations" class="small">偏差管理</router-link>
+              <router-link v-if="row.closureState !== 'CLOSED'" to="/qms" class="small">偏差管理</router-link>
               <router-link v-if="Number(row.onHand) > 0" to="/inventory-ops" class="small">报废清零</router-link>
             </div>
           </template>

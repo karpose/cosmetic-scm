@@ -327,11 +327,12 @@ class NumbersGroundTruthTest {
         var other = new DashboardService.Todo("RETURN", "退货待处置", "warn", "乙", "—", "说明", "/returns");
         var many = new java.util.ArrayList<DashboardService.Todo>(java.util.Collections.nCopies(35, todo));
         many.add(other);
-        var shown = DashboardService.forDisplay(new DashboardService.Summary(null, many, List.of(), many.size()));
-        assertThat(shown.todoTotal()).isEqualTo(36);
-        assertThat(shown.todos()).hasSize(32);
-        assertThat(shown.todos().get(30).kind()).isEqualTo("MORE");
-        assertThat(shown.todos().get(30).title()).isEqualTo("还有 5 条");
-        assertThat(shown.todos().get(31).kind()).isEqualTo("RETURN");
+        var shown = DashboardService.shown(new DashboardService.Summary(null, many, List.of(), many.size()), "QC"::equals);
+        assertThat(shown).hasSize(32);
+        assertThat(shown.get(30).kind()).isEqualTo("MORE");
+        assertThat(shown.get(30).title()).isEqualTo("还有 5 条");
+        assertThat(shown.get(30).mine()).isTrue();
+        assertThat(shown.get(31).kind()).isEqualTo("RETURN");
+        assertThat(shown.get(31).mine()).isFalse();
     }
 }

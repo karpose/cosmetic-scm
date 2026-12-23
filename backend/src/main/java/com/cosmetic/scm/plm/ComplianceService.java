@@ -126,7 +126,11 @@ public class ComplianceService {
     /** 这个配方版本还缺什么（放行开关打开时用）。安全评估和标签必须有，功效依据不是每个产品都要。 */
     @Transactional(readOnly = true)
     public List<String> missingFor(Long fgItemId, Long versionId) {
-        List<ComplianceDoc> mine = docs.findByFgItemIdInAndStatusIn(List.of(fgItemId), List.of(ComplianceDocStatus.APPROVED, ComplianceDocStatus.PENDING));
+        return missingIn(docs.findByFgItemIdInAndStatusIn(List.of(fgItemId), List.of(ComplianceDocStatus.APPROVED, ComplianceDocStatus.PENDING)), versionId);
+    }
+
+    /** 投产准备（生产模块）也用：静态，不用注入这个服务。mine 是一个成品已签批和待签批的资料。 */
+    public static List<String> missingIn(List<ComplianceDoc> mine, Long versionId) {
         List<String> out = new ArrayList<>();
         for (ComplianceDocType t : List.of(ComplianceDocType.SAFETY, ComplianceDocType.LABEL)) {
             if (!"OK".equals(state(mine, t, versionId))) {

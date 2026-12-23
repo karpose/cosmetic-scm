@@ -35,12 +35,47 @@
 
     <el-tabs v-model="tab" class="seg">
       <el-tab-pane label="生产与委托单" name="orders" />
+      <el-tab-pane label="投产准备" name="readiness" />
       <el-tab-pane :label="`委外寄售料账（${consignment.length}）`" name="consignment" />
       <el-tab-pane :label="`物料超耗与平衡（${overuseCount}）`" name="variance" />
       <el-tab-pane label="工厂收率对比" name="efficiency" />
     </el-tabs>
 
-    <el-card v-if="tab === 'consignment'" shadow="never" body-style="padding:0 0 8px">
+    <el-card v-if="tab === 'readiness'" shadow="never" body-style="padding:0 0 8px">
+      <template #header>
+        <div class="filters">
+          <el-input v-model="rt.keyword.value" aria-label="搜索投产准备" placeholder="搜索单号、生产方、成品" clearable />
+          <el-switch v-model="onlyOpen" active-text="只看没准备好的" aria-label="只看没准备好的" />
+        </div>
+      </template>
+      <LoadError v-if="readyListError" :message="readyListError" :loading="readyListLoading" @retry="loadReadyList" />
+      <el-table v-else :data="rt.paged.value" v-loading="readyListLoading" row-key="moId" scrollbar-tabindex="0"
+                :empty-text="onlyOpen && readyList.length ? '没完工的生产单都准备好了' : '没有未完工的生产单'">
+        <el-table-column type="expand">
+          <template #default="{ row }"><div class="expand"><ReadinessList :view="row" /></div></template>
+        </el-table-column>
+        <el-table-column label="生产单" min-width="170">
+          <template #default="{ row }">
+            <span class="mono">{{ row.moNo }}</span>
+            <div class="muted small">{{ row.fgName }}<template v-if="narrow"> · {{ row.factoryName }}</template></div>
+            <div v-if="narrow" class="small">{{ openText(row) }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="!narrow" prop="factoryName" label="生产方" min-width="120" />
+        <el-table-column v-if="!narrow" label="状态" width="100"><template #default="{ row }"><StatusTag :status="row.status" :label="row.statusLabel" /></template></el-table-column>
+        <el-table-column v-if="!narrow" label="计划日期" width="120"><template #default="{ row }"><span class="mono">{{ row.plannedDate }}</span></template></el-table-column>
+        <el-table-column label="会卡在" width="130">
+          <template #default="{ row }">
+            <el-tag v-if="row.openCount" :type="row.gate ? 'danger' : 'warning'" size="small" disable-transitions>{{ row.gateLabel || '只是提醒' }}</el-tag>
+            <el-tag v-else type="success" size="small" disable-transitions>已就绪</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="!narrow" label="没准备好的" min-width="240"><template #default="{ row }">{{ openText(row) || '—' }}</template></el-table-column>
+      </el-table>
+      <ListPager v-model:page="rt.page.value" v-model:size="rt.size.value" :total="rt.total.value" />
+    </el-card>
+
+    <el-card v-else-if="tab === 'consignment'" shadow="never" body-style="padding:0 0 8px">
       <template #header>
         <div class="filters">
           <el-input v-model="ct.keyword.value" placeholder="搜索受托厂、寄存仓、物料、批号" clearable />
@@ -206,20 +241,12 @@
           <el-form-item label="计划数量"><el-input-number id="mo-qty" v-model="create.plannedQty" :min="1" :precision="0" :controls="false" style="width:100%" /></el-form-item>
           <el-form-item label="计划日期"><el-date-picker id="mo-date" v-model="create.plannedDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
         </div>
-        <el-alert v-if="licenseMissing.length" type="error" :closable="false" show-icon style="margin-bottom:8px"
-                  :title="`${factory.name} 的生产许可项目没有标注具备${licenseMissing.join('、')}化妆品生产条件，不能生产这个成品`"
-                  description="许可证上已有标注的，请先在“主数据 → 往来单位”给这家工厂勾上；成品类别标错的，请改成品主数据。" />
-        <template v-if="contract?.applicable">
-          <el-alert v-if="!contract.covered" :type="contract.required ? 'error' : 'warning'" :closable="false" show-icon
-                    :title="contract.required ? '没有覆盖这个成品的有效委托生产合同，不能下委托单' : '没有覆盖这个成品的有效委托生产合同'"
-                    :description="contract.required ? '请先在“委托合同”页登记合同，由质量安全负责人签批。' : '可以保存，但会记入审计并在总览提醒。请在“委托合同”页登记合同，由质量安全负责人签批。'" />
-          <p v-else class="muted small">依据委托生产合同 {{ contract.contractNo }}（{{ contract.validTo }} 到期）</p>
-          <el-alert v-if="contract.mismatches.length" type="warning" :closable="false" show-icon title="合同约定的物料采购分工和 BOM 不一致" :description="contract.mismatches.join('；')" style="margin-top:8px" />
-        </template>
+        <ReadinessList v-if="ready" :view="ready" />
+        <p v-if="readyFailed" class="muted small">投产准备没有查出来，保存时系统会再核对。</p>
       </el-form>
       <template #footer>
         <el-button @click="create.visible = false">取消</el-button>
-        <el-button type="primary" :loading="create.saving" :disabled="contractBlocked || licenseMissing.length > 0" @click="submitCreate">保存</el-button>
+        <el-button type="primary" :loading="create.saving" :disabled="readyLoading || ready?.gate === 'ORDER'" @click="submitCreate">保存</el-button>
       </template>
     </el-dialog>
 
@@ -240,6 +267,7 @@
           <el-button size="small" @click="openSupplement(detail.data)">生产补料（超耗领料）</el-button>
           <el-button size="small" @click="openReturn(detail.data)">生产余料退库</el-button>
         </div>
+        <ReadinessList v-if="detail.ready" :view="detail.ready" style="margin-top:12px" />
         <p v-if="detail.data.mo.status === 'PLANNED'" class="muted small">下表是按“先到期先出”从自有仓已放行库存中预分配的批次，点“确认发料”后才实际扣减。</p>
         <el-table :data="detail.data.requirements" size="small" style="margin-top:12px">
           <el-table-column label="物料" min-width="140"><template #default="{ row }">{{ row.itemName }} <div class="muted small mono">{{ row.itemCode }}</div></template></el-table-column>
@@ -325,7 +353,8 @@
         </template>
         <div v-if="detail.mode === 'issue' && detail.data.mo.status === 'PLANNED'" class="toolbar" style="margin-top:16px;justify-content:flex-end">
           <el-alert v-if="shortage" type="error" :closable="false" title="有物料可用库存不足，请先收货并完成检验放行。" />
-          <el-button type="primary" :disabled="shortage" :loading="detail.saving" @click="submitIssue">确认发料</el-button>
+          <el-alert v-if="issueBlocked" type="error" :closable="false" title="投产准备里有不能发料的项，处理后再发料。" />
+          <el-button type="primary" :disabled="shortage || issueBlocked" :loading="detail.saving" @click="submitIssue">确认发料</el-button>
         </div>
       </template>
     </el-drawer>
@@ -446,6 +475,7 @@ import BatchNo from '../components/BatchNo.vue'
 import StatusTag from '../components/StatusTag.vue'
 import AttachmentList from '../components/AttachmentList.vue'
 import BatchRecord from '../components/BatchRecord.vue'
+import ReadinessList from '../components/ReadinessList.vue'
 import ExportButton from '../components/ExportButton.vue'
 import ListCapHint from '../components/ListCapHint.vue'
 import { useAuth } from '../stores/auth'
@@ -457,7 +487,8 @@ import { latestOnly } from '../utils/latest'
 const auth = useAuth()
 const route = useRoute()
 const rd = useRefData()
-const VALID_TABS = new Set(['orders', 'consignment', 'variance', 'efficiency'])
+const narrow = window.innerWidth < 640
+const VALID_TABS = new Set(['orders', 'readiness', 'consignment', 'variance', 'efficiency'])
 const tab = ref(VALID_TABS.has(route.query.tab) ? route.query.tab : 'orders')
 const orders = ref([])
 const consignment = ref([])
@@ -486,13 +517,33 @@ const consignmentHasPrice = computed(() => consignment.value.some((r) => r.value
 const varianceHasPrice = computed(() => variances.value.some((r) => r.varianceCost != null))
 const overuseCount = computed(() => varianceMeta.value.overuseCount)
 const varianceCapped = computed(() => varianceMeta.value.orderCount > varianceMeta.value.recentOrderCount)
+
+// 投产准备清单只在打开页签时查
+const readyList = ref([])
+const readyListLoading = ref(false)
+const readyListError = ref('')
+const onlyOpen = ref(true)
+const rt = usePaged(readyList, { match: textMatch('moNo', 'factoryName', 'fgName', 'fgCode'), extra: (r) => !onlyOpen.value || r.openCount > 0 })
+const openText = (row) => row.checks.filter((c) => !c.ok).map((c) => c.title).join('、')
+async function loadReadyList() {
+  readyListLoading.value = true
+  readyListError.value = ''
+  try {
+    readyList.value = await http.get('/mfg-orders/readiness/open')
+  } catch (e) {
+    readyListError.value = e.message
+  } finally {
+    readyListLoading.value = false
+  }
+}
+watch(tab, (v) => { if (v === 'readiness') loadReadyList() }, { immediate: true })
 const canCreate = computed(() => auth.hasAny('ADMIN', 'PRODUCTION'))
 const canOperate = computed(() => auth.hasAny('ADMIN', 'PRODUCTION', 'WAREHOUSE'))
 const canCancel = computed(() => auth.hasAny('ADMIN', 'PRODUCTION'))
 const canReview = computed(() => auth.hasAny('ADMIN', 'PRODUCTION'))
 
 const create = reactive({ visible: false, saving: false, factoryId: null, fgItemId: null, plannedQty: null, plannedDate: today() })
-const detail = reactive({ visible: false, saving: false, mode: 'view', data: null, trail: null })
+const detail = reactive({ visible: false, saving: false, mode: 'view', data: null, trail: null, ready: null })
 const sup = reactive({ visible: false, saving: false, moId: null, moNo: '', items: [], itemId: null, qty: null, reason: '' })
 const ret = reactive({ visible: false, saving: false, moId: null, moNo: '', picks: [], pickKey: '', batchId: null, warehouseId: null, maxQty: null, qty: null, reason: '' })
 const done = reactive({
@@ -501,30 +552,30 @@ const done = reactive({
 })
 
 const factory = computed(() => rd.s.partners.find((p) => p.id === create.factoryId))
-// 委托生产合同：选了受托厂和成品就核对；默认只提醒，打开开关后没有合同不能保存
-const contract = ref(null)
-const contractReq = latestOnly()
-// 眼部护肤类、儿童护肤类成品：生产企业的许可项目要标注具备相应生产条件，后端保存时也拦
-const fgOfCreate = computed(() => rd.item(create.fgItemId))
 const factoryMarks = computed(() => [factory.value?.licenseEyeCare && '眼部护肤类', factory.value?.licenseChildCare && '儿童护肤类'].filter(Boolean).join('、'))
-const licenseMissing = computed(() => {
-  const f = factory.value
-  const g = fgOfCreate.value
-  if (!f || !g) return []
-  return [g.eyeCare && !f.licenseEyeCare && '眼部护肤类', g.childCare && !f.licenseChildCare && '儿童护肤类'].filter(Boolean)
-})
-const contractBlocked = computed(() => !!contract.value?.applicable && !contract.value.covered && contract.value.required)
+// 投产准备：选了生产方和成品就把下单、发料、放行各步会核对的前提一次列出来，不能下单的不让保存
+const ready = ref(null)
+const readyLoading = ref(false)
+const readyFailed = ref(false)
+const readyReq = latestOnly()
 watch(() => [create.visible, create.factoryId, create.fgItemId], async ([visible, factoryId, fgItemId]) => {
-  const current = contractReq()
-  contract.value = null
-  if (!visible || !factoryId || !fgItemId || factory.value?.kind !== 'OEM') return
+  const current = readyReq()
+  ready.value = null
+  readyFailed.value = false
+  readyLoading.value = false
+  if (!visible || !factoryId || !fgItemId) return
+  readyLoading.value = true
   try {
-    const r = await http.get('/oem-contracts/check', { params: { factoryId, fgItemId }, silent: true })
-    if (current()) contract.value = r
+    const r = await http.get('/mfg-orders/readiness', { params: { factoryId, fgItemId }, silent: true })
+    if (current()) ready.value = r
   } catch {
     // 核对失败不挡下单，后端保存时还会再核对
+    if (current()) readyFailed.value = true
+  } finally {
+    if (current()) readyLoading.value = false
   }
 })
+const issueBlocked = computed(() => detail.ready?.gate === 'ISSUE')
 const shortage = computed(() => (detail.data?.requirements || []).some((r) => Number(r.shortQty) > 0))
 // 没有申报留样时，入库数量随实际产量变化，直到用户手工修改。
 const receivedQty = computed({
@@ -599,13 +650,16 @@ async function cancelOrder(row) {
 const detailReq = latestOnly()
 async function openDetail(row, mode = 'view') {
   const current = detailReq()
-  Object.assign(detail, { visible: true, mode, data: null, trail: null })
-  const [d, trail] = await Promise.all([
-    http.get(`/mfg-orders/${row.id}`), row.moType === 'OEM' ? http.get(`/mfg-orders/${row.id}/oem`) : null, rd.ready()
+  Object.assign(detail, { visible: true, mode, data: null, trail: null, ready: null })
+  const unfinished = row.status === 'PLANNED' || row.status === 'ISSUED'
+  const [d, trail, ready] = await Promise.all([
+    http.get(`/mfg-orders/${row.id}`), row.moType === 'OEM' ? http.get(`/mfg-orders/${row.id}/oem`) : null,
+    unfinished ? http.get(`/mfg-orders/${row.id}/readiness`, { silent: true }).catch(() => null) : null, rd.ready()
   ])
   if (!current()) return
   detail.data = d
   detail.trail = trail
+  detail.ready = ready
 }
 
 function openSupplement(d) {
@@ -799,6 +853,7 @@ onMounted(() => Promise.all([load(), rd.load()]))
 </script>
 
 <style scoped>
+.expand { padding: 4px 16px; }
 .cap-hint { margin: 8px 16px 0; }
 .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
 .kpi-card { padding: 14px 16px; border-radius: 14px; background: var(--lg-fill); border: 1px solid var(--lg-stroke); display: grid; gap: 4px; }

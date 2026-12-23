@@ -20,6 +20,8 @@ public interface ProductFilingRepository extends JpaRepository<ProductFiling, Lo
 
     List<ProductFiling> findByFgItemIdInAndStatus(java.util.Collection<Long> fgItemIds, FilingStatus status);
 
+    List<ProductFiling> findByFgItemIdInAndStatusIn(java.util.Collection<Long> fgItemIds, java.util.Collection<FilingStatus> statuses);
+
     List<ProductFiling> findByStatus(FilingStatus status);
 
     List<ProductFiling> findByStatusOrderById(FilingStatus status);

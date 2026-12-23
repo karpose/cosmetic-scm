@@ -66,6 +66,10 @@ public class GoLiveService {
     private final com.cosmetic.scm.oemcontract.OemContractRepository oemContracts;
     private final com.cosmetic.scm.oemcontract.OemContractProductRepository oemContractProducts;
     private final com.cosmetic.scm.plm.DocControlService docControl;
+    private final com.cosmetic.scm.qms.LegalRepRepository legalReps;
+    private final com.cosmetic.scm.qms.OrgDepartmentRepository departments;
+    private final com.cosmetic.scm.complaint.VigilanceStaffRepository vigilanceStaff;
+    private final com.cosmetic.scm.staff.StaffMemberRepository staff;
 
     @Value("${scm.demo-data:false}")
     private boolean demoData;
@@ -200,6 +204,7 @@ public class GoLiveService {
         var qsoNow = qsoAppointments.findFirstByStatus(com.cosmetic.scm.domain.AppointmentStatus.ACTIVE);
         c.add(qsoNow.isPresent() ? new Check(g, "质量安全负责人任职", "OK", qsoNow.get().getPersonName() + "，" + qsoNow.get().getAppointedOn() + " 任职", "/qso")
                 : new Check(g, "质量安全负责人任职", "WARN", "还没有登记生效的质量安全负责人任职档案（专业、经验、任命文件）", "/qso"));
+        organization(c, g);
         // 检查要点要求建立的制度：可选的（提供物料时才要）不算缺
         List<com.cosmetic.scm.plm.ProcedureCoverage.Row> procs = docControl.procedureCoverage();
         List<String> missing = procs.stream().filter(r -> !r.optional() && r.state() != com.cosmetic.scm.plm.ProcedureCoverage.State.ESTABLISHED).map(r -> r.label()).toList();
@@ -213,6 +218,26 @@ public class GoLiveService {
                         + lastCheck.get().getConclusion().getLabel(), "/self-checks")
                 : new Check(g, "年度 GMP 自查", "WARN", lastCheck.isEmpty() ? "还没有按检查要点（委托生产版）做过自查，上线后一年内要做一次"
                         : "最近一次自查已超过 12 个月", "/self-checks"));
+    }
+
+    /** 法定代表人、部门、投诉和监测人员、从业人员档案：平时用不到，真出了严重不良反应或迎检时才发现没登记，流程走不下去。 */
+    private void organization(List<Check> c, String g) {
+        boolean rep = legalReps.findFirstByStatus(com.cosmetic.scm.domain.AppointmentStatus.ACTIVE).isPresent();
+        c.add(rep ? new Check(g, "法定代表人", "OK", "已登记", "/org")
+                : new Check(g, "法定代表人", "WARN", "还没有登记。有因启动自查、质量安全负责人报告和年度自查都要向法定代表人报告，没有登记走不完", "/org"));
+        var active = departments.findByActiveTrueOrderByNameAsc();
+        var covered = active.stream().flatMap(d -> com.cosmetic.scm.qms.OrgService.parseFunctions(d.getFunctions()).stream()).collect(Collectors.toSet());
+        String uncovered = java.util.Arrays.stream(com.cosmetic.scm.domain.OrgFunction.values()).filter(f -> f.isRequired() && !covered.contains(f))
+                .map(com.cosmetic.scm.domain.OrgFunction::getLabel).collect(Collectors.joining("、"));
+        c.add(uncovered.isEmpty() ? new Check(g, "部门和职责", "OK", active.size() + " 个部门，关键环节都有负责部门", "/org")
+                : new Check(g, "部门和职责", "WARN", "还没有负责部门的关键环节：" + uncovered, "/org"));
+        var duties = vigilanceStaff.findByEndedOnIsNullOrderById().stream().map(com.cosmetic.scm.complaint.VigilanceStaff::getDuty).collect(Collectors.toSet());
+        String noDuty = java.util.Arrays.stream(com.cosmetic.scm.domain.VigilanceDuty.values()).filter(d -> !duties.contains(d))
+                .map(com.cosmetic.scm.domain.VigilanceDuty::getLabel).collect(Collectors.joining("、"));
+        c.add(noDuty.isEmpty() ? new Check(g, "投诉和不良反应人员", "OK", "投诉处理、不良反应监测都已指定人员", "/quality-events?tab=staff")
+                : new Check(g, "投诉和不良反应人员", "WARN", "还没有指定" + noDuty + "人员，投诉分派不下去", "/quality-events?tab=staff"));
+        c.add(staff.count() > 0 ? new Check(g, "从业人员档案", "OK", "已登记", "/staff")
+                : new Check(g, "从业人员档案", "WARN", "还没有登记，健康检查和上岗培训核对不了", "/staff"));
     }
 
     private void production(List<Check> c) {

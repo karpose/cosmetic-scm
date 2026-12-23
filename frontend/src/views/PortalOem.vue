@@ -206,8 +206,9 @@
       <el-form label-position="top" @submit.prevent>
         <el-form-item label="当前进度">
           <el-radio-group v-model="pg.stage">
-            <el-radio-button v-for="(v, k) in OEM_STAGES" :key="k" :value="k">{{ v }}</el-radio-button>
+            <el-radio-button v-for="(v, k) in OEM_STAGES" :key="k" :value="k" :disabled="waitingIssue && NEEDS_ISSUE.has(k)">{{ v }}</el-radio-button>
           </el-radio-group>
+          <div v-if="waitingIssue" class="muted small">品牌方还没有发料，生产中和检验中要等发料后才能回传。</div>
         </el-form-item>
         <el-form-item label="承诺交期（可选）"><el-date-picker v-model="pg.promiseDate" type="date" value-format="YYYY-MM-DD" :disabled-date="(d) => d < startOfToday" style="width:100%" /></el-form-item>
         <el-form-item :label="pg.stage === 'NOTE' ? '备注' : '说明（可选）'"><el-input v-model="pg.note" type="textarea" :rows="2" maxlength="300" placeholder="如：排在 3 号灌装线，预计周四开始灌装" /></el-form-item>
@@ -359,9 +360,12 @@ const startOfToday = startOfBusinessDay()
 // ---------- 回传进度 ----------
 const pg = reactive({ visible: false, saving: false, order: null, stage: 'CONFIRMED', promiseDate: null, note: '' })
 const NEXT = { CONFIRMED: 'SCHEDULED', SCHEDULED: 'PRODUCING', PRODUCING: 'TESTING', TESTING: 'TESTING' }
+const NEEDS_ISSUE = new Set(['PRODUCING', 'TESTING'])
+const waitingIssue = computed(() => pg.order?.status === 'PLANNED')
 
 function openProgress(o) {
-  Object.assign(pg, { visible: true, saving: false, order: o, stage: o.stage ? NEXT[o.stage] : 'CONFIRMED', promiseDate: o.promiseDate, note: '' })
+  const next = o.stage ? NEXT[o.stage] : 'CONFIRMED'
+  Object.assign(pg, { visible: true, saving: false, order: o, stage: o.status === 'PLANNED' && NEEDS_ISSUE.has(next) ? o.stage : next, promiseDate: o.promiseDate, note: '' })
 }
 
 async function submitProgress() {

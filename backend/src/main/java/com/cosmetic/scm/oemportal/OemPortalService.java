@@ -168,6 +168,10 @@ public class OemPortalService {
         if (req.promiseDate() != null && req.promiseDate().isBefore(time.today())) {
             throw new BizException("承诺交期不能早于今天");
         }
+        // 发料前的核对（召回停产、停止委托、注册证、生产一致性）都在品牌方发料时做，没发料就开工等于绕过去
+        if (mo.getStatus() == MoStatus.PLANNED && (req.stage() == OemStage.PRODUCING || req.stage() == OemStage.TESTING)) {
+            throw new BizException("品牌方还没有发料，不能回传“" + req.stage().getLabel() + "”。可以先回传“已排产”和承诺交期");
+        }
         if (req.stage() == OemStage.PRODUCING) {
             com.cosmetic.scm.recall.RecallStops.activeFor(recalls, mo.getFgItemId()).ifPresent(r -> {
                 throw new BizException("这个产品正在召回（" + r.getRecallNo() + "），品牌方已通知停止生产，不能回传“生产中”。恢复生产要等品牌方解除停产");

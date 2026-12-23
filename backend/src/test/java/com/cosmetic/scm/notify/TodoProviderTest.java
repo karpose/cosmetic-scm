@@ -10,6 +10,7 @@ import java.util.Set;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.dashboard.DashboardService;
 import com.cosmetic.scm.dashboard.TodoProvider;
+import com.cosmetic.scm.dashboard.TodoRouting;
 import com.cosmetic.scm.domain.Role;
 import com.cosmetic.scm.storage.StorageMonitorService;
 
