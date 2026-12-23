@@ -212,6 +212,15 @@ public class DeviationService {
         return d;
     }
 
+    /** 生产一致性审核不一致时自动生成（重大）：先控制风险，再查原因（主体责任规定第十七条）。 */
+    @Transactional
+    public Deviation createForConsistency(String reviewNo, LocalDate occurred, String title, String description) {
+        Deviation d = newDeviation(occurred, DeviationArea.PRODUCTION, DeviationLevel.MAJOR, title, description, time.today().plusDays(15));
+        deviations.save(d);
+        audit.log("登记偏差", d.getDeviationNo(), "生产一致性审核不一致自动生成，" + reviewNo + "：" + title, description);
+        return d;
+    }
+
     private Deviation newDeviation(LocalDate occurred, DeviationArea area, DeviationLevel level, String title, String description, LocalDate due) {
         Deviation d = new Deviation();
         d.setDeviationNo(docNo.next("DV", time.today()));

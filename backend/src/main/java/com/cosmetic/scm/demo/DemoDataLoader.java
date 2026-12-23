@@ -135,6 +135,7 @@ public class DemoDataLoader implements ApplicationRunner {
     private final SerialService serials;
     private final FormulaService formulas;
     private final FilingService filings;
+    private final com.cosmetic.scm.plm.ConsistencyReviewService consistency;
     private final DeviationService deviations;
     private final StorageMonitorService storageMonitor;
     private final TransportService transport;
@@ -290,6 +291,11 @@ public class DemoDataLoader implements ApplicationRunner {
         }
         as("qa1", () -> oemQsos.register(a3.id(), new com.cosmetic.scm.oemqso.OemQsoService.RegisterReq(
                 OEM_QSO, t.minusDays(500), "禾川任命文件（示例）")));
+
+        // 精华液在禾川首次生产前的一致性审核（主体责任规定第十七条）。面霜在自有工厂还没审核，总览提醒
+        var consistent = as("prod1", () -> consistency.create(new com.cosmetic.scm.plm.ConsistencyReviewService.CreateReq(serum.getId(), a3.id(),
+                "精华液工艺规程 HC-PP-001 第 2 版（示例）", "首次委托禾川生产（示例）")));
+        as("qso1", () -> consistency.review(consistent.id(), com.cosmetic.scm.plm.ConsistencyReviewService.allConform("与备案资料一致（示例）", DEMO_PASSWORD)));
 
         // ---------- 委托生产精华液：已放行并发货 ----------
         MoView mo1 = as("prod1", () -> production.create(new CreateMoReq(a3.id(), serum.getId(), new BigDecimal("10000"), t.minusDays(16))));

@@ -63,7 +63,7 @@ class TodoProviderTest {
     @Test
     void providersKeepTheOriginalDashboardOrder() {
         assertThat(providers).extracting(p -> p.getClass().getSimpleName()).containsExactly(
-                "RegulatoryTodoProvider", "PlmReviewTodoProvider", "FilingTodoProvider", "SalesRecordTodoProvider", "OrgTodoProvider", "StaffTodoProvider", "QsoTodoProvider",
+                "RegulatoryTodoProvider", "PlmReviewTodoProvider", "FilingTodoProvider", "ConsistencyTodoProvider", "SalesRecordTodoProvider", "OrgTodoProvider", "StaffTodoProvider", "QsoTodoProvider",
                 "OemContractTodoProvider", "OemSupervisionTodoProvider", "OemSupplyTodoProvider",
                 "StorageTodoProvider", "TransportTodoProvider", "BatchCorrectionTodoProvider", "RetainSiteTodoProvider", "RetainObservationTodoProvider",
                 "RecordTodoProvider", "RecallReportTodoProvider", "RecallDrillTodoProvider", "ComplaintTodoProvider", "CauseCheckTodoProvider", "SelfCheckTodoProvider", "PlmControlTodoProvider", "QualitySpecTodoProvider",
@@ -102,6 +102,8 @@ class TodoProviderTest {
         assertRoles("FILING_REVIEW", Role.QSO);
         assertRoles("FILING_FIX", Role.MASTER_DATA, Role.QA);
         assertRoles("ANNUAL_REPORT_DUE", Role.MASTER_DATA, Role.QA, Role.QSO);
+        assertRoles("CONSISTENCY_REVIEW", Role.QSO);
+        assertRoles("CONSISTENCY_DUE", Role.MASTER_DATA, Role.QA, Role.QSO);
         assertRoles("LABEL_MAKER", Role.MASTER_DATA, Role.QA, Role.QSO);
         assertRoles("FG_FACTORY_TEST", Role.MASTER_DATA, Role.QA, Role.QSO);
         assertRoles("VIGILANCE_STAFF", Role.ADMIN, Role.QA, Role.QSO);

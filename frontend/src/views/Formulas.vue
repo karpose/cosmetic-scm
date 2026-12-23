@@ -127,6 +127,7 @@
       </el-tab-pane>
 
       <el-tab-pane label="年度报告" name="annual" lazy><AnnualReportPane /></el-tab-pane>
+      <el-tab-pane label="生产一致性审核" name="consistency" lazy><ConsistencyPane /></el-tab-pane>
 
       <!-- ================= 工艺路线 ================= -->
       <el-tab-pane label="工艺路线" name="routing">
@@ -313,6 +314,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { CircleCheckFilled, WarningFilled } from '@element-plus/icons-vue'
 import http from '../api'
 import AnnualReportPane from '../components/AnnualReportPane.vue'
+import ConsistencyPane from '../components/ConsistencyPane.vue'
 import ExportButton from '../components/ExportButton.vue'
 import FilingReviewDialog from '../components/FilingReviewDialog.vue'
 import ListPager from '../components/ListPager.vue'
@@ -332,7 +334,7 @@ const NEXT = { REVIEWING: '审核', REJECTED: '整改', APPROVED: '登记提交'
 const auth = useAuth()
 const route = useRoute()
 const rd = useRefData()
-const tab = ref(['filings', 'annual', 'routing'].includes(route.query.tab) ? route.query.tab : 'versions')
+const tab = ref(['filings', 'annual', 'consistency', 'routing'].includes(route.query.tab) ? route.query.tab : 'versions')
 const canEdit = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA'))
 const canFile = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA', 'QA', 'QSO'))
 const canRoute = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA', 'PRODUCTION'))

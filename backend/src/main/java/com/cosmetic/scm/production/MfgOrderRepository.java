@@ -32,6 +32,25 @@ public interface MfgOrderRepository extends JpaRepository<MfgOrder, Long> {
             """)
     List<OemOrderSummary> summarizeOemOrders();
 
+    interface ProductionPair {
+        Long getFactoryId();
+        Long getFgItemId();
+        java.time.LocalDateTime getFirstIssuedAt();
+        Long getOpenCount();
+    }
+
+    /** 每个成品 × 生产方：首次投产（发料）时间和没完工的单数，自产和委托都算，取消的不算。 */
+    @Query("""
+            select m.factoryId as factoryId, m.fgItemId as fgItemId, min(m.issuedAt) as firstIssuedAt,
+                   sum(case when m.status in (com.cosmetic.scm.domain.MoStatus.PLANNED, com.cosmetic.scm.domain.MoStatus.ISSUED) then 1L else 0L end) as openCount
+            from MfgOrder m
+            where m.status <> com.cosmetic.scm.domain.MoStatus.CANCELLED
+            group by m.factoryId, m.fgItemId
+            """)
+    List<ProductionPair> summarizeProduction();
+
+    boolean existsByFgItemIdAndFactoryIdAndStatusIn(Long fgItemId, Long factoryId, Collection<MoStatus> statuses);
+
     List<MfgOrder> findTop300ByOrderByIdDesc();
 
     List<MfgOrder> findAllByOrderByIdDesc();

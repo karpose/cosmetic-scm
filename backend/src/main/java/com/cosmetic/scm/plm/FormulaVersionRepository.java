@@ -22,6 +22,8 @@ public interface FormulaVersionRepository extends JpaRepository<FormulaVersion, 
 
     boolean existsByFgItemIdAndStatusIn(Long fgItemId, Collection<FormulaStatus> statuses);
 
+    List<FormulaVersion> findByFgItemIdInAndStatus(Collection<Long> fgItemIds, FormulaStatus status);
+
     List<FormulaVersion> findByStatus(FormulaStatus status);
 
     List<FormulaVersion> findByChangeIdOrderById(Long changeId);
