@@ -1826,8 +1826,17 @@ test('质量标准：新建和修订、QSO 签批；有标准的成品要先录�
   await toast(page, '等待签批')
   await page.getByRole('dialog', { name: /^质量标准 QS/ }).getByRole('button', { name: '关闭', exact: true }).click()
 
-  // 新建：精华液 pH 5~7
-  await page.getByRole('button', { name: '新建标准' }).click()
+  // 精华液没有标准：总览提醒，“成品出厂检验”页签列在要处理的里；面霜待签批的标准已经标好
+  await page.getByRole('tab', { name: /成品出厂检验/ }).click()
+  const factoryPane = page.getByRole('tabpanel', { name: /成品出厂检验/ })
+  const serumRow = factoryPane.locator('.el-table__row').filter({ hasText: 'FG-SER-001' })
+  await expect(serumRow).toContainText('没有生效的质量标准')
+  await expect(factoryPane.locator('.el-table__row').filter({ hasText: 'FG-CRM-002' })).toContainText('待签批，已标出')
+  await expect(serumRow.getByRole('button', { name: '新建标准' })).toBeVisible()
+  await page.getByRole('tab', { name: '质量标准', exact: true }).click()
+
+  // 新建：精华液 pH 5~7，成品要勾出厂检验项目
+  await page.getByRole('button', { name: '新建标准' }).first().click()
   const cr = dialog(page, '新建质量标准')
   await cr.locator('.el-form-item').filter({ hasText: '物料' }).first().locator('.el-select').click()
   await page.keyboard.type('精华液')
@@ -1837,6 +1846,9 @@ test('质量标准：新建和修订、QSO 签批；有标准的成品要先录�
   await line.getByRole('textbox', { name: /名称/ }).fill('pH')
   await line.getByRole('spinbutton', { name: /下限/ }).fill('5')
   await line.getByRole('spinbutton', { name: /上限/ }).fill('7')
+  await cr.getByRole('button', { name: '提交签批' }).click()
+  await toast(page, '请勾出哪些是出厂检验项目')
+  await line.getByText('出厂检验项目', { exact: true }).click()
   await cr.getByRole('button', { name: '提交签批' }).click()
   await toast(page, '等待签批')
   const detail = page.getByRole('dialog', { name: /^质量标准 QS/ })
@@ -1887,7 +1899,10 @@ test('质量标准：新建和修订、QSO 签批；有标准的成品要先录�
   await expect(rel.locator('#rel-report')).toHaveValue(/^QI-/)
   await expect(rel.getByRole('button', { name: '签批', exact: true })).toBeEnabled()
   await rel.getByRole('button', { name: '取消' }).click()
-  // 检验结果导出
+  // 标出以后不再提醒；检验结果导出
+  await page.goto('/specs?tab=factory')
+  await expect(serumRow).toContainText('pH')
+  await expect(serumRow).not.toContainText('没有生效的质量标准')
   await page.goto('/specs')
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: '导出检验结果' }).click()
@@ -3642,7 +3657,7 @@ test('无障碍：所有页面 axe 无违规，侧栏可以用键盘走', async 
   await page.evaluate(() => localStorage.clear())
   await audit('/login')
   await login(page, 'admin', 'Admin@123456')
-  const pages = ['/', '/analytics', '/planning', '/purchase', '/compliance', '/stability', '/specs', '/specs?tab=oem', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
+  const pages = ['/', '/analytics', '/planning', '/purchase', '/compliance', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
     '/dealer-orders', '/integration', '/trace', '/quality-events', '/quality-events?tab=staff', '/quality-events?tab=causeChecks', '/quality-events?tab=drills', '/qms', '/qms?tab=retainSites', '/serials', '/audit', '/master', '/formulas', '/golive', '/users', '/notifications']
   for (const p of pages) await audit(p)
   // 深色单独算一遍对比度，抽业务最常用的几页

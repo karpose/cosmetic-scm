@@ -29,6 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class QualitySpecController {
 
     private final QualitySpecService specs;
+    private final FactoryTests factoryTests;
 
     @GetMapping("/specs")
     public List<SpecView> list() {
@@ -38,6 +39,12 @@ public class QualitySpecController {
     @GetMapping("/specs/summary")
     public QualitySpecService.SpecSummary summary() {
         return specs.summary();
+    }
+
+    /** 启用的成品有没有质量标准、标出了哪些出厂检验项目。 */
+    @GetMapping("/specs/factory-tests")
+    public FactoryTests.Overview factoryTests() {
+        return factoryTests.overview();
     }
 
     /** 没有生效标准时返回 204。 */

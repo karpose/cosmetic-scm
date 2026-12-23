@@ -138,6 +138,13 @@ class GmpEvidenceTest {
     @Test
     void oemQsoReviewUsesStatusRecordedAtRelease() {
         LocalDate day = time.today();
+        // 示例的精华液没有质量标准，放行时记下了；这里只看负责人审核，先当作出厂检验项目都核对过
+        assertThat(item(13, day).level()).isEqualTo("WARN");
+        assertThat(item(13, day).details().toString()).contains("放行时没有生效的质量标准");
+        db.update("update quality_decision set factory_test_status = null where stage = 'MARKET_RELEASE'");
+        assertThat(item(13, day).level()).isEqualTo("INFO");
+        assertThat(item(13, day).details().toString()).contains("放行时系统还没有核对出厂检验项目");
+        db.update("update quality_decision set factory_test_status = 'OK' where stage = 'MARKET_RELEASE'");
         assertThat(item(13, day).level()).isEqualTo("OK");
         // 系统记录核对结果之前放行的：只提示人工核对，不算问题
         db.update("update quality_decision set oem_qso_status = null where stage = 'MARKET_RELEASE'");

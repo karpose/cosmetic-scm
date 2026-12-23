@@ -60,6 +60,7 @@ public class GoLiveService {
     private final ComplianceService complianceDocs;
     private final com.cosmetic.scm.plm.StabilityService stability;
     private final com.cosmetic.scm.quality.QualitySpecService qualitySpecs;
+    private final com.cosmetic.scm.quality.FactoryTests factoryTests;
     private final com.cosmetic.scm.qms.GmpSelfCheckRepository selfChecks;
     private final com.cosmetic.scm.qms.QsoAppointmentRepository qsoAppointments;
     private final com.cosmetic.scm.oemcontract.OemContractRepository oemContracts;
@@ -186,6 +187,11 @@ public class GoLiveService {
         java.util.Set<Long> withSpec = qualitySpecs.itemsWithSpec();
         c.add(withSpec.isEmpty() ? new Check(g, "质量标准", "WARN", "还没有生效的质量标准，现在放行只看检验报告编号。录入标准后，有标准的物料放行前要逐项录检验结果", "/specs")
                 : new Check(g, "质量标准", "OK", withSpec.size() + " 个物料有生效标准，放行前要逐项录检验结果；其余按检验报告编号放行", "/specs"));
+        // 检查要点委托生产版第 13 项：成品检验项目至少包括出厂检验项目
+        var factory = factoryTests.overview();
+        long unmarked = factory.noSpec() + factory.notMarked();
+        c.add(unmarked == 0 ? new Check(g, "成品出厂检验项目", "OK", factory.total() == 0 ? "还没有启用的成品，导入后再检查" : factory.total() + " 个成品都标出了出厂检验项目", "/specs?tab=factory")
+                : new Check(g, "成品出厂检验项目", "WARN", factory.noSpec() + " 个成品没有生效的质量标准，" + factory.notMarked() + " 个的标准没有标出出厂检验项目", "/specs?tab=factory"));
         List<com.cosmetic.scm.plm.StabilityService.ProductCoverage> coverage = stability.coverage();
         long noBasis = coverage.stream().filter(p -> !"OK".equals(p.state())).count();
         c.add(noBasis == 0 ? new Check(g, "稳定性依据", "OK", coverage.isEmpty() ? "还没有配方，导入后再检查" : "保质期都有已签批的结论", "/stability?tab=products")

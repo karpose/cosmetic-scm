@@ -72,7 +72,7 @@ class TodoProviderTest {
         assertThat(dashboard.summary().todos()).extracting(DashboardService.Todo::kind).containsSubsequence(
                 "SHIPMENT", "COMPLIANCE_MISSING", "DOC_APPROVE", "ARTWORK_REVIEW", "SALES_RECORD_GAPS", "OEM_CONTRACT_APPROVE",
                 "OEM_SUPERVISION_REVIEW", "OEM_SPEC_ACK", "TRANSPORT_RECORD_MISSING", "RETAIN_SITE_REPORT", "CHANGE_ASSESS",
-                "NPD_PROPOSED", "SPEC_REVIEW", "STABILITY_DUE", "SO_UNPRICED", "RETURN", "QC");
+                "NPD_PROPOSED", "SPEC_REVIEW", "FG_FACTORY_TEST", "STABILITY_DUE", "SO_UNPRICED", "RETURN", "QC");
     }
 
     @Test
@@ -103,6 +103,7 @@ class TodoProviderTest {
         assertRoles("FILING_FIX", Role.MASTER_DATA, Role.QA);
         assertRoles("ANNUAL_REPORT_DUE", Role.MASTER_DATA, Role.QA, Role.QSO);
         assertRoles("LABEL_MAKER", Role.MASTER_DATA, Role.QA, Role.QSO);
+        assertRoles("FG_FACTORY_TEST", Role.MASTER_DATA, Role.QA, Role.QSO);
         assertRoles("VIGILANCE_STAFF", Role.ADMIN, Role.QA, Role.QSO);
         assertRoles("CAUSE_CHECK_MISSING", Role.QA, Role.QSO);
         assertRoles("CAUSE_CHECK_APPROVE", Role.QSO);
