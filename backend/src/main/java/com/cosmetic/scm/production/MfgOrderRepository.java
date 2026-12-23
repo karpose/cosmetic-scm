@@ -57,9 +57,6 @@ public interface MfgOrderRepository extends JpaRepository<MfgOrder, Long> {
 
     Optional<MfgOrder> findByMoNo(String moNo);
 
-    /** 这个成品最近一张填了加工费的委托单。 */
-    Optional<MfgOrder> findFirstByFgItemIdAndMoTypeAndStatusNotAndProcessingUnitFeeIsNotNullOrderByIdDesc(Long fgItemId, MoType moType, MoStatus status);
-
     List<MfgOrder> findByStatusIn(Collection<MoStatus> statuses);
 
     List<MfgOrder> findByFactoryIdAndMoTypeAndStatusIn(Long factoryId, MoType moType, Collection<MoStatus> statuses);

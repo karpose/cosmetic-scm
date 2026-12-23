@@ -3444,12 +3444,12 @@ test('发起配方变更：可以关联实施中的变更，选项读完前不�
   await dr.getByRole('button', { name: '取消' }).click()
 })
 
-test('研发配方时算成本：按含量试算、手填单价、建成草稿，销售和只读账号没有入口', async ({ page }) => {
+test('研发配方时算原料成本：按含量试算、手填单价、建成草稿，销售和只读账号没有入口', async ({ page }) => {
   await login(page, 'admin', 'Admin@123456')
   await page.goto('/formulas?tab=cost')
   const pane = page.locator('.el-tab-pane').filter({ hasText: '试算不保存' })
   const pick = async (i, code) => {
-    await pane.getByLabel(`第 ${i} 行物料`).click()
+    await pane.getByLabel(`第 ${i} 行原料`).click()
     await page.getByRole('option', { name: new RegExp(code) }).click()
     // 等下拉收起，否则下一行会点到正在收起的那个
     await expect(page.getByRole('option')).toHaveCount(0)
@@ -3468,17 +3468,14 @@ test('研发配方时算成本：按含量试算、手填单价、建成草稿�
   await pick(2, 'RM-GLY-002')
   await amount('第 2 行含量', '10')
   await expect(total).toHaveText('¥0.42')
-  await expect(pane.getByText('每公斤料体的原料成本 ¥8.4')).toBeVisible()
-  // 供应商给了新报价，先手填着算；再加损耗和加工费
+  await expect(pane.getByTestId('formula-cost-per-kg')).toHaveText('¥8.4')
+  // 供应商给了新报价，先手填着算
   await amount('甘油的试算单价', '20')
   await expect(total).toHaveText('¥0.46')
-  await amount('损耗率（%）', '5')
-  await amount('加工费（元 / 件）', '1.5')
-  await expect(total).toHaveText('¥1.983')
   // 换成按每件用量填，数值跟着换算，成本不变
   await pane.getByText('每件用量', { exact: true }).first().click()
   await expect(pane.getByLabel('第 1 行每件用量')).toHaveValue('0.002000')
-  await expect(total).toHaveText('¥1.983')
+  await expect(total).toHaveText('¥0.46')
   await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
   expect(await pane.evaluate(async (e) => (await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((v) => `${v.id}：${v.nodes[0].target[0]}`))).toEqual([])
 
@@ -3490,7 +3487,10 @@ test('研发配方时算成本：按含量试算、手填单价、建成草稿�
   await expect(pane.getByText('没有变化')).toBeVisible()
   await pane.getByRole('button', { name: '用这个配方发起变更' }).click()
   const dr = dialog(page, '发起配方变更')
-  await expect(dr.getByTestId('formula-cost-total')).toHaveText(/^¥\d/)
+  // 只算原料，生效配方里的包材要跟着带进草稿
+  await expect(dr.getByTestId('formula-cost-total')).toHaveText('¥1.348')
+  await expect(dr.locator('.bom-row').filter({ hasText: 'PK-JAR-003' })).toHaveCount(1)
+  await expect(dr.locator('.cost')).not.toContainText('PK-JAR-003')
   await dr.getByRole('button', { name: '取消' }).click()
 
   for (const u of ['sales1', 'viewer1']) {

@@ -16,8 +16,6 @@ import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.FormulaStatus;
 import com.cosmetic.scm.domain.ItemType;
-import com.cosmetic.scm.domain.MoStatus;
-import com.cosmetic.scm.domain.MoType;
 import com.cosmetic.scm.domain.rules.FormulaCompliance;
 import com.cosmetic.scm.domain.rules.FormulaCost;
 import com.cosmetic.scm.master.Item;
@@ -25,8 +23,6 @@ import com.cosmetic.scm.master.ItemRepository;
 import com.cosmetic.scm.master.MasterLookup;
 import com.cosmetic.scm.master.Partner;
 import com.cosmetic.scm.master.PartnerRepository;
-import com.cosmetic.scm.production.MfgOrder;
-import com.cosmetic.scm.production.MfgOrderRepository;
 import com.cosmetic.scm.purchase.PoLineRepository;
 import com.cosmetic.scm.security.PriceAccess;
 import com.cosmetic.scm.sourcing.SupplierPrice;
@@ -48,7 +44,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 研发配方时的成本试算，只算不保存。取价顺序见 {@link Basis}，每一行都写明用的是哪种价。
+ * 研发配方时的原料成本试算，只算不保存；包材、损耗和加工费不算（2026-12-23 用户确认先只算原料）。取价顺序见 {@link Basis}，每一行都写明用的是哪种价。
  * 供应商协议价和采购价只给有价格权限的岗位（{@link PriceAccess}）用；其他岗位按主数据的标准成本算，
  * 缺的只提示“没有标准成本”，不透露有没有采购价，可以自己填一个试算单价。
  */
@@ -63,12 +59,11 @@ public class FormulaCostService {
     private final FormulaLineRepository formulaLines;
     private final SupplierPriceRepository supplierPrices;
     private final PoLineRepository poLines;
-    private final MfgOrderRepository orders;
     private final TimeProvider time;
 
     /** 取价方式。没有单价的行按后面的顺序补，都没有就算缺价。 */
     public enum Basis {
-        /** 标准成本 → 协议价 → 最近采购价，和 BOM 卡片、看板的口径一致。 */
+        /** 标准成本 → 协议价 → 最近采购价。 */
         STANDARD,
         /** 协议价 → 最近采购价 → 标准成本，看按现在的采购行情要多少钱。 */
         PURCHASE
@@ -81,30 +76,26 @@ public class FormulaCostService {
                           @DecimalMin(value = "0", message = "不能为负") @Digits(integer = 14, fraction = 4, message = "最多 14 位整数、4 位小数") BigDecimal quotePrice) {
     }
 
-    /** fgItemId 可以不填（还没建成品时先试算）；成品填了净含量的以主数据为准。 */
+    /** fgItemId 可以不填（还没建成品时先试算）；成品填了净含量的以主数据为准。lines 里的包材不参与计算，也不返回。 */
     public record CostReq(Long fgItemId,
                           @Positive(message = "要大于 0") @Digits(integer = 14, fraction = 4, message = "最多 14 位整数、4 位小数") BigDecimal netG,
                           Basis basis,
-                          @DecimalMin(value = "0", message = "不能为负") @DecimalMax(value = "100", message = "不能超过 100%") @Digits(integer = 3, fraction = 2, message = "最多 2 位小数") BigDecimal lossPct,
-                          @DecimalMin(value = "0", message = "不能为负") @Digits(integer = 14, fraction = 4, message = "最多 14 位整数、4 位小数") BigDecimal processingFee,
                           @NotEmpty(message = "至少一行物料") @Size(max = 300, message = "一次最多 300 行") @Valid List<LineReq> lines) {
     }
 
     /** source：QUOTE、STANDARD、AGREEMENT、PURCHASE，缺价为空；problem 说明这一行为什么没算进去。 */
-    public record LineView(Long itemId, String itemCode, String itemName, String itemType, String unit, BigDecimal qtyPer,
+    public record LineView(Long itemId, String itemCode, String itemName, String unit, BigDecimal qtyPer,
                            BigDecimal contentPct, BigDecimal unitPrice, String source, String sourceLabel, String sourceDetail,
                            BigDecimal amount, BigDecimal sharePct, String problem) {
     }
 
     /**
      * rawContentPct：原料含量合计，没有净含量或有不是质量单位的原料时为空；
-     * currentMaterialCost：这个成品生效配方按同样取价算出的物料成本，没有生效配方或缺价时为空；
-     * lastProcessingFee：最近一张委托单的加工费，没有价格权限时为空。
+     * currentRawCost：这个成品生效配方按同样取价算出的原料成本，没有生效配方或缺价时为空。
      */
-    public record CostView(Basis basis, BigDecimal netG, List<LineView> lines, BigDecimal rawCost, BigDecimal packCost,
-                           BigDecimal materialCost, BigDecimal lossCost, BigDecimal processingFee, BigDecimal totalCost,
-                           BigDecimal rawPerKg, BigDecimal rawContentPct, boolean complete, Integer currentVersionNo,
-                           BigDecimal currentMaterialCost, BigDecimal materialDelta, BigDecimal lastProcessingFee) {
+    public record CostView(Basis basis, BigDecimal netG, List<LineView> lines, BigDecimal rawCost, BigDecimal rawPerKg,
+                           BigDecimal rawContentPct, boolean complete, Integer currentVersionNo,
+                           BigDecimal currentRawCost, BigDecimal rawDelta) {
     }
 
     private record Price(BigDecimal value, String source, String label, String detail) {
@@ -148,46 +139,47 @@ public class FormulaCostService {
             }
         }
 
-        List<BigDecimal> qtys = req.lines().stream().map(l -> l.qtyPer() != null ? l.qtyPer()
+        List<LineReq> raw = req.lines().stream().filter(l -> isRaw(im.get(l.itemId()))).toList();
+        List<BigDecimal> qtys = raw.stream().map(l -> l.qtyPer() != null ? l.qtyPer()
                 : positive(FormulaCost.qtyFromPct(l.contentPct(), netG, im.get(l.itemId()).getUnit()))).toList();
         List<FormulaCost.Line> calc = new ArrayList<>();
         for (int i = 0; i < qtys.size(); i++) {
-            calc.add(line(im.get(req.lines().get(i).itemId()), qtys.get(i), prices));
+            calc.add(line(raw.get(i).itemId(), qtys.get(i), prices));
         }
-        FormulaCost.Result r = FormulaCost.calculate(calc, netG, req.lossPct(), req.processingFee());
+        FormulaCost.Result r = FormulaCost.calculate(calc, netG);
 
         List<LineView> views = new ArrayList<>();
         BigDecimal contentTotal = netG == null ? null : BigDecimal.ZERO;
         for (int i = 0; i < qtys.size(); i++) {
-            LineReq l = req.lines().get(i);
+            LineReq l = raw.get(i);
             Item m = im.get(l.itemId());
             Price p = prices.get(m.getId());
-            boolean raw = m.getItemType() == ItemType.RM;
             BigDecimal pct = l.contentPct() != null ? l.contentPct()
-                    : raw ? FormulaCompliance.check(m.getName(), true, false, null, qtys.get(i), m.getUnit(), netG).concentrationPct() : null;
-            if (raw) {
-                contentTotal = contentTotal == null || pct == null ? null : contentTotal.add(pct);
-            }
-            views.add(new LineView(m.getId(), m.getCode(), m.getName(), m.getItemType().name(), m.getUnit(), qtys.get(i), pct,
+                    : FormulaCompliance.check(m.getName(), true, false, null, qtys.get(i), m.getUnit(), netG).concentrationPct();
+            contentTotal = contentTotal == null || pct == null ? null : contentTotal.add(pct);
+            views.add(new LineView(m.getId(), m.getCode(), m.getName(), m.getUnit(), qtys.get(i), pct,
                     p == null ? null : p.value(), p == null ? null : p.source(), p == null ? null : p.label(), p == null ? null : p.detail(),
                     r.amounts().get(i), r.sharePct().get(i), problem(m, l, qtys.get(i), netG, p, canSeePrice)));
         }
 
         BigDecimal currentCost = null;
         if (current != null) {
-            FormulaCost.Result c = FormulaCost.calculate(currentLines.stream().map(l -> line(im.get(l.getItemId()), l.getQtyPer(), prices)).toList(), netG, null, null);
-            currentCost = c.complete() ? c.materialCost() : null;
+            FormulaCost.Result c = FormulaCost.calculate(currentLines.stream().filter(l -> isRaw(im.get(l.getItemId())))
+                    .map(l -> line(l.getItemId(), l.getQtyPer(), prices)).toList(), netG);
+            currentCost = c.complete() ? c.rawCost() : null;
         }
-        return new CostView(basis, netG, views, r.rawCost(), r.packCost(), r.materialCost(), r.lossCost(), r.processingFee(), r.totalCost(),
-                r.rawPerKg(), contentTotal, r.complete(), current == null ? null : current.getVersionNo(), currentCost,
-                currentCost == null || !r.complete() ? null : r.materialCost().subtract(currentCost),
-                fg == null || !canSeePrice ? null : orders.findFirstByFgItemIdAndMoTypeAndStatusNotAndProcessingUnitFeeIsNotNullOrderByIdDesc(
-                        fg.getId(), MoType.OEM, MoStatus.CANCELLED).map(MfgOrder::getProcessingUnitFee).orElse(null));
+        return new CostView(basis, netG, views, r.rawCost(), r.rawPerKg(), contentTotal, r.complete(),
+                current == null ? null : current.getVersionNo(), currentCost,
+                currentCost == null || !r.complete() ? null : r.rawCost().subtract(currentCost));
     }
 
-    private static FormulaCost.Line line(Item m, BigDecimal qty, Map<Long, Price> prices) {
-        Price p = prices.get(m.getId());
-        return new FormulaCost.Line(m.getItemType() == ItemType.RM, qty, p == null ? null : p.value());
+    private static boolean isRaw(Item m) {
+        return m.getItemType() == ItemType.RM;
+    }
+
+    private static FormulaCost.Line line(Long itemId, BigDecimal qty, Map<Long, Price> prices) {
+        Price p = prices.get(itemId);
+        return new FormulaCost.Line(qty, p == null ? null : p.value());
     }
 
     private static BigDecimal positive(BigDecimal v) {

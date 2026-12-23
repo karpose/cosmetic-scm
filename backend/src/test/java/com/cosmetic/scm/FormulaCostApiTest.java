@@ -1,7 +1,6 @@
 package com.cosmetic.scm;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -15,14 +14,10 @@ import java.util.Map;
 
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.demo.DemoDataLoader;
-import com.cosmetic.scm.domain.MoStatus;
-import com.cosmetic.scm.domain.MoType;
 import com.cosmetic.scm.domain.PartnerKind;
 import com.cosmetic.scm.domain.Role;
 import com.cosmetic.scm.master.Partner;
 import com.cosmetic.scm.master.PartnerRepository;
-import com.cosmetic.scm.production.MfgOrder;
-import com.cosmetic.scm.production.MfgOrderRepository;
 import com.cosmetic.scm.security.UserRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -53,7 +48,6 @@ class FormulaCostApiTest {
     @Autowired TimeProvider time;
     @Autowired PartnerRepository partners;
     @Autowired UserRepository users;
-    @Autowired MfgOrderRepository orders;
 
     private String login(String u, String p) throws Exception {
         return ok(mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
@@ -119,58 +113,52 @@ class FormulaCostApiTest {
         agree(buyer, b, fresh, "400", today.minusDays(5), null);
         agree(buyer, b, fresh, "350", today.plusDays(5), null);
         agree(buyer, a, std, "90", today.minusDays(5), null);
-        agree(buyer, a, bottle, "1.1", today.minusDays(60), today.minusDays(1));
+        agree(buyer, a, litre, "7", today.minusDays(60), today.minusDays(1));
         agree(buyer, bad, fresh, "1", today.minusDays(5), null);
 
-        // 还没建成品，按含量填：50 g × 2% = 0.001 kg × 400 = 0.4；50 g × 10% = 0.005 kg × 100 = 0.5；瓶 1.5
+        // 还没建成品，按含量填：50 g × 2% = 0.001 kg × 400 = 0.4；50 g × 10% = 0.005 kg × 100 = 0.5；瓶子是包材，不算
         List<Map<String, Object>> lines = List.of(Map.of("itemId", fresh, "contentPct", 2), Map.of("itemId", std, "contentPct", 10), qty(bottle, "1"));
-        JsonNode r = ok(call(admin, URL, Map.of("netG", 50, "lines", lines, "lossPct", 10, "processingFee", 1)));
+        JsonNode r = ok(call(admin, URL, Map.of("netG", 50, "lines", lines)));
         money(r.get("lines").get(0).get("qtyPer"), "0.001");
         assertThat(r.get("lines").get(0).get("source").asText()).isEqualTo("AGREEMENT");
         assertThat(r.get("lines").get(0).get("sourceDetail").asText()).isEqualTo("FC-SUP-B");
         assertThat(r.get("lines").get(1).get("source").asText()).isEqualTo("STANDARD");
         money(r.get("rawCost"), "0.9");
-        money(r.get("materialCost"), "2.4");
-        money(r.get("totalCost"), "3.64");
+        assertThat(r.get("lines")).hasSize(2);
         money(r.get("rawPerKg"), "18");
         money(r.get("rawContentPct"), "12");
         assertThat(r.get("complete").asBoolean()).isTrue();
-        // 按采购行情：有协议价的先用协议价，瓶子的协议价过期了，还用标准成本
+        // 按采购行情：有协议价的先用协议价；协议价过期了的，还用标准成本
         JsonNode market = ok(call(admin, URL, Map.of("netG", 50, "lines", lines, "basis", "PURCHASE")));
         assertThat(market.get("lines").get(1).get("source").asText()).isEqualTo("AGREEMENT");
-        assertThat(market.get("lines").get(2).get("source").asText()).isEqualTo("STANDARD");
-        money(market.get("materialCost"), "2.35");
+        money(market.get("rawCost"), "0.85");
+        assertThat(ok(call(admin, URL, Map.of("basis", "PURCHASE", "lines", List.of(qty(litre, "0.01"))))).get("lines").get(0).get("source").asText()).isEqualTo("STANDARD");
 
         // 没有任何价格的不当成 0，手填后才完整；非质量单位不能按含量换算，按用量可以算
-        JsonNode gap = ok(call(admin, URL, Map.of("netG", 50, "lines", List.of(qty(none, "0.002"), Map.of("itemId", litre, "contentPct", 5), qty(bottle, "1")))));
+        JsonNode gap = ok(call(admin, URL, Map.of("netG", 50, "lines", List.of(qty(none, "0.002"), Map.of("itemId", litre, "contentPct", 5), qty(std, "0.001")))));
         assertThat(gap.get("complete").asBoolean()).isFalse();
         assertThat(gap.get("lines").get(0).get("problem").asText()).contains("手填单价");
         assertThat(gap.get("lines").get(1).get("problem").asText()).contains("改填每件用量");
-        money(gap.get("totalCost"), "1.5");
+        money(gap.get("rawCost"), "0.1");
         Map<String, Object> quoted = qty(none, "0.002");
         quoted.put("quotePrice", 50);
         JsonNode full = ok(call(admin, URL, Map.of("lines", List.of(quoted, qty(litre, "0.01")))));
         assertThat(full.get("complete").asBoolean()).isTrue();
         assertThat(full.get("lines").get(0).get("source").asText()).isEqualTo("QUOTE");
-        money(full.get("totalCost"), "0.18");
+        money(full.get("rawCost"), "0.18");
 
-        // 和生效配方比，口径和 BOM 卡片的物料成本一致
+        // 和生效配方比，两边都只算原料
         Map<String, Object> bom = Map.of("lines", List.of(Map.of("itemId", std, "qtyPer", new BigDecimal("0.005"), "supplyMode", "BRAND"), Map.of("itemId", bottle, "qtyPer", 1, "supplyMode", "BRAND")));
         ok(mvc.perform(put("/api/boms/" + fg).header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(bom))));
         plm.approveFirst();
         JsonNode diff = ok(call(admin, URL, Map.of("fgItemId", fg, "netG", 9999, "lines", lines)));
         money(diff.get("netG"), "50");
-        money(diff.get("currentMaterialCost"), "2");
-        money(diff.get("materialDelta"), "0.4");
-        JsonNode card = ok(mvc.perform(get("/api/boms/" + fg).header("Authorization", "Bearer " + admin)));
-        assertThat(card.get("materialCost").decimalValue()).isEqualByComparingTo(diff.get("currentMaterialCost").decimalValue());
-
-        // 最近一张委托单的加工费，供填入
-        MfgOrder mo = orders.findAllByOrderByIdDesc().stream().filter(m -> m.getMoType() == MoType.OEM && m.getStatus() != MoStatus.CANCELLED).findFirst().orElseThrow();
-        mo.setProcessingUnitFee(new BigDecimal("1.23"));
-        orders.save(mo);
-        Map<String, Object> demo = Map.of("fgItemId", mo.getFgItemId(), "lines", lines);
-        money(ok(call(admin, URL, demo)).get("lastProcessingFee"), "1.23");
+        money(diff.get("currentRawCost"), "0.5");
+        money(diff.get("rawDelta"), "0.4");
+        // 只有包材时没有原料成本，不能当成完整的 0
+        JsonNode packOnly = ok(call(admin, URL, Map.of("lines", List.of(qty(bottle, "1")))));
+        assertThat(packOnly.get("complete").asBoolean()).isFalse();
+        assertThat(packOnly.get("lines")).isEmpty();
 
         // 填错的说清楚
         call(admin, URL, Map.of("lines", List.of(Map.of("itemId", std)))).andExpect(status().isBadRequest());
@@ -187,7 +175,6 @@ class FormulaCostApiTest {
         assertThat(hidden.get("lines").get(0).get("unitPrice").isNull()).isTrue();
         assertThat(hidden.get("lines").get(0).get("problem").asText()).startsWith("没有标准成本，");
         assertThat(text).doesNotContain("FC-SUP", "400", "协议价", "采购价");
-        assertThat(ok(call(dev, URL, demo)).get("lastProcessingFee").isNull()).isTrue();
         call(dev, URL, Map.of("basis", "PURCHASE", "lines", lines)).andExpect(status().isForbidden());
         // 销售和只读账号看不到配方，也不能用试算反推
         for (String u : List.of("sales1", "viewer1")) {

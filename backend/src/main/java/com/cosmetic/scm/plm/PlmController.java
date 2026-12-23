@@ -58,7 +58,7 @@ public class PlmController {
         return insights.compareVersions(fromVersionId, toVersionId);
     }
 
-    /** 研发配方时按选的原料和用量算成本，只算不保存。能看配方的岗位都能用；协议价和采购价另按价格权限。 */
+    /** 研发配方时按选的原料和用量算原料成本，只算不保存。能看配方的岗位都能用；协议价和采购价另按价格权限。 */
     @PostMapping("/formula-cost")
     public FormulaCostService.CostView cost(@Valid @RequestBody FormulaCostService.CostReq req) {
         FormulaAccess.require();

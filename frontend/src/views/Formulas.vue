@@ -206,7 +206,7 @@
     <!-- 配方草稿 -->
     <el-dialog v-model="dr.visible" :title="`${dr.first ? '录入首版配方' : dr.id ? '修改配方变更' : '发起配方变更'}：${dr.fgName}`" width="780px">
       <el-form label-position="top" @submit.prevent>
-        <p v-if="dr.first" class="muted small" style="margin-top:0">保存后由质量安全负责人签批，签批后才生效、才能下生产单。</p>
+        <p v-if="dr.first" class="muted small" style="margin-top:0">包材在这里补上。保存后由质量安全负责人签批，签批后才生效、才能下生产单。</p>
         <el-form-item v-if="!dr.id && !dr.first" :label="dr.changeRequired ? '关联的变更（必选）' : '关联的变更（选填）'">
           <el-select id="dr-change" v-model="dr.changeId" clearable :placeholder="dr.options ? (dr.options.length ? '选择实施中的配方或原料变更' : '没有实施中的配方或原料变更') : '正在读取…'" style="width:100%">
             <el-option v-for="o in dr.options || []" :key="o.id" :value="o.id" :label="`${o.changeNo} ${o.title}（${o.changeTypeLabel}）`" />
