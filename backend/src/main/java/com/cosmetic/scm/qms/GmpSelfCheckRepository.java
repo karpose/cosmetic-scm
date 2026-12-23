@@ -21,6 +21,13 @@ public interface GmpSelfCheckRepository extends JpaRepository<GmpSelfCheck, Long
 
     Optional<GmpSelfCheck> findFirstByStatusOrderByApprovedAtDesc(SelfCheckStatus status);
 
+    /** 截至某时最近一次签批的自查。 */
+    Optional<GmpSelfCheck> findFirstByStatusAndApprovedAtLessThanOrderByApprovedAtDesc(SelfCheckStatus status, java.time.LocalDateTime before);
+
+    /** 签批了、有产品质量安全评价（V77 起），还没报告法定代表人或反馈部门的。 */
+    @Query("select x from GmpSelfCheck x where x.status = com.cosmetic.scm.domain.SelfCheckStatus.APPROVED and x.qualityEvaluation is not null and (x.receivedOn is null or x.feedbackOn is null) order by x.id")
+    List<GmpSelfCheck> findUnreported();
+
     /** 只在写事务里用。 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select x from GmpSelfCheck x where x.id = :id")

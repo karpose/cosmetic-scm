@@ -147,7 +147,7 @@ class GmpSelfCheckTest {
         assertThat(counts.get("rule3").asInt()).isEqualTo(2);
 
         // 瑕疵和不符合都要先转 CAPA
-        call(qa, url + "/submit", Map.of("summary", "年度自查")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("第 19、20 项")));
+        call(qa, url + "/submit", Map.of("summary", "年度自查", "qualityEvaluation", "期间内放行的产品质量安全风险可控")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("第 19、20 项")));
         call(qa, url + "/items/1/capa", capa(today.plusDays(30))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("不用转 CAPA")));
         call(qa, url + "/items/20/capa", capa(today.minusDays(1))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("不能早于今天")));
         d = ok(call(qa, url + "/items/19/capa", capa(today.plusDays(30))));
@@ -158,8 +158,9 @@ class GmpSelfCheckTest {
         assertThat(read(qa, "/api/qms/capas").toString()).contains(capaNo).contains("GMP 自查").contains(no + " 第19项");
 
         // 提交：要写总结；提交后不能再登记
-        call(qa, url + "/submit", Map.of("summary", " ")).andExpect(status().isBadRequest());
-        d = ok(call(qa, url + "/submit", Map.of("summary", "年度自查，发现 2 处问题已转 CAPA")));
+        call(qa, url + "/submit", Map.of("summary", " ", "qualityEvaluation", "期间内放行的产品质量安全风险可控")).andExpect(status().isBadRequest());
+        call(qa, url + "/submit", Map.of("summary", "年度自查")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("产品质量安全评价")));
+        d = ok(call(qa, url + "/submit", Map.of("summary", "年度自查，发现 2 处问题已转 CAPA", "qualityEvaluation", "期间内放行的产品质量安全风险可控")));
         assertThat(d.get("check").get("status").asText()).isEqualTo("SUBMITTED");
         assertThat(d.get("check").get("conclusion").asText()).isEqualTo("DEFECT");
         call(qa, url + "/items/3", item("COMPLIANT", null)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("不能登记结果")));
@@ -171,18 +172,38 @@ class GmpSelfCheckTest {
         ok(call(qa, url + "/items/13", item("NONCOMPLIANT", "有一批受托厂出厂放行记录没审核就放行")));
         ok(call(qa, url + "/items/13/capa", capa(today.plusDays(15))));
         // 提交人和签批人不能是同一人
-        d = ok(call(qso, url + "/submit", Map.of("summary", "关键项目不符合")));
+        d = ok(call(qso, url + "/submit", Map.of("summary", "关键项目不符合", "qualityEvaluation", "期间内放行的产品质量安全风险可控")));
         assertThat(d.get("check").get("conclusion").asText()).isEqualTo("SEVERE");
         call(qa, url + "/approve", Map.of("password", PWD)).andExpect(status().isForbidden());
         call(qso, url + "/approve", Map.of("password", PWD)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("签批人不能是提交人")));
         ok(call(qso, url + "/reject", Map.of("note", "换人提交")));
-        ok(call(qa, url + "/submit", Map.of("summary", "关键项目不符合，已整改")));
+        ok(call(qa, url + "/submit", Map.of("summary", "关键项目不符合，已整改", "qualityEvaluation", "期间内放行的产品质量安全风险可控")));
         call(qso, url + "/approve", Map.of("password", "wrong")).andExpect(status().isBadRequest());
         d = ok(call(qso, url + "/approve", Map.of("password", PWD)));
         assertThat(d.get("check").get("status").asText()).isEqualTo("APPROVED");
         assertThat(d.get("check").get("approvedBy").asText()).isEqualTo("qso1");
         assertThat(d.get("check").get("conclusion").asText()).isEqualTo("SEVERE");
-        assertThat(read(qso, "/api/dashboard").get("todos").toString()).doesNotContain("GMP 自查待签批");
+        assertThat(read(qso, "/api/dashboard").get("todos").toString()).doesNotContain("GMP 自查待签批").contains("还没报告法定代表人，也没反馈相关部门");
+
+        // 签批后报告法定代表人、反馈部门（主体责任规定第二十条）
+        assertThat(d.get("report").get("required").asBoolean()).isTrue();
+        assertThat(d.get("report").get("capaTotal").asInt()).isEqualTo(3);
+        assertThat(d.get("report").get("capaOpen").asInt()).isEqualTo(3);
+        String admin = login("admin", "Admin@123456");
+        Map<String, Object> paper = Map.of("receivedOn", today.toString(), "byProxy", false, "opinion", "同意，按期整改");
+        call(qa, url + "/receipt", paper).andExpect(status().isForbidden());
+        call(admin, url + "/receipt", paper).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("扫描件")));
+        call(login("viewer1", PWD), url + "/sign", Map.of("password", PWD)).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("只有在任的法定代表人")));
+        call(qa, url + "/feedback", Map.of("feedbackOn", today.plusDays(1).toString(), "note", "x")).andExpect(status().isBadRequest());
+        ok(call(qa, url + "/feedback", Map.of("feedbackOn", today.toString(), "note", "质量部、供应链部、销售部例会通报")));
+        call(qa, url + "/feedback", Map.of("feedbackOn", today.toString(), "note", "再登记")).andExpect(status().isBadRequest());
+        assertThat(read(qso, "/api/dashboard").get("todos").toString()).contains("还没报告法定代表人").doesNotContain("也没反馈相关部门");
+        ok(call(admin, "/api/org/legal-reps", Map.of("title", "LEGAL_REP", "personName", "李总", "username", "viewer1", "appointedOn", today.toString(), "password", "Admin@123456")));
+        JsonNode signed = ok(call(login("viewer1", PWD), url + "/sign", Map.of("password", PWD, "opinion", "同意")));
+        assertThat(signed.get("report").get("receiverName").asText()).isEqualTo("李总");
+        assertThat(signed.get("report").get("receiptOnline").asBoolean()).isTrue();
+        call(admin, url + "/receipt", paper).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("已由")));
+        assertThat(read(qso, "/api/dashboard").get("todos").toString()).doesNotContain("SELF_CHECK_REPORT");
         assertThat(read(qa, "/api/golive").toString()).contains("年度 GMP 自查").contains(no);
 
         // 签批后可以发起新的；作废要写原因，作废后也能再发起

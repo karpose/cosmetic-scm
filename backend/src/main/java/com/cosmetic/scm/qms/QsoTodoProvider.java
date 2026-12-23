@@ -30,11 +30,14 @@ public class QsoTodoProvider implements TodoProvider {
             Map.entry("QSO_EVALUATION", Set.of(Role.ADMIN)),
             Map.entry("QSO_TRAINING_HOURS", Set.of(Role.ADMIN, Role.QSO)),
             Map.entry("QSO_REPORT_DUE", Set.of(Role.QSO)),
+            Map.entry("DEPT_ASSESSMENT_DUE", Set.of(Role.QSO)),
+            Map.entry("DEPT_ASSESSMENT_RECEIPT", Set.of(Role.ADMIN, Role.QSO)),
             Map.entry("QSO_REPORT_RECEIPT", Set.of(Role.ADMIN, Role.QSO)));
 
     private final QsoService qso;
     private final QsoReportService reports;
     private final QsoEvaluationService evaluations;
+    private final DeptAssessmentService deptAssessments;
     private final TimeProvider time;
 
     @Override
@@ -61,6 +64,15 @@ public class QsoTodoProvider implements TodoProvider {
         for (QsoReportService.ReportView r : check.unreceived()) {
             todos.add(new Todo("QSO_REPORT_RECEIPT", "体系运行报告待法定代表人签收", "warn", r.qsoName(), r.reportNo(),
                     "报告期 " + r.periodFrom() + " 至 " + r.periodTo() + "，" + r.reportOn() + " 报告", "/qso?tab=reports"));
+        }
+        DeptAssessmentService.Check dept = deptAssessments.check(time.today());
+        if (dept.due() != null && dept.state() != QsoReportRule.State.OK) {
+            boolean late = dept.state() == QsoReportRule.State.OVERDUE;
+            todos.add(new Todo("DEPT_ASSESSMENT_DUE", late ? "部门责任制评估已逾期" : "该评估各部门落实责任制的情况了", late ? "bad" : "warn", "部门责任制评估", "—",
+                    "截止 " + dept.due() + (dept.lastOn() == null ? "" : "，上次 " + dept.lastOn()), "/qso?tab=deptAssessments"));
+        }
+        for (DeptAssessmentService.Pending p : dept.unreceived()) {
+            todos.add(new Todo("DEPT_ASSESSMENT_RECEIPT", "部门责任制评估待法定代表人签收", "warn", "部门责任制评估", p.assessNo(), p.assessedOn() + " 评估", "/qso?tab=deptAssessments"));
         }
         QsoEvaluationService.Check e = evaluations.check(time.today());
         if (e.state() != null && (e.state() != QsoReportRule.State.OK || e.unqualified())) {

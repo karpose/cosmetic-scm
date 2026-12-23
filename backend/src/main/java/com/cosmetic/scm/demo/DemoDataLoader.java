@@ -114,6 +114,7 @@ public class DemoDataLoader implements ApplicationRunner {
     private final com.cosmetic.scm.plm.StabilityService stabilityService;
     private final com.cosmetic.scm.quality.QualitySpecService qualitySpecService;
     private final com.cosmetic.scm.oemsupply.OemSupplyService oemSupplyService;
+    private final com.cosmetic.scm.oemsupply.OemResultService oemResultService;
     private final com.cosmetic.scm.plm.NpdService npdService;
     private final com.cosmetic.scm.plm.DocControlService docControlService;
     private final com.cosmetic.scm.plm.ChangeService changeService;
@@ -139,6 +140,8 @@ public class DemoDataLoader implements ApplicationRunner {
     private final DeviationService deviations;
     private final StorageMonitorService storageMonitor;
     private final TransportService transport;
+    private final com.cosmetic.scm.storage.StockCheckService stockCheckService;
+    private final com.cosmetic.scm.oemsupervision.OemChangeService oemChangeService;
     private final com.cosmetic.scm.qms.RetainSiteService retainSites;
     private final com.cosmetic.scm.qms.OrgService org;
     private final com.cosmetic.scm.staff.StaffService staffService;
@@ -450,6 +453,12 @@ public class DemoDataLoader implements ApplicationRunner {
         as("oem1", () -> oemPortal.addProgress(mo4.id(), new OemPortalService.ProgressReq(OemStage.CONFIRMED, t.plusDays(9), "已收到品牌方发料（示例）")));
         as("oem1", () -> oemPortal.addProgress(mo4.id(), new OemPortalService.ProgressReq(OemStage.SCHEDULED, null, "排在 3 号灌装线（示例）")));
         as("oem1", () -> oemSupplyService.ack(btlSpec.id(), new com.cosmetic.scm.oemsupply.OemSupplyService.PortalAckReq("已发给来料检验（示例）")));
+        // 验收结果：禾川在门户确认了第一批来料，其余的还没确认
+        as("oem1", () -> oemResultService.ack(new com.cosmetic.scm.oemsupply.OemResultService.PortalReq(List.of(oemResultService.mine().get(0).batchId()))));
+
+        // ---------- 受托厂条件变化：禾川告知新增一条灌装线，等质量安全负责人评估 ----------
+        as("prod1", () -> oemChangeService.create(new com.cosmetic.scm.oemsupervision.OemChangeService.CreateReq(a3.id(), EnumSet.of(com.cosmetic.scm.domain.OemChangeType.EQUIPMENT),
+                com.cosmetic.scm.domain.OemChangeSource.FACTORY_NOTICE, t.minusDays(1), "禾川来函：灌装车间新增一条灌装线，计划下月用于本公司产品（示例）")));
 
         // ---------- 受托生产监督：第一批精华液驻厂监督（一个一般问题当场纠正）已审核；第二批的批记录调阅已提交，等质量安全负责人审核 ----------
         var sv1 = as("qa1", () -> oemSupervisionService.create(new com.cosmetic.scm.oemsupervision.OemSupervisionService.SaveReq(a3.id(), mo1.id(),
@@ -559,6 +568,10 @@ public class DemoDataLoader implements ApplicationRunner {
         as("sales1", () -> transport.create(new TransportService.CreateReq(com.cosmetic.scm.domain.TransportDirection.OUTBOUND, List.of(soJd.id()),
                 com.cosmetic.scm.domain.TransportMode.EXPRESS, "顺丰速运（示例）", "SF1000000001（示例）", shipAt, null,
                 true, new BigDecimal("18.5"), new BigDecimal("24.0"), "顺丰温度标签（示例）", false, null, null)));
+
+        // ---------- 在库成品定期检查：华东主仓今天查过一遍，都正常 ----------
+        as("qa1", () -> stockCheckService.create(new com.cosmetic.scm.storage.StockCheckService.CreateReq(main.id(), t, "外观、包装密封、标签逐批看过（示例）",
+                stockCheckService.batches(main.id()).stream().map(b -> new com.cosmetic.scm.storage.StockCheckService.LineReq(b.batchId(), false, null)).toList())));
 
         // ---------- 自产面霜：有工艺路线；已计划，待发料。发料后在生产单明细里填批生产记录 ----------
         for (String[] e : new String[][] {{"EQ-EM-01", "乳化锅 A（示例）", "2 号车间", "200"}, {"EQ-FL-01", "灌装机 1（示例）", "2 号车间", "120"}, {"EQ-SC-01", "电子秤 1（示例）", "称量间", "20"}}) {

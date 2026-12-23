@@ -97,6 +97,7 @@ public class ProductionService {
     private final com.cosmetic.scm.quality.QualitySpecRepository qualitySpecs;
     private final com.cosmetic.scm.oemsupply.OemSpecAckRepository oemSpecAcks;
     private final com.cosmetic.scm.recall.RecallRepository recalls;
+    private final com.cosmetic.scm.oemsupervision.OemChangeRepository oemChanges;
     private final com.cosmetic.scm.plm.ConsistencyChecks consistency;
 
     /** 打开后，委托单必须有覆盖这个成品的有效委托生产合同（默认只提醒）。 */
@@ -466,6 +467,8 @@ public class ProductionService {
         }
         // 召回停止生产（检查要点第 24 项）
         com.cosmetic.scm.recall.RecallStops.requireNone(recalls, fg.getId(), fg.getName(), "下生产单");
+        // 评估后停止委托的受托厂（检查要点第 10 项）
+        com.cosmetic.scm.oemsupervision.OemStops.requireNone(oemChanges, factory, "下委托单");
         // 眼部护肤类、儿童护肤类产品：生产企业的许可项目要标注具备相应生产条件（检查要点委托生产版第 2 项）
         List<String> missingConditions = factory.missingConditionsFor(fg);
         if (!missingConditions.isEmpty()) {
@@ -533,6 +536,7 @@ public class ProductionService {
             throw new BizException(mo.getMoNo() + " 当前状态为" + mo.getStatus().getLabel() + "，不能发料");
         }
         com.cosmetic.scm.recall.RecallStops.requireNone(recalls, mo.getFgItemId(), lookup.item(mo.getFgItemId()).getName(), "发料");
+        com.cosmetic.scm.oemsupervision.OemStops.requireNone(oemChanges, lookup.partner(mo.getFactoryId()), "发料");
         // 首次生产前的一致性审核（主体责任规定第十七条）：不一致的不能发料，没有有效审核的默认只写进审计和总览
         String consistencyNote = consistency.requireForIssue(lookup.item(mo.getFgItemId()), lookup.partner(mo.getFactoryId()), mo.getMoNo());
         List<Requirement> reqs = requirements(mo);

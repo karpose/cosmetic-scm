@@ -204,6 +204,14 @@ public class DeviationService {
 
     /** 留样在使用期限内观察异常时自动生成（重大），挂在批次上：分析原因，评估冻结和召回（GMP 第十八条）。 */
     @Transactional
+    public Deviation createForStockCheck(String checkNo, Long batchId, LocalDate occurred, String title, String description) {
+        Deviation d = newDeviation(occurred, DeviationArea.WAREHOUSE, DeviationLevel.MAJOR, title, description, time.today().plusDays(15));
+        d.setBatchId(batchId);
+        deviations.save(d);
+        audit.log("登记偏差", d.getDeviationNo(), "在库检查异常自动生成，" + checkNo + "：" + title, description);
+        return d;
+    }
+
     public Deviation createForRetain(String batchNo, Long batchId, LocalDate occurred, String title, String description) {
         Deviation d = newDeviation(occurred, DeviationArea.QC, DeviationLevel.MAJOR, title, description, time.today().plusDays(15));
         d.setBatchId(batchId);

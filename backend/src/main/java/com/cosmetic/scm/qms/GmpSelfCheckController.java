@@ -75,6 +75,24 @@ public class GmpSelfCheckController {
         return selfChecks.approve(id, req);
     }
 
+    /** 法定代表人的账号可以是任何内部岗位，是不是本人由服务层核对。 */
+    @PostMapping("/{id}/sign")
+    public GmpSelfCheckService.CheckDetail sign(@PathVariable Long id, @Valid @RequestBody QsoReportService.SignReq req) {
+        return selfChecks.sign(id, req);
+    }
+
+    @PostMapping("/{id}/receipt")
+    @PreAuthorize("hasAnyRole('ADMIN','QSO')")
+    public GmpSelfCheckService.CheckDetail registerReceipt(@PathVariable Long id, @Valid @RequestBody QsoReportService.ReceiptReq req) {
+        return selfChecks.registerReceipt(id, req);
+    }
+
+    @PostMapping("/{id}/feedback")
+    @PreAuthorize(QUALITY)
+    public GmpSelfCheckService.CheckDetail feedback(@PathVariable Long id, @Valid @RequestBody GmpSelfCheckService.FeedbackReq req) {
+        return selfChecks.feedback(id, req);
+    }
+
     @PostMapping("/{id}/reject")
     @PreAuthorize("hasRole('QSO')")
     public GmpSelfCheckService.CheckDetail reject(@PathVariable Long id, @Valid @RequestBody GmpSelfCheckService.NoteReq req) {

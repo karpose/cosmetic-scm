@@ -51,6 +51,9 @@ public class GmpSelfCheckService {
     private final GmpEvidenceService evidence;
     private final DeviationService deviations;
     private final CapaRepository capas;
+    private final LegalRepRepository legalReps;
+    private final LegalRepProxyRepository proxies;
+    private final com.cosmetic.scm.attachment.AttachmentRepository attachments;
     private final SignatureService signature;
     private final DocNoService docNo;
     private final AuditService audit;
@@ -68,7 +71,17 @@ public class GmpSelfCheckService {
                           @NotBlank(message = "请填写负责人") @Size(max = 64) String owner, @NotNull(message = "请选择完成期限") LocalDate dueDate) {
     }
 
-    public record SubmitReq(@NotBlank(message = "请填写自查总结") @Size(max = 1000) String summary) {
+    public record SubmitReq(@NotBlank(message = "请填写自查总结") @Size(max = 1000) String summary,
+                            @NotBlank(message = "请填写产品质量安全评价") @Size(max = 1000, message = "产品质量安全评价最多 1000 字") String qualityEvaluation) {
+    }
+
+    public record FeedbackReq(@NotNull(message = "请选择反馈日期") LocalDate feedbackOn,
+                              @NotBlank(message = "请写明反馈给哪些部门、怎么反馈的") @Size(max = 500, message = "反馈说明最多 500 字") String note) {
+    }
+
+    /** 年度自查报告的后续：报告法定代表人、反馈部门、整改 CAPA 的完成情况。required 为 false 的（没签批、V77 以前的）不要求。signAs：当前账号能以什么身份签收。 */
+    public record ReportState(boolean required, LocalDate receivedOn, String receiverTitle, String receiverName, String receiverOpinion, Boolean receiptOnline,
+                              String receivedBy, LocalDate feedbackOn, String feedbackNote, String feedbackBy, int capaTotal, int capaOpen, String signAs) {
     }
 
     public record ApproveReq(@NotBlank(message = "请输入签批密码") String password) {
@@ -88,10 +101,10 @@ public class GmpSelfCheckService {
 
     public record CheckRow(Long id, String checkNo, String editionLabel, LocalDate periodFrom, LocalDate periodTo, String scope, SelfCheckStatus status, String statusLabel,
                            SelfCheckConclusion conclusion, String conclusionLabel, Counts counts, String createdBy, LocalDateTime createdAt, String submittedBy,
-                           LocalDateTime submittedAt, String approvedBy, LocalDateTime approvedAt) {
+                           LocalDateTime submittedAt, String approvedBy, LocalDateTime approvedAt, boolean reportPending, boolean feedbackPending) {
     }
 
-    public record CheckDetail(CheckRow check, String summary, String rejectNote, String cancelReason, List<ItemView> items) {
+    public record CheckDetail(CheckRow check, String summary, String qualityEvaluation, ReportState report, String rejectNote, String cancelReason, List<ItemView> items) {
     }
 
     /** 还没结束（自查中、待签批）的显示按当前结果实时算的结论，结束的显示提交时定下的结论。 */
@@ -120,6 +133,12 @@ public class GmpSelfCheckService {
     @Transactional(readOnly = true)
     public Optional<GmpSelfCheck> lastApproved() {
         return checks.findFirstByStatusOrderByApprovedAtDesc(SelfCheckStatus.APPROVED);
+    }
+
+    /** 已签批、还没报告法定代表人或反馈部门的自查，总览用。 */
+    @Transactional(readOnly = true)
+    public List<CheckRow> waitingReport() {
+        return rows(checks.findUnreported());
     }
 
     @Transactional(readOnly = true)
@@ -253,6 +272,7 @@ public class GmpSelfCheckService {
         c.setStatus(SelfCheckStatus.SUBMITTED);
         c.setConclusion(conclusion);
         c.setSummary(req.summary().trim());
+        c.setQualityEvaluation(req.qualityEvaluation().trim());
         c.setSubmittedBy(currentUser.usernameOrSystem());
         c.setSubmittedAt(time.now());
         c.setRejectNote(null);
@@ -278,6 +298,78 @@ public class GmpSelfCheckService {
         checks.save(c);
         audit.log("签批 GMP 自查", c.getCheckNo(), "结论：" + c.getConclusion().getLabel());
         return detailOf(c);
+    }
+
+    /** 法定代表人或被委托人用自己的账号签收自查报告。 */
+    @LocksFirst
+    @Transactional
+    public CheckDetail sign(Long id, QsoReportService.SignReq req) {
+        GmpSelfCheck c = lockUnreceived(id);
+        AppUser signer = signature.verify(req.password());
+        receive(c, LegalRepReceipts.online(legalReps, proxies, signer.getUsername(), time.today(), c.getApprovedBy()), time.today(), req.opinion(), true);
+        return detailOf(c);
+    }
+
+    /** 按签字的纸质报告登记签收，要先上传扫描件。 */
+    @LocksFirst
+    @Transactional
+    public CheckDetail registerReceipt(Long id, QsoReportService.ReceiptReq req) {
+        GmpSelfCheck c = lockUnreceived(id);
+        QsoReportAccess.Receiver who = LegalRepReceipts.paper(legalReps, proxies, req.receivedOn(), req.byProxy(), c.getApprovedAt().toLocalDate(), time.today());
+        if (!attachments.existsByOwnerTypeAndOwnerId(com.cosmetic.scm.domain.OwnerType.SELF_CHECK, c.getId())) {
+            throw new BizException("请先上传" + who.title() + "签字的自查报告扫描件");
+        }
+        receive(c, who, req.receivedOn(), req.opinion(), false);
+        return detailOf(c);
+    }
+
+    /** 登记把自查结果反馈给了质量安全相关部门。 */
+    @LocksFirst
+    @Transactional
+    public CheckDetail feedback(Long id, FeedbackReq req) {
+        GmpSelfCheck c = lock(id);
+        requireReport(c, "登记反馈");
+        if (c.getFeedbackOn() != null) {
+            throw new BizException("自查 " + c.getCheckNo() + " 已经登记过反馈");
+        }
+        if (req.feedbackOn().isAfter(time.today()) || req.feedbackOn().isBefore(c.getApprovedAt().toLocalDate())) {
+            throw new BizException("反馈日期要在签批日 " + c.getApprovedAt().toLocalDate() + " 到今天之间");
+        }
+        c.setFeedbackOn(req.feedbackOn());
+        c.setFeedbackNote(req.note().trim());
+        c.setFeedbackBy(currentUser.usernameOrSystem());
+        c.setFeedbackAt(time.now());
+        checks.save(c);
+        audit.log("登记自查结果反馈部门", c.getCheckNo(), req.feedbackOn() + " 反馈", c.getFeedbackNote());
+        return detailOf(c);
+    }
+
+    private GmpSelfCheck lockUnreceived(Long id) {
+        GmpSelfCheck c = lock(id);
+        requireReport(c, "签收");
+        if (c.getReceivedOn() != null) {
+            throw new BizException("自查 " + c.getCheckNo() + " 的报告已由 " + c.getReceiverName() + " 签收");
+        }
+        return c;
+    }
+
+    private static void requireReport(GmpSelfCheck c, String action) {
+        requireStatus(c, SelfCheckStatus.APPROVED, action);
+        if (!c.mustReport()) {
+            throw new BizException("自查 " + c.getCheckNo() + " 是启用自查报告功能以前签批的，没有产品质量安全评价，不用在系统里" + action);
+        }
+    }
+
+    private void receive(GmpSelfCheck c, QsoReportAccess.Receiver who, LocalDate day, String opinion, boolean online) {
+        c.setReceivedOn(day);
+        c.setReceiverTitle(who.title());
+        c.setReceiverName(who.name());
+        c.setReceiverOpinion(blankToNull(opinion));
+        c.setReceiptOnline(online);
+        c.setReceivedBy(currentUser.usernameOrSystem());
+        c.setReceivedAt(time.now());
+        checks.save(c);
+        audit.log(online ? "签收 GMP 自查报告" : "登记 GMP 自查报告签收", c.getCheckNo(), who.title() + " " + who.name() + " " + day + " 签收", c.getReceiverOpinion());
     }
 
     @Transactional
@@ -365,7 +457,7 @@ public class GmpSelfCheckService {
         SelfCheckConclusion concl = open ? GmpJudgement.judge(lines(list)) : c.getConclusion();
         return new CheckRow(c.getId(), c.getCheckNo(), GmpChecklist.EDITION_LABEL, c.getPeriodFrom(), c.getPeriodTo(), c.getScope(), c.getStatus(), c.getStatus().getLabel(),
                 concl, concl == null ? null : concl.getLabel(), counts(list), c.getCreatedBy(), c.getCreatedAt(), c.getSubmittedBy(), c.getSubmittedAt(),
-                c.getApprovedBy(), c.getApprovedAt());
+                c.getApprovedBy(), c.getApprovedAt(), c.mustReport() && c.getReceivedOn() == null, c.mustReport() && c.getFeedbackOn() == null);
     }
 
     private CheckDetail detailOf(GmpSelfCheck c) {
@@ -380,7 +472,11 @@ public class GmpSelfCheckService {
                     i.getResult().getLabel(), i.getFinding(), i.getEvidence(), i.getCapaId(), capa == null ? null : capa.getCapaNo(),
                     capa == null ? null : capa.getStatus().getLabel(), i.getCheckedBy(), i.getCheckedAt()));
         }
-        return new CheckDetail(row(c, list), c.getSummary(), c.getRejectNote(), c.getCancelReason(), views);
+        ReportState report = new ReportState(c.mustReport(), c.getReceivedOn(), c.getReceiverTitle(), c.getReceiverName(), c.getReceiverOpinion(), c.getReceiptOnline(),
+                c.getReceivedBy(), c.getFeedbackOn(), c.getFeedbackNote(), c.getFeedbackBy(), capaMap.size(),
+                (int) capaMap.values().stream().filter(x -> x.getStatus() != com.cosmetic.scm.domain.CapaStatus.VERIFIED).count(),
+                QsoReportAccess.receiverOf(legalReps, proxies, currentUser.usernameOrSystem(), time.today()).map(QsoReportAccess.Receiver::title).orElse(null));
+        return new CheckDetail(row(c, list), c.getSummary(), c.getQualityEvaluation(), report, c.getRejectNote(), c.getCancelReason(), views);
     }
 
     private static String join(List<Integer> nos) {

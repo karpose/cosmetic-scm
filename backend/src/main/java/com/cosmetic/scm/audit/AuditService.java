@@ -20,6 +20,9 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class AuditService {
 
+    /** audit_log.detail 的列宽（V79），超出的截断。 */
+    private static final int DETAIL_MAX = 4000;
+
     private static final String MASKED = "（含金额，当前岗位不可见）";
 
     /** 审计日志（查询、总览“最近操作”、导出）只给管理员、质量检验和质量安全负责人看，2026-12-20 用户确认。 */
@@ -74,7 +77,7 @@ public class AuditService {
         a.setDisplayName(user.map(AppUser::getDisplayName).orElse(integration.map(IntegrationSystem::displayName).orElse("系统")));
         a.setAction(action);
         a.setTarget(truncate(target, 200));
-        a.setDetail(truncate(detail, 1000));
+        a.setDetail(truncate(detail, DETAIL_MAX));
         a.setReason(truncate(reason, 500));
         repository.save(a);
     }
@@ -89,7 +92,7 @@ public class AuditService {
         a.setDisplayName(user.getDisplayName());
         a.setAction(action);
         a.setTarget(user.getUsername());
-        a.setDetail(truncate(detail, 1000));
+        a.setDetail(truncate(detail, DETAIL_MAX));
         repository.save(a);
     }
 

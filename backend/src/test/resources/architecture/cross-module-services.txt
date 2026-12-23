@@ -54,6 +54,7 @@ notify.NotifyService -> dashboard.DashboardService
 notify.NotifyService -> sourcing.RfqService
 oemportal.OemPortalController -> settlement.SettlementService
 oemportal.OemPortalService -> production.ProductionService
+oemsupervision.OemChangeService -> qms.DeviationService
 oemsupervision.OemSupervisionService -> qms.DeviationService
 planning.PlanningService -> master.MasterService
 plm.ArtworkService -> master.MasterService
@@ -129,6 +130,7 @@ settlement.SettlementController -> integration.FinanceIntegrationService
 settlement.SettlementService -> production.ProductionService
 sourcing.RfqService -> master.RegulatoryService
 sourcing.RfqService -> purchase.PurchaseService
+storage.StockCheckService -> qms.DeviationService
 storage.StorageMonitorService -> qms.DeviationService
 supplierportal.SupplierPortalController -> purchase.ReceiptDisputeService
 supplierportal.SupplierPortalController -> settlement.SettlementService

@@ -13,13 +13,14 @@ import com.cosmetic.scm.security.Capability;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** 本模块的导出报表（qso-reports）：质量安全负责人给法定代表人的书面报告、签收和作废，按报告日期过滤。 */
+/** 本模块的导出报表（qso-reports、qso-evaluations、dept-assessments）：质量安全负责人给法定代表人的书面报告、签收和作废，按报告日期过滤。 */
 @Configuration(proxyBeanMethods = false)
 @RequiredArgsConstructor
 public class QsoReports {
 
     private final QsoReportService reports;
     private final QsoEvaluationService evaluations;
+    private final DeptAssessmentService deptAssessments;
 
     @Bean
     ReportDefinition qsoEvaluationsExport() {
@@ -28,6 +29,16 @@ public class QsoReports {
                 evaluations.exportRows(from, to).stream().map(e -> row(e.evalNo(), e.qsoName(), e.evaluatedOn(), e.evaluator(), e.ability(), e.performance(),
                         e.trainingHours(), e.qualified() ? "符合要求" : "不符合要求", e.measures(), e.createdBy(), e.createdAt(), e.voidReason(), e.voidedBy(),
                         e.voidedAt())).toList()));
+    }
+
+    @Bean
+    ReportDefinition deptAssessmentsExport() {
+        return ReportDefinition.of("dept-assessments", Capability.VIEW_QSO_REPORT, (from, to) -> new ReportTable("部门责任制评估",
+                List.of("评估编号", "评估人", "评估期开始", "评估期结束", "评估日期", "部门", "部门负责人", "职责", "落实情况", "风险和问题", "整改措施", "总体评价", "状态",
+                        "签收日期", "签收人身份", "签收人", "批示意见", "作废原因", "作废人", "作废时间"),
+                deptAssessments.exportRows(from, to).stream().flatMap(a -> a.lines().stream().map(l -> row(a.assessNo(), a.qsoName(), a.periodFrom(), a.periodTo(),
+                        a.assessedOn(), l.deptName(), l.headName(), l.duties(), l.resultLabel(), l.risks(), l.measures(), a.summary(), a.stateLabel(), a.receivedOn(),
+                        a.receiverTitle(), a.receiverName(), a.receiverOpinion(), a.voidReason(), a.voidedBy(), a.voidedAt()))).toList()));
     }
 
     @Bean

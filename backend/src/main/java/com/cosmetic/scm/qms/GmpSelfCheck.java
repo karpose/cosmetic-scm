@@ -66,4 +66,35 @@ public class GmpSelfCheck {
     private String approvedBy;
 
     private LocalDateTime approvedAt;
+
+    /** 产品质量安全评价（主体责任规定第二十条）。V77 以前的自查为空，不要求补报告和反馈。 */
+    private String qualityEvaluation;
+
+    private LocalDate receivedOn;
+
+    private String receiverTitle;
+
+    private String receiverName;
+
+    private String receiverOpinion;
+
+    private Boolean receiptOnline;
+
+    private String receivedBy;
+
+    private LocalDateTime receivedAt;
+
+    private LocalDate feedbackOn;
+
+    /** 反馈给哪些部门、怎么反馈的。 */
+    private String feedbackNote;
+
+    private String feedbackBy;
+
+    private LocalDateTime feedbackAt;
+
+    /** 签批后要报告法定代表人并反馈部门的自查。 */
+    boolean mustReport() {
+        return status == SelfCheckStatus.APPROVED && qualityEvaluation != null;
+    }
 }

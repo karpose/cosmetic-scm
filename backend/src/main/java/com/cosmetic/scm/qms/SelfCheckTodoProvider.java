@@ -23,6 +23,7 @@ public class SelfCheckTodoProvider implements TodoProvider {
 
     private static final Map<String, Set<Role>> ROUTES = Map.ofEntries(
             Map.entry("SELF_CHECK_APPROVE", Set.of(Role.QSO)),
+            Map.entry("SELF_CHECK_REPORT", Set.of(Role.ADMIN, Role.QA, Role.QSO)),
             Map.entry("SELF_CHECK_DUE", Set.of(Role.QA, Role.QSO)));
 
     private final GmpSelfCheckService selfChecks;
@@ -34,6 +35,12 @@ public class SelfCheckTodoProvider implements TodoProvider {
         List<Todo> todos = new ArrayList<>();
         for (com.cosmetic.scm.qms.GmpSelfCheckService.CheckRow r : selfChecks.waitingApproval()) {
             todos.add(new Todo("SELF_CHECK_APPROVE", "GMP 自查待签批", "warn", r.editionLabel(), r.checkNo(), "结论：" + r.conclusionLabel() + "，" + r.submittedBy() + " 提交", "/self-checks"));
+        }
+        // 签批后要报告法定代表人，并反馈质量安全相关部门（主体责任规定第二十条）
+        for (GmpSelfCheckService.CheckRow r : selfChecks.waitingReport()) {
+            todos.add(new Todo("SELF_CHECK_REPORT", "GMP 自查报告没走完", "warn", r.editionLabel(), r.checkNo(),
+                    r.reportPending() && r.feedbackPending() ? "还没报告法定代表人，也没反馈相关部门" : r.reportPending() ? "还没报告法定代表人" : "还没反馈相关部门",
+                    "/self-checks?check=" + r.id()));
         }
         // 年度自查：做过的才按 12 个月提醒（到期前 30 天开始）；从没做过的只在上线检查提示，不刷屏
         selfChecks.lastApproved().ifPresent(last -> {

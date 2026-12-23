@@ -3,7 +3,7 @@
     <div class="page-head">
       <div>
         <h2>GMP 自查</h2>
-        <p>按《化妆品生产质量管理规范检查要点（委托生产版）》24 项逐项自查：关键项目 1 项、其他重点项目 8 项、一般项目 15 项。系统能核对的项目给出自动核对结果，结论按判定原则自动算出；存在瑕疵或不符合的要转 CAPA，由另一位质量安全负责人签批。每年至少做一次。抽检不合格、严重不良反应等情形要另外做<router-link to="/quality-events?tab=causeChecks">有因启动自查</router-link>。</p>
+        <p>按《化妆品生产质量管理规范检查要点（委托生产版）》24 项逐项自查：关键项目 1 项、其他重点项目 8 项、一般项目 15 项。系统能核对的项目给出自动核对结果，结论按判定原则自动算出；存在瑕疵或不符合的要转 CAPA，由另一位质量安全负责人签批。每年至少做一次，签批后报告法定代表人并反馈相关部门。抽检不合格、严重不良反应等情形要另外做<router-link to="/quality-events?tab=causeChecks">有因启动自查</router-link>。</p>
       </div>
       <div class="toolbar">
         <el-button :loading="loader.loading.value" @click="load">刷新</el-button>
@@ -18,7 +18,7 @@
         <el-table-column label="状态" width="110"><template #default="{ row }"><StatusTag :status="row.status" :label="row.statusLabel" /></template></el-table-column>
         <el-table-column label="结论" width="150"><template #default="{ row }"><el-tag v-if="row.conclusion" :type="CONCLUSION_TAG[row.conclusion]" size="small" disable-transitions>{{ row.conclusionLabel }}</el-tag><div v-if="row.status === 'DRAFT'" class="muted small">按当前结果</div></template></el-table-column>
         <el-table-column label="进度" min-width="200"><template #default="{ row }">已检查 {{ row.counts.total - row.counts.pending }} / {{ row.counts.total }}<div class="muted small">瑕疵 {{ row.counts.flawed }} · 不符合 {{ row.counts.noncompliant }} · 不适用 {{ row.counts.notApplicable }}</div></template></el-table-column>
-        <el-table-column label="签批" min-width="160"><template #default="{ row }"><template v-if="row.approvedBy">{{ row.approvedBy }}<div class="muted small">{{ fmtTime(row.approvedAt) }}</div></template><span v-else-if="row.submittedBy" class="muted small">{{ row.submittedBy }} 提交</span><span v-else class="muted small">{{ row.createdBy }} 发起</span></template></el-table-column>
+        <el-table-column label="签批" min-width="160"><template #default="{ row }"><template v-if="row.approvedBy">{{ row.approvedBy }}<div class="muted small">{{ fmtTime(row.approvedAt) }}</div><div v-if="row.reportPending || row.feedbackPending" class="late small">{{ [row.reportPending && '待报告法定代表人', row.feedbackPending && '待反馈部门'].filter(Boolean).join('、') }}</div></template><span v-else-if="row.submittedBy" class="muted small">{{ row.submittedBy }} 提交</span><span v-else class="muted small">{{ row.createdBy }} 发起</span></template></el-table-column>
         <el-table-column label="" width="90" :fixed="narrow ? false : 'right'"><template #default="{ row }"><el-button size="small" text @click="openDetail(row.id)">详情</el-button></template></el-table-column>
       </el-table>
     </el-card>
@@ -60,6 +60,8 @@
           </div>
         </div>
         <p v-if="dt.data.summary" class="small"><b>自查总结：</b>{{ dt.data.summary }}<span class="muted">（{{ c.submittedBy }} 提交<template v-if="c.approvedBy">，{{ c.approvedBy }} 于 {{ fmtTime(c.approvedAt) }} 签批</template>）</span></p>
+        <p v-if="dt.data.qualityEvaluation" class="small"><b>产品质量安全评价：</b>{{ dt.data.qualityEvaluation }}</p>
+        <SelfCheckReport v-if="dt.data.report.required" :check="c" :report="dt.data.report" @changed="apply" />
 
         <div class="filters">
           <el-radio-group v-model="dt.filter" size="small" aria-label="筛选检查项目">
@@ -156,6 +158,7 @@
       <el-form label-position="top" @submit.prevent>
         <p v-if="c" class="small" style="margin-top:0">结论：<el-tag :type="CONCLUSION_TAG[c.conclusion]" size="small" disable-transitions>{{ c.conclusionLabel }}</el-tag>（存在瑕疵或不符合的项目要先转 CAPA）</p>
         <el-form-item label="自查总结"><el-input id="sc-summary" v-model="sb.summary" type="textarea" :rows="4" maxlength="1000" placeholder="自查情况、主要问题和整改安排" /></el-form-item>
+        <el-form-item label="产品质量安全评价"><el-input id="sc-quality" v-model="sb.qualityEvaluation" type="textarea" :rows="3" maxlength="1000" placeholder="期间内放行、投诉、不良反应、稳定性和留样等情况说明产品是否安全，有没有风险" /></el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="sb.visible = false">取消</el-button>
@@ -180,10 +183,11 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
 import LoadError from '../components/LoadError.vue'
+import SelfCheckReport from '../components/SelfCheckReport.vue'
 import StatusTag from '../components/StatusTag.vue'
 import { useAuth } from '../stores/auth'
 import { daysFromToday, fmtTime, startOfBusinessDay, today } from '../utils/format'
@@ -196,6 +200,7 @@ const RESULT_TAG = { PENDING: 'info', COMPLIANT: 'success', FLAWED: 'warning', N
 
 const auth = useAuth()
 const router = useRouter()
+const route = useRoute()
 const canEdit = computed(() => auth.hasAny('QA', 'QSO'))
 const isQso = computed(() => auth.hasAny('QSO'))
 const startOfToday = startOfBusinessDay()
@@ -208,7 +213,7 @@ const loader = useLoader(async () => {
   rows.value = await http.get('/qms/self-checks')
 })
 const load = () => loader.run()
-onMounted(() => { load(); window.addEventListener('resize', onResize) })
+onMounted(() => { load(); if (/^\d+$/.test(route.query.check || '')) openDetail(Number(route.query.check)); window.addEventListener('resize', onResize) })
 onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 
 // 发起
@@ -317,15 +322,16 @@ async function submitCapa() {
 }
 
 // 提交、签批、退回、作废
-const sb = reactive({ visible: false, saving: false, summary: '' })
+const sb = reactive({ visible: false, saving: false, summary: '', qualityEvaluation: '' })
 function openSubmit() {
-  Object.assign(sb, { visible: true, saving: false, summary: '' })
+  Object.assign(sb, { visible: true, saving: false, summary: dt.data.summary || '', qualityEvaluation: dt.data.qualityEvaluation || '' })
 }
 async function submitCheck() {
   if (!sb.summary.trim()) return ElMessage.warning('请填写自查总结')
+  if (!sb.qualityEvaluation.trim()) return ElMessage.warning('请填写产品质量安全评价')
   sb.saving = true
   try {
-    apply(await http.post(`/qms/self-checks/${c.value.id}/submit`, { summary: sb.summary }))
+    apply(await http.post(`/qms/self-checks/${c.value.id}/submit`, { summary: sb.summary, qualityEvaluation: sb.qualityEvaluation }))
     ElMessage.success('已提交，等待质量安全负责人签批')
     sb.visible = false
   } finally {
