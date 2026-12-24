@@ -38,7 +38,7 @@ public class RegulatoryController {
     @GetMapping("/comparison")
     public Comparison compare() {
         Comparison c = regulatory.compare();
-        return FormulaAccess.hidden() ? new Comparison(c.activeRules(), c.gaps(), c.violations().stream().map(RegulatoryService.Violation::withoutFormula).toList()) : c;
+        return FormulaAccess.hidden() ? c.withoutFormula() : c;
     }
 
     @PostMapping("/import")

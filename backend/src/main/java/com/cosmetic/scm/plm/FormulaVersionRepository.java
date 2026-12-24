@@ -26,6 +26,10 @@ public interface FormulaVersionRepository extends JpaRepository<FormulaVersion, 
 
     List<FormulaVersion> findByStatus(FormulaStatus status);
 
+    /** 用到这些物料的配方版本。 */
+    @Query("select v from FormulaVersion v where v.status in :statuses and exists (select l.id from FormulaLine l where l.versionId = v.id and l.itemId in :itemIds)")
+    List<FormulaVersion> findUsing(@Param("itemIds") Collection<Long> itemIds, @Param("statuses") Collection<FormulaStatus> statuses);
+
     List<FormulaVersion> findByChangeIdOrderById(Long changeId);
 
     @Query("select distinct v.changeId from FormulaVersion v where v.changeId in :ids and v.status in :statuses")

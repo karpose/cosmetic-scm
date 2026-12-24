@@ -56,7 +56,6 @@ public class GoLiveService {
     private final EquipmentRepository equipment;
     private final BatchRepository batches;
     private final TimeProvider time;
-    private final com.cosmetic.scm.master.RegulatedSubstanceRepository regulated;
     private final com.cosmetic.scm.master.RegulatoryService regulatory;
     private final com.cosmetic.scm.plm.RawMaterialUsage rawMaterialUsage;
     private final com.cosmetic.scm.plm.ProductEvidence productEvidence;
@@ -191,12 +190,18 @@ public class GoLiveService {
 
     private void compliance(List<Check> c) {
         String g = "合规资料";
-        long rules = regulated.countByActiveTrue();
+        long rules = regulatory.inForceCount();
         c.add(rules == 0 ? new Check(g, "法规目录", "WARN", "还没有导入。现在禁用和限用只靠物料上人工标的，请按官方发布的版本导入", "/compliance?tab=regulatory")
                 : new Check(g, "法规目录", "OK", rules + " 条。法规更新时要重新导入", "/compliance?tab=regulatory"));
         long violations = regulatory.violations().size();
         if (violations > 0) {
             c.add(new Check(g, "配方和法规", "BLOCK", violations + " 处生效配方不符合法规目录", "/compliance?tab=regulatory"));
+        }
+        for (var u : regulatory.upcoming()) {
+            long products = u.issues().stream().map(com.cosmetic.scm.master.RegulatoryService.UpcomingIssue::fgItemId).distinct().count();
+            if (products > 0) {
+                c.add(new Check(g, "即将施行的法规", "WARN", u.effectiveFrom() + " 起有 " + products + " 个成品的配方会不符合，请在施行前调整并办变更", "/compliance?tab=regulatory"));
+            }
         }
         List<String> noProfile = rawMaterialUsage.missing();
         c.add(noProfile.isEmpty() ? new Check(g, "原料资料", "OK", "在用原料都有签批过的生产商、组成和安全信息", "/compliance?tab=materials")

@@ -93,6 +93,7 @@ class TodoProviderTest {
         assertRoles("RELEASE", Role.QSO);
         // 从总览迁到各模块的类型，岗位和迁出前一样
         assertRoles("REG_VIOLATION", Role.QA, Role.QSO);
+        assertRoles("REG_UPCOMING", Role.QA, Role.QSO);
         assertRoles("SALES_RECORD_GAPS", Role.SALES, Role.MASTER_DATA, Role.ADMIN);
         assertRoles("OEM_CONTRACT_EXPIRING", Role.PURCHASE, Role.PRODUCTION, Role.QSO);
         assertRoles("OEM_CHANGE_ASSESS", Role.QSO);

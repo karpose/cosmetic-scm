@@ -1841,6 +1841,24 @@ test('合规资料：登记、上传、QSO 签批；全成分表；导入和停�
   await page.locator('.el-message-box').getByRole('button', { name: '停用' }).click()
   await toast(page, '已停用')
   await expect(rule).toContainText('已停用')
+
+  // 还没施行的新规：现在不拦，先列出到时不符合的配方；取消后现行的不受影响
+  const day = new Date(Date.now() + 200 * 86400000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })
+  const soon = page.locator('.block').filter({ hasText: `${day} 起施行` })
+  await page.getByRole('button', { name: '导入法规目录' }).click()
+  await im.locator('input[type=file]').setInputFiles({ name: 'reg3.csv', mimeType: 'text/csv', buffer: Buffer.from('\ufeff' + [`${header},施行日期`, `禁用,Squalane,,,,,E2E 待施行,${day}`].join('\n')) })
+  await expect(im.getByText('其中 1 条还没到施行日期')).toBeVisible()
+  await im.getByRole('button', { name: /确认导入/ }).click()
+  await toast(page, '已导入')
+  await expect(soon).toContainText('FG-CRM-002')
+  await expect(soon).toContainText('为禁用原料')
+  const planned = page.locator('.block .el-table__row').filter({ hasText: 'E2E 待施行' })
+  await expect(planned).toContainText('待施行')
+  await planned.getByRole('button', { name: '停用' }).click()
+  await page.locator('.el-message-box input').fill('测试结束')
+  await page.locator('.el-message-box').getByRole('button', { name: '停用' }).click()
+  await expect(planned).toContainText('已停用')
+  await expect(soon).toHaveCount(0)
 })
 
 test('检验报告和功效依据：登记宣称、检验报告、功效依据，QSO 签批，登记摘要公布', async ({ page }) => {
@@ -4076,7 +4094,7 @@ test('无障碍：所有页面 axe 无违规，侧栏可以用键盘走', async 
   await page.evaluate(() => localStorage.clear())
   await audit('/login')
   await login(page, 'admin', 'Admin@123456')
-  const pages = ['/', '/analytics', '/planning', '/purchase', '/compliance', '/compliance?tab=evidence', '/compliance?tab=materials', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
+  const pages = ['/', '/analytics', '/planning', '/purchase', '/compliance', '/compliance?tab=evidence', '/compliance?tab=regulatory', '/compliance?tab=materials', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
     '/dealer-orders', '/integration', '/trace', '/quality-events', '/quality-events?tab=staff', '/quality-events?tab=causeChecks', '/quality-events?tab=drills', '/qms', '/qms?tab=retainSites', '/serials', '/audit', '/master', '/formulas', '/golive', '/users', '/notifications']
   for (const p of pages) await audit(p)
   // 深色单独算一遍对比度，抽业务最常用的几页
