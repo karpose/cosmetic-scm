@@ -208,6 +208,9 @@ public class MasterService {
                 || !before.get("眼部护肤类").equals(item.isEyeCare()) || !before.get("儿童护肤类").equals(item.isChildCare()))) {
             throw new BizException(item.getName() + " 是其他规格，保质期、眼部和儿童护肤类、备案编号跟着主规格 " + lookup.item(item.getMainItemId()).getName() + "，请改主规格");
         }
+        if (item.getMainItemId() != null && item.isActive() && !Boolean.TRUE.equals(before.get("启用")) && !lookup.item(item.getMainItemId()).isActive()) {
+            throw new BizException("主规格 " + lookup.item(item.getMainItemId()).getName() + " 已停用，请先启用主规格");
+        }
         if (!item.isActive() && Boolean.TRUE.equals(before.get("启用")) && specIds.stream().anyMatch(s -> lookup.item(s).isActive())) {
             throw new BizException(item.getName() + " 是主规格，还有启用的其他规格，不能停用。请先停用其他规格，或者解除关联");
         }

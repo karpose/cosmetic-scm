@@ -21,6 +21,7 @@ import com.cosmetic.scm.domain.FilingStatus;
 import com.cosmetic.scm.domain.FormulaStatus;
 import com.cosmetic.scm.domain.ItemType;
 import com.cosmetic.scm.domain.MoStatus;
+import com.cosmetic.scm.domain.StandardStatus;
 import com.cosmetic.scm.domain.rules.SpecFormula;
 import com.cosmetic.scm.master.Item;
 import com.cosmetic.scm.master.ItemRepository;
@@ -47,6 +48,7 @@ public class ProductSpecService {
     private final ItemRepository items;
     private final FormulaVersionRepository versions;
     private final ProductFilingRepository filings;
+    private final ProductStandardRepository standards;
     private final MfgOrderRepository orders;
     private final MasterService master;
     private final MasterLookup lookup;
@@ -107,8 +109,15 @@ public class ProductSpecService {
         if (spec.getMainItemId() != null || !items.findSpecIds(spec.getId()).isEmpty()) {
             throw new BizException(spec.getName() + " 已经和别的规格关联，请先解除");
         }
+        if (spec.isActive() && !main.isActive()) {
+            throw new BizException("主规格 " + main.getName() + " 已停用，不能关联启用的规格。请先启用主规格，或者选启用的规格作主规格");
+        }
         requireSame(main, spec);
         requireFiling(main, spec);
+        // 关联以后只看主规格的标准，这一版就没有地方签批了
+        standards.findFirstByFgItemIdAndStatusOrderByVersionNoDesc(spec.getId(), StandardStatus.PENDING).ifPresent(s -> {
+            throw new BizException(spec.getName() + " 还有待签批的产品执行的标准（第 " + s.getVersionNo() + " 版），请先签批或退回");
+        });
         FormulaVersion base = versions.findFirstByFgItemIdAndStatus(mainId, FormulaStatus.EFFECTIVE)
                 .orElseThrow(() -> new BizException(main.getName() + " 还没有生效配方，请先签批主规格的配方"));
         FormulaVersion own = versions.findFirstByFgItemIdAndStatus(spec.getId(), FormulaStatus.EFFECTIVE).orElse(null);
@@ -151,6 +160,10 @@ public class ProductSpecService {
         if (own.stream().anyMatch(f -> f.getStatus() == FilingStatus.CANCELLED)) {
             throw new BizException(spec.getName() + " 的注册备案注销过，不能并到别的产品");
         }
+        List<ProductFiling> mains = filings.findByFgItemIdOrderByIdDesc(main.getId());
+        if (ProductRegistrations.current(mains).isEmpty() && mains.stream().anyMatch(f -> f.getStatus() == FilingStatus.CANCELLED)) {
+            throw new BizException("主规格 " + main.getName() + " 的注册备案已经注销，重新办好以后再关联");
+        }
         if (spec.getFilingNo() != null && !spec.getFilingNo().equals(main.getFilingNo())) {
             throw new BizException(spec.getName() + " 的备案编号是 " + spec.getFilingNo() + "，主规格是 " + Objects.toString(main.getFilingNo(), "空")
                     + "。编号不同的是两个产品，不能关联" + (main.getFilingNo() == null ? "；备案办在这个规格上的，请反过来选它作主规格" : ""));
@@ -181,6 +194,10 @@ public class ProductSpecService {
             throw new BizException(spec.getName() + " 还有没完工的生产单 " + String.join("、", open) + "，解除后没有注册备案，不能放行。请先完工或取消");
         }
         String own = ProductRegistrations.current(filings.findByFgItemIdAndStatusOrderByIdDesc(specId, FilingStatus.FILED)).map(ProductFiling::getFilingNo).orElse(null);
+        versions.findFirstByFgItemIdAndStatus(specId, FormulaStatus.EFFECTIVE).ifPresent(v -> {
+            v.setMainVersionId(null);
+            versions.save(v);
+        });
         items.setMainItem(specId, null, own);
         audit.log("解除产品规格", spec.getCode(), spec.getName() + " 和主规格 " + lookup.item(mainId).getCode() + " 解除关联，备案编号"
                 + (own == null ? "清空，要另办注册备案" : "恢复为 " + own) + "，签批人 " + signer.getUsername(), req.reason().trim());

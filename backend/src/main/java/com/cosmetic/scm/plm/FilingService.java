@@ -355,15 +355,16 @@ public class FilingService {
         if (filings.findByFgItemIdInAndStatusIn(List.of(fgItemId), OPEN).stream().anyMatch(o -> o.getApplyKind() != FilingApplyKind.INITIAL)) {
             throw new BizException(fg.getName() + " 还有变更或延续在办，请先撤回再注销");
         }
+        List<Long> product = new ArrayList<>(items.findSpecIds(fgItemId));
+        product.add(fgItemId);
         if (req.kind() == FilingCancelKind.VOLUNTARY) {
-            List<Long> product = new ArrayList<>(items.findSpecIds(fgItemId));
-            product.add(fgItemId);
             List<String> open = orders.findByFgItemIdInAndStatusInOrderByIdAsc(product, List.of(MoStatus.PLANNED, MoStatus.ISSUED)).stream().map(MfgOrder::getMoNo).toList();
             if (!open.isEmpty()) {
                 throw new BizException("还有没完工的生产单 " + String.join("、", open) + "，不能按不再生产注销。请先完工或取消");
             }
         }
-        for (Long id : filings.findByFgItemIdAndStatusOrderByIdDesc(fgItemId, FilingStatus.FILED).stream().map(ProductFiling::getId).sorted().toList()) {
+        // 其他规格关联前自己登记过的是同一个编号，也一起结束，否则解除关联后又成了有效的
+        for (Long id : filings.findByFgItemIdInAndStatus(product, FilingStatus.FILED).stream().map(ProductFiling::getId).sorted().toList()) {
             ProductFiling f = require(id);
             f.setStatus(FilingStatus.CANCELLED);
             f.setCancelledOn(req.cancelledOn());

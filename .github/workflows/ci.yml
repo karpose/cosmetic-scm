@@ -38,7 +38,13 @@ jobs:
           java-version: '17'
           cache: maven
       - name: 拉取 MySQL 镜像
-        run: docker pull mysql:8.0
+        # Docker Hub 偶尔拒绝匿名拉取（403、限流），隔一会儿再试
+        run: |
+          for i in 1 2 3 4; do
+            docker pull mysql:8.0 && exit 0
+            sleep $((i * 15))
+          done
+          exit 1
       - name: mvn test（MySQL）
         working-directory: backend
         timeout-minutes: 20
