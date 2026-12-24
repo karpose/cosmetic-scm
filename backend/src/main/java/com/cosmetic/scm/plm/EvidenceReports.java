@@ -34,7 +34,7 @@ public class EvidenceReports {
                             case OK -> "齐";
                             case PENDING -> "待签批";
                             case MISSING -> "缺";
-                            case NA -> "不要求";
+                            case NA -> n.test() ? "自行判断" : "不要求";
                         }, n.detail()));
             }
         }
