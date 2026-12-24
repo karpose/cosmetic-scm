@@ -322,6 +322,57 @@ class ProductSpecStandardTest {
         assertThat(read("qa1", "/api/plm/pif/" + fg).get("standard").get("versionNo").asInt()).isEqualTo(3);
     }
 
+    /** 两个规格各有一条同一编号的备案记录：注销是整个产品的，解除关联后不能恢复成有效的。 */
+    @Test
+    void cancellingTheFilingAlsoEndsTheOtherSpecsOwnRecord() throws Exception {
+        long[] p = product("SC1");
+        long main = p[0];
+        long big = item("SC1-60", "FG", 60, "备案SC1");
+        ok(send("admin", put("/api/boms/" + big), Map.of("lines", List.of(line(p[1], "12"), line(p[2], "6")))));
+        plm.approveFirst();
+        String url = "/api/plm/products/" + main + "/specs";
+        send("qso1", post(url), link(big)).andExpect(status().isOk());
+        ok(send("qso1", post("/api/plm/products/" + main + "/cancel-filing"), Map.of("kind", "VOLUNTARY", "cancelledOn", time.today().toString(), "reason", "停产", "password", PWD)));
+        send("qso1", post(url + "/" + big + "/unlink"), Map.of("reason", "分开管理", "password", PWD)).andExpect(status().isOk());
+        assertThat(jdbc.queryForList("select status from product_filing where fg_item_id = ?", String.class, big)).containsExactly("CANCELLED");
+        assertThat(refused(send("prod1", post("/api/mfg-orders"), Map.of("factoryId", factory("SCF1"), "fgItemId", big, "plannedQty", 10, "plannedDate", time.today().toString())))).contains("已经注销");
+        assertThat(refused(send("qso1", post(url), link(item("SC1-90", "FG", 90, null))))).contains("主规格").contains("已经注销");
+    }
+
+    @Test
+    void linkingRefusesWhatWouldBeLeftBehind() throws Exception {
+        long[] p = product("SL1");
+        long big = item("SL1-60", "FG", 60, null);
+        ok(send("admin", put("/api/boms/" + big), Map.of("lines", List.of(line(p[1], "12"), line(p[2], "6")))));
+        plm.approveFirst();
+        String url = "/api/plm/products/" + p[0] + "/specs";
+        // 待签批的标准：关联以后只看主规格的，这一版就没有地方签批了
+        long s = ok(send("qa1", post("/api/plm/standards"), standard(big, effective(big), List.of(p[1], p[2]), 36))).get("id").asLong();
+        assertThat(refused(send("qso1", post(url), link(big)))).contains("待签批").contains("执行的标准");
+        ok(send("qso1", post("/api/plm/standards/" + s + "/reject"), Map.of("note", "改在主规格登记")));
+
+        // 主规格停用的不能关联启用的规格，也不能单独启用其他规格
+        Map<String, Object> off = itemReq("SL1", "FG", 30, "备案SL1");
+        off.put("active", false);
+        ok(send("admin", put("/api/items/" + p[0]), off));
+        assertThat(refused(send("qso1", post(url), link(big)))).contains("已停用");
+        Map<String, Object> spec = itemReq("SL1-60", "FG", 60, null);
+        spec.put("active", false);
+        ok(send("admin", put("/api/items/" + big), spec));
+        send("qso1", post(url), link(big)).andExpect(status().isOk());
+        spec.put("filingNo", "备案SL1");
+        spec.put("active", true);
+        assertThat(refused(send("admin", put("/api/items/" + big), spec))).contains("请先启用主规格");
+        off.put("active", true);
+        ok(send("admin", put("/api/items/" + p[0]), off));
+        ok(send("admin", put("/api/items/" + big), spec));
+
+        // 解除后配方版本不再指向主规格
+        assertThat(jdbc.queryForObject("select main_version_id from formula_version where id = ?", Long.class, effective(big))).isEqualTo(effective(p[0]));
+        send("qso1", post(url + "/" + big + "/unlink"), Map.of("reason", "分开管理", "password", PWD)).andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("select main_version_id from formula_version where id = ?", Long.class, effective(big))).isNull();
+    }
+
     @Test
     void demoSerumIsFiledWithItsStandard() throws Exception {
         long serum = jdbc.queryForObject("select id from item where code = 'FG-SER-001'", Long.class);

@@ -136,8 +136,9 @@ public class FormulaService {
                 submitted++;
             }
         }
-        // 延续、变更以后，旧的那条到期不算
-        for (List<ProductFiling> mine : allFilings.stream().collect(Collectors.groupingBy(ProductFiling::getFgItemId)).values()) {
+        // 延续、变更以后，旧的那条到期不算；其他规格看主规格的
+        java.util.Set<Long> specs = items.findByMainItemIdIsNotNull().stream().map(Item::getId).collect(Collectors.toSet());
+        for (List<ProductFiling> mine : allFilings.stream().filter(f -> !specs.contains(f.getFgItemId())).collect(Collectors.groupingBy(ProductFiling::getFgItemId)).values()) {
             if (ProductRegistrations.current(mine).filter(f -> f.getExpiryDate() != null && !f.getExpiryDate().isAfter(warnLimit)).isPresent()) {
                 expiring++;
             }
