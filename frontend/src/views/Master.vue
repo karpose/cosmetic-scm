@@ -287,6 +287,7 @@
     <!-- BOM -->
     <el-dialog v-model="bom.visible" :title="`录入首版配方：${bom.fgName}`" width="760px">
       <p class="muted small" style="margin-top:0">单耗按物料单位填写（原料通常为 kg/件）。保存前系统会校验禁用原料和限用原料的浓度上限。保存后由质量安全负责人在“配方与备案”签批，签批后才生效、才能下生产单；之后的修改要在“配方与备案”发起变更，经质量安全负责人签批。</p>
+      <p v-if="bom.spec" class="muted small" style="margin-top:0">这是其他规格，原料已按净含量从主规格折算好，补上自己的包材就行。</p>
       <div v-for="(l, i) in bom.lines" :key="i" class="bom-row">
         <el-select aria-label="物料" :id="`bom-item-${i}`" v-model="l.itemId" placeholder="选择物料" filterable @change="checkBom">
           <el-option v-for="m in rd.materials.value" :key="m.id" :value="m.id" :label="`${m.code} ${m.name}${m.banned ? '（禁用）' : ''}`" />
@@ -354,7 +355,7 @@ const emptyPartner = () => ({ id: null, code: '', name: '', kind: 'SUPPLIER', li
 const item = reactive({ visible: false, saving: false, ...emptyItem() })
 const partner = reactive({ visible: false, saving: false, ...emptyPartner() })
 const wh = reactive({ visible: false, saving: false, code: '', name: '', kind: 'OWN', partnerId: null })
-const bom = reactive({ visible: false, saving: false, fgItemId: null, fgName: '', lines: [], checks: [] })
+const bom = reactive({ visible: false, saving: false, spec: false, fgItemId: null, fgName: '', lines: [], checks: [] })
 const isFactory = computed(() => partner.kind === 'OEM' || partner.kind === 'OWN_FACTORY')
 const importOpen = ref(false)
 const error = ref('')
@@ -448,11 +449,22 @@ async function saveWh() {
   }
 }
 
-function openBom(b) {
+async function openBom(b) {
   Object.assign(bom, {
     visible: true, fgItemId: b.fgItemId, fgName: b.fgName, checks: [],
     lines: b.lines.length ? b.lines.map((l) => ({ itemId: l.itemId, qtyPer: Number(l.qtyPer), supplyMode: l.supplyMode })) : [{ itemId: null, qtyPer: null, supplyMode: 'BRAND' }]
   })
+  // 同一产品的其他规格：原料照主规格折算好带出来，补上包材就行
+  bom.spec = !!rd.item(b.fgItemId)?.mainItemId
+  if (bom.spec && !b.lines.length) {
+    bom.saving = true
+    try {
+      const list = await http.get(`/plm/products/${b.fgItemId}/formula-lines`)
+      if (bom.fgItemId === b.fgItemId) bom.lines = [...list.map((l) => ({ ...l, qtyPer: Number(l.qtyPer) })), { itemId: null, qtyPer: null, supplyMode: 'BRAND' }]
+    } finally {
+      bom.saving = false
+    }
+  }
   checkBom()
 }
 

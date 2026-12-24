@@ -162,7 +162,7 @@ class NpdFlowTest {
         call(qa, base + "/trials", trial("PILOT", effectiveVersion(qa, pm2[0]), "PASS")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("不属于")));
 
         // 有配方、有备案，其余都没有
-        assertThat(checks(d)).isEqualTo("关联成品=true;生效配方=true;备案或注册=true;安全评估和标签=false;检验报告=false;功效宣称评价=false;包材设计稿=false;稳定性依据=false;质量标准=false;中试通过=false;");
+        assertThat(checks(d)).isEqualTo("关联成品=true;生效配方=true;备案或注册=true;安全评估和标签=false;检验报告=false;功效宣称评价=false;产品执行的标准=false;包材设计稿=false;稳定性依据=false;质量标准=false;中试通过=false;");
         long v1 = effectiveVersion(qa, fg);
 
         // 补齐：合规资料
@@ -197,6 +197,18 @@ class NpdFlowTest {
         // 质量标准
         long spec = ok(call(qa, "/api/quality/specs", Map.of("itemId", fg, "changeNote", "首版", "lines", List.of(Map.of("name", "外观", "factoryTest", true))))).get("id").asLong();
         ok(call(qso, "/api/quality/specs/" + spec + "/approve", Map.of("password", PWD)));
+        // 产品执行的标准：签批了，还要登记到主数据带出来的那条备案上
+        long standard = ok(call(qa, "/api/plm/standards", Map.of("fgItemId", fg, "formulaVersionId", v1, "ingredients", List.of(Map.of("itemId", pm[1], "purpose", "保湿")),
+                "processSummary", "混合", "usageMethod", "涂抹", "storageCondition", "阴凉", "shelfMonths", 24, "changeNote", "首版", "lines", List.of(
+                        Map.of("section", "SENSORY", "name", "外观", "criteria", "正常"),
+                        Map.of("section", "MICRO_CHEM", "name", "微生物", "criteria", "符合", "measures", List.of("FULL_TEST")))))).get("id").asLong();
+        ok(call(qso, "/api/plm/standards/" + standard + "/approve", Map.of("password", PWD)));
+        assertThat(read(qa, base).get("checks").toString()).contains("还没有登记填报的是哪一版");
+        for (JsonNode x : read(qa, "/api/plm/filings")) {
+            if (x.get("fgItemId").asLong() == fg) {
+                ok(call(qso, "/api/plm/filings/" + x.get("id").asLong() + "/standard", Map.of("standardId", standard, "reason", "按备案资料", "password", PWD)));
+            }
+        }
         // 包材设计稿：提交了还不算，批准后才算
         long art = ok(call(qa, "/api/artworks", Map.of("makerMark", "NONE", "pkItemId", pm[2], "fgItemId", fg, "changeNote", "首版"))).get("id").asLong();
         assertThat(read(qa, base).get("checks").toString()).contains("配方里的包材还没有已批准的设计稿");

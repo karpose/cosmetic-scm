@@ -38,6 +38,7 @@ import com.cosmetic.scm.domain.ItemType;
 import com.cosmetic.scm.domain.MoStatus;
 import com.cosmetic.scm.domain.OwnerType;
 import com.cosmetic.scm.domain.SpecStatus;
+import com.cosmetic.scm.domain.StandardStatus;
 import com.cosmetic.scm.domain.rules.RenewalRule;
 import com.cosmetic.scm.master.Item;
 import com.cosmetic.scm.master.ItemRepository;
@@ -78,6 +79,8 @@ public class FilingService {
     private final CurrentUser currentUser;
     private final FilingContents contents;
     private final ProductEvidence evidence;
+    private final ProductStandards productStandards;
+    private final ProductStandardRepository standardRepo;
     private final MfgOrderRepository orders;
 
     private static final Set<FilingStatus> OPEN = Arrays.stream(FilingStatus.values()).filter(FilingStatus::isOpen).collect(Collectors.toUnmodifiableSet());
@@ -99,6 +102,11 @@ public class FilingService {
     public record FactoriesReq(@NotEmpty(message = "请选择注册备案填报的生产企业") @Size(max = 20, message = "生产企业最多选 20 家") List<Long> factoryIds,
                                @NotBlank(message = "请写明依据，例如按哪份备案凭证核对") @Size(max = 300) String reason,
                                @NotBlank(message = "请输入签批密码") String password) {
+    }
+
+    public record StandardReq(@NotNull(message = "请选择产品执行的标准的版本") Long standardId,
+                              @NotBlank(message = "请写明依据，例如按哪份备案资料核对") @Size(max = 300) String reason,
+                              @NotBlank(message = "请输入签批密码") String password) {
     }
 
     public record CancelReq(@NotNull(message = "请选择注销原因") FilingCancelKind kind,
@@ -140,7 +148,8 @@ public class FilingService {
                              Long expiryDaysLeft, String note, String createdBy, LocalDateTime createdAt,
                              FilingApplyKind applyKind, String applyKindLabel, String preparedBy, String reviewedBy, LocalDateTime reviewedAt,
                              boolean dateNeeded, List<FilingContents.ChangeView> changes, List<FilingContents.FactoryView> factories, boolean current,
-                             RenewalView renewal, LocalDate cancelledOn, String cancelKindLabel, String cancelReason, String cancelledBy) {
+                             RenewalView renewal, LocalDate cancelledOn, String cancelKindLabel, String cancelReason, String cancelledBy,
+                             Long standardId, Integer standardVersionNo) {
     }
 
     @Transactional(readOnly = true)
@@ -162,8 +171,9 @@ public class FilingService {
     @Transactional(readOnly = true)
     public List<FilingView> expiring() {
         LocalDate limit = time.today().plusDays(EXPIRY_WARN_DAYS);
+        Set<Long> specs = items.findByMainItemIdIsNotNull().stream().map(Item::getId).collect(Collectors.toSet());
         return views(filings.findByStatus(FilingStatus.FILED).stream()
-                .filter(f -> f.getExpiryDate() != null && !f.getExpiryDate().isAfter(limit)).toList()).stream().filter(FilingView::current).toList();
+                .filter(f -> !specs.contains(f.getFgItemId()) && f.getExpiryDate() != null && !f.getExpiryDate().isAfter(limit)).toList()).stream().filter(FilingView::current).toList();
     }
 
     /** 送审。先锁成品行：现行的是哪一条、有没有另一条在改生产企业，都要在锁里判断，和注销、登记完成互斥。 */
@@ -173,6 +183,9 @@ public class FilingService {
         Item fg = items.lockById(req.fgItemId()).orElseThrow(() -> BizException.notFound("成品"));
         if (fg.getItemType() != ItemType.FG) {
             throw new BizException(fg.getName() + " 不是成品，不需要备案");
+        }
+        if (fg.getMainItemId() != null) {
+            throw new BizException(fg.getName() + " 是其他规格，备案请在主规格 " + lookup.item(fg.getMainItemId()).getName() + " 上办理，几个规格共用");
         }
         if (req.formulaVersionId() != null) {
             FormulaVersion v = versions.findById(req.formulaVersionId()).orElseThrow(() -> BizException.notFound("配方版本"));
@@ -297,6 +310,29 @@ public class FilingService {
         return toView(f);
     }
 
+    /** 登记或更正现行这条填报的是哪一版产品执行的标准（V85 以前办好的、登记错的）。标准真的改了要走变更。 */
+    @LocksFirst
+    @Transactional
+    public FilingView declareStandard(Long id, StandardReq req) {
+        ProductFiling f = require(id);
+        ProductFiling now = currentOf(f.getFgItemId());
+        if (now == null || !now.getId().equals(id)) {
+            throw new BizException("只能登记现行这条注册备案的执行标准");
+        }
+        AppUser signer = signature.verify(req.password());
+        ProductStandard s = standardRepo.findById(req.standardId()).filter(x -> x.getFgItemId().equals(f.getFgItemId()))
+                .orElseThrow(() -> new BizException("这一版执行的标准不属于这个产品"));
+        if (s.getStatus() != StandardStatus.APPROVED) {
+            throw new BizException("第 " + s.getVersionNo() + " 版" + s.getStatus().getLabel() + "，只能选已签批的版本");
+        }
+        String before = f.getStandardId() == null ? null : "第 " + standardRepo.findById(f.getStandardId()).orElseThrow().getVersionNo() + " 版 → ";
+        f.setStandardId(s.getId());
+        filings.save(f);
+        audit.log(before == null ? "登记备案的执行标准" : "更正备案的执行标准", lookup.item(f.getFgItemId()).getCode(),
+                f.getFilingNo() + "，" + (before == null ? "" : before) + "第 " + s.getVersionNo() + " 版，签批人 " + signer.getUsername(), req.reason().trim());
+        return toView(f);
+    }
+
     /**
      * 注销：不再生产、要重新办理，或者被监管部门撤销、取消。以前完成的几条一起结束，之后不能下单、发料和上市放行。
      * 物料上的编号保留，已经上市的批次、销售记录还要用。先锁成品行，和送审、登记完成互斥。
@@ -320,7 +356,9 @@ public class FilingService {
             throw new BizException(fg.getName() + " 还有变更或延续在办，请先撤回再注销");
         }
         if (req.kind() == FilingCancelKind.VOLUNTARY) {
-            List<String> open = orders.findByFgItemIdInAndStatusInOrderByIdAsc(List.of(fgItemId), List.of(MoStatus.PLANNED, MoStatus.ISSUED)).stream().map(MfgOrder::getMoNo).toList();
+            List<Long> product = new ArrayList<>(items.findSpecIds(fgItemId));
+            product.add(fgItemId);
+            List<String> open = orders.findByFgItemIdInAndStatusInOrderByIdAsc(product, List.of(MoStatus.PLANNED, MoStatus.ISSUED)).stream().map(MfgOrder::getMoNo).toList();
             if (!open.isEmpty()) {
                 throw new BizException("还有没完工的生产单 " + String.join("、", open) + "，不能按不再生产注销。请先完工或取消");
             }
@@ -358,6 +396,7 @@ public class FilingService {
         f.setReviewedBy(r.isPassed() ? signer.getUsername() : null);
         f.setReviewedAt(r.isPassed() ? now : null);
         f.setReviewedFormula(r.isPassed() ? formulaHash(f) : null);
+        f.setStandardId(r.isPassed() && submitsStandard(f) ? latestStandard(f.getFgItemId()).map(ProductStandard::getId).orElse(null) : null);
         filings.save(f);
         audit.log(r.isPassed() ? "备案资料审核通过" : "备案资料要整改", lookup.item(f.getFgItemId()).getCode(),
                 f.getFilingType().getLabel() + "，第 " + r.getRoundNo() + " 轮" + (r.isPassed() ? "" : "，" + FilingReviews.problems(req)), r.getConclusion());
@@ -387,12 +426,24 @@ public class FilingService {
         return toView(f);
     }
 
+    /** 首次，以及改执行的标准、改配方的变更，资料里要带执行的标准；其他的完成时沿用现行的。 */
+    private boolean submitsStandard(ProductFiling f) {
+        return f.getApplyKind() == null || f.getApplyKind() == FilingApplyKind.INITIAL
+                || contents.changesOf(List.of(f.getId())).getOrDefault(f.getId(), List.of()).stream()
+                .anyMatch(c -> c.item() == FilingChangeItem.STANDARD || c.item() == FilingChangeItem.FORMULA);
+    }
+
+    private java.util.Optional<ProductStandard> latestStandard(Long fgItemId) {
+        return standardRepo.findFirstByFgItemIdAndStatusOrderByVersionNoDesc(fgItemId, StandardStatus.APPROVED);
+    }
+
     private void toReview(ProductFiling f, String by) {
         f.setStatus(FilingStatus.REVIEWING);
         f.setPreparedBy(by);
         f.setReviewedBy(null);
         f.setReviewedAt(null);
         f.setReviewedFormula(null);
+        f.setStandardId(null);
         filings.save(f);
     }
 
@@ -450,13 +501,30 @@ public class FilingService {
                 : fact(FilingReviewItem.FORMULA, v.getStatus() != FormulaStatus.DRAFT && v.getStatus() != FormulaStatus.DISCARDED,
                         "V" + v.getVersionNo() + " " + v.getStatus().getLabel()));
         var spec = specs.findFirstByItemIdAndStatus(fg.getId(), SpecStatus.EFFECTIVE);
-        out.add(fact(FilingReviewItem.STANDARD, spec.isPresent(), spec.map(x -> "质量标准第 " + x.getVersionNo() + " 版生效").orElse("没有生效的质量标准")));
+        out.add(standardFact(f, fg, v, spec.map(x -> "质量标准第 " + x.getVersionNo() + " 版生效").orElse(null)));
         out.add(doc(FilingReviewItem.LABEL, fg, v, ComplianceDocType.LABEL));
         ProductEvidence.Row ev = v == null ? null : evidence.forFiling(fg, v, f);
         out.add(evidenceFact(FilingReviewItem.TEST_REPORT, ev, true, "检验报告都已签批"));
         out.add(doc(FilingReviewItem.SAFETY, fg, v, ComplianceDocType.SAFETY));
         out.add(evidenceFact(FilingReviewItem.EFFICACY, ev, false, "宣称的功效都有已签批的依据，或者免于评价"));
         return out;
+    }
+
+    /** 产品执行的标准：看这条备案记下的那一版，还没审核通过的看最近签批的一版。 */
+    private ReviewFact standardFact(ProductFiling f, Item fg, FormulaVersion v, String spec) {
+        String quality = "；" + (spec == null ? "没有生效的质量标准" : spec);
+        ProductStandard s = f.getStandardId() != null ? standardRepo.findById(f.getStandardId()).orElseThrow() : latestStandard(fg.getId()).orElse(null);
+        if (s == null || v == null) {
+            return fact(FilingReviewItem.STANDARD, false, (s == null ? "没有已签批的产品执行的标准" : "还没有配方") + quality);
+        }
+        List<String> problems = new ArrayList<>(productStandards.forFiling(fg, v, s));
+        ProductFiling base = currentOf(fg.getId());
+        if (f.getStatus().isOpen() && base != null && s.getId().equals(base.getStandardId())
+                && contents.changesOf(List.of(f.getId())).getOrDefault(f.getId(), List.of()).stream().anyMatch(c -> c.item() == FilingChangeItem.STANDARD)) {
+            problems.add("申请变更执行的标准，但还没有签批新的一版");
+        }
+        return fact(FilingReviewItem.STANDARD, problems.isEmpty() && spec != null,
+                "执行的标准第 " + s.getVersionNo() + " 版已签批" + (problems.isEmpty() ? "" : "，" + String.join("，", problems)) + quality);
     }
 
     private ReviewFact doc(FilingReviewItem item, Item fg, FormulaVersion v, ComplianceDocType type) {
@@ -493,7 +561,8 @@ public class FilingService {
     public FilingView complete(Long id, CompleteReq req) {
         ProductFiling f = require(id);
         // 再锁成品：和注销、同一成品另一条的登记完成互斥，锁到以后再看现行的是哪一条
-        Item fg = items.lockById(f.getFgItemId()).orElseThrow(() -> BizException.notFound("成品"));
+        List<Long> specIds = items.lockProduct(f.getFgItemId());
+        Item fg = lookup.item(f.getFgItemId());
         if (f.getStatus() != FilingStatus.SUBMITTED) {
             throw new BizException("这条备案当前为" + f.getStatus().getLabel() + "，不能登记完成");
         }
@@ -515,6 +584,10 @@ public class FilingService {
                 throw new BizException("延续后的有效期要晚于原来的 " + base.getExpiryDate());
             }
             contents.inheritFactories(f.getId(), base.getId());
+            // 没有改执行的标准就沿用；审核后另一条变更先办完、已经换成更新一版的，也不退回旧的
+            if (base.getStandardId() != null && (f.getStandardId() == null || base.getStandardId() > f.getStandardId())) {
+                f.setStandardId(base.getStandardId());
+            }
         }
         checkDates(f.getFilingType(), req.filedDate(), expiry);
         f.setFilingNo(req.filingNo().trim());
@@ -525,6 +598,12 @@ public class FilingService {
         filings.save(f);
         fg.setFilingNo(f.getFilingNo());
         items.save(fg);
+        // 同一产品的其他规格用同一个编号
+        specIds.forEach(sid -> {
+            Item spec = lookup.item(sid);
+            spec.setFilingNo(f.getFilingNo());
+            items.save(spec);
+        });
         audit.log("备案完成", fg.getCode(), f.getFilingType().getLabel() + " " + f.getFilingNo()
                 + (f.getExpiryDate() == null ? "" : "，有效期至 " + f.getExpiryDate()));
         return toView(f);
@@ -592,6 +671,8 @@ public class FilingService {
         List<Long> ids = list.stream().map(ProductFiling::getId).toList();
         Map<Long, Integer> versionNos = versions.findAllById(list.stream().map(ProductFiling::getFormulaVersionId).filter(Objects::nonNull).distinct().toList()).stream()
                 .collect(Collectors.toMap(FormulaVersion::getId, FormulaVersion::getVersionNo));
+        Map<Long, Integer> standardNos = standardRepo.findAllById(list.stream().map(ProductFiling::getStandardId).filter(Objects::nonNull).distinct().toList()).stream()
+                .collect(Collectors.toMap(ProductStandard::getId, ProductStandard::getVersionNo));
         Map<Long, List<FilingContents.ChangeView>> changes = contents.changesOf(ids);
         Map<Long, List<FilingContents.FactoryView>> factories = contents.factoriesOf(ids);
         Set<Long> fgIds = list.stream().map(ProductFiling::getFgItemId).collect(Collectors.toSet());
@@ -611,7 +692,7 @@ public class FilingService {
                     f.getApplyKind(), f.getApplyKind() == null ? null : f.getApplyKind().getLabel(), f.getPreparedBy(), f.getReviewedBy(), f.getReviewedAt(),
                     AnnualReportChecks.needsDate(f, today.getYear()), changes.getOrDefault(f.getId(), List.of()), factories.getOrDefault(f.getId(), List.of()), now,
                     now ? renewal(f, renewing.get(f.getFgItemId()), today) : null, f.getCancelledOn(), f.getCancelKind() == null ? null : f.getCancelKind().getLabel(),
-                    f.getCancelReason(), f.getCancelledBy());
+                    f.getCancelReason(), f.getCancelledBy(), f.getStandardId(), standardNos.get(f.getStandardId()));
         }).toList();
     }
 

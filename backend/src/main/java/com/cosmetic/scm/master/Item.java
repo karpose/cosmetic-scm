@@ -70,4 +70,13 @@ public class Item {
 
     /** 成品属于儿童护肤类：同上。 */
     private boolean childCare;
+
+    /** 同一产品的主规格；自己就是主规格或只有一个规格的为空。只由“产品和规格”改，修改物料时不写回，免得盖掉同时发生的关联。 */
+    @Column(insertable = false, updatable = false)
+    private Long mainItemId;
+
+    /** 注册备案、合规资料、执行的标准登记在哪个成品上：有主规格的看主规格。 */
+    public Long productItemId() {
+        return mainItemId == null ? id : mainItemId;
+    }
 }

@@ -28,6 +28,8 @@ export function useRefData() {
 
   const materials = computed(() => s.items.filter((i) => i.itemType !== 'FG' && i.active))
   const finished = computed(() => s.items.filter((i) => i.itemType === 'FG' && i.active))
+  // 注册备案、合规资料、年度报告按产品登记：同一产品的其他规格不列
+  const products = computed(() => finished.value.filter((i) => !i.mainItemId))
   const suppliers = computed(() => s.partners.filter((p) => p.kind === 'SUPPLIER'))
   const oems = computed(() => s.partners.filter((p) => p.kind === 'OEM'))
   const settlementPartners = computed(() => s.partners.filter((p) => p.kind === 'SUPPLIER' || p.kind === 'OEM'))
@@ -39,5 +41,5 @@ export function useRefData() {
   const returnWarehouses = computed(() => s.warehouses.filter((w) => w.kind === 'RETURN'))
   const item = (id) => s.items.find((i) => i.id === id)
 
-  return { s, load, ready, materials, finished, suppliers, oems, settlementPartners, factories, customers, ownWarehouses, stockWarehouses, returnWarehouses, item }
+  return { s, load, ready, materials, finished, products, suppliers, oems, settlementPartners, factories, customers, ownWarehouses, stockWarehouses, returnWarehouses, item }
 }

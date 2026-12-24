@@ -14,6 +14,15 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface ProductFilingRepository extends JpaRepository<ProductFiling, Long> {
 
+    interface SpecOf {
+        Long getId();
+        Long getMainId();
+    }
+
+    /** 这些成品里属于其他规格的，和它们的主规格。注册备案只登记在主规格上。 */
+    @Query("select i.id as id, i.mainItemId as mainId from Item i where i.id in :ids and i.mainItemId is not null")
+    List<SpecOf> findSpecs(@Param("ids") java.util.Collection<Long> ids);
+
     List<ProductFiling> findTop300ByOrderByIdDesc();
 
     List<ProductFiling> findByFgItemIdOrderByIdDesc(Long fgItemId);

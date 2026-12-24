@@ -56,7 +56,7 @@ public final class FilingFactories {
      * 生产那天有效的那条没登记生产企业的不拦，只提醒。返回写进审计的说明，没有问题返回空串。
      */
     public static String requireReleasable(ProductFilingRepository filings, FilingFactoryRepository factories, Item fg, Partner factory, Batch b) {
-        List<ProductFiling> done = filings.findByFgItemIdAndStatusOrderByIdDesc(fg.getId(), FilingStatus.FILED);
+        List<ProductFiling> done = filings.findByFgItemIdAndStatusOrderByIdDesc(fg.productItemId(), FilingStatus.FILED);
         ProductFiling current = ProductRegistrations.current(done).orElse(null);
         if (current == null) {
             return "";

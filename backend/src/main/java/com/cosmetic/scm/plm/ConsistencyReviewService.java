@@ -64,6 +64,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ConsistencyReviewService {
 
+    private final ProductStandards productStandards;
     private final ConsistencyReviewRepository reviews;
     private final ConsistencyReviewLineRepository lines;
     private final ConsistencyChecks checks;
@@ -183,14 +184,16 @@ public class ConsistencyReviewService {
         List<Fact> out = new ArrayList<>();
         String filed = filing.getFormulaVersionId() == null ? "备案记录没有对应配方版本，请对照备案资料"
                 : "最近一次备案对应 V" + versions.findById(filing.getFormulaVersionId()).orElseThrow().getVersionNo();
-        out.add(fact(ConsistencyItem.FORMULA, v.getId().equals(filing.getFormulaVersionId()), "生效配方 V" + v.getVersionNo() + "；" + filed));
+        out.add(fact(ConsistencyItem.FORMULA, v.productVersionId().equals(filing.getFormulaVersionId()), "生效配方 V" + v.getVersionNo() + "；" + filed));
         out.add(fact(ConsistencyItem.PROCESS, true, "送审时写明的工艺依据：" + r.getProcessBasis()));
         LabelMakerRule.Result label = labelChecks.forFactory(fg.getId(), f);
         out.add(fact(ConsistencyItem.LABEL, label.status() == LabelMakerRule.Status.OK,
                 (r.getArtworkIds() == null ? "没有批准过的标签设计稿" : artworkText(List.of(r)).get(r.getId()) + "；" + label.status().getLabel())
                         + (label.details().isEmpty() ? "" : "（" + String.join("；", label.details()) + "）")));
         var spec = specs.findFirstByItemIdAndStatus(fg.getId(), SpecStatus.EFFECTIVE);
-        out.add(fact(ConsistencyItem.STANDARD, spec.isPresent(), spec.map(x -> "质量标准第 " + x.getVersionNo() + " 版生效").orElse("没有生效的质量标准")));
+        ProductStandards.Row standard = productStandards.of(fg);
+        out.add(fact(ConsistencyItem.STANDARD, spec.isPresent() && standard != null && standard.ok(), "执行的标准：" + (standard == null ? "先要有生效配方" : standard.describe())
+                + "；" + spec.map(x -> "质量标准第 " + x.getVersionNo() + " 版生效").orElse("没有生效的质量标准")));
         out.add(fact(ConsistencyItem.MAKER, r.getFactoryAddress() != null && r.getFactoryLicense() != null, r.getFactoryName() + "，地址 "
                 + Objects.requireNonNullElse(r.getFactoryAddress(), "没有登记") + "，生产许可证 " + Objects.requireNonNullElse(r.getFactoryLicense(), "没有登记")));
         return out;

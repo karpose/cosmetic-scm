@@ -138,6 +138,7 @@ public class DemoDataLoader implements ApplicationRunner {
     private final SerialService serials;
     private final FormulaService formulas;
     private final FilingService filings;
+    private final com.cosmetic.scm.plm.ProductStandardService productStandards;
     private final com.cosmetic.scm.plm.ConsistencyReviewService consistency;
     private final DeviationService deviations;
     private final StorageMonitorService storageMonitor;
@@ -559,6 +560,26 @@ public class DemoDataLoader implements ApplicationRunner {
         // 精华液照备案凭证登记了禾川；面霜还没登记，总览会提醒
         FilingService.FilingView filing1 = filings.listByItem(serum.getId()).get(0);
         as("qso1", () -> filings.declareFactories(filing1.id(), new FilingService.FactoriesReq(List.of(a3.id()), "按备案凭证核对（示例）", DEMO_PASSWORD)));
+        // 精华液的执行标准已签批，按备案凭证登记到现行备案；面霜还没有，总览会提醒
+        var batchTest = List.of(com.cosmetic.scm.domain.ControlMeasure.BATCH_TEST);
+        var fullTest = List.of(com.cosmetic.scm.domain.ControlMeasure.FULL_TEST, com.cosmetic.scm.domain.ControlMeasure.MATERIAL);
+        var sensory = com.cosmetic.scm.domain.StandardSection.SENSORY;
+        var micro = com.cosmetic.scm.domain.StandardSection.MICRO_CHEM;
+        var serumStandard = as("admin", () -> productStandards.create(new com.cosmetic.scm.plm.ProductStandardService.CreateReq(serum.getId(), formulas.list().stream().filter(x -> x.fgItemId().equals(serum.getId()) && x.status() == com.cosmetic.scm.domain.FormulaStatus.EFFECTIVE).findFirst().orElseThrow().id(), List.of(
+                new com.cosmetic.scm.plm.ProductStandardService.IngredientReq(nia.getId(), "皮肤调理剂（示例）"),
+                new com.cosmetic.scm.plm.ProductStandardService.IngredientReq(gly.getId(), "保湿剂（示例）"),
+                new com.cosmetic.scm.plm.ProductStandardService.IngredientReq(ha.getId(), "保湿剂（示例）"),
+                new com.cosmetic.scm.plm.ProductStandardService.IngredientReq(phe.getId(), "防腐剂（示例）")),
+                "水相原料加热溶解，降温后加入其余原料，搅拌均匀，检验合格后灌装（示例）", List.of(
+                new com.cosmetic.scm.plm.ProductStandardService.LineReq(sensory, "颜色", null, null, null, "无色至微黄色（示例）", List.of(), null),
+                new com.cosmetic.scm.plm.ProductStandardService.LineReq(sensory, "性状", null, null, null, "透明液体（示例）", List.of(), null),
+                new com.cosmetic.scm.plm.ProductStandardService.LineReq(sensory, "气味", null, null, null, "无异味（示例）", List.of(), null),
+                new com.cosmetic.scm.plm.ProductStandardService.LineReq(micro, "pH", new BigDecimal("5"), new BigDecimal("7"), null, null, batchTest, "每批灌装前取样（示例）"),
+                new com.cosmetic.scm.plm.ProductStandardService.LineReq(micro, "微生物", null, null, null, "符合企业内控标准（示例）", batchTest, null),
+                new com.cosmetic.scm.plm.ProductStandardService.LineReq(micro, "重金属", null, null, null, "符合企业内控标准（示例）", fullTest, "每年全项检验一次（示例）")),
+                "取适量涂抹于面部，轻轻按摩至吸收（示例）", "避免接触眼睛，如有不适请停用（示例）", "阴凉干燥处，避免阳光直射（示例）", serum.getShelfMonths(), "开封后 6 个月内用完（示例）", "按备案资料录入（示例）")));
+        as("qso1", () -> productStandards.approve(serumStandard.id(), new com.cosmetic.scm.plm.ProductStandardService.ApproveReq(DEMO_PASSWORD)));
+        as("qso1", () -> filings.declareStandard(filing1.id(), new FilingService.StandardReq(serumStandard.id(), "按备案资料核对（示例）", DEMO_PASSWORD)));
         FilingService.FilingView filing2 = as("admin", () -> filings.create(new FilingService.FilingReq(serum.getId(), FilingType.GENERAL,
                 com.cosmetic.scm.domain.FilingApplyKind.CHANGE, v2.id(), "配方变更备案（示例）",
                 List.of(new com.cosmetic.scm.plm.FilingContents.ChangeReq(com.cosmetic.scm.domain.FilingChangeItem.FORMULA, "透明质酸钠由 0.1% 提到 0.17%（示例）")), null)));

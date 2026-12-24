@@ -24,6 +24,7 @@ import com.cosmetic.scm.domain.FormulaStatus;
 import com.cosmetic.scm.domain.ItemType;
 import com.cosmetic.scm.domain.MoStatus;
 import com.cosmetic.scm.domain.rules.FormulaDiff;
+import com.cosmetic.scm.domain.rules.SpecFormula;
 import com.cosmetic.scm.master.Item;
 import com.cosmetic.scm.master.MasterDtos.BomLineReq;
 import com.cosmetic.scm.master.MasterDtos.BomLineView;
@@ -283,6 +284,9 @@ public class FormulaService {
 
     private void makeEffective(FormulaVersion v, AppUser signer) {
         requireStatus(v, FormulaStatus.PENDING, "签批");
+        // 再锁同一产品的全部规格：和关联规格、其他规格的签批互斥，原料才对得上
+        Long mainId = items.findMainItemIdById(v.getFgItemId());
+        List<Long> specIds = items.lockProduct(mainId == null ? v.getFgItemId() : mainId);
         if (signer.getUsername().equals(v.getCreatedBy())) {
             throw new BizException(isFirst(v) ? "首版配方不能由录入人本人签批" : "配方变更不能由发起人本人批准");
         }
@@ -291,7 +295,8 @@ public class FormulaService {
         List<ProductFiling> filed = filings.findByFormulaVersionIdAndStatus(v.getId(), FilingStatus.FILED);
         boolean first = isFirst(v);
         // 首版不要求先备案：普通化妆品上市前备案，上市放行会查备案编号；特殊化妆品没注册的不能下生产单
-        if (!first && FormulaDiff.needsFiling(changes) && filed.isEmpty()) {
+        // 其他规格的原料照主规格折算，主规格的那一版已经查过
+        if (!first && fg.getMainItemId() == null && FormulaDiff.needsFiling(changes) && filed.isEmpty()) {
             throw new BizException("这个版本改了原料，产品配方发生变化，请先在“备案登记”完成 V" + v.getVersionNo() + " 的备案，再签批生效");
         }
         List<FormulaLine> content = linesOf(v);
@@ -300,8 +305,63 @@ public class FormulaService {
         }
         List<BomLineReq> req = reqLines(v);
         master.validateBomLines(fg, req);
-        master.applyBom(fg, req);
+        if (fg.getMainItemId() != null) {
+            v.setMainVersionId(versions.findFirstByFgItemIdAndStatus(fg.getMainItemId(), FormulaStatus.EFFECTIVE).map(FormulaVersion::getId).orElse(null));
+        }
+        List<String> moved = activate(v, fg, req, signer);
+        audit.log(first ? "首版配方生效" : "配方变更生效", fg.getCode() + " V" + v.getVersionNo(), "签批人 " + signer.getDisplayName()
+                + (moved.isEmpty() ? "" : "；未发料的生产单改用新版本：" + String.join("、", moved)), v.getChangeNote());
+        if (fg.getMainItemId() == null) {
+            for (Long id : specIds) {
+                follow(v, fg, lookup.item(id), signer);
+            }
+        }
+    }
 
+    /**
+     * 主规格的配方生效后，其他规格的原料照着折算，出一个新版本一起生效；只换了主规格包材的不动。
+     * 还没有生效配方的规格不管，它签批首版时会核对原料。
+     */
+    private void follow(FormulaVersion main, Item mainItem, Item spec, AppUser signer) {
+        FormulaVersion now = versions.findFirstByFgItemIdAndStatus(spec.getId(), FormulaStatus.EFFECTIVE).orElse(null);
+        if (now == null) {
+            return;
+        }
+        Map<Long, Item> im = lookup.itemMap();
+        if (SpecFormula.diff(MasterService.rawQty(master.bomLines(mainItem.getId()), im), mainItem.getNetG(),
+                MasterService.rawQty(master.bomLines(spec.getId()), im), spec.getNetG()).isEmpty()) {
+            return;
+        }
+        List<BomLineReq> req = master.specLines(mainItem, spec);
+        if (req.stream().anyMatch(l -> l.qtyPer().signum() <= 0)) {
+            throw new BizException(spec.getName() + " 按净含量折算后有原料的用量小于 0.000001，请把这种原料的单位改小");
+        }
+        try {
+            master.validateBomLines(spec, req);
+        } catch (BizException e) {
+            throw new BizException("其他规格 " + spec.getName() + " 不能跟着更新：" + e.getMessage());
+        }
+        FormulaVersion v = new FormulaVersion();
+        v.setFgItemId(spec.getId());
+        v.setVersionNo(versions.findByFgItemIdOrderByVersionNoDesc(spec.getId()).stream().mapToInt(FormulaVersion::getVersionNo).max().orElse(0) + 1);
+        v.setStatus(FormulaStatus.PENDING);
+        String note = "跟随主规格 " + mainItem.getCode() + " V" + main.getVersionNo() + "：" + main.getChangeNote();
+        v.setChangeNote(note.length() > 500 ? note.substring(0, 500) : note);
+        v.setChangeId(main.getChangeId());
+        v.setMainVersionId(main.getId());
+        v.setCreatedBy(main.getCreatedBy());
+        v.setCreatedAt(time.now());
+        v.setSubmittedAt(v.getCreatedAt());
+        versions.save(v);
+        lines.saveAll(toLines(v, req));
+        List<String> moved = activate(v, spec, req, signer);
+        audit.log("配方变更生效", spec.getCode() + " V" + v.getVersionNo(), "跟随主规格 " + mainItem.getCode() + " V" + main.getVersionNo() + "，签批人 " + signer.getDisplayName()
+                + (moved.isEmpty() ? "" : "；未发料的生产单改用新版本：" + String.join("、", moved)), main.getChangeNote());
+    }
+
+    /** 写入当前 BOM，停用上一版，还没发料的生产单改用这一版。返回改了哪些单。 */
+    private List<String> activate(FormulaVersion v, Item fg, List<BomLineReq> req, AppUser signer) {
+        master.applyBom(fg, req);
         versions.findFirstByFgItemIdAndStatus(v.getFgItemId(), FormulaStatus.EFFECTIVE).ifPresent(old -> {
             old.setStatus(FormulaStatus.RETIRED);
             versions.save(old);
@@ -319,8 +379,7 @@ public class FormulaService {
                 moved.add(m.getMoNo());
             }
         }
-        audit.log(first ? "首版配方生效" : "配方变更生效", fg.getCode() + " V" + v.getVersionNo(), "签批人 " + signer.getDisplayName()
-                + (moved.isEmpty() ? "" : "；未发料的生产单改用新版本：" + String.join("、", moved)), v.getChangeNote());
+        return moved;
     }
 
     @Transactional
@@ -416,7 +475,7 @@ public class FormulaService {
         return new VersionView(v.getId(), v.getFgItemId(), fg.getCode(), fg.getName(), v.getVersionNo(), v.getStatus(),
                 v.getStatus().getLabel(), v.getChangeNote(), v.getRejectNote(), v.getCreatedBy(), v.getCreatedAt(),
                 v.getSubmittedAt(), v.getApprovedBy(), v.getApprovedAt(), lineViews, changeViews,
-                !first && FormulaDiff.needsFiling(changes), filingNo, v.getChangeId(),
+                !first && fg.getMainItemId() == null && FormulaDiff.needsFiling(changes), filingNo, v.getChangeId(),
                 v.getChangeId() == null ? null : changeRequests.findById(v.getChangeId()).map(ChangeRequest::getChangeNo).orElse(null),
                 first, IN_PROGRESS.contains(v.getStatus()) && filingLocked(v));
     }

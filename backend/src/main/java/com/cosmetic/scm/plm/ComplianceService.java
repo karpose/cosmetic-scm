@@ -132,9 +132,10 @@ public class ComplianceService {
         return docs.countByStatus(ComplianceDocStatus.PENDING);
     }
 
+    /** 按产品列：其他规格共用主规格的资料，不单独列。 */
     @Transactional(readOnly = true)
     public List<ProductStatus> statuses() {
-        List<Item> fg = lookup.itemMap().values().stream().filter(i -> i.getItemType() == ItemType.FG && i.isActive())
+        List<Item> fg = lookup.itemMap().values().stream().filter(i -> i.getItemType() == ItemType.FG && i.isActive() && i.getMainItemId() == null)
                 .sorted(Comparator.comparing(Item::getCode)).toList();
         if (fg.isEmpty()) {
             return List.of();
@@ -165,14 +166,17 @@ public class ComplianceService {
     /** 这个配方版本还缺什么（放行开关打开时用）。安全评估和标签必须有，功效依据不是每个产品都要。 */
     @Transactional(readOnly = true)
     public List<String> missingFor(Long fgItemId, Long versionId) {
-        return missingIn(docs.findByFgItemIdInAndStatusIn(List.of(fgItemId), List.of(ComplianceDocStatus.APPROVED, ComplianceDocStatus.PENDING)), versionId);
+        // 其他规格的资料登记在主规格上；关联之前自己登记过的也算
+        FormulaVersion v = versionId == null ? null : versions.findById(versionId).orElse(null);
+        return missingIn(docs.findByFgItemIdInAndStatusIn(List.of(fgItemId, lookup.item(fgItemId).productItemId()),
+                List.of(ComplianceDocStatus.APPROVED, ComplianceDocStatus.PENDING)), v == null ? List.of() : List.of(v.getId(), v.productVersionId()));
     }
 
-    /** 投产准备（生产模块）也用：静态，不用注入这个服务。mine 是一个成品已签批和待签批的资料。 */
-    public static List<String> missingIn(List<ComplianceDoc> mine, Long versionId) {
+    /** 投产准备（生产模块）也用：静态，不用注入这个服务。mine 是一个产品已签批和待签批的资料，versionIds 是这个规格的配方版本和主规格对应的版本。 */
+    public static List<String> missingIn(List<ComplianceDoc> mine, java.util.Collection<Long> versionIds) {
         List<String> out = new ArrayList<>();
         for (ComplianceDocType t : List.of(ComplianceDocType.SAFETY, ComplianceDocType.LABEL)) {
-            if (!"OK".equals(state(mine, t, versionId))) {
+            if (versionIds.stream().noneMatch(v -> "OK".equals(state(mine, t, v)))) {
                 out.add(t.getLabel());
             }
         }
@@ -185,12 +189,19 @@ public class ComplianceService {
         return state(docs.findByFgItemIdInAndStatusIn(List.of(fgItemId), List.of(ComplianceDocStatus.APPROVED, ComplianceDocStatus.PENDING)), type, versionId);
     }
 
+    private void requireMain(Item fg) {
+        if (fg.getMainItemId() != null) {
+            throw new BizException(fg.getName() + " 是其他规格，资料和宣称请登记在主规格 " + lookup.item(fg.getMainItemId()).getName() + " 上，几个规格共用");
+        }
+    }
+
     @Transactional
     public DocView create(CreateReq req) {
         Item fg = lookup.item(req.fgItemId());
         if (fg.getItemType() != ItemType.FG) {
             throw new BizException(fg.getName() + " 不是成品");
         }
+        requireMain(fg);
         if (req.docDate().isAfter(time.today())) {
             throw new BizException("日期不能晚于今天");
         }
@@ -273,6 +284,7 @@ public class ComplianceService {
         if (fg.getItemType() != ItemType.FG) {
             throw new BizException(fg.getName() + " 不是成品");
         }
+        requireMain(fg);
         if (req.claims().stream().map(ClaimReq::claim).distinct().count() != req.claims().size()) {
             throw new BizException("同一项功效只选一次");
         }

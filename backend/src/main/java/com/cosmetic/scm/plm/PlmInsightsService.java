@@ -20,6 +20,7 @@ import com.cosmetic.scm.domain.ArtworkStatus;
 import com.cosmetic.scm.domain.FilingStatus;
 import com.cosmetic.scm.domain.FormulaStatus;
 import com.cosmetic.scm.domain.ItemType;
+import com.cosmetic.scm.domain.StandardStatus;
 import com.cosmetic.scm.domain.NpdStatus;
 import com.cosmetic.scm.domain.rules.FormulaCompliance;
 import com.cosmetic.scm.master.BomLine;
@@ -50,6 +51,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class PlmInsightsService {
 
+    private final ProductStandardService standards;
     private final FormulaVersionRepository versions;
     private final FormulaLineRepository formulaLines;
     private final ProductFilingRepository filingRepo;
@@ -182,7 +184,7 @@ public class PlmInsightsService {
                           LocalDateTime effectiveApprovedAt, String qualitySpecNo, Integer stabilitySupportedMonths,
                           String stabilityState, List<PifFormulaLine> formulaLines, IngredientList ingredients,
                           List<FilingView> filings, List<DocView> complianceDocs, List<ArtworkView> artworks,
-                          List<PifVersionSummary> versionHistory) {
+                          List<PifVersionSummary> versionHistory, ProductStandardService.StandardView standard) {
     }
 
     @Transactional(readOnly = true)
@@ -211,8 +213,8 @@ public class PlmInsightsService {
             ing = compliance.ingredients(fgItemId);
         }
 
-        List<FilingView> fgFilings = filings.listByItem(fgItemId);
-        List<DocView> fgDocs = compliance.listByItem(fgItemId);
+        List<FilingView> fgFilings = filings.listByItem(fg.productItemId());
+        List<DocView> fgDocs = compliance.listByItem(fg.productItemId());
 
         Set<Long> pkIds = eff == null ? Set.of()
                 : master.versionLines(eff.getId()).stream().map(BomLine::getItemId)
@@ -224,6 +226,10 @@ public class PlmInsightsService {
         var stab = stability.coverage().stream().filter(c -> fgItemId.equals(c.fgItemId())).findFirst().orElse(null);
         var spec = qualitySpecs.effective(fgItemId).orElse(null);
 
+        // 现行备案填报的那一版；还没登记的取最近签批的
+        List<ProductStandardService.StandardView> signed = standards.versionsOf(fg.productItemId()).stream().filter(s -> s.status() == StandardStatus.APPROVED).toList();
+        ProductStandardService.StandardView standard = signed.stream().filter(ProductStandardService.StandardView::current).findFirst().orElse(signed.isEmpty() ? null : signed.get(0));
+
         List<PifVersionSummary> history = fgVersions.stream()
                 .map(v -> new PifVersionSummary(v.getVersionNo(), v.getStatus().getLabel(), v.getChangeNote(),
                         v.getCreatedBy(), v.getCreatedAt(), v.getApprovedBy(), v.getApprovedAt()))
@@ -234,7 +240,7 @@ public class PlmInsightsService {
                 eff == null ? null : eff.getApprovedBy(), eff == null ? null : eff.getApprovedAt(),
                 spec == null ? null : spec.specNo() + " V" + spec.versionNo(),
                 stab == null ? null : stab.supportedMonths(), stab == null ? "NONE" : stab.state(),
-                fLines, ing, fgFilings, fgDocs, fgArtworks, history);
+                fLines, ing, fgFilings, fgDocs, fgArtworks, history, standard);
     }
 
     // ---------- 3. 原料/包材反查 (Where-Used) ----------
@@ -315,12 +321,12 @@ public class PlmInsightsService {
                 .filter(i -> i.getItemType() == ItemType.FG && i.isActive())
                 .sorted(Comparator.comparing(Item::getCode)).toList()) {
             var eff = effMap.get(fg.getId());
-            var cs = compMap.get(fg.getId());
+            var cs = compMap.get(fg.productItemId());
             var st = stabMap.get(fg.getId());
             boolean hasSpec = qualitySpecs.effective(fg.getId()).isPresent();
-            boolean hasFiling = !filingRepo.findByFgItemIdAndStatusOrderByIdDesc(fg.getId(), FilingStatus.FILED).isEmpty()
+            boolean hasFiling = !filingRepo.findByFgItemIdAndStatusOrderByIdDesc(fg.productItemId(), FilingStatus.FILED).isEmpty()
                     || (fg.getFilingNo() != null && !fg.getFilingNo().isBlank()
-                    && filingRepo.findByFgItemIdAndStatusOrderByIdDesc(fg.getId(), FilingStatus.CANCELLED).isEmpty());
+                    && filingRepo.findByFgItemIdAndStatusOrderByIdDesc(fg.productItemId(), FilingStatus.CANCELLED).isEmpty());
             boolean ready = eff != null && hasFiling && cs != null && cs.complete()
                     && st != null && "OK".equals(st.state()) && hasSpec;
             rows.add(new ProductReadinessRow(fg.getId(), fg.getCode(), fg.getName(),

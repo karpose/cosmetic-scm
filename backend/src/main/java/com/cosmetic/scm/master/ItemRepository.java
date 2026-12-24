@@ -21,6 +21,37 @@ public interface ItemRepository extends JpaRepository<Item, Long> {
 
     List<Item> findByItemTypeAndActiveTrueAndCodeIn(ItemType itemType, List<String> codes);
 
+    /** 这个主规格下的其他规格。 */
+    @Query("select x.id from Item x where x.mainItemId = :mainId order by x.id")
+    List<Long> findSpecIds(@Param("mainId") Long mainId);
+
+    @Query("select x.mainItemId from Item x where x.id = :id")
+    Long findMainItemIdById(@Param("id") Long id);
+
+    List<Item> findByMainItemIdIsNotNull();
+
+    @org.springframework.data.jpa.repository.Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Item x set x.mainItemId = :mainId, x.filingNo = :filingNo where x.id = :id")
+    void setMainItem(@Param("id") Long id, @Param("mainId") Long mainId, @Param("filingNo") String filingNo);
+
+    /**
+     * 锁住同一产品的全部规格，按 id 顺序。mainId 是主规格。等锁期间可能刚好又关联了新的规格，所以锁到以后再看一次。
+     * 只在写事务里用。
+     */
+    default List<Long> lockProduct(Long mainId) {
+        while (true) {
+            java.util.TreeSet<Long> ids = new java.util.TreeSet<>(findSpecIds(mainId));
+            ids.add(mainId);
+            lockByIds(ids);
+            java.util.TreeSet<Long> now = new java.util.TreeSet<>(findSpecIds(mainId));
+            now.add(mainId);
+            if (ids.containsAll(now)) {
+                now.remove(mainId);
+                return List.copyOf(now);
+            }
+        }
+    }
+
     interface CodeId {
         String getCode();
         Long getId();

@@ -291,7 +291,7 @@ public class GmpEvidenceService {
         // 期间内委托生产的成品要有已完成的备案或注册（委托方是注册人或备案人）
         Set<Long> filed = filings.findByStatus(FilingStatus.FILED).stream().map(ProductFiling::getFgItemId).collect(Collectors.toSet());
         c.orders().stream()
-                .map(MfgOrder::getFgItemId).distinct().filter(fg -> !filed.contains(fg))
+                .map(MfgOrder::getFgItemId).distinct().filter(fg -> !filed.contains(c.items().get(fg).productItemId()))
                 .forEach(fg -> problems.add(name(c, fg) + "：委托生产了，但系统里没有已完成的备案或注册"));
         // 实际生产方要在现行注册备案填报的生产企业里（注册备案资料管理规定第三十八、四十一条）
         var registrations = com.cosmetic.scm.plm.ProductRegistrations.of(filings, c.orders().stream().map(MfgOrder::getFgItemId).collect(Collectors.toSet()), c.today());

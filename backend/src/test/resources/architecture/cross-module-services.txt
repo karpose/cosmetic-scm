@@ -67,6 +67,7 @@ plm.NpdService -> master.MasterService
 plm.NpdService -> quality.QualitySpecService
 plm.PlmInsightsService -> master.MasterService
 plm.PlmInsightsService -> quality.QualitySpecService
+plm.ProductSpecService -> master.MasterService
 plm.StabilityChangeService -> qms.DeviationService
 plm.StabilityService -> qms.DeviationService
 production.ProductionService -> master.MasterService

@@ -53,7 +53,7 @@ public final class AnnualReportChecks {
         List<Due> unknown = new ArrayList<>();
         byItem.forEach((fgId, list) -> {
             Item fg = items.get(fgId);
-            if (fg == null || !fg.isActive() || done.contains(fgId) || !isGeneral(list)) {
+            if (fg == null || !fg.isActive() || fg.getMainItemId() != null || done.contains(fgId) || !isGeneral(list)) {
                 return;
             }
             // 满一年从第一次备案算，后来的变更备案不重新起算；有一条判断不了，最早的日期就说不准

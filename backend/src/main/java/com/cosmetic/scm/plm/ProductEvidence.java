@@ -90,16 +90,18 @@ public class ProductEvidence {
                          Map<Long, List<ComplianceClaimLine>> efficacy, Set<Long> validSources, Map<Long, String> partnerNames) {
     }
 
-    /** 启用的、有生效配方的成品。 */
+    /** 启用的、有生效配方的产品；其他规格共用主规格的资料，不单独列。 */
     public List<Row> all() {
         Map<Long, FormulaVersion> effective = versions.findByStatus(FormulaStatus.EFFECTIVE).stream()
                 .collect(Collectors.toMap(FormulaVersion::getFgItemId, Function.identity(), (a, b) -> a));
-        return current(items.findAllById(effective.keySet()).stream().filter(i -> i.isActive() && i.getItemType() == ItemType.FG)
+        return current(items.findAllById(effective.keySet()).stream().filter(i -> i.isActive() && i.getItemType() == ItemType.FG && i.getMainItemId() == null)
                 .sorted(Comparator.comparing(Item::getCode)).toList(), effective);
     }
 
     /** 一个成品按现行注册备案和生效配方判断；没有生效配方的返回 null。 */
-    public Row of(Item fg) {
+    public Row of(Item item) {
+        // 其他规格看主规格的
+        Item fg = item.getMainItemId() == null ? item : items.findById(item.getMainItemId()).orElseThrow();
         return versions.findFirstByFgItemIdAndStatus(fg.getId(), FormulaStatus.EFFECTIVE).map(v -> current(List.of(fg), Map.of(fg.getId(), v)).get(0)).orElse(null);
     }
 

@@ -22,6 +22,7 @@ import com.cosmetic.scm.domain.FormulaStatus;
 import com.cosmetic.scm.domain.ItemType;
 import com.cosmetic.scm.domain.PartnerKind;
 import com.cosmetic.scm.domain.rules.FormulaCompliance;
+import com.cosmetic.scm.domain.rules.SpecFormula;
 import com.cosmetic.scm.master.MasterDtos.BomLineReq;
 import com.cosmetic.scm.master.MasterDtos.BomLineView;
 import com.cosmetic.scm.master.MasterDtos.BomReq;
@@ -147,6 +148,15 @@ public class MasterService {
 
     @Transactional
     public Item updateItem(Long id, ItemReq req) {
+        // 成品先锁行：净含量、保质期要和同一产品的其他规格对得上，和关联规格互斥
+        List<Long> specIds = List.of();
+        if (req.itemType() == ItemType.FG) {
+            if (items.findMainItemIdById(id) == null) {
+                specIds = items.lockProduct(id);
+            } else {
+                items.lockById(id);
+            }
+        }
         Item item = lookup.item(id);
         if (!item.getCode().equals(req.code().trim())) {
             throw new BizException("物料编码创建后不能修改");
@@ -165,13 +175,42 @@ public class MasterService {
             throw new BizException(item.getName() + " 的注册备案已经注销，重新办理请到“配方与备案 → 备案登记”");
         }
         Map<String, Object> before = itemFields(item);
+        BigDecimal oldNet = item.getNetG();
         applyItem(item, req);
+        requireSameProduct(item, before, oldNet, filingChanged, specIds);
         if (filingChanged) {
             recordFilingFromMaster(item);
+        }
+        for (Long specId : specIds) {
+            Item spec = lookup.item(specId);
+            Map<String, Object> old = itemFields(spec);
+            spec.setShelfMonths(item.getShelfMonths());
+            spec.setEyeCare(item.isEyeCare());
+            spec.setChildCare(item.isChildCare());
+            spec.setFilingNo(item.getFilingNo());
+            String synced = FieldDiff.of(old, itemFields(spec));
+            if (!synced.isEmpty()) {
+                audit.log("修改物料", spec.getCode(), spec.getName() + "：" + synced, "跟随主规格 " + item.getCode());
+            }
         }
         String changes = FieldDiff.of(before, itemFields(item));
         audit.log("修改物料", item.getCode(), item.getName() + "：" + (changes.isEmpty() ? "内容没有变化" : changes));
         return item;
+    }
+
+    /** 几个规格是同一个产品：保质期、类别、备案编号跟着主规格；配方用量按净含量折算，关联以后净含量不能直接改。 */
+    private void requireSameProduct(Item item, Map<String, Object> before, BigDecimal oldNet, boolean filingChanged, List<Long> specIds) {
+        boolean netChanged = oldNet == null ? item.getNetG() != null : item.getNetG() == null || oldNet.compareTo(item.getNetG()) != 0;
+        if (netChanged && (item.getMainItemId() != null || !specIds.isEmpty())) {
+            throw new BizException(item.getName() + " 和同一产品的其他规格关联着，原料用量按净含量折算，不能直接改净含量。要改请先在“配方与备案 → 产品和规格”解除关联");
+        }
+        if (item.getMainItemId() != null && (filingChanged || !java.util.Objects.equals(before.get("保质期（月）"), item.getShelfMonths())
+                || !before.get("眼部护肤类").equals(item.isEyeCare()) || !before.get("儿童护肤类").equals(item.isChildCare()))) {
+            throw new BizException(item.getName() + " 是其他规格，保质期、眼部和儿童护肤类、备案编号跟着主规格 " + lookup.item(item.getMainItemId()).getName() + "，请改主规格");
+        }
+        if (!item.isActive() && Boolean.TRUE.equals(before.get("启用")) && specIds.stream().anyMatch(s -> lookup.item(s).isActive())) {
+            throw new BizException(item.getName() + " 是主规格，还有启用的其他规格，不能停用。请先停用其他规格，或者解除关联");
+        }
     }
 
     /**
@@ -505,6 +544,53 @@ public class MasterService {
         if (repeated) {
             throw new BizException("同一物料在 BOM 中只能出现一次");
         }
+        if (fg.getMainItemId() != null) {
+            requireSameFormula(fg, lines);
+        }
+    }
+
+    /** 其他规格的原料要和主规格的生效配方一致，按净含量折算；包材不管。 */
+    private void requireSameFormula(Item fg, List<BomLineReq> lines) {
+        Item main = lookup.item(fg.getMainItemId());
+        Map<Long, Item> im = lookup.itemMap();
+        List<SpecFormula.Diff> diffs = SpecFormula.diff(rawQty(bomLines(main.getId()), im), main.getNetG(),
+                rawQty(lines.stream().map(MasterService::toLine).toList(), im), fg.getNetG());
+        if (!diffs.isEmpty()) {
+            throw new BizException(fg.getName() + " 的原料要和主规格 " + main.getName() + " 的生效配方一致（按净含量折算）：" + diffs.stream()
+                    .map(d -> im.get(d.itemId()).getName() + (d.expected() == null ? " 主规格没有用" : d.actual() == null ? " 少了，应为 " + plain(d.expected())
+                            : " 应为 " + plain(d.expected()) + "，现在 " + plain(d.actual()))).collect(Collectors.joining("；")) + "。改原料请在主规格发起配方变更，其他规格会一起更新");
+        }
+    }
+
+    private static BomLine toLine(BomLineReq r) {
+        BomLine l = new BomLine();
+        l.setItemId(r.itemId());
+        l.setQtyPer(r.qtyPer());
+        l.setSupplyMode(r.supplyMode());
+        return l;
+    }
+
+    private static String plain(BigDecimal v) {
+        return v.stripTrailingZeros().toPlainString();
+    }
+
+    /** 配方里原料的每件用量，按物料 id，保持原来的顺序。 */
+    public static Map<Long, BigDecimal> rawQty(List<BomLine> lines, Map<Long, Item> im) {
+        Map<Long, BigDecimal> out = new java.util.LinkedHashMap<>();
+        lines.stream().filter(l -> im.get(l.getItemId()).getItemType() == ItemType.RM).forEach(l -> out.put(l.getItemId(), l.getQtyPer()));
+        return out;
+    }
+
+    /** 其他规格的配方内容：原料照主规格的生效配方按净含量折算，包材用自己现在的；原来就有的原料保留自己的供料方式。 */
+    public List<BomLineReq> specLines(Item main, Item spec) {
+        Map<Long, Item> im = lookup.itemMap();
+        List<BomLine> own = bomLines(spec.getId());
+        Map<Long, com.cosmetic.scm.domain.SupplyMode> modes = own.stream().collect(Collectors.toMap(BomLine::getItemId, BomLine::getSupplyMode));
+        List<BomLineReq> out = new ArrayList<>();
+        bomLines(main.getId()).stream().filter(l -> im.get(l.getItemId()).getItemType() == ItemType.RM).forEach(l -> out.add(new BomLineReq(l.getItemId(),
+                SpecFormula.scale(l.getQtyPer(), main.getNetG(), spec.getNetG()), modes.getOrDefault(l.getItemId(), l.getSupplyMode()))));
+        own.stream().filter(l -> im.get(l.getItemId()).getItemType() != ItemType.RM).forEach(l -> out.add(new BomLineReq(l.getItemId(), l.getQtyPer(), l.getSupplyMode())));
+        return out;
     }
 
     /** 把内容写入当前 BOM。调用方负责校验和版本记录。 */

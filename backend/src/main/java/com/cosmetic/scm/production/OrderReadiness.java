@@ -14,6 +14,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import lombok.RequiredArgsConstructor;
 
@@ -185,7 +186,7 @@ public class OrderReadiness {
                          Map<Long, ProductRegistrations.Status> registrations, Map<Long, Set<Long>> filingFactories, Map<Long, String> recallStops, Map<Long, String> oemStops,
                          List<ContractCoverage.Term> terms, Map<Long, OemContract> contracts, Map<Long, List<ContractCoverage.Line>> bom,
                          Map<ConsistencyChecks.Pair, ConsistencyChecks.Status> consistency, Map<Long, Map<Long, SupplySpecRule.State>> unconfirmed,
-                         Map<MfgOrder, List<Long>> materials, LabelChecks.CurrentArtworks artworks, Map<Long, FactoryTests.ProductRow> factoryTests, Map<Long, List<ComplianceDoc>> docs,
+                         Map<MfgOrder, List<Long>> materials, LabelChecks.CurrentArtworks artworks, Map<Long, FactoryTests.ProductRow> factoryTests, Map<Long, List<ComplianceDoc>> docs, Map<Long, Long> productVersions,
                          Map<Long, List<OemQsoRule.Term>> qsos, Map<Long, LocalDate> supervised) {
     }
 
@@ -221,8 +222,10 @@ public class OrderReadiness {
                 consistency.statuses(list.stream().map(m -> new ConsistencyChecks.Pair(m.getFgItemId(), m.getFactoryId())).collect(Collectors.toSet())),
                 unconfirmed, materials, labels.current(fgIds),
                 factoryTests.products().stream().collect(Collectors.toMap(FactoryTests.ProductRow::itemId, Function.identity())),
-                complianceDocs.findByFgItemIdInAndStatusIn(fgIds, List.of(ComplianceDocStatus.APPROVED, ComplianceDocStatus.PENDING)).stream()
+                complianceDocs.findByFgItemIdInAndStatusIn(fgIds.stream().flatMap(id -> Stream.of(id, items.get(id).productItemId())).collect(Collectors.toSet()), List.of(ComplianceDocStatus.APPROVED, ComplianceDocStatus.PENDING)).stream()
                         .collect(Collectors.groupingBy(ComplianceDoc::getFgItemId)),
+                versions.findAllById(list.stream().map(MfgOrder::getFormulaVersionId).filter(Objects::nonNull).distinct().toList()).stream()
+                        .collect(Collectors.toMap(FormulaVersion::getId, FormulaVersion::productVersionId)),
                 OemQsoTerms.load(oemQsos, oemIds), supervised);
     }
 
@@ -390,7 +393,10 @@ public class OrderReadiness {
         } else if (t != null) {
             c.ok("FACTORY_TEST", "成品质量标准", t.specNo() + "，出厂检验项目 " + t.factoryTests().size() + " 项");
         }
-        List<String> missing = ComplianceService.missingIn(x.docs().getOrDefault(fg.getId(), List.of()), m.getFormulaVersionId());
+        // 其他规格的资料登记在主规格上
+        List<ComplianceDoc> docs = Stream.of(fg.getId(), fg.productItemId()).distinct().flatMap(id -> x.docs().getOrDefault(id, List.of()).stream()).toList();
+        Long version = m.getFormulaVersionId();
+        List<String> missing = ComplianceService.missingIn(docs, version == null ? List.of() : List.of(version, x.productVersions().getOrDefault(version, version)));
         if (missing.isEmpty()) {
             c.ok("DOCS", "安全评估和标签资料", "都已签批");
         } else {

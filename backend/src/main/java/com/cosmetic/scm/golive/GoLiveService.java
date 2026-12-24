@@ -59,6 +59,7 @@ public class GoLiveService {
     private final com.cosmetic.scm.master.RegulatoryService regulatory;
     private final com.cosmetic.scm.plm.RawMaterialUsage rawMaterialUsage;
     private final com.cosmetic.scm.plm.ProductEvidence productEvidence;
+    private final com.cosmetic.scm.plm.ProductStandards productStandards;
     private final ComplianceService complianceDocs;
     private final com.cosmetic.scm.plm.StabilityService stability;
     private final com.cosmetic.scm.quality.QualitySpecService qualitySpecs;
@@ -178,7 +179,8 @@ public class GoLiveService {
         List<Item> noNet = fg.stream().filter(i -> i.getNetG() == null && (i.getNetLabel() == null || i.getNetLabel().isBlank())).toList();
         c.add(noNet.isEmpty() ? new Check(g, "净含量", "OK", fg.isEmpty() ? "还没有成品，导入后再检查" : "都已填写", "/master")
                 : new Check(g, "净含量", "WARN", noNet.size() + " 个成品没填净含量，销售记录要写：" + codes(noNet), "/master"));
-        long unchecked = filings.findByStatus(FilingStatus.FILED).stream().filter(f -> AnnualReportChecks.needsDate(f, time.today().getYear())).count();
+        java.util.Set<Long> otherSpecs = items.findByMainItemIdIsNotNull().stream().map(Item::getId).collect(java.util.stream.Collectors.toSet());
+        long unchecked = filings.findByStatus(FilingStatus.FILED).stream().filter(f -> !otherSpecs.contains(f.getFgItemId()) && AnnualReportChecks.needsDate(f, time.today().getYear())).count();
         c.add(unchecked == 0 ? new Check(g, "备案记录", "OK", fg.isEmpty() ? "还没有成品，导入后再检查" : "类型和备案时间都能确定", "/formulas?tab=filings")
                 : new Check(g, "备案记录", "WARN", unchecked + " 条是自动生成的，从备案编号判断不了类型或满没满一年，请补登类型和日期；特殊化妆品要补注册证有效期，否则到期提醒不生效", "/formulas?tab=filings"));
         var registrations = com.cosmetic.scm.plm.ProductRegistrations.of(filings, fg.stream().map(Item::getId).toList(), time.today());
@@ -213,6 +215,9 @@ public class GoLiveService {
         long noEvidence = productEvidence.all().stream().filter(r -> r.gaps() > 0).count();
         c.add(noEvidence == 0 ? new Check(g, "检验报告和功效依据", "OK", products.isEmpty() ? "还没有配方，导入后再检查" : "都已登记并签批", "/compliance?tab=evidence")
                 : new Check(g, "检验报告和功效依据", "WARN", noEvidence + " 个成品缺已签批的检验报告、功效宣称评价，或还没登记宣称", "/compliance?tab=evidence"));
+        long noStandard = productStandards.all().stream().filter(r -> !r.ok()).count();
+        c.add(noStandard == 0 ? new Check(g, "产品执行的标准", "OK", products.isEmpty() ? "还没有配方，导入后再检查" : "都已签批，和备案、配方、质量标准对得上", "/formulas?tab=standards")
+                : new Check(g, "产品执行的标准", "WARN", noStandard + " 个产品没有已签批的执行标准，或者和备案、配方、质量标准对不上", "/formulas?tab=standards"));
         java.util.Set<Long> withSpec = qualitySpecs.itemsWithSpec();
         c.add(withSpec.isEmpty() ? new Check(g, "质量标准", "WARN", "还没有生效的质量标准，现在放行只看检验报告编号。录入标准后，有标准的物料放行前要逐项录检验结果", "/specs")
                 : new Check(g, "质量标准", "OK", withSpec.size() + " 个物料有生效标准，放行前要逐项录检验结果；其余按检验报告编号放行", "/specs"));

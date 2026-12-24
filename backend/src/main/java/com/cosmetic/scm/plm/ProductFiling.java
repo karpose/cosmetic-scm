@@ -73,6 +73,9 @@ public class ProductFiling {
     /** 登记完成的时间，同一天完成多条时用来判断哪条是现行的；V81 以前的为空。 */
     private LocalDateTime completedAt;
 
+    /** 填报的是哪一版产品执行的标准；V85 以前的为空。 */
+    private Long standardId;
+
     private LocalDate cancelledOn;
 
     @Enumerated(EnumType.STRING)
