@@ -136,7 +136,8 @@
         <el-table-column prop="freezeReason" label="冻结原因" min-width="200" />
         <el-table-column label="" width="90" fixed="right">
           <template #default="{ row }"><el-button size="small" :disabled="!canRelease" @click="openUnfreeze(row)">解冻</el-button>
-            <el-button v-if="row.itemType !== 'FG' && canQc" size="small" text type="danger" @click="openQc(row, true)">判不合格</el-button></template>
+            <el-button v-if="row.itemType !== 'FG' && canQc" size="small" text type="danger" @click="openQc(row, true)">判不合格</el-button>
+            <el-button v-if="row.itemType === 'FG' && canRelease" size="small" text type="danger" @click="openReject(row)">判不合格</el-button></template>
         </el-table-column>
       </el-table>
     </el-card>
@@ -153,7 +154,7 @@
         <el-table-column label="报告" width="150"><template #default="{ row }"><span class="mono small">{{ row.reportNo || '—' }}</span></template></el-table-column>
         <el-table-column prop="signedByName" label="签批人" width="150" />
         <el-table-column label="时间" width="140"><template #default="{ row }"><span class="mono small">{{ fmtTime(row.signedAt) }}</span></template></el-table-column>
-        <el-table-column prop="note" label="说明" min-width="200" />
+        <el-table-column label="说明" min-width="200"><template #default="{ row }">{{ row.note }}<div v-if="row.factoryNote" class="muted small">放行时生产方：{{ row.factoryNote }}</div></template></el-table-column>
       </el-table>
     </el-card>
     </template>
@@ -196,6 +197,21 @@
       </template>
     </el-dialog>
 
+    <!-- 冻结的成品直接判不合格，不用先解冻 -->
+    <el-dialog v-model="rej.visible" :title="`冻结成品判不合格：${rej.batch?.batchNo || ''}`" width="480px">
+      <p v-if="rej.batch" style="margin:0 0 8px">{{ rej.batch.itemName }} · 当前库存 {{ fmtQty(rej.batch.onHand) }}<span class="muted small">　冻结原因：{{ rej.batch.freezeReason }}</span></p>
+      <p class="muted small">签批后这批不能再解冻和出库，在库的到“库存作业”报废。已经发出去的要召回。</p>
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="检验或调查报告编号（选填）"><el-input id="rej-report" v-model="rej.reportNo" maxlength="60" /></el-form-item>
+        <el-form-item label="判定依据"><el-input id="rej-note" v-model="rej.note" type="textarea" :rows="2" maxlength="500" placeholder="如：复检菌落总数超标，调查确认是产品质量问题" /></el-form-item>
+        <el-form-item label="签批密码（本人登录密码）"><el-input id="rej-password" v-model="rej.password" type="password" show-password autocomplete="current-password" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="rej.visible = false">取消</el-button>
+        <el-button type="danger" :loading="rej.saving" @click="submitReject">签批判不合格</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 上市放行 -->
     <el-dialog v-model="rel.visible" :title="`成品上市放行：${rel.batch?.batchNo || ''}`" width="640px">
       <el-descriptions v-if="rel.batch" :column="1" size="small" border>
@@ -204,6 +220,8 @@
         <el-descriptions-item label="数量 / 效期">{{ fmtQty(rel.batch.qtyIn) }} · {{ fmtDate(rel.batch.mfgDate) }} 至 {{ fmtDate(rel.batch.expDate) }}</el-descriptions-item>
         <el-descriptions-item label="批次追溯"><BatchNo :no="rel.batch.batchNo" /> <span class="muted small">点击查看所用物料批次</span></el-descriptions-item>
       </el-descriptions>
+      <el-alert v-if="rel.factoryProblems.length" type="warning" :closable="false" show-icon style="margin-top:12px"
+                :title="`${rel.batch?.partnerName} ${rel.factoryProblems.join('；')}`" description="不影响签批，请判断这批能不能放行；签批时系统会把这条记在放行记录里。" />
       <OemQsoReview :review="rel.batch?.qsoReview" :batch-id="rel.batch?.id" :can-edit="canQc" @changed="refreshReview(rel)" />
       <LabelMakerCheck v-if="rel.batch" :key="`rel-${rel.batch.id}`" :batch-id="rel.batch.id" @loaded="(c) => { rel.label = c }" />
       <InspectionPanel v-if="rel.batch" :batch-id="rel.batch.id" :batch-no="rel.batch.batchNo" :can-record="canQc" :can-void="canRelease" @loaded="onRelPanel" />
@@ -343,8 +361,9 @@ async function loadArtwork(batch) {
 const rel = reactive({
   visible: false, saving: false, batch: null, panel: null, decision: 'RELEASED', reportNo: '', note: '', password: '',
   oemReleaseReviewed: false, inspectionPassed: false, recordsComplete: false, consistentWithFiling: false,
-  retainQty: null, retainLocation: '', retainSiteId: null, sites: [], retainWarehouseId: null, warehouses: [], label: undefined, labelNote: ''
+  retainQty: null, retainLocation: '', retainSiteId: null, sites: [], retainWarehouseId: null, warehouses: [], label: undefined, labelNote: '', factoryProblems: []
 })
+const rej = reactive({ visible: false, saving: false, batch: null, reportNo: '', note: '', password: '' })
 const relSite = computed(() => rel.sites.find((x) => x.id === rel.retainSiteId))
 const unf = reactive({ visible: false, saving: false, batch: null, reason: '', password: '' })
 const ins = reactive({ visible: false, batch: null })
@@ -411,10 +430,11 @@ async function submitQc() {
 const releaseReq = latestOnly()
 async function openRelease(batch) {
   const current = releaseReq()
-  const [warehouses, sites] = await Promise.all([
+  const [warehouses, sites, factoryProblems] = await Promise.all([
     http.get(`/batches/${batch.id}/retain-warehouses`),
     // 留样地点读不到时照样能放行：不选地点由后端按默认地点处理
-    http.get('/qms/retain-sites', { silent: true }).catch(() => [])
+    http.get('/qms/retain-sites', { silent: true }).catch(() => []),
+    http.get(`/quality/batches/${batch.id}/factory-problems`, { silent: true }).catch(() => [])
   ])
   if (!current()) return
   const active = sites.filter((x) => x.active)
@@ -423,7 +443,7 @@ async function openRelease(batch) {
     visible: true, batch, panel: null, label: undefined, labelNote: '', decision: 'RELEASED', reportNo: '', note: '', password: '',
     oemReleaseReviewed: false, inspectionPassed: false, recordsComplete: false, consistentWithFiling: false,
     retainQty: null, retainLocation: '', retainSiteId: def?.id ?? null, sites: active,
-    retainWarehouseId: warehouses.length === 1 ? warehouses[0].id : null, warehouses
+    retainWarehouseId: warehouses.length === 1 ? warehouses[0].id : null, warehouses, factoryProblems
   })
 }
 
@@ -431,13 +451,30 @@ async function submitRelease() {
   if (!rel.note.trim() || !rel.password) return ElMessage.warning('请填写签批说明和签批密码')
   rel.saving = true
   try {
-    const { visible, saving, batch, panel, sites, warehouses, label, ...body } = rel
+    const { visible, saving, batch, panel, sites, warehouses, label, factoryProblems, ...body } = rel
     await http.post(`/quality/batches/${rel.batch.id}/market-release`, body)
     ElMessage.success(rel.decision === 'RELEASED' ? '已上市放行，可以出库' : '已判定不予放行')
     rel.visible = false
     load()
   } finally {
     rel.saving = false
+  }
+}
+
+function openReject(batch) {
+  Object.assign(rej, { visible: true, saving: false, batch, reportNo: '', note: '', password: '' })
+}
+
+async function submitReject() {
+  if (!rej.note.trim() || !rej.password) return ElMessage.warning('请填写判定依据和签批密码')
+  rej.saving = true
+  try {
+    await http.post(`/quality/batches/${rej.batch.id}/market-release`, { decision: 'REJECTED', reportNo: rej.reportNo, note: rej.note, password: rej.password })
+    ElMessage.success('已判定不合格')
+    rej.visible = false
+    load()
+  } finally {
+    rej.saving = false
   }
 }
 

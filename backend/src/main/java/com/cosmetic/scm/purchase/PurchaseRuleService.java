@@ -189,7 +189,7 @@ public class PurchaseRuleService {
         return qualifies ? "可以下单" : "不能下单";
     }
 
-    static String text(PurchaseRule r) {
+    public static String text(PurchaseRule r) {
         String value = r.getRaiseFreeValue().signum() == 0 ? "0" : r.getRaiseFreeValue().stripTrailingZeros().toPlainString();
         return switch (r.getRaiseFreeMode()) {
             case NONE -> "不免签";

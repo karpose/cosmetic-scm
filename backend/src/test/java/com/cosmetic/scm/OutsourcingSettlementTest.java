@@ -144,8 +144,9 @@ class OutsourcingSettlementTest {
         call(buyer, "/api/mfg-orders/" + mo.getId() + "/processing-fee",
                 Map.of("processingUnitFee", new BigDecimal("10.60")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.processingUnitFee").value(10.6))
-                .andExpect(jsonPath("$.processingTaxRate").value(6.0));
+                .andExpect(jsonPath("$.change").doesNotExist())
+                .andExpect(jsonPath("$.order.processingUnitFee").value(10.6))
+                .andExpect(jsonPath("$.order.processingTaxRate").value(6.0));
 
         // 非价格权限角色查询生产单时看不到加工费
         String qaMoText = read(qa, "/api/mfg-orders").andExpect(status().isOk())
@@ -176,9 +177,11 @@ class OutsourcingSettlementTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message", containsString("已进了对账单")));
 
-        // 4. 委外对账单支持内部确认 -> 代登记发票 -> 财务审批 -> 外部财务拉取应付凭证
-        call(buyer, "/api/statements/" + stId + "/confirm", Map.of()).andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("CONFIRMED"));
+        // 4. 受托厂没有启用的门户账号：凭回签单代确认 -> 代登记发票 -> 财务审批 -> 外部财务拉取应付凭证
+        assertThat(st.get("offlineConfirmAllowed").asBoolean()).isTrue();
+        call(buyer, "/api/statements/" + stId + "/confirm", Map.of()).andExpect(status().isNotFound());
+        call(buyer, "/api/statements/" + stId + "/offline-confirm", Map.of("confirmedOn", d(0).toString(), "reference", "回签-41", "password", PWD))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CONFIRMED"));
         call(buyer, "/api/statements/" + stId + "/invoices", Map.of("invoices", List.of(Map.of(
                 "invoiceNo", "INV-OEM-41", "invoiceType", "BLUE", "invoiceDate", d(0).toString(),
                 "taxRate", 6, "amount", 1060, "sellerTaxId", "91440100MA590041XX"))))

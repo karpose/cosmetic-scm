@@ -9,7 +9,6 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.stream.Collectors;
 
 import jakarta.validation.Valid;
@@ -19,6 +18,7 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 
+import com.cosmetic.scm.domain.rules.ExtLots;
 import com.cosmetic.scm.domain.rules.OemQsoRule;
 import com.cosmetic.scm.oemqso.OemQsoRepository;
 import com.cosmetic.scm.oemqso.OemQsoTerms;
@@ -29,7 +29,6 @@ import com.cosmetic.scm.domain.MoStatus;
 import com.cosmetic.scm.domain.MoType;
 import com.cosmetic.scm.domain.OemReportStatus;
 import com.cosmetic.scm.domain.OemStage;
-import com.cosmetic.scm.domain.SupplyMode;
 import com.cosmetic.scm.master.Item;
 import com.cosmetic.scm.master.MasterLookup;
 import com.cosmetic.scm.production.MfgOrder;
@@ -92,7 +91,13 @@ public class OemPortalService {
                             @NotBlank(message = "请填写本厂质量安全负责人姓名") @Size(max = 64) String qsoReviewer,
                             @NotNull(message = "请选择负责人审核日期") LocalDate qsoReviewedDate,
                             @Valid List<MaterialReq> materials,
-                            @NotNull(message = RETAIN_REQUIRED) @Positive(message = RETAIN_REQUIRED) Integer oemRetainQty) {
+                            @NotNull(message = RETAIN_REQUIRED) @Positive(message = RETAIN_REQUIRED) Integer oemRetainQty,
+                            @Size(max = 300) String mfgDateNote) {
+
+        public ReportReq(BigDecimal actualQty, LocalDate mfgDate, String extBatchNo, String releaseReportNo, String releasedBy, String balanceNote,
+                         boolean qsoReviewed, String qsoReviewer, LocalDate qsoReviewedDate, List<MaterialReq> materials, Integer oemRetainQty) {
+            this(actualQty, mfgDate, extBatchNo, releaseReportNo, releasedBy, balanceNote, qsoReviewed, qsoReviewer, qsoReviewedDate, materials, oemRetainQty, null);
+        }
     }
 
     public record ReturnReq(@NotBlank(message = "请写明退回原因") @Size(max = 300) String note) {
@@ -109,12 +114,13 @@ public class OemPortalService {
                              LocalDate mfgDate, String extBatchNo, String releaseReportNo, String releasedBy,
                              boolean qsoReviewed, String qsoReviewer, LocalDate qsoReviewedDate, OemQsoTerms.Review qsoReview,
                              String balanceNote, List<MaterialView> materials, String submittedBy,
-                             LocalDateTime submittedAt, String reviewedBy, LocalDateTime reviewedAt, String reviewNote) {
+                             LocalDateTime submittedAt, String reviewedBy, LocalDateTime reviewedAt, String reviewNote,
+                             String mfgDateNote, String acceptDiff, String acceptNote) {
     }
 
     /** 门户看到的委托单：只有本厂需要的信息。 */
     public record OemOrderView(Long id, String moNo, String fgCode, String fgName, BigDecimal plannedQty,
-                               LocalDate plannedDate, MoStatus status, String statusLabel, String outBatchNo,
+                               LocalDate plannedDate, LocalDate issuedOn, MoStatus status, String statusLabel, String outBatchNo,
                                OemStage stage, String stageLabel, LocalDate promiseDate,
                                List<RequirementView> requirements, List<ProgressView> progress,
                                List<ReportView> reports, List<RecallStopView> recallStops) {
@@ -149,9 +155,9 @@ public class OemPortalService {
             LocalDate promise = pv.stream().map(ProgressView::promiseDate).filter(java.util.Objects::nonNull)
                     .reduce((a, b) -> b).orElse(null);
             out.add(new OemOrderView(m.getId(), m.getMoNo(), d.mo().fgCode(), d.mo().fgName(), m.getPlannedQty(),
-                    m.getPlannedDate(), m.getStatus(), m.getStatus().getLabel(), d.mo().outBatchNo(),
+                    m.getPlannedDate(), d.mo().issuedOn(), m.getStatus(), m.getStatus().getLabel(), d.mo().outBatchNo(),
                     lastStage == null ? null : lastStage.stage(), lastStage == null ? "待接单" : lastStage.stageLabel(),
-                    promise, d.requirements(), pv, rm.getOrDefault(m.getId(), List.of()), sm.getOrDefault(m.getId(), List.of())));
+                    promise, d.requirements().stream().map(r -> r.forFactory(m.getStatus() == MoStatus.PLANNED)).toList(), pv, rm.getOrDefault(m.getId(), List.of()), sm.getOrDefault(m.getId(), List.of())));
         }
         return out;
     }
@@ -159,8 +165,8 @@ public class OemPortalService {
     @Transactional
     public OemOrderView addProgress(Long moId, ProgressReq req) {
         MfgOrder mo = mineLocked(moId);
-        if (mo.getStatus() == MoStatus.COMPLETED || mo.getStatus() == MoStatus.CANCELLED) {
-            throw new BizException(mo.getMoNo() + " 已" + (mo.getStatus() == MoStatus.COMPLETED ? "完工入库" : "取消") + "，不再回传进度");
+        if (mo.getStatus() != MoStatus.PLANNED && mo.getStatus() != MoStatus.ISSUED) {
+            throw new BizException(mo.getMoNo() + " " + mo.getStatus().getLabel() + "，不再回传进度");
         }
         if (req.stage() == OemStage.NOTE && (req.note() == null || req.note().isBlank())) {
             throw new BizException("请填写备注内容");
@@ -196,7 +202,7 @@ public class OemPortalService {
     public OemOrderView ackRecallStop(Long moId, Long recallId, StopAckReq req) {
         MfgOrder mo = mineLocked(moId);
         if (mo.getStatus() != MoStatus.PLANNED && mo.getStatus() != MoStatus.ISSUED) {
-            throw new BizException(mo.getMoNo() + " 已" + mo.getStatus().getLabel() + "，不需要确认停产通知");
+            throw new BizException(mo.getMoNo() + " " + mo.getStatus().getLabel() + "，不需要确认停产通知");
         }
         com.cosmetic.scm.recall.Recall r = recalls.findById(recallId)
                 .filter(x -> x.stopActive() && mo.getFgItemId().equals(x.getItemId()))
@@ -250,7 +256,7 @@ public class OemPortalService {
         MfgOrder mo = mineLocked(moId);
         if (mo.getStatus() != MoStatus.ISSUED) {
             throw new BizException(mo.getStatus() == MoStatus.PLANNED
-                    ? "品牌方还没有发料，暂不能申报完工" : mo.getMoNo() + " 已完工入库");
+                    ? "品牌方还没有发料，暂不能申报完工" : mo.getMoNo() + " " + mo.getStatus().getLabel() + "，不能再申报完工");
         }
         if (reports.findFirstByMoIdAndStatus(mo.getId(), OemReportStatus.SUBMITTED).isPresent()) {
             throw new BizException("已有一份申报等待品牌方确认，请勿重复提交");
@@ -258,6 +264,7 @@ public class OemPortalService {
         if (req.mfgDate().isAfter(time.today())) {
             throw new BizException("生产日期不能晚于今天");
         }
+        ProductionService.requireDateNote(mo, req.mfgDate(), req.mfgDateNote());
         if (!req.qsoReviewed() || req.qsoReviewer() == null || req.qsoReviewer().isBlank() || req.qsoReviewedDate() == null) {
             throw new BizException("请确认本厂质量安全负责人已审核批准生产和质量记录，并填写审核人和审核日期");
         }
@@ -271,12 +278,10 @@ public class OemPortalService {
                     + "%，超出 95%–102% 的限度，请填写物料平衡说明");
         }
         List<MaterialReq> mats = req.materials() == null ? List.of() : req.materials();
-        Set<Long> given = mats.stream().map(MaterialReq::itemId).collect(Collectors.toSet());
-        for (RequirementView r : production.detail(mo.getId()).requirements()) {
-            if (r.supplyMode() == SupplyMode.OEM && !given.contains(r.itemId())) {
-                throw new BizException("请登记代采原料 " + r.itemName() + " 的批号和用量");
-            }
-        }
+        ExtLots.problem(mats.stream().map(m -> new ExtLots.Lot(m.itemId(), m.extBatchNo(), m.qty())).toList(), production.factorySupplied(mo.getId()))
+                .ifPresent(m -> {
+                    throw new BizException(m);
+                });
 
         OemReport rep = new OemReport();
         rep.setMoId(mo.getId());
@@ -291,19 +296,21 @@ public class OemPortalService {
         rep.setQsoReviewedDate(req.qsoReviewedDate());
         rep.setReleasedBy(req.releasedBy().trim());
         rep.setBalanceNote(blankToNull(req.balanceNote()));
+        rep.setMfgDateNote(blankToNull(req.mfgDateNote()));
         rep.setSubmittedBy(currentUser.usernameOrSystem());
         rep.setSubmittedAt(time.now());
         reports.save(rep);
         for (MaterialReq m : mats) {
             OemReportMaterial rm = new OemReportMaterial();
             rm.setReportId(rep.getId());
-            rm.setItemId(lookup.item(m.itemId()).getId());
+            rm.setItemId(m.itemId());
             rm.setExtBatchNo(m.extBatchNo().trim());
             rm.setQty(m.qty());
             reportMaterials.save(rm);
         }
         audit.log("受托厂完工申报", mo.getMoNo(), "产量 " + plain(req.actualQty()) + "，本厂留样 " + req.oemRetainQty()
                 + "，成品批号 " + rep.getExtBatchNo()
+                + (rep.getMfgDateNote() == null ? "" : "，生产日期 " + rep.getMfgDate() + "（" + rep.getMfgDateNote() + "）")
                 + "，出厂报告 " + rep.getReleaseReportNo() + "，放行人 " + rep.getReleasedBy()
                 + "，生产和质量记录由本厂质量安全负责人 " + rep.getQsoReviewer() + " 于 " + rep.getQsoReviewedDate() + " 审核批准", rep.getBalanceNote());
         return single(mo);
@@ -384,7 +391,8 @@ public class OemPortalService {
                 r.getId(), r.getStatus(), r.getStatus().getLabel(), r.getActualQty(), r.getOemRetainQty(), r.getMfgDate(), r.getExtBatchNo(),
                 r.getReleaseReportNo(), r.getReleasedBy(), r.isQsoReviewed(), r.getQsoReviewer(), r.getQsoReviewedDate(),
                 terms == null ? null : OemQsoTerms.review(terms, r), r.getBalanceNote(), mm.getOrDefault(r.getId(), List.of()),
-                r.getSubmittedBy(), r.getSubmittedAt(), r.getReviewedBy(), r.getReviewedAt(), r.getReviewNote()),
+                r.getSubmittedBy(), r.getSubmittedAt(), r.getReviewedBy(), r.getReviewedAt(), r.getReviewNote(),
+                r.getMfgDateNote(), r.getAcceptDiff(), r.getAcceptNote()),
                 Collectors.toList())));
     }
 

@@ -106,6 +106,7 @@ public class OemContractService {
     private final AuditService audit;
     private final TimeProvider time;
     private final CurrentUser currentUser;
+    private final com.cosmetic.scm.oemsupervision.OemChangeRepository oemChanges;
 
     @Value("${scm.oem.require-contract-for-order:false}")
     private boolean requireForOrder;
@@ -310,6 +311,7 @@ public class OemContractService {
     public ContractView submit(Long id) {
         OemContract c = lock(id);
         require(c, ContractStatus.DRAFT, "提交签批");
+        com.cosmetic.scm.oemsupervision.OemStops.requireNone(oemChanges, lookup.partner(c.getFactoryId()), "提交委托生产合同");
         c.setStatus(ContractStatus.PENDING);
         c.setSubmittedBy(currentUser.usernameOrSystem());
         c.setSubmittedAt(time.now());
@@ -342,6 +344,7 @@ public class OemContractService {
         }
         Partner f = lookup.partner(c.getFactoryId());
         requireFactory(f);
+        com.cosmetic.scm.oemsupervision.OemStops.requireNone(oemChanges, f, "签批委托生产合同");
         List<String> gaps = licenseGaps(f, productIds(c.getId()), lookup.itemMap());
         if (!gaps.isEmpty()) {
             throw new BizException(f.getName() + " 的生产许可项目没有标注相应生产条件，不能签批：" + String.join("；", gaps)

@@ -15,7 +15,7 @@
       <div class="kpi-card" @click="tab = 'active'">
         <div class="kpi-label">进行中委托单</div>
         <div class="kpi-val mono">{{ active.length }} <span class="kpi-unit">/ {{ orders.length }}</span></div>
-        <div class="kpi-sub">已完成/取消 {{ finished.length }} 单</div>
+        <div class="kpi-sub">已结束 {{ finished.length }} 单</div>
       </div>
       <div class="kpi-card" :class="{ warn: unconfirmedCount > 0 }" @click="tab = 'active'">
         <div class="kpi-label">待确认接单</div>
@@ -162,6 +162,9 @@
 
         <el-alert v-if="latestReport(o)?.status === 'RETURNED'" type="error" :closable="false" show-icon
                   :title="`品牌方退回了申报：${latestReport(o).reviewNote}`" description="请核对后重新申报。" />
+        <el-alert v-else-if="latestReport(o)?.acceptDiff" type="warning" :closable="false" show-icon title="品牌方入库登记和本厂申报不一致">
+          <div class="small">{{ latestReport(o).acceptDiff }}。原因：{{ latestReport(o).acceptNote }}</div>
+        </el-alert>
 
         <div class="grid">
           <div>
@@ -197,7 +200,8 @@
           <span v-if="o.status === 'PLANNED'" class="muted small">品牌方发料后才能申报完工</span>
           <span v-else-if="latestReport(o)?.status === 'SUBMITTED'" class="muted small">申报已提交，等品牌方核对入库</span>
         </footer>
-        <footer v-else class="muted small">已入库，品牌方成品批号 <span class="mono">{{ o.outBatchNo }}</span></footer>
+        <footer v-else-if="o.outBatchNo" class="muted small">已入库，品牌方成品批号 <span class="mono">{{ o.outBatchNo }}</span></footer>
+        <footer v-else class="muted small">{{ o.status === 'SCRAPPED' ? '品牌方已登记整批报废，本单结束' : '品牌方已取消，本单结束' }}</footer>
       </section>
     </div>
 
@@ -250,17 +254,14 @@
           <el-form-item label="审核人姓名" required><el-input v-model="rp.qsoReviewer" maxlength="64" placeholder="审核当天在任的质量安全负责人姓名" /></el-form-item>
           <el-form-item label="负责人审核日期" required><el-date-picker v-model="rp.qsoReviewedDate" value-format="YYYY-MM-DD" /></el-form-item>
         </div>
+        <el-form-item v-if="rpEarly" :label="`生产日期早于品牌方发料日期（${rp.order.issuedOn}）的说明`">
+          <el-input id="rp-mfg-note" v-model="rp.mfgDateNote" maxlength="300" placeholder="日期填错的请改；没错的说明原因，如：发料单是后来补登的" />
+        </el-form-item>
         <el-form-item v-if="rpOutOfRange" label="物料平衡说明（实际产量超出计划的 95%–102%）">
           <el-input v-model="rp.balanceNote" type="textarea" :rows="2" maxlength="300" placeholder="说明偏差原因，例如灌装损耗、取样量" />
         </el-form-item>
         <el-form-item v-if="rp.materials.length" label="本厂代采原料：登记实际使用的原料批号和用量">
-          <div style="width:100%">
-            <div v-for="m in rp.materials" :key="m.itemId" class="line-row">
-              <span>{{ m.itemName }} <span class="muted small">理论 {{ fmtQty(m.requiredQty) }} {{ m.unit }}</span></span>
-              <el-input v-model="m.extBatchNo" placeholder="原料批号" maxlength="60" />
-              <el-input-number aria-label="实际用量" v-model="m.qty" :min="0" :precision="4" :controls="false" />
-            </div>
-          </div>
+          <ExtLotRows :rows="rp.materials" id-prefix="rp" />
         </el-form-item>
         <div><el-checkbox v-model="rp.qsoReviewed">本厂质量安全负责人已审核批准生产和质量记录</el-checkbox></div>
         <el-checkbox v-model="rp.confirm">本厂已完成出厂检验并合格，批生产记录已审核，同意放行</el-checkbox>
@@ -279,7 +280,9 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
 import LoadError from '../components/LoadError.vue'
+import ExtLotRows from '../components/ExtLotRows.vue'
 import MaterialResultLines from '../components/MaterialResultLines.vue'
+import { extMaterials, extProblem, extRows } from '../utils/extLots'
 import StatusTag from '../components/StatusTag.vue'
 import AttachmentList from '../components/AttachmentList.vue'
 import { useAuth } from '../stores/auth'
@@ -303,7 +306,7 @@ const loader = useLoader(async () => {
 })
 const load = () => loader.run()
 
-const isClosed = (o) => o.status === 'COMPLETED' || o.status === 'CANCELLED'
+const isClosed = (o) => o.status === 'COMPLETED' || o.status === 'CANCELLED' || o.status === 'SCRAPPED'
 const active = computed(() => orders.value.filter((o) => !isClosed(o)))
 const finished = computed(() => orders.value.filter(isClosed))
 const latestReport = (o) => o.reports[o.reports.length - 1] || null
@@ -381,12 +384,14 @@ async function submitProgress() {
 }
 
 // ---------- 申报完工 ----------
-const rp = reactive({ visible: false, saving: false, order: null, oemRetainQty: null, actualQty: null, mfgDate: today(), extBatchNo: '', releaseReportNo: '', releasedBy: '', balanceNote: '', materials: [], confirm: false })
+const rp = reactive({ visible: false, saving: false, order: null, oemRetainQty: null, actualQty: null, mfgDate: today(), extBatchNo: '', releaseReportNo: '', releasedBy: '', balanceNote: '', mfgDateNote: '', materials: [], confirm: false })
 const rpOutOfRange = computed(() => {
   if (!rp.order || !rp.actualQty) return false
   const r = rp.actualQty / Number(rp.order.plannedQty)
   return r < 0.95 || r > 1.02
 })
+
+const rpEarly = computed(() => !!rp.order?.issuedOn && !!rp.mfgDate && rp.mfgDate < rp.order.issuedOn)
 
 const prefill = latestOnly()
 async function openReport(o) {
@@ -400,23 +405,22 @@ async function openReport(o) {
     oemRetainQty: last?.oemRetainQty ?? null,
     actualQty: Number(last?.actualQty ?? o.plannedQty), mfgDate: last?.mfgDate || today(), extBatchNo: last?.extBatchNo || '',
     releaseReportNo: last?.releaseReportNo || '', releasedBy: last?.releasedBy || '', balanceNote: last?.balanceNote || '',
-    materials: o.requirements.filter((r) => r.supplyMode === 'OEM').map((r) => {
-      const prev = last?.materials.find((m) => m.itemId === r.itemId)
-      return { itemId: r.itemId, itemName: r.itemName, unit: r.unit, requiredQty: r.requiredQty, extBatchNo: prev?.extBatchNo || '', qty: Number(prev?.qty ?? r.requiredQty) }
-    })
+    mfgDateNote: last?.mfgDateNote || '', materials: extRows(o.requirements, last?.materials)
   })
 }
 
 async function submitReport() {
   if (rpOutOfRange.value && !rp.balanceNote.trim()) return ElMessage.warning('请填写物料平衡说明')
-  if (rp.materials.some((m) => !m.extBatchNo.trim())) return ElMessage.warning('请登记每种代采原料的批号')
+  if (rpEarly.value && !rp.mfgDateNote.trim()) return ElMessage.warning('生产日期早于品牌方发料日期，请核对日期或填写说明')
+  const problem = extProblem(rp.materials)
+  if (problem) return ElMessage.warning(problem)
   rp.saving = true
   try {
     const { actualQty, mfgDate, extBatchNo, releaseReportNo, releasedBy, balanceNote } = rp
     await http.post(`/portal/oem/orders/${rp.order.id}/report`, {
       actualQty, oemRetainQty: rp.oemRetainQty, mfgDate, extBatchNo, releaseReportNo, releasedBy, balanceNote,
       qsoReviewed: rp.qsoReviewed, qsoReviewer: rp.qsoReviewer, qsoReviewedDate: rp.qsoReviewedDate,
-      materials: rp.materials.map(({ itemId, extBatchNo: b, qty }) => ({ itemId, extBatchNo: b, qty }))
+      mfgDateNote: rpEarly.value ? rp.mfgDateNote : null, materials: extMaterials(rp.materials)
     })
     ElMessage.success('申报已提交，品牌方核对后入库')
     rp.visible = false

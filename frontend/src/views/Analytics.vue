@@ -86,13 +86,13 @@
       <div class="grid2">
         <!-- 受托厂 / 自有工厂 -->
         <el-card shadow="never" body-style="padding:0">
-          <template #header><div class="ch"><b>生产方交付（近 180 天完工）</b><span class="muted small">完工晚于计划 3 天内算准时</span></div></template>
-          <el-table :data="k.factories" size="small" empty-text="近 180 天没有完工的生产单">
+          <template #header><div class="ch"><b>生产方交付（近 180 天完工）</b><span class="muted small">按入库日算，晚于计划 3 天内算准时；超期没完工的按不准时算</span></div></template>
+          <el-table :data="k.factories" size="small" scrollbar-tabindex="0" empty-text="近 180 天没有完工的生产单，也没有超期的">
             <el-table-column label="生产方" min-width="140"><template #default="{ row }">{{ row.factoryName }}<div class="muted small">{{ row.kindLabel }}</div></template></el-table-column>
-            <el-table-column label="完工单数" width="80" align="right"><template #default="{ row }"><span class="mono">{{ row.completed }}</span></template></el-table-column>
+            <el-table-column label="完工 / 超期" width="100" align="right"><template #default="{ row }"><span class="mono">{{ row.completed }} / <span :class="{ late: row.overdueOpen }" :title="`超期没完工 ${row.overdueOpen} 张`">{{ row.overdueOpen }}</span></span></template></el-table-column>
             <el-table-column label="准时率" width="90" align="right"><template #default="{ row }"><span class="mono">{{ row.onTimeRate == null ? '—' : `${row.onTimeRate}%` }}</span></template></el-table-column>
-            <el-table-column label="平均收率" width="90" align="right"><template #default="{ row }"><span class="mono">{{ row.avgYieldPct }}%</span></template></el-table-column>
-            <el-table-column label="平均周期" width="90" align="right"><template #default="{ row }"><span class="mono">{{ row.avgLeadDays }} 天</span></template></el-table-column>
+            <el-table-column label="平均收率" width="90" align="right"><template #default="{ row }"><span class="mono">{{ row.avgYieldPct == null ? '—' : `${row.avgYieldPct}%` }}</span></template></el-table-column>
+            <el-table-column label="平均周期" width="90" align="right"><template #default="{ row }"><span class="mono">{{ row.avgLeadDays == null ? '—' : `${row.avgLeadDays} 天` }}</span></template></el-table-column>
           </el-table>
         </el-card>
 
@@ -393,7 +393,7 @@ const headline = computed(() => {
     { k: '成品可售', v: fmtQty(h.fgOnHand), u: ' 件', d: '自有仓已放行' },
     { k: '临期占比', v: pct(h.nearExpiryShare), u: h.nearExpiryShare == null ? '' : '%', d: '剩余效期不足一半' },
     { k: '可售天数中位数', v: h.medianDaysOfSupply ?? '—', u: h.medianDaysOfSupply == null ? '' : ' 天', d: '按近 90 天日均出库' },
-    { k: '准时交付率', v: pct(h.onTimeRate), u: h.onTimeRate == null ? '' : '%', d: '近 180 天完工' },
+    { k: '准时交付率', v: pct(h.onTimeRate), u: h.onTimeRate == null ? '' : '%', d: '近 180 天完工和超期没完工' },
     { k: '上市放行周期', v: h.avgReleaseDays ?? '—', u: h.avgReleaseDays == null ? '' : ' 天', d: '完工入库到签批' },
     { k: '投诉率', v: pct(h.complaintsPer10k), u: h.complaintsPer10k == null ? '' : ' /万件', d: '近 90 天' },
     { k: '追溯响应', v: h.traceAvgMs, u: ' 毫秒', d: '验收门槛 2 小时' }
@@ -480,6 +480,7 @@ onMounted(() => { load(); loadPerf(); loadBatchCosts(); loadFinanceInsights() })
 </script>
 
 <style scoped>
+.late { color: var(--el-color-danger); }
 /* 图表配色：参考调色板的蓝色有序梯度与前两个类别色，已用校验脚本在浅色和深色下各验一遍 */
 .viz { --b1: #86b6ef; --b2: #3987e5; --b3: #1c5cab; --b4: #0d366b; --s1: #2a78d6; --s2: #eb6834; }
 :global(html.dark) .viz { --b1: #184f95; --b2: #2a78d6; --b3: #6da7ec; --b4: #b7d3f6; --s1: #3987e5; --s2: #d95926; }

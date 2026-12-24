@@ -732,33 +732,18 @@ public class SettlementService {
         return views(List.of(st)).get(0);
     }
 
-    /** 委外加工费对账单内部代确认（受托厂线下核对后由采购/管理员确认，进入登记发票阶段）。 */
-    @Transactional
-    public StatementView internalConfirm(Long id) {
-        SupplierStatement st = locked(id);
-        require(st, StatementStatus.SENT, "确认");
-        if (!"OUTSOURCING".equals(st.effectiveStatementType())) {
-            throw new BizException("采购对账单请由供应商在门户确认；供应商没有启用的门户账号时，凭回签单代确认");
-        }
-        st.setStatus(StatementStatus.CONFIRMED);
-        st.setConfirmedBy(currentUser.usernameOrSystem());
-        st.setConfirmedAt(time.now());
-        statements.save(st);
-        audit.logMoney("确认委外对账单", st.getStatementNo(), name(st) + ", 合计 " + st.getTotalAmount().toPlainString());
-        return views(List.of(st)).get(0);
-    }
-
-    /** 采购对账单代确认：供应商没有启用的门户账号时，采购凭对方盖章或邮件回签的对账单登记。 */
+    /**
+     * 代确认：供应商或受托厂没有启用的门户账号时，凭对方盖章或邮件回签的对账单登记。有账号的由对方在门户确认，
+     * 否则做对账单的人可以自己确认自己的数字。
+     */
     @Transactional
     @com.cosmetic.scm.common.LocksFirst
     public StatementView offlineConfirm(Long id, OfflineConfirmReq req) {
         SupplierStatement st = locked(id);
         require(st, StatementStatus.SENT, "确认");
-        if ("OUTSOURCING".equals(st.effectiveStatementType())) {
-            throw new BizException("委外加工费对账单请用“确认对账”");
-        }
-        if (!users.partnersWithEnabledPortalRole(Role.SUPPLIER_PORTAL, List.of(st.getSupplierId())).isEmpty()) {
-            throw new BizException("供应商有启用的门户账号，请由供应商在门户确认");
+        boolean outsourcing = "OUTSOURCING".equals(st.effectiveStatementType());
+        if (!users.partnersWithEnabledPortalRole(outsourcing ? Role.OEM_PORTAL : Role.SUPPLIER_PORTAL, List.of(st.getSupplierId())).isEmpty()) {
+            throw new BizException(outsourcing ? "受托厂有启用的门户账号，请由受托厂在门户确认" : "供应商有启用的门户账号，请由供应商在门户确认");
         }
         if (req.confirmedOn().isAfter(time.today())) {
             throw new BizException("回签日期不能晚于今天");
@@ -773,7 +758,7 @@ public class SettlementService {
         st.setConfirmedOn(req.confirmedOn());
         st.setConfirmReference(req.reference().trim());
         statements.save(st);
-        audit.logMoney("代供应商确认对账单", st.getStatementNo(), name(st) + ", 合计 " + st.getTotalAmount().toPlainString()
+        audit.logMoney(outsourcing ? "代受托厂确认对账单" : "代供应商确认对账单", st.getStatementNo(), name(st) + ", 合计 " + st.getTotalAmount().toPlainString()
                 + ", 回签日期 " + st.getConfirmedOn() + ", 凭证 " + st.getConfirmReference());
         return views(List.of(st)).get(0);
     }
@@ -1111,8 +1096,13 @@ public class SettlementService {
                         p.getPaymentType() == null ? "PAY" : p.getPaymentType(),
                         "REFUND".equals(p.getPaymentType()) ? "供应商退款" : "付款",
                         p.getPayDate(), p.getAmount(), p.getReferenceNo(), p.getExtPaymentNo(), p.getCreatedBy(), p.getCreatedAt()), Collectors.toList())));
+        // 一个单位只有一种类型（供应商或受托厂），两种门户账号合在一起查
         List<Long> waiting = list.stream().filter(s -> s.getStatus() == StatementStatus.SENT).map(SupplierStatement::getSupplierId).distinct().toList();
-        Set<Long> withPortal = waiting.isEmpty() ? Set.of() : users.partnersWithEnabledPortalRole(Role.SUPPLIER_PORTAL, waiting);
+        Set<Long> withPortal = new java.util.HashSet<>();
+        if (!waiting.isEmpty()) {
+            withPortal.addAll(users.partnersWithEnabledPortalRole(Role.SUPPLIER_PORTAL, waiting));
+            withPortal.addAll(users.partnersWithEnabledPortalRole(Role.OEM_PORTAL, waiting));
+        }
         return list.stream().map(s -> {
             List<SupplierStatementLine> sLines = byStatement.getOrDefault(s.getId(), List.of());
             List<TaxBreakdown> taxBreakdown = SettlementRule.breakdownByTaxRate(
@@ -1127,7 +1117,7 @@ public class SettlementService {
                     s.getCreditDays(), dueDate, overdueDays > 0, overdueDays,
                     s.getStatus(), s.statusLabel(), s.getGoodsAmount(), s.getTaxAmount(), s.getAdjustment(), s.getAdjustmentNote(), s.getTotalAmount(), s.getDisputeNote(),
                     s.getCancelReason(), s.getConfirmedBy(), s.getConfirmedAt(), s.getConfirmedOn(), s.getConfirmReference(),
-                    s.getStatus() == StatementStatus.SENT && !"OUTSOURCING".equals(s.effectiveStatementType()) && !withPortal.contains(s.getSupplierId()),
+                    s.getStatus() == StatementStatus.SENT && !withPortal.contains(s.getSupplierId()),
                     s.getInvoiceNo(), s.getInvoiceDate(), s.getInvoiceAmount(),
                     s.getInvoiceReviewVersion(), s.invoiceCorrectionPending(), corrections.getOrDefault(s.getId(), List.of()), s.getApprovedBy(), s.getApprovedAt(),
                     s.getPaidAmount(), s.outstandingAmount(),

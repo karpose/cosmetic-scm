@@ -109,6 +109,7 @@ public class StockOpsService {
         for (QtyLineReq l : req.lines()) {
             Batch b = distinctBatch(l.batchId(), seen);
             inventory.change(b, from.getId(), l.qty().negate(), TxnType.TRANSFER, doc.getDocNo());
+            keepConsignment(from, b);
             inventory.change(b, to.getId(), l.qty(), TxnType.TRANSFER, doc.getDocNo());
             saveLine(doc, b, null, l.qty());
             detail.add(b.getBatchNo() + "×" + plain(l.qty()));
@@ -128,6 +129,9 @@ public class StockOpsService {
             Batch b = distinctBatch(l.batchId(), seen);
             BigDecimal delta = inventory.adjustTo(b, wh.getId(), l.countedQty(), doc.getDocNo());
             if (delta.signum() != 0) {
+                if (delta.signum() < 0) {
+                    keepConsignment(wh, b);
+                }
                 saveLine(doc, b, l.countedQty().subtract(delta), delta);
                 detail.add(b.getBatchNo() + (delta.signum() > 0 ? " 盘盈 " : " 盘亏 ") + plain(delta.abs()));
             }
@@ -150,12 +154,20 @@ public class StockOpsService {
         for (QtyLineReq l : req.lines()) {
             Batch b = distinctBatch(l.batchId(), seen);
             inventory.change(b, wh.getId(), l.qty().negate(), TxnType.SCRAP, doc.getDocNo());
+            keepConsignment(wh, b);
             saveLine(doc, b, null, l.qty());
             detail.add(b.getBatchNo() + "×" + plain(l.qty()));
         }
         audit.log("报废出库", doc.getDocNo(), wh.getName() + "：" + String.join("，", detail) + "，签批人 "
                 + signer.getDisplayName(), doc.getReason());
         return single(doc);
+    }
+
+    /** 受托厂寄存仓：记在没完工委托单上的料不能从这里动。 */
+    private void keepConsignment(Warehouse w, Batch b) {
+        if (w.getKind() == WarehouseKind.OEM) {
+            inventory.requireConsignmentKept(b, w.getId());
+        }
     }
 
     private Warehouse usable(Long warehouseId) {

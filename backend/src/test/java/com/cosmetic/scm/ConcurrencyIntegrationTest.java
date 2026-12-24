@@ -790,4 +790,134 @@ class ConcurrencyIntegrationTest {
         assertThat(samples.count()).isEqualTo(before + 1);
         assertThat(qtyIn(fg, mainWarehouse2())).isEqualByComparingTo("48");
     }
+
+    @Autowired com.cosmetic.scm.production.OrderExceptionService orderExceptions;
+    @Autowired com.cosmetic.scm.production.ProcessingFeeService fees;
+    @Autowired com.cosmetic.scm.production.MfgIssueRepository mfgIssues;
+    @Autowired com.cosmetic.scm.inventory.StockOpsService stockOps;
+    @Autowired org.springframework.transaction.support.TransactionTemplate tx;
+
+    private record Consignment(Long factory, Long warehouse, Long fg, com.cosmetic.scm.inventory.Batch lot) {
+    }
+
+    /** 有寄存仓的受托厂、一个只用一种品牌供料的成品（每瓶 1 kg），自有仓里 100 kg。 */
+    private Consignment consignment(String key) {
+        var made = new Long[3];
+        as("admin", () -> {
+            made[0] = supplierSteps.qualify(master.createPartner(new com.cosmetic.scm.master.MasterDtos.PartnerReq("OEM-C" + key, "并发受托厂" + key, PartnerKind.OEM,
+                    "LIC-C" + key, LocalDate.now().plusYears(2), "护肤类", null, null, 0, null, null, true, false)).id());
+            made[1] = master.createWarehouse(new com.cosmetic.scm.master.MasterDtos.WarehouseReq("WH-C" + key, "并发寄存仓" + key, com.cosmetic.scm.domain.WarehouseKind.OEM, made[0])).id();
+            master.createItem(new com.cosmetic.scm.master.MasterDtos.ItemReq("RM-C" + key, "并发供料" + key, com.cosmetic.scm.domain.ItemType.RM, "kg", null, null, false, 24, null, null, true, BigDecimal.TEN, null));
+            made[2] = master.createItem(new com.cosmetic.scm.master.MasterDtos.ItemReq("FG-C" + key, "并发成品" + key, com.cosmetic.scm.domain.ItemType.FG, "瓶", null, null, false, 36, "备案C" + key,
+                    new BigDecimal("30"), true, null, null)).getId();
+            imports.importBoms(new com.cosmetic.scm.master.MasterImportService.BomImportReq(List.of(
+                    new com.cosmetic.scm.master.MasterImportService.BomImportRow("FG-C" + key, "RM-C" + key, BigDecimal.ONE, SupplyMode.BRAND)), false));
+            plm.approveFirst();
+        });
+        as("qso1", () -> assertThat(opening.run(new com.cosmetic.scm.inventory.OpeningStockService.OpeningReq(List.of(new com.cosmetic.scm.inventory.OpeningStockService.OpeningRow(
+                "RM-C" + key, "LOT-C" + key, "S", LocalDate.now().minusDays(9), LocalDate.now().plusYears(1), "WH-MAIN", new BigDecimal("100"),
+                com.cosmetic.scm.domain.BatchStatus.RELEASED, null, "COA", null, null)), false, null), user("qso1")).errors()).isEmpty());
+        return new Consignment(made[0], made[1], made[2], batches.findByBatchNo("LOT-C" + key).orElseThrow());
+    }
+
+    private Long issuedOrder(Consignment c) {
+        var id = new Long[1];
+        as("prod1", () -> {
+            id[0] = production.create(new ProductionService.CreateMoReq(c.factory(), c.fg(), BigDecimal.TEN, null)).id();
+            production.issue(id[0]);
+        });
+        return id[0];
+    }
+
+    private BigDecimal inConsignment(Consignment c) {
+        return stocks.findByBatchId(c.lot().getId()).stream().filter(s -> s.getWarehouseId().equals(c.warehouse())).map(s -> s.getQty()).findFirst().orElse(BigDecimal.ZERO);
+    }
+
+    private BigDecimal heldByOrders(Consignment c) {
+        return mfgIssues.heldInConsignment(c.lot().getId(), c.warehouse()).stream().map(com.cosmetic.scm.production.MfgIssueRepository.Held::getQty).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    private static com.cosmetic.scm.production.OrderExceptionService.LossReq loss(Consignment c, String qty) {
+        return new com.cosmetic.scm.production.OrderExceptionService.LossReq(c.lot().getId(), new BigDecimal(qty), "打翻", "已验过");
+    }
+
+    /** 寄存仓损耗：一张单剩多少只能报多少；和库存作业的报废同时做，也不会把别的单子的料报掉。 */
+    @Test
+    void consignmentLossesNeverTakeMoreThanTheOrderHas() throws Exception {
+        Consignment c = consignment("LOSS");
+        Long mo = issuedOrder(c);
+        assertThat(race("qa1", i -> {
+            orderExceptions.registerLoss(mo, loss(c, "3"), user("qa1"));
+            return true;
+        })).isEqualTo(3);
+        assertThat(inConsignment(c)).isEqualByComparingTo("1");
+        assertThat(heldByOrders(c)).isEqualByComparingTo("1");
+
+        // 盘盈 10 kg 不属于任何单子：每次报废 4 kg 最多成功 2 次，同时的发料和损耗不受影响
+        as("prod1", () -> stockOps.adjust(new com.cosmetic.scm.inventory.StockOpsService.AdjustReq(c.warehouse(), "盘盈",
+                List.of(new com.cosmetic.scm.inventory.StockOpsService.CountLineReq(c.lot().getId(), new BigDecimal("11"))))));
+        List<Long> planned = new ArrayList<>();
+        as("prod1", () -> {
+            for (int i = 0; i < THREADS; i++) {
+                planned.add(production.create(new ProductionService.CreateMoReq(c.factory(), c.fg(), BigDecimal.ONE, null)).id());
+            }
+        });
+        race("qa1", i -> {
+            if (i % 2 == 0) {
+                return stockOps.scrap(new com.cosmetic.scm.inventory.StockOpsService.ScrapReq(c.warehouse(), "报废",
+                        List.of(new com.cosmetic.scm.inventory.StockOpsService.QtyLineReq(c.lot().getId(), new BigDecimal("4"))), com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD), user("qa1"));
+            }
+            return production.issue(planned.get(i));
+        });
+        assertThat(heldByOrders(c)).isEqualByComparingTo("5");
+        assertThat(inConsignment(c)).isEqualByComparingTo("7");
+    }
+
+    /** 升级前已经少掉的 5 kg，两张单同时登记损耗时只抵一次。 */
+    @Test
+    void earlierDeductionIsOffsetOnlyOnce() throws Exception {
+        Consignment c = consignment("OLD");
+        List<Long> mos = List.of(issuedOrder(c), issuedOrder(c));
+        as("qa1", () -> tx.executeWithoutResult(t -> inventory.change(inventory.batch(c.lot().getId()), c.warehouse(), new BigDecimal("-5"),
+                com.cosmetic.scm.domain.TxnType.SCRAP, "SC-OLD")));
+        assertThat(race("qa1", i -> {
+            orderExceptions.registerLoss(mos.get(i % 2), loss(c, "2"), user("qa1"));
+            return true;
+        })).isEqualTo(THREADS);
+        assertThat(heldByOrders(c)).isEqualByComparingTo("4");
+        assertThat(inConsignment(c)).isEqualByComparingTo("4");
+    }
+
+    /** 完工和整批报废同时点，只有一个生效，料只核销一次。 */
+    @Test
+    void completingAndScrappingTogetherLeaveOneOutcome() throws Exception {
+        Consignment c = consignment("END");
+        Long mo = issuedOrder(c);
+        Long other = issuedOrder(c);
+        Long wh = mainWarehouse();
+        assertThat(race("qa1", i -> {
+            if (i % 2 == 0) {
+                return production.complete(mo, new ProductionService.CompleteReq(BigDecimal.TEN, LocalDate.now(), null, wh, true, null, List.of()));
+            }
+            orderExceptions.scrapOrder(mo, new com.cosmetic.scm.production.OrderExceptionService.ScrapOrderReq("乳化失败", "已验过"), user("qa1"));
+            return true;
+        })).isEqualTo(1);
+        assertThat(inConsignment(c)).isEqualByComparingTo("10");
+        assertThat(orders.findById(other).orElseThrow().getStatus()).isEqualTo(MoStatus.ISSUED);
+        assertThat(deviationRepo.findByMoId(mo)).hasSize(orders.findById(mo).orElseThrow().getStatus() == MoStatus.SCRAPPED ? 1 : 0);
+    }
+
+    /** 抬加工费只成一份申请；同意和退回同时点只生效一个。 */
+    @Test
+    void processingFeeRaiseIsRequestedAndDecidedOnce() throws Exception {
+        Consignment c = consignment("FEE");
+        Long mo = issuedOrder(c);
+        as("purchase1", () -> fees.setFee(mo, new com.cosmetic.scm.production.ProcessingFeeService.SetFeeReq(new BigDecimal("2"), null, null)));
+        assertThat(race("purchase1", i -> fees.setFee(mo, new com.cosmetic.scm.production.ProcessingFeeService.SetFeeReq(new BigDecimal("3"), null, "涨价" + i)))).isEqualTo(1);
+        Long change = fees.pending().stream().filter(x -> x.moId().equals(mo)).findFirst().orElseThrow().id();
+        assertThat(race("finance1", i -> fees.decide(change, new com.cosmetic.scm.production.ProcessingFeeService.DecideReq(i % 2 == 0, "核对过报价单",
+                com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD)))).isEqualTo(1);
+        assertThat(fees.pending()).noneMatch(x -> x.moId().equals(mo));
+        assertThat(orders.findById(mo).orElseThrow().getProcessingUnitFee()).isIn(new BigDecimal("2.0000"), new BigDecimal("3.0000"));
+    }
 }

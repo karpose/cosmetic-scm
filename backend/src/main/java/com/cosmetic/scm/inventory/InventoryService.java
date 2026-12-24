@@ -54,6 +54,7 @@ public class InventoryService {
     private EntityManager entityManager;
 
     private final com.cosmetic.scm.production.MfgOrderRepository mfgOrders;
+    private final com.cosmetic.scm.production.MfgIssueRepository mfgIssues;
     private final BatchRepository batches;
     private final StockRepository stocks;
     private final StockTxnRepository txns;
@@ -158,6 +159,35 @@ public class InventoryService {
             entityManager.refresh(s, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
             return s;
         });
+    }
+
+    /** 锁住结存行并返回最新数量，没有记录的返回 0。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public BigDecimal lockedQty(Long batchId, Long warehouseId) {
+        return lockStock(batchId, warehouseId).map(Stock::getQty).orElse(BigDecimal.ZERO);
+    }
+
+    /**
+     * 受托厂寄存仓里记在没完工委托单上的料，不能在库存作业或退供里动：单子上的净发料不会跟着变，完工时就核销不掉。
+     * 这种料只能在生产单明细里“登记损耗”或“余料退库”。减库存之后调用：这时结存行已经锁住，发料、完工都排在后面。
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void requireConsignmentKept(Batch b, Long warehouseId) {
+        requireConsignmentKept(b, warehouseId, lockedQty(b.getId(), warehouseId));
+    }
+
+    /** remaining：减掉以后这个仓还剩多少。只做预先提示时用，真正扣减时用上面那个。 */
+    public void requireConsignmentKept(Batch b, Long warehouseId, BigDecimal remaining) {
+        List<com.cosmetic.scm.production.MfgIssueRepository.Held> held = mfgIssues.heldInConsignment(b.getId(), warehouseId);
+        if (held.isEmpty()) {
+            return;
+        }
+        BigDecimal kept = held.stream().map(com.cosmetic.scm.production.MfgIssueRepository.Held::getQty).reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (remaining.compareTo(kept) < 0) {
+            throw new BizException("批次 " + b.getBatchNo() + " 在 " + lookup.warehouse(warehouseId).getName() + " 有 " + kept.stripTrailingZeros().toPlainString()
+                    + " 记在没完工的委托单 " + String.join("、", held.stream().map(com.cosmetic.scm.production.MfgIssueRepository.Held::getMoNo).toList())
+                    + " 上，不能在这里减少。报废或丢失的，由质量部门在生产单明细里“登记损耗”；没用完的走“余料退库”");
+        }
     }
 
     /**

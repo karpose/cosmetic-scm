@@ -77,7 +77,7 @@ public interface MfgOrderRepository extends JpaRepository<MfgOrder, Long> {
 
     @Query("""
             select m from MfgOrder m where m.moType = :type and m.status <> :cancelled
-              and m.createdAt < :end and (m.completedAt is null or m.completedAt >= :start)
+              and m.createdAt < :end and (coalesce(m.completedAt, m.scrappedAt) is null or coalesce(m.completedAt, m.scrappedAt) >= :start)
             order by m.id
             """)
     List<MfgOrder> overlappingOrders(@Param("type") MoType type, @Param("cancelled") MoStatus cancelled,

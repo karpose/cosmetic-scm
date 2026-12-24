@@ -324,7 +324,7 @@ public class DemoDataLoader implements ApplicationRunner {
         as("sales1", () -> sales.create(new SoReq(tm.id(), main.id(), List.of(new SoLineReq(serum.getId(), new BigDecimal("1000"))))));
 
         // ---------- 第二批精华液：完工待上市放行 ----------
-        MoView mo2 = as("prod1", () -> production.create(new CreateMoReq(a3.id(), serum.getId(), new BigDecimal("5000"), t.minusDays(4))));
+        MoView mo2 = as("prod1", () -> production.create(new CreateMoReq(a3.id(), serum.getId(), new BigDecimal("5000"), t.minusDays(2))));
         as("prod1", () -> production.issue(mo2.id()));
         reportAndComplete(mo2.id(), new CompleteReq(new BigDecimal("4980"), t.minusDays(2),
                 "HC-A-02", main.id(), true, null, List.of(
@@ -657,16 +657,19 @@ public class DemoDataLoader implements ApplicationRunner {
 
     // ---------- 小工具 ----------
 
+    /** 示例单子都是今天补录的，生产日期在前面。 */
+    private static final String DEMO_DATE_NOTE = "发料是后来补登的（示例）";
+
     private MoView reportAndComplete(Long id, CompleteReq req) {
         int oemRetainQty = 2;
         var materials = req.extMaterials().stream().map(m -> new OemPortalService.MaterialReq(
                 m.itemId(), m.extBatchNo(), m.qty())).toList();
         as("oem1", () -> oemPortal.submitReport(id, new OemPortalService.ReportReq(req.actualQty(), req.mfgDate(),
                 req.extBatchNo(), "QC-" + req.extBatchNo(), "王敏（示例）", req.balanceNote(),
-                true, OEM_QSO, req.mfgDate(), materials, oemRetainQty)));
+                true, OEM_QSO, req.mfgDate(), materials, oemRetainQty, DEMO_DATE_NOTE)));
         return as("prod1", () -> production.complete(id, new CompleteReq(req.actualQty(), req.mfgDate(),
                 req.extBatchNo(), req.warehouseId(), req.oemReleased(), req.balanceNote(), req.extMaterials(),
-                req.actualQty().subtract(BigDecimal.valueOf(oemRetainQty)), "受托厂留样 " + oemRetainQty)));
+                req.actualQty().subtract(BigDecimal.valueOf(oemRetainQty)), "受托厂留样 " + oemRetainQty, null, DEMO_DATE_NOTE)));
     }
 
     private void user(String username, String name, Role... roles) {

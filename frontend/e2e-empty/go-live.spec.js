@@ -916,6 +916,21 @@ test('受托厂寄存仓：发料记入寄存仓，补料和余料退库，委�
   await page.getByRole('tab', { name: /物料超耗与平衡/ }).click()
   await expect(row(page, '烟酰胺')).toContainText('+0.2 kg')
   await expect(row(page, '烟酰胺')).toContainText('超耗')
+
+  // 瓶子在受托厂摔坏 5 个：库存作业里不能直接报废，质检在生产单明细里登记损耗
+  await login(page, 'qa_zhang')
+  await page.goto('/production')
+  await page.locator('main .el-table__row').first().getByRole('button', { name: '明细' }).click()
+  await page.locator('.el-drawer').getByRole('button', { name: '登记寄存仓损耗' }).click()
+  await choose(page, selectOf(page, 'ol-batch'), '30ml瓶')
+  await page.locator('#ol-qty').fill('5')
+  await page.locator('#ol-reason').fill('搬运时摔坏')
+  await page.locator('#ol-password').fill(SIGN)
+  await dialog(page).getByRole('button', { name: '签批损耗' }).click()
+  await toast(page, '损耗已登记')
+  await page.goto('/production')
+  await page.getByRole('tab', { name: /委外寄售料账/ }).click()
+  await expect(row(page, '30ml瓶')).toContainText('85 个')
 })
 
 test('各类看板：都能打开，没有加载失败，能导出', async ({ page }) => {

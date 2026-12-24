@@ -208,7 +208,7 @@ class V57OemConsignmentIssueOpsTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of(
                                 "actualQty", 100, "mfgDate", today.toString(),
-                                "warehouseId", ownWh, "oemReleased", true))))
+                                "warehouseId", ownWh, "oemReleased", true, "balanceNote", "实际投料比理论少 1 kg"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("COMPLETED"))
                 .andReturn().getResponse().getContentAsString());
