@@ -41,26 +41,31 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
             """)
     List<PurchaseOrder> findOverdue(@Param("open") Collection<PoStatus> open, @Param("today") java.time.LocalDate today);
 
+    /** 不设交期上限，供应商审核页用。 */
+    default List<Object[]> deliveryStats(java.time.LocalDate since, java.time.LocalDate today,
+                                         Collection<PoStatus> done, PoStatus received, PoStatus cancelled) {
+        return deliveryStatsBetween(since, java.time.LocalDate.of(9999, 12, 31), today, done, received, cancelled);
+    }
+
     /**
      * 各供应商的准时交货：[supplierId, 已到交期的单数, 按时到齐的单数]。交期按第一次承诺算，没承诺过看采购期望，
      * 都没有的不计。取消的不计；还没到交期又没到齐的不计（还不知道）；提前关闭、到期没到齐都算没按时。
+     * 交期从 since 到 until，含起止当天。
      */
     @Query("""
             select p.supplierId,
                    sum(case when p.status in :done or coalesce(p.firstPromisedDate, p.expectedDate) < :today then 1 else 0 end),
                    sum(case when p.status = :received and p.lastReceivedOn <= coalesce(p.firstPromisedDate, p.expectedDate) then 1 else 0 end)
             from PurchaseOrder p
-            where p.status <> :cancelled and coalesce(p.firstPromisedDate, p.expectedDate) >= :since
+            where p.status <> :cancelled and coalesce(p.firstPromisedDate, p.expectedDate) between :since and :until
             group by p.supplierId
             """)
-    List<Object[]> deliveryStats(@Param("since") java.time.LocalDate since, @Param("today") java.time.LocalDate today,
-                                 @Param("done") Collection<PoStatus> done, @Param("received") PoStatus received,
-                                 @Param("cancelled") PoStatus cancelled);
+    List<Object[]> deliveryStatsBetween(@Param("since") java.time.LocalDate since, @Param("until") java.time.LocalDate until,
+                                        @Param("today") java.time.LocalDate today, @Param("done") Collection<PoStatus> done,
+                                        @Param("received") PoStatus received, @Param("cancelled") PoStatus cancelled);
 
     /** 状态流转前先锁行：并发时第二个请求排队，读到新状态后按业务规则拒绝。只在写事务里用。 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select x from PurchaseOrder x where x.id = :id")
     Optional<PurchaseOrder> lockById(@Param("id") Long id);
-
-    List<PurchaseOrder> findByOrderDateBetween(java.time.LocalDate from, java.time.LocalDate to);
 }

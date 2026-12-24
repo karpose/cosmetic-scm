@@ -373,7 +373,7 @@ public class PlanningService {
         return out;
     }
 
-    /** 待发料生产/委托单齐套预检：按计划日期从早到晚模拟扣减自有仓可用库存，识别齐套工单与缺料卡单。 */
+    /** 待发料生产/委托单齐套预检：按计划日期先后模拟占用自有仓可用库存，缺口依次占用待检和在途，展示本行占用前的余量。 */
     @Transactional(readOnly = true)
     public List<KittingOrderRow> kittingCheck() {
         List<MfgOrder> planned = new ArrayList<>(mfgOrders.findByStatusIn(List.of(MoStatus.PLANNED)));
@@ -408,9 +408,13 @@ public class PlanningService {
             }
         }
         List<PurchaseOrder> openPos = purchaseOrders.findByStatusIn(List.of(PoStatus.OPEN, PoStatus.PARTIAL));
-        Map<Long, BigDecimal> onOrderPool = openPos.isEmpty() ? Map.of() : poLines.findByPoIdIn(ids(openPos)).stream()
-                .collect(Collectors.toMap(PoLine::getItemId, l -> l.getQty().subtract(l.getReceivedQty()).max(BigDecimal.ZERO),
-                        BigDecimal::add));
+        Map<Long, BigDecimal> onOrderPool = new HashMap<>();
+        if (!openPos.isEmpty()) {
+            for (PoLine line : poLines.findByPoIdIn(ids(openPos))) {
+                BigDecimal remaining = line.getQty().subtract(line.getReceivedQty()).max(BigDecimal.ZERO);
+                onOrderPool.merge(line.getItemId(), remaining, BigDecimal::add);
+            }
+        }
 
         List<KittingOrderRow> out = new ArrayList<>();
         for (MfgOrder mo : planned) {
@@ -438,6 +442,10 @@ public class PlanningService {
                     BigDecimal shortQty = reqQty.subtract(alloc);
                     BigDecimal qQty = quarantinePool.getOrDefault(l.getItemId(), BigDecimal.ZERO);
                     BigDecimal oQty = onOrderPool.getOrDefault(l.getItemId(), BigDecimal.ZERO);
+                    BigDecimal useQuarantine = qQty.min(shortQty);
+                    BigDecimal useOnOrder = oQty.min(shortQty.subtract(useQuarantine));
+                    quarantinePool.put(l.getItemId(), qQty.subtract(useQuarantine));
+                    onOrderPool.put(l.getItemId(), oQty.subtract(useOnOrder));
                     String hint;
                     if (qQty.compareTo(shortQty) >= 0) {
                         hint = "待检库存可补足（催检放行）";

@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
+import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.demo.DemoDataLoader;
 import com.cosmetic.scm.domain.BatchStatus;
 import com.cosmetic.scm.domain.ItemType;
@@ -21,7 +22,11 @@ import com.cosmetic.scm.master.Item;
 import com.cosmetic.scm.master.MasterDtos;
 import com.cosmetic.scm.master.MasterImportService;
 import com.cosmetic.scm.master.MasterService;
+import com.cosmetic.scm.master.PartnerRepository;
+import com.cosmetic.scm.planning.PlanningService;
+import com.cosmetic.scm.planning.PlanningService.KittingOrderRow;
 import com.cosmetic.scm.production.ProductionService;
+import com.cosmetic.scm.purchase.PurchaseService;
 import com.cosmetic.scm.security.UserRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -55,6 +60,10 @@ class V64MrpKittingClosureTest {
     @Autowired OpeningStockService opening;
     @Autowired ProductionService production;
     @Autowired UserRepository users;
+    @Autowired PartnerRepository partners;
+    @Autowired PurchaseService purchase;
+    @Autowired PlanningService planning;
+    @Autowired TimeProvider time;
 
     private <T> T as(String user, Supplier<T> s) {
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(user, null, List.of()));
@@ -123,6 +132,77 @@ class V64MrpKittingClosureTest {
         byte[] xlsx = mvc.perform(get("/api/reports/planning-kitting").header("Authorization", "Bearer " + prodToken))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
         assertThat(xlsx.length).isGreaterThan(100);
+    }
+
+    @Test
+    void incomingStockOnlyCoversFirstOrder() {
+        var rows = twoOrders("PO", 0, 10, 100);
+        assertShortage(rows.get(0), "WAIT_INBOUND", "0", "10", "10");
+        assertShortage(rows.get(1), "SHORTAGE", "0", "0", "10");
+    }
+
+    @Test
+    void quarantineIsUsedBeforeIncomingStock() {
+        // 首单缺 10，先占待检 4，再占在途 6，余下在途 2 不够第二单。
+        var rows = twoOrders("MIX", 4, 8, 100);
+        assertShortage(rows.get(0), "WAIT_INBOUND", "4", "8", "10");
+        assertShortage(rows.get(1), "SHORTAGE", "0", "2", "10");
+    }
+
+    @Test
+    void partialCoverageAlsoConsumesBothPools() {
+        var rows = twoOrders("PART", 2, 3, 20);
+        assertShortage(rows.get(0), "SHORTAGE", "2", "3", "10");
+        assertShortage(rows.get(1), "SHORTAGE", "0", "0", "2");
+    }
+
+    private List<KittingOrderRow> twoOrders(String suffix, int quarantine, int incoming, int laterQty) {
+        LocalDate today = time.today();
+        String rmCode = "RM-V64-" + suffix;
+        String fgCode = "FG-V64-" + suffix;
+        var items = as("admin", () -> {
+            Item rm = master.createItem(new MasterDtos.ItemReq(rmCode, "齐套原料" + suffix, ItemType.RM,
+                    "kg", null, null, false, 24, null, null, true, BigDecimal.TEN, null));
+            Item fg = master.createItem(new MasterDtos.ItemReq(fgCode, "齐套乳液" + suffix, ItemType.FG,
+                    "瓶", null, null, false, 36, "备案-V64-" + suffix, new BigDecimal("50"), true, BigDecimal.TEN, null));
+            imports.importBoms(new MasterImportService.BomImportReq(List.of(
+                    new MasterImportService.BomImportRow(fgCode, rmCode, new BigDecimal("0.1"), SupplyMode.BRAND)), false));
+            plm.approveFirst();
+            return List.of(rm, fg);
+        });
+        Long supplier = partners.findByCode("SUP-HC").orElseThrow().getId();
+        Long factory = partners.findByCode("OEM-A3").orElseThrow().getId();
+        as("purchase1", () -> purchase.create(new PurchaseService.CreatePoReq(supplier,
+                List.of(new PurchaseService.PoLineReq(items.get(0).getId(), BigDecimal.valueOf(incoming))))));
+        if (quarantine > 0) {
+            var row = new OpeningStockService.OpeningRow(rmCode, "LOT-V64-" + suffix, null,
+                    today.minusDays(5), today.plusMonths(18), "WH-MAIN", BigDecimal.valueOf(quarantine),
+                    BatchStatus.QUARANTINE, null, null, null, null);
+            var result = as("qso1", () -> opening.run(new OpeningStockService.OpeningReq(List.of(row), false, null),
+                    users.findByUsername("qso1").orElseThrow()));
+            assertThat(result.errors()).isEmpty();
+        }
+        // 先建晚单，确保按计划日期而非建单顺序占料。
+        Long fgId = items.get(1).getId();
+        as("prod1", () -> production.create(new ProductionService.CreateMoReq(factory, fgId,
+                BigDecimal.valueOf(laterQty), today.plusDays(3))));
+        as("prod1", () -> production.create(new ProductionService.CreateMoReq(factory, fgId,
+                new BigDecimal("100"), today)));
+        var rows = planning.kittingCheck().stream().filter(r -> fgId.equals(r.fgItemId())).toList();
+        assertThat(rows).hasSize(2);
+        assertThat(rows.get(0).plannedDate()).isEqualTo(today);
+        return rows;
+    }
+
+    private static void assertShortage(KittingOrderRow row, String status, String quarantine, String incoming, String shortage) {
+        assertThat(row.status()).isEqualTo(status);
+        assertThat(row.shortages()).hasSize(1);
+        var line = row.shortages().get(0);
+        assertThat(line.quarantineQty()).isEqualByComparingTo(quarantine);
+        assertThat(line.onOrderQty()).isEqualByComparingTo(incoming);
+        assertThat(line.shortQty()).isEqualByComparingTo(shortage);
+        assertThat(line.supplyHint()).isEqualTo("SHORTAGE".equals(status)
+                ? "库存与在途不足，需补采购" : "在途采购可补足（跟进到货）");
     }
 
     private static JsonNode findByMoNo(JsonNode arr, String moNo) {

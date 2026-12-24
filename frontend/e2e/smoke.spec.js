@@ -25,6 +25,15 @@ const api = (page, url) => page.evaluate(async (u) => {
   const r = await fetch(`/api${u}`, { headers: { Authorization: `Bearer ${localStorage.getItem('scm_token')}` } })
   return r.json()
 }, url)
+// 新建的供应商要经质量部审核合格才能下单：用质检账号登记一次审核，不影响页面当前登录的账号
+const qualify = (page, partnerId) => page.evaluate(async ({ partnerId, password }) => {
+  const json = { 'Content-Type': 'application/json' }
+  const { token } = await (await fetch('/api/auth/login', { method: 'POST', headers: json, body: JSON.stringify({ username: 'qa1', password }) })).json()
+  const day = (n) => new Date(Date.now() + (n * 24 + 8) * 3600 * 1000).toISOString().slice(0, 10)
+  const r = await fetch('/api/qms/audits', { method: 'POST', headers: { ...json, Authorization: `Bearer ${token}` }, body: JSON.stringify({
+    partnerId, auditDate: day(0), auditType: 'INITIAL', result: 'PASS', auditor: '冒烟测试', nextAuditDate: day(365), password }) })
+  if (!r.ok) throw new Error((await r.json()).message)
+}, { partnerId, password: DEMO })
 const pdfFile = (name) => ({ name, mimeType: 'application/pdf', buffer: Buffer.from(`%PDF-1.4 ${name}`) })
 
 // 这一组不改数据，放在最前面：它们要两张还没发料的单子，后面的主线会把单子走完
@@ -1118,7 +1127,7 @@ test('导入：已有物料留空的格保留原值，真正要改的列在预�
   expect((await read()).banned).toBe(true)
 })
 
-test('导入：不合格的供应商，合格名录留空不会变回合格', async ({ page }) => {
+test('导入：旧模板带的合格名录列不会让供应商进名录，留空保留原值', async ({ page }) => {
   await login(page, 'admin', 'Admin@123456')
   const header = '编码,名称,类别,资质编号,资质有效期,许可范围,批号前缀,渠道,最低剩余效期（%）,联系人,地址,合格名录,关键供应商'
   const upload = async (line) => {
@@ -1127,11 +1136,12 @@ test('导入：不合格的供应商，合格名录留空不会变回合格', as
     await page.getByRole('button', { name: '批量导入' }).click()
     const d = dialog(page, '批量导入往来单位')
     await d.locator('input[type=file]').setInputFiles(csvFile([header, line]))
+    await expect(d.getByText('合格名录不再从文件导入')).toBeVisible()
     await d.getByRole('button', { name: /确认导入/ }).click()
     await toast(page, '已导入')
   }
-  await upload('E2E-SUP,不合格供应商,物料供应商,LIC-1,2030-01-01,,,,,张三,,否,是')
-  await upload('E2E-SUP,不合格供应商,物料供应商,,,,,,,,,,')
+  await upload('E2E-SUP,未审核供应商,物料供应商,LIC-1,2030-01-01,,,,,张三,,是,是')
+  await upload('E2E-SUP,未审核供应商,物料供应商,,,,,,,,,,')
   const p = (await api(page, '/partners')).find((x) => x.code === 'E2E-SUP')
   expect(p.qualified).toBe(false)
   expect(p.criticalSupplier).toBe(true)
@@ -1711,12 +1721,158 @@ test('退货给供应商：质量签批扣库存，登记物流后供应商签�
   await expect(row.getByRole('button', { name: '改物流' })).toHaveCount(0)
 })
 
+test('新供应商先审核再下单；改价高于协议价要另一人签批；没有门户账号的凭回签单确认对账，财务可撤回审批', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page, 'admin', 'Admin@123456')
+  await page.goto('/master?tab=partners')
+  await page.getByRole('button', { name: '新增往来单位' }).click()
+  const pt = dialog(page, '往来单位')
+  await expect(pt).toContainText('不在名录内，不能下单')
+  await expect(pt.locator('#pt-qualified')).toHaveCount(0)
+  await pt.locator('#pt-code').fill('SUP-NEW-E2E')
+  await pt.locator('#pt-name').fill('新开发供应商')
+  await pt.getByRole('button', { name: '保存', exact: true }).click()
+  await toast(page, '质量部审核合格后才能下单')
+
+  await login(page, 'qa1')
+  await page.goto('/qms?tab=audits')
+  await page.locator('.el-table__row').filter({ hasText: 'SUP-NEW-E2E' }).getByRole('button', { name: '登记审核' }).click()
+  const ad = dialog(page, '登记供应商审核')
+  await expect(ad).toContainText('签批后这家单位列入合格名录')
+  await ad.locator('#ad-auditor').fill('质量部')
+  await ad.locator('#ad-pwd').fill(DEMO)
+  await ad.getByRole('button', { name: '签批审核结论' }).click()
+  await toast(page, '审核结论已签批')
+
+  // 协议价 10 元，下单、改价
+  await login(page, 'purchase1')
+  const poNo = await page.evaluate(async () => {
+    const headers = { Authorization: `Bearer ${localStorage.getItem('scm_token')}`, 'Content-Type': 'application/json' }
+    const call = async (url, body) => {
+      const r = await fetch(`/api${url}`, body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers })
+      const j = await r.json()
+      if (!r.ok) throw new Error(`${url}: ${j.message}`)
+      return j
+    }
+    const supplierId = (await call('/partners')).find((p) => p.code === 'SUP-NEW-E2E').id
+    const itemId = (await call('/items')).find((i) => i.code === 'RM-GLY-002').id
+    await call('/supplier-prices', { supplierId, itemId, unitPrice: 10, taxRate: 13, validFrom: '2026-01-01' })
+    return (await call('/purchase-orders', { supplierId, lines: [{ itemId, qty: 5 }] })).poNo
+  })
+  await page.goto('/purchase')
+  const order = page.locator('.el-table__row').filter({ hasText: poNo })
+  await order.getByRole('button', { name: '单价' }).click()
+  const pr = dialog(page, `单价：${poNo}`)
+  await pr.locator('input[id^=pr-price]').fill('12')
+  await pr.locator('#pr-reason').fill('原料涨价')
+  await pr.getByRole('button', { name: '保存单价' }).click()
+  await toast(page, '等另一位同事签批后生效')
+  const pending = page.locator('.el-card').filter({ hasText: '待签批的改价' })
+  await expect(pending).toContainText('协议价 ¥10')
+  await expect(pending.getByRole('button', { name: '同意' })).toHaveCount(0)
+  await expect(pending.getByRole('button', { name: '撤回' })).toBeVisible()
+
+  await login(page, 'finance1')
+  await page.goto('/purchase')
+  await pending.getByRole('button', { name: '同意' }).click()
+  const dec = dialog(page, `同意改价：${poNo}`)
+  await dec.locator('#pc-password').fill(DEMO)
+  await dec.getByRole('button', { name: '签批新单价' }).click()
+  await toast(page, '新单价已生效')
+  await expect(pending).toHaveCount(0)
+  await expect(order).toContainText('¥12')
+
+  // 收货、放行后生成对账单：没有门户账号，凭回签单确认
+  await login(page, 'purchase1')
+  await page.goto('/purchase')
+  await order.getByRole('button', { name: '收货' }).click()
+  const rv = dialog(page, `收货：${poNo}`)
+  await rv.locator('input[id^=rv-ext]').fill('NEW-LOT-1')
+  await rv.getByRole('button', { name: '确认收货' }).click()
+  await toast(page, '已收货')
+  await login(page, 'qa1')
+  await page.goto('/quality')
+  await page.locator('.el-table__row').filter({ hasText: 'NEW-LOT-1' }).getByRole('button', { name: '检验放行' }).click()
+  const qc = dialog(page, '物料检验放行')
+  await qc.locator('#qc-report').fill('R-NEW-1')
+  await qc.locator('#qc-note').fill('合格')
+  await qc.locator('#qc-password').fill(DEMO)
+  await qc.getByRole('button', { name: '签批', exact: true }).click()
+  await toast(page, '已放行')
+
+  await login(page, 'purchase1')
+  const statementNo = await page.evaluate(async (no) => {
+    const headers = { Authorization: `Bearer ${localStorage.getItem('scm_token')}`, 'Content-Type': 'application/json' }
+    const po = (await (await fetch('/api/purchase-orders', { headers })).json()).find((x) => x.poNo === no)
+    const day = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10)
+    const r = await fetch('/api/statements', { method: 'POST', headers, body: JSON.stringify({ supplierId: po.supplierId, periodTo: day }) })
+    const j = await r.json()
+    if (!r.ok) throw new Error(j.message)
+    return j.statementNo
+  }, poNo)
+  await page.goto('/settlement')
+  const st = page.locator('.el-table__row').filter({ hasText: statementNo })
+  await st.getByRole('button', { name: '凭回签单确认' }).click()
+  const of = dialog(page, `凭回签单确认：${statementNo}`)
+  await of.locator('#of-ref').fill('盖章件 2026-12')
+  await of.locator('#of-password').fill(DEMO)
+  await of.getByRole('button', { name: '确认对账' }).click()
+  await toast(page, '已确认，可以登记发票')
+  await page.evaluate(async (no) => {
+    const headers = { Authorization: `Bearer ${localStorage.getItem('scm_token')}`, 'Content-Type': 'application/json' }
+    const s = (await (await fetch(`/api/statements?statementNo=${no}`, { headers })).json())[0]
+    const day = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10)
+    const r = await fetch(`/api/statements/${s.id}/invoice`, { method: 'POST', headers, body: JSON.stringify({ invoiceNo: 'INV-NEW-E2E', invoiceDate: day, amount: s.totalAmount }) })
+    if (!r.ok) throw new Error((await r.json()).message)
+  }, statementNo)
+  await login(page, 'finance1')
+  await page.goto('/settlement')
+  await st.getByRole('button', { name: '审批', exact: true }).click()
+  await page.locator('#ap-password').fill(DEMO)
+  await dialog(page, statementNo).getByRole('button', { name: /审批/ }).click()
+  await toast(page, '已审批')
+  await st.getByRole('button', { name: '撤回审批' }).click()
+  const wd = dialog(page, `撤回审批：${statementNo}`)
+  await wd.locator('#wd-reason').fill('批次要退货')
+  await wd.locator('#wd-password').fill(DEMO)
+  await wd.getByRole('button', { name: '签批撤回' }).click()
+  await toast(page, '审批已撤回')
+  await expect(st.getByRole('button', { name: '审批', exact: true })).toBeVisible()
+
+  // 放行后冻结的物料，质检可以直接判不合格
+  const batchNo = await page.evaluate(async (password) => {
+    const json = { 'Content-Type': 'application/json' }
+    const { token } = await (await fetch('/api/auth/login', { method: 'POST', headers: json, body: JSON.stringify({ username: 'qa1', password }) })).json()
+    const headers = { ...json, Authorization: `Bearer ${token}` }
+    const batch = (await (await fetch('/api/batches', { headers })).json()).find((b) => b.extBatchNo === 'NEW-LOT-1')
+    const r = await fetch('/api/quality/freeze', { method: 'POST', headers, body: JSON.stringify({ batchNos: [batch.batchNo], reason: '投诉调查', password }) })
+    if (!r.ok) throw new Error((await r.json()).message)
+    return batch.batchNo
+  }, DEMO)
+  await login(page, 'qa1')
+  await page.goto('/quality')
+  await page.locator('.el-table__row').filter({ hasText: batchNo }).getByRole('button', { name: '判不合格' }).click()
+  const rj = dialog(page, `冻结物料判不合格：${batchNo}`)
+  await expect(rj.getByText('合格，放行', { exact: true })).toHaveCount(0)
+  await rj.locator('#qc-report').fill('R-NEW-2')
+  await rj.locator('#qc-note').fill('复检不合格')
+  await rj.locator('#qc-password').fill(DEMO)
+  await rj.getByRole('button', { name: '签批', exact: true }).click()
+  await toast(page, '已判定不合格')
+})
+
 test('退供线下签收：采购从待办进入凭回单代录，批次追溯可查看', async ({ page }) => {
   test.setTimeout(120_000)
   await login(page, 'admin', 'Admin@123456')
   const item = (await api(page, '/items')).find((i) => i.code === 'RM-GLY-002').id
   const warehouseId = (await api(page, '/warehouses')).find((w) => w.code === 'WH-MAIN').id
-  const { batchNo, returnNo } = await page.evaluate(async ({ item, warehouseId }) => {
+  const supplierId = await page.evaluate(async () => {
+    const response = await fetch('/api/partners', { method: 'POST', headers: { Authorization: `Bearer ${localStorage.getItem('scm_token')}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: 'SUP-RS-OFF-E2E', name: '线下回单供应商', kind: 'SUPPLIER' }) })
+    return (await response.json()).id
+  })
+  await qualify(page, supplierId)
+  const { batchNo, returnNo } = await page.evaluate(async ({ item, warehouseId, supplierId }) => {
     const headers = { Authorization: `Bearer ${localStorage.getItem('scm_token')}`, 'Content-Type': 'application/json' }
     const post = async (url, payload) => {
       const response = await fetch(`/api${url}`, { method: 'POST', headers, body: JSON.stringify(payload) })
@@ -1724,17 +1880,16 @@ test('退供线下签收：采购从待办进入凭回单代录，批次追溯�
       if (!response.ok) throw new Error(`${url}: ${result.message}`)
       return result
     }
-    const supplier = await post('/partners', { code: 'SUP-RS-OFF-E2E', name: '线下回单供应商', kind: 'SUPPLIER', qualified: true })
-    const po = await post('/purchase-orders', { supplierId: supplier.id, lines: [{ itemId: item, qty: 8 }] })
+    const po = await post('/purchase-orders', { supplierId, lines: [{ itemId: item, qty: 8 }] })
     const receipt = await post(`/purchase-orders/${po.id}/receipts`, {
       lines: [{ poLineId: po.lines[0].id, qty: 8, extBatchNo: 'OFFLINE-E2E-01', warehouseId }]
     })
     const batchNo = receipt.batchNos[0]
-    const candidateResponse = await fetch(`/api/supplier-returns/candidates?supplierId=${supplier.id}`, { headers })
+    const candidateResponse = await fetch(`/api/supplier-returns/candidates?supplierId=${supplierId}`, { headers })
     const candidate = (await candidateResponse.json()).find((c) => c.batchNo === batchNo)
     const ret = await post('/supplier-returns', { batchId: candidate.batchId, warehouseId, qty: 2, reason: '外包装破损' })
     return { batchNo, returnNo: ret.returnNo }
-  }, { item, warehouseId })
+  }, { item, warehouseId, supplierId })
 
   const path = `/supplier-returns?no=${returnNo}`
   const row = page.locator('.el-table__row').filter({ hasText: returnNo })

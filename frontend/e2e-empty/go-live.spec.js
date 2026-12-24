@@ -156,6 +156,22 @@ test('质量安全负责人导入期初库存', async ({ page }) => {
   await expect(page.getByText('这是期初导入的批次')).toBeVisible()
 })
 
+test('质检登记首次审核，供应商和受托厂列入合格名录后才能下单', async ({ page }) => {
+  await login(page, 'buy_wang')
+  expect((await api(page, '/partners')).filter((p) => p.code !== 'OWN-1' && p.kind !== 'CUSTOMER' && p.usable)).toHaveLength(0)
+  await login(page, 'qa_zhang')
+  for (const code of ['SUP-1', 'SUP-2', 'OEM-1']) {
+    await page.goto('/qms?tab=audits')
+    await row(page, code).getByRole('button', { name: '登记审核' }).click()
+    await choose(page, field(dialog(page), '类型').locator('.el-select'), '首次审核')
+    await page.locator('#ad-auditor').fill('张质检')
+    await page.locator('#ad-pwd').fill(SIGN)
+    await dialog(page).getByRole('button', { name: '签批审核结论' }).click()
+    await toast(page, '审核结论已签批')
+  }
+  expect((await api(page, '/partners')).filter((p) => p.kind !== 'CUSTOMER' && !p.usable)).toHaveLength(0)
+})
+
 test('采购下单，仓库收货，质量放行', async ({ page }) => {
   await login(page, 'buy_wang')
   await page.goto('/purchase')
@@ -222,7 +238,14 @@ test('采购下单，仓库收货，质量放行', async ({ page }) => {
     dialog(page).getByRole('button', { name: '生成并发给供应商' }).click()
   ])
   await toast(page, '等供应商确认')
-  expect((await statement.json()).creditDays).toBe(45)
+  const made = await statement.json()
+  expect(made.creditDays).toBe(45)
+  // 供应商还没有门户账号：凭回签单确认，不会卡在这一步
+  await row(page, made.statementNo).getByRole('button', { name: '凭回签单确认' }).click()
+  await page.locator('#of-ref').fill('盖章件')
+  await page.locator('#of-password').fill(SIGN)
+  await dialog(page).getByRole('button', { name: '确认对账' }).click()
+  await toast(page, '已确认，可以登记发票')
 })
 
 test('供应商账号：确认订单、发送货通知，仓库按通知收货', async ({ page }) => {
