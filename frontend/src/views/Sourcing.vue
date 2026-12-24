@@ -155,6 +155,11 @@
             <el-button size="small" @click="cr.lines.push({ itemId: null, qty: null })">添加一行</el-button>
           </div>
         </el-form-item>
+        <div v-if="inviteNotes.length" class="small late">
+          <p style="margin:0">这些来源不在合格名录内，可以先询价，定标前要登记并由质量安全负责人签批：</p>
+          <p v-for="n in inviteNotes.slice(0, 6)" :key="n" style="margin:2px 0 0">{{ n }}</p>
+          <p v-if="inviteNotes.length > 6" style="margin:2px 0 0">等 {{ inviteNotes.length }} 条</p>
+        </div>
       </el-form>
       <template #footer>
         <el-button @click="cr.visible = false">取消</el-button>
@@ -196,6 +201,7 @@
                 <el-tag v-if="row.lowest" size="small" type="success" disable-transitions>最低</el-tag>
                 <el-tag v-if="row.awarded" size="small" type="primary" disable-transitions>中标</el-tag>
                 <el-tag v-if="row.roundNo !== aw.rfq.roundNo" size="small" type="info" disable-transitions>第 {{ row.roundNo }} 轮</el-tag>
+                <div v-if="!aw.readonly && awardSources.note(row.supplierId, l.itemId)" class="small late">{{ awardSources.of(row.supplierId, l.itemId).stateLabel }}{{ awardSources.of(row.supplierId, l.itemId).blocked ? '，不能定标' : '' }}</div>
               </template>
             </el-table-column>
             <el-table-column label="含税单价" width="130" align="right">
@@ -243,7 +249,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
 import ExportButton from '../components/ExportButton.vue'
@@ -255,6 +261,7 @@ import { useAuth } from '../stores/auth'
 import { daysFromToday, fmtMoney, fmtQty, fmtTime, startOfBusinessDay, today } from '../utils/format'
 import { useLoader } from '../utils/loader'
 import { useRefData } from '../utils/refdata'
+import { useSourceCheck } from '../utils/sources'
 import { textMatch, usePaged } from '../utils/table'
 
 const auth = useAuth()
@@ -305,6 +312,11 @@ async function openCreate() {
   await rd.ready()
   Object.assign(cr, { visible: true, saving: false, title: '', deadline: null, supplierIds: [], lines: [{ itemId: null, qty: null }] })
 }
+const inviting = useSourceCheck()
+watch(() => [cr.supplierIds.join(), ...cr.lines.map((l) => l.itemId)].join('|'), () => {
+  if (cr.visible) inviting.check(cr.supplierIds, cr.lines.map((l) => l.itemId))
+})
+const inviteNotes = computed(() => cr.supplierIds.flatMap((s) => cr.lines.filter((l) => l.itemId).map((l) => inviting.note(s, l.itemId))).filter(Boolean))
 async function submitCreate() {
   const lines = cr.lines.filter((l) => l.itemId || l.qty)
   if (!cr.title.trim() || !cr.deadline) return ElMessage.warning('请填写标题和报价截止日期')
@@ -359,9 +371,11 @@ async function cancel(r) {
   load()
 }
 
+const awardSources = useSourceCheck()
 const aw = reactive({ visible: false, saving: false, readonly: false, rfq: null, picks: {}, reason: '', password: '' })
 function openAward(r) {
   const picks = {}
+  awardSources.check(r.lines.flatMap((l) => l.quotes.map((q) => q.supplierId)), r.lines.map((l) => l.itemId))
   // 默认选最低价且报价没过期的
   for (const l of r.lines) picks[l.id] = (l.quotes.find((q) => q.lowest && q.validUntil >= todayStr) || l.quotes.find((q) => q.validUntil >= todayStr))?.supplierId ?? null
   Object.assign(aw, { visible: true, saving: false, readonly: r.status === 'AWARDED', rfq: r, picks, reason: '', password: '' })

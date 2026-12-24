@@ -172,6 +172,25 @@ test('质检登记首次审核，供应商和受托厂列入合格名录后才�
   expect((await api(page, '/partners')).filter((p) => p.kind !== 'CUSTOMER' && !p.usable)).toHaveLength(0)
 })
 
+test('采购批量导入合格名录，质量安全负责人批量签批，上线检查通过', async ({ page }) => {
+  await login(page, 'buy_wang')
+  await page.goto('/qms?tab=approved')
+  await importCsv(page, '批量导入', '批量导入合格名录', '供应商编码,物料编码,生产企业,生产企业地址,质量要求,评价依据', [
+    'SUP-1,RM-NIA,华澄原料,上海,符合内控标准，每批附检验报告,首次审核合格',
+    'SUP-1,PK-BOT,明瓶玻璃厂,,外观和尺寸与签样一致,首次审核合格'
+  ])
+  await login(page, 'qso_li')
+  await page.goto('/golive')
+  await expect(page.locator('.row').filter({ hasText: '合格物料供应商名录' })).toContainText('PK-BOT')
+  await page.goto('/qms?tab=approved')
+  await page.getByRole('button', { name: '批量签批（2）' }).click()
+  await page.locator('#aml-sign-password').fill(SIGN)
+  await dialog(page).getByRole('button', { name: '签批 2 条' }).click()
+  await toast(page, '已签批 2 条，列入合格名录')
+  await page.goto('/golive')
+  await expect(page.locator('.row').filter({ hasText: '合格物料供应商名录' })).toContainText('都有签批过的供应商和生产企业')
+})
+
 test('采购下单，仓库收货，质量放行', async ({ page }) => {
   await login(page, 'buy_wang')
   await page.goto('/purchase')
@@ -196,6 +215,8 @@ test('采购下单，仓库收货，质量放行', async ({ page }) => {
   await toast(page, '已保存')
   const po = await created.json()
   expect(po.lines.map((line) => line.taxRate)).toEqual([6, 0])
+  // 没写生产企业，名录里只有一家的用那一家
+  expect(po.lines.map((line) => line.makerName)).toEqual(['华澄原料', '明瓶玻璃厂'])
 
   await login(page, 'wh_qian')
   await page.goto('/purchase')
@@ -203,6 +224,9 @@ test('采购下单，仓库收货，质量放行', async ({ page }) => {
   const d = dialog(page)
   let n = 0
   for (const e of await d.locator('input[id^=rv-ext]').all()) await e.fill(`SUP-LOT-${++n}`)
+  // 按包装标签登记生产企业
+  await d.locator('input[id^=rv-maker]').nth(0).fill('华澄原料')
+  await d.locator('input[id^=rv-maker]').nth(1).fill('明瓶玻璃厂')
   for (const e of await d.locator('input[id^=rv-mfg]').all()) {
     await e.click()
     await e.fill('2026-10-01')

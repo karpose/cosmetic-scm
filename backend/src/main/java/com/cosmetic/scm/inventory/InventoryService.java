@@ -67,7 +67,7 @@ public class InventoryService {
                             BatchStatus status, String statusLabel, SourceType sourceType, String sourceNo,
                             Long partnerId, String partnerName, String extBatchNo, BigDecimal qtyIn,
                             BigDecimal onHand, boolean oemReleased, String freezeReason, LocalDateTime createdAt,
-                            OemQsoTerms.Review qsoReview) {
+                            OemQsoTerms.Review qsoReview, String makerName) {
     }
 
     public record StockRow(Long stockId, Long batchId, String batchNo, Long itemId, String itemCode, String itemName,
@@ -377,7 +377,7 @@ public class InventoryService {
                 ShelfLife.remainingRatio(b.getMfgDate(), b.getExpDate(), today), b.getStatus(),
                 b.getStatus().getLabel(), b.getSourceType(), b.getSourceNo(), b.getPartnerId(),
                 p == null ? null : p.getName(), b.getExtBatchNo(), b.getQtyIn(), onHand, b.isOemReleased(),
-                b.getFreezeReason(), b.getCreatedAt(), review);
+                b.getFreezeReason(), b.getCreatedAt(), review, b.getMakerName());
     }
 
     @Transactional(readOnly = true)

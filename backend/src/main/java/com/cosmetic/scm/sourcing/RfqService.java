@@ -133,7 +133,7 @@ public class RfqService {
     }
 
     public record RfqLineView(Long id, String itemCode, String itemName, String unit, BigDecimal qty,
-                              BigDecimal lastPoPrice, List<QuoteView> quotes) {
+                              BigDecimal lastPoPrice, List<QuoteView> quotes, Long itemId) {
     }
 
     public record InvitedView(Long supplierId, String supplierName, boolean quoted, long quotedLines) {
@@ -684,7 +684,7 @@ public class RfqService {
                                         q.getUnitPrice().multiply(l.getQty()).setScale(2, RoundingMode.HALF_UP),
                                         q.getLeadDays(), q.getValidUntil(), q.getNote(),
                                         q.getUnitPrice().compareTo(lowest) == 0, q.isAwarded(), poNos.get(q.getPoId())))
-                                .toList());
+                                .toList(), i.getId());
             }).toList();
             List<InvitedView> iv = ss.getOrDefault(r.getId(), List.of()).stream()
                     .map(s -> {

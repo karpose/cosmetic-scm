@@ -96,6 +96,8 @@ class ConcurrencyIntegrationTest {
     @Autowired com.cosmetic.scm.quality.QualityService quality;
     @Autowired com.cosmetic.scm.purchase.PurchaseRuleService purchaseRules;
     @Autowired SupplierSteps supplierSteps;
+    @Autowired com.cosmetic.scm.approvedlist.ApprovedMaterialService approvedMaterials;
+    @Autowired com.cosmetic.scm.approvedlist.ApprovedMaterialRepository approvedEntries;
 
     /** 同时跑 THREADS 次，返回成功次数；业务拒绝和并发冲突都算失败，其它异常直接让测试失败。 */
     private int race(String user, java.util.function.IntFunction<Object> action) throws Exception {
@@ -696,6 +698,39 @@ class ConcurrencyIntegrationTest {
             return true;
         })).isEqualTo(THREADS);
         assertThat(partners.findAllById(ids.subList(1, THREADS))).allMatch(Partner::isQualified);
+    }
+
+    /** 同一供应商、物料和生产企业同时登记只成一条；换版后同时签批只成一次，名录里始终只有一条在用；同时移出只成一次。 */
+    @Test
+    void oneSourceHasOnlyOneListedEntryWhenPeopleActTogether() throws Exception {
+        Long[] ids = new Long[2];
+        as("admin", () -> {
+            Partner p = new Partner();
+            p.setCode("SUP-AML-" + System.nanoTime() % 100000);
+            p.setName("并发名录");
+            p.setKind(PartnerKind.SUPPLIER);
+            ids[0] = partners.save(p).getId();
+            ids[1] = item("RM-GLY-002").getId();
+            supplierSteps.qualify(ids[0]);
+        });
+        String pwd = com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD;
+        var req = new com.cosmetic.scm.approvedlist.ApprovedMaterialService.RegisterReq(ids[1], "甲厂", null, "符合内控标准", "并发测试");
+        for (int round = 0; round < 2; round++) {
+            assertThat(race("purchase1", i -> approvedMaterials.register(ids[0], req))).isEqualTo(1);
+            Long pending = approvedList(ids[0], com.cosmetic.scm.domain.ApprovedMaterialStatus.PENDING).get(0);
+            assertThat(race("qso1", i -> approvedMaterials.approve(new com.cosmetic.scm.approvedlist.ApprovedMaterialService.ApproveReq(
+                    List.of(new com.cosmetic.scm.approvedlist.ApprovedMaterialService.EntryRef(ids[0], pending)), pwd)))).isEqualTo(1);
+            assertThat(approvedList(ids[0], com.cosmetic.scm.domain.ApprovedMaterialStatus.APPROVED)).containsExactly(pending);
+        }
+        Long current = approvedList(ids[0], com.cosmetic.scm.domain.ApprovedMaterialStatus.APPROVED).get(0);
+        assertThat(race("qso1", i -> approvedMaterials.retire(ids[0], current,
+                new com.cosmetic.scm.approvedlist.ApprovedMaterialService.RetireReq("并发测试", pwd)))).isEqualTo(1);
+        assertThat(approvedList(ids[0], com.cosmetic.scm.domain.ApprovedMaterialStatus.RETIRED)).hasSize(2);
+    }
+
+    private List<Long> approvedList(Long supplierId, com.cosmetic.scm.domain.ApprovedMaterialStatus status) {
+        return approvedEntries.findBySupplierIdInOrderById(List.of(supplierId)).stream().filter(a -> a.getStatus() == status)
+                .map(com.cosmetic.scm.approvedlist.ApprovedMaterial::getId).toList();
     }
 
     /** 同时送审只成一份；同时审核只成一次，不一致的只生成一份偏差。 */

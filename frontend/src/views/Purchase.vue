@@ -135,6 +135,7 @@
             <div v-for="l in row.lines" :key="l.id">
               {{ l.itemName }} <span class="mono muted small">{{ fmtQty(l.receivedQty) }} / {{ fmtQty(l.qty) }} {{ l.unit }}</span>
               <span v-if="l.unitPrice != null" class="mono muted small"> · ¥{{ fmtQty(l.unitPrice) }}</span>
+              <div v-if="l.makerName" class="muted small">{{ l.makerName }} 生产</div>
             </div>
           </template>
         </el-table-column>
@@ -192,6 +193,12 @@
               <div class="price-row">
                 <el-input-number :id="`po-price-${i}`" aria-label="含税单价" v-model="l.unitPrice" :min="0" :precision="4" :controls="false" placeholder="含税单价（留空自动取协议价）" style="width:100%" />
                 <el-input-number :id="`po-tax-${i}`" aria-label="税率" v-model="l.taxRate" :min="0" :max="100" :precision="2" :controls="false" :placeholder="`默认 ${fmtQty(createDefaultTaxRate)}%`" style="width:100%" />
+              </div>
+              <div v-if="create.supplierId && l.itemId" class="maker-row">
+                <el-input :id="`po-maker-${i}`" v-model="l.makerName" maxlength="100" :list="`po-makers-${i}`" :aria-label="`第 ${i + 1} 行生产企业`"
+                          :placeholder="makersOf(l).length === 1 ? `生产企业：${makersOf(l)[0]}` : makersOf(l).length ? `生产企业（名录内有 ${makersOf(l).length} 家，可以指定）` : '生产企业（选填）'" />
+                <datalist :id="`po-makers-${i}`"><option v-for="m in makersOf(l)" :key="m" :value="m" /></datalist>
+                <p v-if="noteOf(l)" class="small" :class="blockedOf(l) ? 'late' : 'warn'">{{ noteOf(l) }}{{ blockedOf(l) ? '，不能下单' : '' }}</p>
               </div>
               <div v-if="l.contractPrice != null" class="small" style="grid-column:1 / -1">
                 <el-tag size="small" :type="l.unitPrice != null && Number(l.unitPrice) !== Number(l.contractPrice) ? 'warning' : 'success'" disable-transitions>
@@ -252,6 +259,11 @@
             <el-select :id="`rv-wh-${l.poLineId}`" v-model="l.warehouseId" style="width:100%">
               <el-option v-for="w in rd.ownWarehouses.value" :key="w.id" :value="w.id" :label="w.name" />
             </el-select>
+          </el-form-item>
+          <el-form-item label="生产企业（按包装标签）" style="grid-column:1 / -1">
+            <el-input :id="`rv-maker-${l.poLineId}`" v-model="l.makerName" maxlength="100" :list="`rv-makers-${l.poLineId}`" placeholder="没填的，检验放行前要补登" />
+            <datalist :id="`rv-makers-${l.poLineId}`"><option v-for="m in recvMakers(l)" :key="m" :value="m" /></datalist>
+            <p v-if="recvNote(l)" class="warn small" style="margin:4px 0 0;line-height:1.4">{{ recvNote(l) }}</p>
           </el-form-item>
         </div>
       </el-card>
@@ -361,6 +373,7 @@ import { useRefData } from '../utils/refdata'
 import { textMatch, usePaged } from '../utils/table'
 import { fmtQty, fmtTime, startOfBusinessDay, today } from '../utils/format'
 import { latestOnly } from '../utils/latest'
+import { makerKey, useSourceCheck } from '../utils/sources'
 
 const auth = useAuth()
 const route = useRoute()
@@ -434,7 +447,23 @@ const defaultTaxRateFor = (supplierId) => {
   return s?.defaultTaxRate != null ? Number(s.defaultTaxRate) : 13
 }
 const createDefaultTaxRate = computed(() => defaultTaxRateFor(create.supplierId))
-const newPurchaseLine = () => ({ itemId: null, qty: null, unitPrice: undefined, taxRate: undefined })
+const newPurchaseLine = () => ({ itemId: null, qty: null, unitPrice: undefined, taxRate: undefined, makerName: '' })
+// 合格名录：选了供应商和物料就核对，提示名录内的生产企业
+const ordering = useSourceCheck()
+watch(() => [create.supplierId, ...create.lines.map((l) => l.itemId)].join(), () => {
+  if (create.visible) ordering.check([create.supplierId], create.lines.map((l) => l.itemId))
+})
+const makersOf = (l) => ordering.makers(create.supplierId, l.itemId)
+const noteOf = (l) => ordering.note(create.supplierId, l.itemId, l.makerName)
+const blockedOf = (l) => !!ordering.of(create.supplierId, l.itemId)?.blocked
+const receiving = useSourceCheck()
+const recvMakers = (l) => receiving.makers(recv.po?.supplierId, l.itemId)
+// 供应商和物料本身的提示在弹窗上方，这里只提示填的生产企业
+function recvNote(l) {
+  if (!l.makerName?.trim()) return ''
+  if (l.orderedMaker && makerKey(l.orderedMaker) !== makerKey(l.makerName)) return `采购单写的是 ${l.orderedMaker}`
+  return recvMakers(l).length ? receiving.note(recv.po.supplierId, l.itemId, l.makerName) : ''
+}
 function openPrice(po) {
   price.free = ''
   http.get('/purchase-rules', { silent: true }).then((r) => { if (r.raiseFreeMode !== 'NONE') price.free = r.raiseFreeText }).catch(() => {})
@@ -545,7 +574,7 @@ function openCreate() {
 async function submitCreate() {
   const lines = create.lines.filter((l) => l.itemId || l.qty).map((l) => ({
     itemId: l.itemId, qty: l.qty, unitPrice: l.unitPrice > 0 ? l.unitPrice : null,
-    taxRate: l.unitPrice > 0 ? (l.taxRate ?? createDefaultTaxRate.value) : null
+    taxRate: l.unitPrice > 0 ? (l.taxRate ?? createDefaultTaxRate.value) : null, makerName: l.makerName?.trim() || null
   }))
   if (!create.supplierId) return ElMessage.warning('请选择供应商')
   if (!lines.length || lines.some((l) => !l.itemId || !(l.qty > 0))) return ElMessage.warning('请把每一行的物料和数量填完整')
@@ -567,8 +596,10 @@ async function openReceive(po) {
   recv.po = po
   recv.lines = po.lines.filter((l) => Number(l.remaining) > 0).map((l) => ({
     poLineId: l.id, itemName: l.itemName, itemCode: l.itemCode, unit: l.unit, shelfMonths: l.shelfMonths,
-    remaining: l.remaining, qty: Number(l.remaining), extBatchNo: '', mfgDate: today(), expDate: null, warehouseId: wh
+    remaining: l.remaining, qty: Number(l.remaining), extBatchNo: '', mfgDate: today(), expDate: null, warehouseId: wh,
+    itemId: l.itemId, orderedMaker: l.makerName, makerName: ''
   }))
+  receiving.check([po.supplierId], recv.lines.map((l) => l.itemId))
   recv.shipments = openShipments(po)
   // 只有一张通知时直接带入，多张让人选
   recv.shipmentId = recv.shipments.length === 1 ? recv.shipments[0].id : null
@@ -609,7 +640,7 @@ async function submitReceive() {
   try {
     const res = await http.post(`/purchase-orders/${recv.po.id}/receipts`, {
       shipmentId: recv.shipmentId,
-      lines: lines.map(({ poLineId, qty, extBatchNo, mfgDate, expDate, warehouseId }) => ({ poLineId, qty, extBatchNo, mfgDate, expDate, warehouseId }))
+      lines: lines.map(({ poLineId, qty, extBatchNo, mfgDate, expDate, warehouseId, makerName }) => ({ poLineId, qty, extBatchNo, mfgDate, expDate, warehouseId, makerName: makerName.trim() || null }))
     })
     ElMessage.success(`已收货，生成待检批次 ${res.batchNos.join('、')}`)
     recv.visible = false
@@ -678,6 +709,9 @@ async function deactivatePrice(row) {
 .kpi-unit { font-size: 12px; font-weight: 400; color: var(--el-text-color-secondary); }
 .kpi-sub { font-size: 12px; color: var(--el-text-color-secondary); }
 .price-row { grid-column: 1 / -1; display: grid; grid-template-columns: 2fr 1fr; gap: 8px; margin-bottom: 8px; }
+.maker-row { grid-column: 1 / -1; margin-bottom: 8px; }
+.maker-row p { margin: 4px 0 0; }
+.warn { color: var(--el-color-warning); }
 .late { color: var(--el-color-danger); font-weight: 600; }
 .receipt-detail dt { margin-top: 12px; font-weight: 600; }
 .receipt-detail dd { margin: 4px 0; }

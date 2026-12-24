@@ -86,6 +86,7 @@ public class PlanningService {
     private final com.cosmetic.scm.salesreturn.SalesReturnRepository salesReturns;
     private final com.cosmetic.scm.salesreturn.SalesReturnLineRepository returnLines;
     private final MasterLookup lookup;
+    private final com.cosmetic.scm.approvedlist.ApprovedSources approvedSources;
     private final TimeProvider time;
 
     /** useForecast：按未来 3 个月的预测算日均，而不是观察期的历史平均。 */
@@ -118,7 +119,7 @@ public class PlanningService {
                               BigDecimal openOrders, BigDecimal onHand, BigDecimal quarantine, BigDecimal onOrder,
                               BigDecimal suggested, Long supplierId, String supplierName, boolean supplierUsable,
                               List<String> usedBy, BigDecimal unitCost,
-                              BigDecimal contractPrice, BigDecimal contractTaxRate) {
+                              BigDecimal contractPrice, BigDecimal contractTaxRate, String sourceNote) {
     }
 
     public record KittingShortage(Long itemId, String itemCode, String itemName, String unit,
@@ -341,9 +342,19 @@ public class PlanningService {
         // 联动当日有效协议价：优先推荐价格最低且资质可用的协议价供应商（仅价格权限角色可见协议单价）
         LocalDate today = time.today();
         boolean showPrice = com.cosmetic.scm.security.PriceAccess.allowed();
+        // 合格名录：不能下单的来源不推荐；名录里有这种物料的，只在名录内的供应商里选
+        boolean requireListed = approvedSources.required();
+        var listed = approvedSources.ofItems(gross.keySet());
+        Map<Long, List<Long>> listedSuppliers = gross.keySet().stream().collect(Collectors.toMap(Function.identity(),
+                id -> listed.suppliersOf(id).stream().filter(s -> usable.getOrDefault(s, false)).toList()));
+        java.util.function.BiPredicate<Long, Long> pickable = (supplierId, itemId) -> {
+            List<Long> in = listedSuppliers.getOrDefault(itemId, List.of());
+            return in.isEmpty() ? !com.cosmetic.scm.domain.rules.ApprovedSourceRule.blocksOrder(listed.order(supplierId, itemId, null), requireListed)
+                    : in.contains(supplierId);
+        };
         Map<Long, com.cosmetic.scm.sourcing.SupplierPrice> bestContract = new HashMap<>();
         for (var sp : supplierPrices.findAllByOrderByIdDesc()) {
-            if (!sp.isEffectiveOn(today) || !usable.getOrDefault(sp.getSupplierId(), false)) {
+            if (!sp.isEffectiveOn(today) || !usable.getOrDefault(sp.getSupplierId(), false) || !pickable.test(sp.getSupplierId(), sp.getItemId())) {
                 continue;
             }
             bestContract.merge(sp.getItemId(), sp,
@@ -359,8 +370,13 @@ public class PlanningService {
                     .add(onOrder.getOrDefault(m.getId(), BigDecimal.ZERO));
             BigDecimal lot = m.getItemType() == ItemType.PK ? BigDecimal.ONE : null;
             var cp = bestContract.get(m.getId());
-            Long sid = cp != null ? cp.getSupplierId() : lastSupplier.get(m.getId());
+            Long last = lastSupplier.get(m.getId());
+            Long sid = cp != null ? cp.getSupplierId()
+                    : last != null && pickable.test(last, m.getId()) ? last
+                    : listedSuppliers.get(m.getId()).stream().findFirst().orElse(null);
             Partner sup = sid == null ? null : pm.get(sid);
+            String sourceNote = sup == null ? null
+                    : listed.text(listed.order(sid, m.getId(), null), sup.getName(), m.getName(), sid, m.getId(), null);
             out.add(new MaterialRow(m.getId(), m.getCode(), m.getName(), m.getUnit(), m.getItemType().name(), e.getValue(),
                     openNeed.getOrDefault(m.getId(), BigDecimal.ZERO), onHand.getOrDefault(m.getId(), BigDecimal.ZERO),
                     quarantine.getOrDefault(m.getId(), BigDecimal.ZERO), onOrder.getOrDefault(m.getId(), BigDecimal.ZERO),
@@ -368,7 +384,7 @@ public class PlanningService {
                     sup == null ? null : sup.getName(), sup != null && usable.getOrDefault(sup.getId(), false),
                     usedBy.getOrDefault(m.getId(), List.of()), m.getStdCost(),
                     showPrice && cp != null ? cp.getUnitPrice() : null,
-                    showPrice && cp != null ? cp.getTaxRate() : null));
+                    showPrice && cp != null ? cp.getTaxRate() : null, sourceNote));
         }
         return out;
     }

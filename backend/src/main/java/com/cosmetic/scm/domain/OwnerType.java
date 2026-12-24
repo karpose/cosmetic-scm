@@ -42,7 +42,8 @@ public enum OwnerType {
     DEPT_ASSESSMENT("部门责任制评估"),
     SELF_CHECK("GMP 自查"),
     OEM_CHANGE("受托厂条件变化"),
-    RAW_MATERIAL("原料资料");
+    RAW_MATERIAL("原料资料"),
+    APPROVED_MATERIAL("合格物料供应商名录");
 
     private final String label;
 

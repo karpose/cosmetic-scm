@@ -68,6 +68,10 @@ public class QualityDecision {
 
     /** 上市放行时出厂检验项目的核对结果（FactoryTestRule.Status 的名称）。期初导入时直接放行的和 V73 以前的放行为空。 */
     private String factoryTestStatus;
+
     /** 上市放行当时生产方的问题（不在合格名录、许可证过期、已停止委托），没有问题的为空。 */
     private String factoryNote;
+
+    /** 物料检验放行时来源的核对结果（ApprovedSourceRule.State 的名称）。期初批次、拒收和 V88 以前的放行为空。 */
+    private String sourceStatus;
 }

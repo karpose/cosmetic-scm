@@ -81,6 +81,7 @@ public class QualityService {
     private boolean requireLabelCheck;
     private final com.cosmetic.scm.master.MasterService master;
     private final com.cosmetic.scm.master.RegulatoryService regulatory;
+    private final com.cosmetic.scm.approvedlist.ApprovedSources approvedSources;
 
     private final QualityDecisionRepository decisions;
     private final com.cosmetic.scm.inventory.GenealogyRepository genealogy;
@@ -285,7 +286,9 @@ public class QualityService {
             throw new BizException("批次 " + b.getBatchNo() + " 已过有效期，不能放行");
         }
         String artworkCheck = null;
+        SourceCheck source = null;
         if (req.decision() == Decision.RELEASED) {
+            source = checkSource(b, item);
             specs.blocker(b).ifPresent(m -> {
                 throw new BizException(m);
             });
@@ -301,10 +304,29 @@ public class QualityService {
         batches.save(b);
         QualityDecision d = newDecision(b, QcStage.MATERIAL_QC, req.decision(), req.reportNo(), req.note(), signer);
         d.setChecklist(artworkCheck);
+        d.setSourceStatus(source == null ? null : source.state().name());
         decisions.save(d);
         audit.log(req.decision() == Decision.RELEASED ? "物料检验放行" : frozen ? "冻结物料判不合格" : "物料检验拒收", b.getBatchNo(),
-                item.getName() + "，报告 " + req.reportNo().trim() + (artworkCheck == null ? "" : "，" + artworkCheck), req.note().trim());
+                item.getName() + "，报告 " + req.reportNo().trim() + (artworkCheck == null ? "" : "，" + artworkCheck)
+                        + (source == null || source.text() == null ? "" : "。放行时提醒：" + source.text()), req.note().trim());
         return single(b);
+    }
+
+    private record SourceCheck(com.cosmetic.scm.domain.rules.ApprovedSourceRule.State state, String text) {
+    }
+
+    /** 采购来的物料核对合格物料供应商名录；采购规则设成必须在名录内的，对不上不能放行。期初批次不核对。 */
+    private SourceCheck checkSource(Batch b, Item item) {
+        if (b.getSourceType() != SourceType.PO || b.getPartnerId() == null) {
+            return null;
+        }
+        var checker = approvedSources.ofSuppliers(List.of(b.getPartnerId()));
+        var state = checker.batch(b.getPartnerId(), item.getId(), b.getMakerName());
+        String text = checker.text(state, lookup.partner(b.getPartnerId()).getName(), item.getName(), b.getPartnerId(), item.getId(), b.getMakerName());
+        if (com.cosmetic.scm.domain.rules.ApprovedSourceRule.blocksRelease(state, approvedSources.required())) {
+            throw new BizException(text + "，不能放行。请先核对包装上的生产企业并登记、签批合格名录，或判不合格后退回供应商");
+        }
+        return new SourceCheck(state, text);
     }
 
     /** 成品上市放行或不予放行。 */

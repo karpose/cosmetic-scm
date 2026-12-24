@@ -59,6 +59,7 @@ public class GoLiveService {
     private final TimeProvider time;
     private final com.cosmetic.scm.master.RegulatoryService regulatory;
     private final com.cosmetic.scm.plm.RawMaterialUsage rawMaterialUsage;
+    private final com.cosmetic.scm.approvedlist.ApprovedMaterialRepository approvedMaterials;
     private final com.cosmetic.scm.plm.ProductEvidence productEvidence;
     private final com.cosmetic.scm.plm.ProductStandards productStandards;
     private final ComplianceService complianceDocs;
@@ -162,6 +163,11 @@ public class GoLiveService {
         List<Partner> neverAudited = all.stream().filter(p -> p.getKind().audited() && p.isQualified() && !audited.contains(p.getId())).toList();
         c.add(neverAudited.isEmpty() ? new Check(g, "供应商审核记录", "OK", noVendors ? "还没有供应商和受托厂，导入后再检查" : "名录内的都有审核记录", "/qms?tab=audits")
                 : new Check(g, "供应商审核记录", "WARN", neverAudited.size() + " 家在合格名录内但没有审核记录：" + names(neverAudited), "/qms?tab=audits"));
+        // 名录要写到物料、质量要求和生产企业（检查要点）；只看品牌供料，工厂代采的由受托厂管
+        List<String> unlisted = approvedMaterials.bomMaterialsNotListed(com.cosmetic.scm.domain.SupplyMode.BRAND, com.cosmetic.scm.domain.ApprovedMaterialStatus.APPROVED);
+        c.add(unlisted.isEmpty() ? new Check(g, "合格物料供应商名录", "OK", "配方里由品牌供料的物料都有签批过的供应商和生产企业", "/qms?tab=approved")
+                : new Check(g, "合格物料供应商名录", "WARN", unlisted.size() + " 种品牌供料的物料没有列入名录（供应商、质量要求、生产企业），可以批量导入："
+                        + String.join("、", unlisted.stream().limit(5).toList()) + (unlisted.size() > 5 ? " 等" : ""), "/qms?tab=approved"));
         List<Partner> noContact = all.stream().filter(p -> p.getKind() == PartnerKind.CUSTOMER && (p.getContact() == null || p.getAddress() == null)).toList();
         boolean noCustomers = all.stream().noneMatch(p -> p.getKind() == PartnerKind.CUSTOMER);
         c.add(noContact.isEmpty() ? new Check(g, "客户联系方式", "OK", noCustomers ? "还没有客户，导入后再检查" : "都已填写", "/master")

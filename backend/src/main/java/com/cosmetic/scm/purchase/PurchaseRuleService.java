@@ -33,7 +33,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 页面上能改的两条采购规则：“有条件合格”的供应商能不能下单（质量安全负责人改）、采购改价的免签额度（财务或管理员改）。
+ * 页面上能改的采购规则：“有条件合格”的供应商能不能下单、没列入合格名录的来源能不能下单和放行（质量安全负责人改），
+ * 采购改价的免签额度（财务或管理员改）。
  * 修改都要输入签批密码、写原因，留下改前改后的值。
  */
 @Service
@@ -55,6 +56,11 @@ public class PurchaseRuleService {
                                  @NotBlank(message = "请输入签批密码") String password) {
     }
 
+    public record ListedSourceReq(@NotNull(message = "请选择拦住还是只提醒") Boolean required,
+                                  @NotBlank(message = "请填写修改原因") @Size(max = 300) String reason,
+                                  @NotBlank(message = "请输入签批密码") String password) {
+    }
+
     public record RaiseFreeReq(@NotNull(message = "请选择免签方式") RaiseFreeMode mode,
                                @DecimalMin(value = "0", message = "免签额度不能为负") @Digits(integer = 12, fraction = 2, message = "免签额度最多 2 位小数") BigDecimal value,
                                @NotBlank(message = "请填写修改原因") @Size(max = 300) String reason,
@@ -66,6 +72,7 @@ public class PurchaseRuleService {
 
     /** 免签额度和它的修改记录是采购金额，没有权限的为 null。 */
     public record RulesView(boolean conditionalQualifies, List<ChangeView> conditionalChanges,
+                            boolean requireListedSource, List<ChangeView> listedSourceChanges,
                             RaiseFreeMode raiseFreeMode, BigDecimal raiseFreeValue, String raiseFreeText, List<ChangeView> raiseFreeChanges) {
     }
 
@@ -78,6 +85,7 @@ public class PurchaseRuleService {
         PurchaseRule r = rules.current();
         boolean price = PriceAccess.allowed();
         return new RulesView(r.isConditionalQualifies(), history(PurchaseRuleChange.CONDITIONAL),
+                r.isRequireListedSource(), history(PurchaseRuleChange.LISTED_SOURCE),
                 price ? r.getRaiseFreeMode() : null, price ? r.getRaiseFreeValue() : null, price ? text(r) : null,
                 price ? history(PurchaseRuleChange.RAISE_FREE) : null);
     }
@@ -127,6 +135,23 @@ public class PurchaseRuleService {
                     + "，最近一次审核是有条件合格，规则改成“" + after + "”", reason);
         }
         return out;
+    }
+
+    /** 没列入合格物料供应商名录的来源（供应商 × 物料 × 生产企业），下单和检验放行是拦住还是只提醒。 */
+    @Transactional
+    @LocksFirst
+    public RulesView setListedSource(ListedSourceReq req) {
+        PurchaseRule r = rules.lockCurrent();
+        AppUser signer = signature.verify(req.password());
+        if (r.isRequireListedSource() == req.required()) {
+            throw new BizException("现在已经是“" + listedText(req.required()) + "”，没有变化");
+        }
+        r.setRequireListedSource(req.required());
+        rules.save(r);
+        String reason = req.reason().trim();
+        record(PurchaseRuleChange.LISTED_SOURCE, listedText(!req.required()), listedText(req.required()), reason, signer);
+        audit.log("修改采购规则", "没列入合格名录的来源", listedText(!req.required()) + " → " + listedText(req.required()) + "，签批人 " + signer.getDisplayName(), reason);
+        return view();
     }
 
     @Transactional
@@ -187,6 +212,10 @@ public class PurchaseRuleService {
 
     private static String conditionalText(boolean qualifies) {
         return qualifies ? "可以下单" : "不能下单";
+    }
+
+    private static String listedText(boolean required) {
+        return required ? "不能下单和放行" : "只提醒";
     }
 
     public static String text(PurchaseRule r) {

@@ -17,7 +17,7 @@ import org.springframework.stereotype.Component;
 
 /** 总览待办：等签批的委外加工费改价申请。所有内部岗位都能看总览，文字里不写金额。 */
 @Component
-@Order(920)
+@Order(915)
 @RequiredArgsConstructor
 public class FeeChangeTodoProvider implements TodoProvider {
 

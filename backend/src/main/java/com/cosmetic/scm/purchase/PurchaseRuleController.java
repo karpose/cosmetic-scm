@@ -41,6 +41,12 @@ public class PurchaseRuleController {
         return rules.setConditional(req);
     }
 
+    @PostMapping("/listed-source")
+    @PreAuthorize("hasRole('QSO')")
+    public PurchaseRuleService.RulesView setListedSource(@Valid @RequestBody PurchaseRuleService.ListedSourceReq req) {
+        return rules.setListedSource(req);
+    }
+
     @PostMapping("/raise-free")
     @PreAuthorize("hasAnyRole('ADMIN','FINANCE')")
     public PurchaseRuleService.RulesView setRaiseFree(@Valid @RequestBody PurchaseRuleService.RaiseFreeReq req) {
