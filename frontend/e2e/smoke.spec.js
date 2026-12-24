@@ -624,7 +624,7 @@ test('备案资料：送审、退回整改、审核通过才能登记提交；�
     await login(page, 'qso1')
     await page.goto('/formulas?tab=filings')
     await row.getByRole('button', { name: '审核' }).click()
-    await expect(dt).toContainText('请看附件里的检验报告')
+    await expect(dt).toContainText('微生物与理化检验：没有登记报告')
     for (const g of await dt.getByRole('radiogroup').all()) await g.locator('.el-radio-button').filter({ hasText: '符合' }).click()
     if (fix) {
       await dt.getByRole('radiogroup', { name: '产品标签审核结果' }).locator('.el-radio-button').filter({ hasText: '要整改' }).click()
