@@ -135,6 +135,8 @@
       <el-tab-pane label="年度报告" name="annual" lazy><AnnualReportPane /></el-tab-pane>
       <el-tab-pane label="生产一致性审核" name="consistency" lazy><ConsistencyPane /></el-tab-pane>
 
+      <el-tab-pane v-if="canSee" label="成本试算" name="cost" lazy><FormulaTrialPane :rd="rd" :versions="versions" :can-edit="canEdit" @draft="openFromTrial" /></el-tab-pane>
+
       <!-- ================= 工艺路线 ================= -->
       <el-tab-pane label="工艺路线" name="routing">
         <el-card shadow="never">
@@ -203,15 +205,16 @@
     </el-tabs>
 
     <!-- 配方草稿 -->
-    <el-dialog v-model="dr.visible" :title="dr.id ? `修改配方变更：${dr.fgName}` : `发起配方变更：${dr.fgName}`" width="780px">
+    <el-dialog v-model="dr.visible" :title="`${dr.first ? '录入首版配方' : dr.id ? '修改配方变更' : '发起配方变更'}：${dr.fgName}`" width="780px">
       <el-form label-position="top" @submit.prevent>
-        <el-form-item v-if="!dr.id" :label="dr.changeRequired ? '关联的变更（必选）' : '关联的变更（选填）'">
+        <p v-if="dr.first" class="muted small" style="margin-top:0">包材在这里补上。保存后由质量安全负责人签批，签批后才生效、才能下生产单。</p>
+        <el-form-item v-if="!dr.id && !dr.first" :label="dr.changeRequired ? '关联的变更（必选）' : '关联的变更（选填）'">
           <el-select id="dr-change" v-model="dr.changeId" clearable :placeholder="dr.options ? (dr.options.length ? '选择实施中的配方或原料变更' : '没有实施中的配方或原料变更') : '正在读取…'" style="width:100%">
             <el-option v-for="o in dr.options || []" :key="o.id" :value="o.id" :label="`${o.changeNo} ${o.title}（${o.changeTypeLabel}）`" />
           </el-select>
           <p v-if="dr.changeRequired && dr.options && !dr.options.length" class="small bad" style="margin:4px 0 0">要先到“变更控制”提出配方变更并批准。</p>
         </el-form-item>
-        <el-form-item label="变更内容和原因"><el-input id="dr-note" v-model="dr.changeNote" type="textarea" :rows="2" maxlength="500" show-word-limit /></el-form-item>
+        <el-form-item v-if="!dr.first" label="变更内容和原因"><el-input id="dr-note" v-model="dr.changeNote" type="textarea" :rows="2" maxlength="500" show-word-limit /></el-form-item>
         <p v-if="dr.locked" class="muted small">这个版本的备案已提交或完成，配方行不能改。</p>
         <div v-for="(l, i) in dr.lines" :key="i" class="bom-row">
           <el-select aria-label="物料" :disabled="dr.locked" v-model="l.itemId" placeholder="选择物料" filterable @change="check">
@@ -225,10 +228,11 @@
         <div class="checks">
           <div v-for="c in dr.problems" :key="c.itemId" class="small bad">{{ c.itemName }}：{{ c.checkMessage }}</div>
         </div>
+        <FormulaCost v-if="dr.visible" :fg-item-id="dr.fgItemId" :lines="dr.lines" />
       </el-form>
       <template #footer>
         <el-button @click="dr.visible = false">取消</el-button>
-        <el-button type="primary" :loading="dr.saving" :disabled="dr.problems.length > 0 || (!dr.id && !dr.options)" @click="saveDraft">保存草稿</el-button>
+        <el-button type="primary" :loading="dr.saving" :disabled="dr.problems.length > 0 || (!dr.id && !dr.first && !dr.options)" @click="saveDraft">{{ dr.first ? '保存首版配方' : '保存草稿' }}</el-button>
       </template>
     </el-dialog>
 
@@ -323,6 +327,8 @@ import AnnualReportPane from '../components/AnnualReportPane.vue'
 import ConsistencyPane from '../components/ConsistencyPane.vue'
 import ExportButton from '../components/ExportButton.vue'
 import FilingFormDialog from '../components/FilingFormDialog.vue'
+import FormulaCost from '../components/FormulaCost.vue'
+import FormulaTrialPane from '../components/FormulaTrialPane.vue'
 import FilingReviewDialog from '../components/FilingReviewDialog.vue'
 import ListPager from '../components/ListPager.vue'
 import LoadError from '../components/LoadError.vue'
@@ -341,7 +347,7 @@ const NEXT = { REVIEWING: '审核', REJECTED: '整改', APPROVED: '登记提交'
 const auth = useAuth()
 const route = useRoute()
 const rd = useRefData()
-const tab = ref(['filings', 'annual', 'consistency', 'routing'].includes(route.query.tab) ? route.query.tab : 'versions')
+const tab = ref(['filings', 'annual', 'consistency', 'routing', ...(auth.canSeeFormula() ? ['cost'] : [])].includes(route.query.tab) ? route.query.tab : 'versions')
 const canEdit = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA'))
 const canFile = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA', 'QA', 'QSO'))
 const canRoute = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA', 'PRODUCTION'))
@@ -386,17 +392,19 @@ const loader = useLoader(async () => {
 const load = () => loader.run()
 
 // ---------- 配方草稿 ----------
-const dr = reactive({ visible: false, saving: false, id: null, locked: false, fgItemId: null, fgName: '', changeNote: '', lines: [], problems: [], changeId: null, options: null, changeRequired: false })
+const dr = reactive({ visible: false, saving: false, id: null, first: false, locked: false, fgItemId: null, fgName: '', changeNote: '', lines: [], problems: [], changeId: null, options: null, changeRequired: false })
 const optionsReq = latestOnly()
-function openDraft(p, v) {
+// 成本试算里的配方：已有生效配方的发起变更，没有的录入首版
+const openFromTrial = ({ fg, first, lines }) => openDraft({ fgItemId: fg.id, fgName: fg.name, versions: [] }, null, { first, lines })
+function openDraft(p, v, trial) {
   const source = v || p.versions.find((x) => x.status === 'EFFECTIVE')
   Object.assign(dr, {
-    visible: true, id: v?.id ?? null, locked: !!v?.filingLocked, fgItemId: p.fgItemId, fgName: p.fgName, changeNote: v?.changeNote ?? '', problems: [], changeId: null, options: null, changeRequired: false,
-    lines: (source?.lines || []).map((l) => ({ itemId: l.itemId, qtyPer: Number(l.qtyPer), supplyMode: l.supplyMode }))
+    visible: true, id: v?.id ?? null, first: !!trial?.first, locked: !!v?.filingLocked, fgItemId: p.fgItemId, fgName: p.fgName, changeNote: v?.changeNote ?? '', problems: [], changeId: null, options: null, changeRequired: false,
+    lines: (trial?.lines || source?.lines || []).map((l) => ({ itemId: l.itemId, qtyPer: Number(l.qtyPer), supplyMode: l.supplyMode }))
   })
   check()
   // 新草稿才能关联变更；可选的变更读完之前不能保存，否则开关打开时一定报错
-  if (!dr.id) loadChangeOptions()
+  if (!dr.id && !dr.first) loadChangeOptions()
 }
 async function loadChangeOptions() {
   const current = optionsReq()
@@ -427,9 +435,10 @@ async function saveDraft() {
   if (!dr.id && dr.changeRequired && !dr.changeId) return ElMessage.warning('请选择关联的变更')
   dr.saving = true
   try {
-    if (dr.id) await http.put(`/plm/versions/${dr.id}`, body)
+    if (dr.first) await http.put(`/boms/${dr.fgItemId}`, { lines: body.lines })
+    else if (dr.id) await http.put(`/plm/versions/${dr.id}`, body)
     else await http.post(`/plm/formulas/${dr.fgItemId}/draft`, body)
-    ElMessage.success('草稿已保存，确认后提交签批')
+    ElMessage.success(dr.first ? '首版配方已保存，等待质量安全负责人签批' : '草稿已保存，确认后提交签批')
     dr.visible = false
     load()
   } finally {
@@ -614,6 +623,7 @@ onMounted(() => {
 .warn { color: var(--el-color-warning); }
 .bad { color: var(--el-color-danger); }
 .bom-row { display: grid; grid-template-columns: minmax(0, 1fr) 130px 110px auto; gap: 8px; margin-bottom: 8px; }
+.bom-row .el-input-number { width: 100%; }
 .checks { margin-top: 8px; display: grid; gap: 4px; }
 .step { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 10px; padding: 10px 0; border-top: 1px solid var(--lg-stroke); }
 .step:first-child { border-top: 0; padding-top: 0; }
