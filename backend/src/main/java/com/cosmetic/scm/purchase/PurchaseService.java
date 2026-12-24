@@ -35,6 +35,7 @@ import com.cosmetic.scm.domain.ShipmentStatus;
 import com.cosmetic.scm.domain.SourceType;
 import com.cosmetic.scm.domain.TxnType;
 import com.cosmetic.scm.domain.WarehouseKind;
+import com.cosmetic.scm.domain.rules.OverReceiptRule;
 import com.cosmetic.scm.domain.rules.ShelfLife;
 import com.cosmetic.scm.inventory.Batch;
 import com.cosmetic.scm.inventory.InventoryService;
@@ -73,6 +74,8 @@ public class PurchaseService {
     private final com.cosmetic.scm.approvedlist.ApprovedSources approvedSources;
     private final PoApprovals approvals;
     private final PoChangeRepository poChanges;
+    private final PurchaseRuleRepository rules;
+    private final ReceiptCheckService receiptChecks;
 
     /** makerName：要哪家企业生产的，选填；没填、名录里只有一家时用那一家。 */
     public record PoLineReq(@NotNull Long itemId, @NotNull @Positive @Qty BigDecimal qty,
@@ -104,17 +107,22 @@ public class PurchaseService {
         }
     }
 
-    /** makerName：包装标签上的生产企业。没填的收进待检，放行前由质量部门补登。 */
+    /** makerName：包装标签上的生产企业。没填的收进待检，放行前由质量部门补登。check：来料验收，没填的放行前补登。 */
     public record ReceiveLineReq(@NotNull Long poLineId,
                                  @NotNull @Positive @Qty BigDecimal qty,
                                  @NotBlank(message = "请填写供应商批号") @Size(max = 60) String extBatchNo,
                                  LocalDate mfgDate,
                                  LocalDate expDate,
                                  @NotNull Long warehouseId,
-                                 @Size(max = 100, message = "生产企业名称最多 100 字") String makerName) {
+                                 @Size(max = 100, message = "生产企业名称最多 100 字") String makerName,
+                                 @Valid ReceiptCheckService.CheckReq check) {
         public ReceiveLineReq(Long poLineId, BigDecimal qty, String extBatchNo, LocalDate mfgDate, LocalDate expDate, Long warehouseId) {
-            this(poLineId, qty, extBatchNo, mfgDate, expDate, warehouseId, null);
+            this(poLineId, qty, extBatchNo, mfgDate, expDate, warehouseId, null, null);
         }
+    }
+
+    /** max：这次最多能收多少；overPct：允许超收的百分比。 */
+    public record ReceiptLimit(Long poLineId, BigDecimal max, BigDecimal overPct) {
     }
 
     /** shipmentId：按哪张送货通知收的货，选填。 */
@@ -502,6 +510,9 @@ public class PurchaseService {
                 .collect(Collectors.toMap(PoLine::getId, l -> l));
         List<String> made = new ArrayList<>();
         List<Received> received = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
+        List<String> unchecked = new ArrayList<>();
+        PurchaseRule rule = rules.current();
         var listed = approvedSources.ofSuppliers(List.of(po.getSupplierId()));
         for (ReceiveLineReq r : req.lines()) {
             PoLine line = lineMap.get(r.poLineId());
@@ -509,8 +520,12 @@ public class PurchaseService {
                 throw new BizException("收货行不属于采购单 " + po.getPoNo());
             }
             Item item = lookup.item(line.getItemId());
-            if (r.qty().compareTo(line.remaining()) > 0) {
-                throw new BizException(item.getName() + " 本次收货 " + plain(r.qty()) + " 超过未收数量 " + plain(line.remaining()));
+            BigDecimal overPct = rule.overReceiptPct(item.getItemType());
+            BigDecimal max = OverReceiptRule.receivable(line.getQty(), line.getReceivedQty(), overPct);
+            if (r.qty().compareTo(max) > 0) {
+                throw new BizException(item.getName() + " 本次收货 " + plain(r.qty()) + " 超过未收数量 " + plain(line.remaining())
+                        + (overPct.signum() > 0 ? "，允许超收 " + plain(overPct) + "%，最多能收 " + plain(max) : "")
+                        + "。多出来的请退回供应商，要留下的先由采购改采购单数量");
             }
             Warehouse wh = lookup.warehouse(r.warehouseId());
             if (wh.getKind() != WarehouseKind.OWN) {
@@ -548,7 +563,19 @@ public class PurchaseService {
                     attachmentService.linkShipmentCoaToBatch(sl.getCoaAttachmentId(), b.getId(), sl.getCoaNo());
                 }
             }
+            if (r.check() != null) {
+                ReceiptCheck check = receiptChecks.save(b, item, r.check());
+                if (check.status() == com.cosmetic.scm.domain.rules.ReceiptCheckRule.Status.ISSUE) {
+                    notes.add(item.getName() + " 来料验收：" + ReceiptCheckService.describe(check, item));
+                }
+            } else {
+                unchecked.add(batchNo);
+            }
             line.setReceivedQty(line.getReceivedQty().add(r.qty()));
+            if (line.getReceivedQty().compareTo(line.getQty()) > 0) {
+                notes.add(item.getName() + " 订购 " + plain(line.getQty()) + "，累计收货 " + plain(line.getReceivedQty()) + "，超收 "
+                        + plain(line.getReceivedQty().subtract(line.getQty())) + "，在允许的 " + plain(overPct) + "% 以内");
+            }
             lines.save(line);
             made.add(batchNo);
         }
@@ -566,9 +593,25 @@ public class PurchaseService {
         }
         List<String> warnings = receiptWarnings(po, received.stream().map(Received::item).distinct().toList());
         warnings.addAll(sourceWarnings(po, received, listed));
+        warnings.addAll(notes);
+        if (!unchecked.isEmpty()) {
+            warnings.add("还没登记来料验收 " + String.join("、", unchecked));
+        }
         audit.log("采购收货", po.getPoNo(), "生成待检批次 " + String.join("、", made)
                 + (warnings.isEmpty() ? "" : "。收货时提醒：" + String.join("；", warnings)));
         return made;
+    }
+
+    @Transactional(readOnly = true)
+    public List<ReceiptLimit> receiptLimits(Long poId) {
+        if (!orders.existsById(poId)) {
+            throw BizException.notFound("采购单");
+        }
+        PurchaseRule rule = rules.current();
+        return lines.findByPoIdOrderByLineNo(poId).stream().map(l -> {
+            BigDecimal pct = rule.overReceiptPct(lookup.item(l.getItemId()).getItemType());
+            return new ReceiptLimit(l.getId(), OverReceiptRule.receivable(l.getQty(), l.getReceivedQty(), pct), pct);
+        }).toList();
     }
 
     /** 下单以后供应商或物料的状态变了，收货时提醒。货已经到了，照常收进待检，能不能用由质量部判断。 */

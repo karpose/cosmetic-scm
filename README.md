@@ -287,6 +287,7 @@ docker compose start backend
 | 偏差调查与纠正预防措施 | GMP 质量管理要求 | `DeviationService`：重大及以上的偏差未关闭不能放行；关闭须根本原因、CAPA 全部验证有效；严重偏差只有 QSO 能关闭；CAPA 验证人不能是完成人 |
 | 建立质量管理制度并受控执行 | GMP 第 54 条；检查要点附 2 第 11 项 | `DocControlService`：文件按版本由 QSO 签批，按生效日期定现行版，定期复审，纸质副本发放和回收；按岗位确认已读（`doc_ack`），需要时登记培训考核（`doc_assessment`）；文件标注对应的制度，`ProcedureCoverage` 按检查要点整理的 22 项制度算覆盖，上线检查和 GMP 自查都引用。**文件内容由企业制定，系统不内置** |
 | 合格物料供应商名录写明供应商名称、地址、联系方式，物料名称、质量要求、生产企业名称 | GMP 第 28 条第二款；检查要点附 2 第 12 项 | V88 迁移。`ApprovedMaterialService`：按供应商 × 物料 × 生产企业登记，质量安全负责人签批，内容变了重新登记，移出留原因；`ApprovedSources`：下单、收货、检验放行共用的核对，移出名录的不能下单，没列入的默认只提醒，“采购规则”里可以改成拦住；批次记生产企业（`batch.maker_name`），放行时的核对结果记在放行记录上，自查第 12 项按它核对；没列入的进总览和上线检查 |
+| 物料进货查验记录：票证、标签、出厂合格证明和实物、订单一致 | GMP 第 30 条第一款、第 54 条第二款；检查要点附 2 第 12 项 | V92 迁移。`ReceiptCheckService`：收货时逐批登记，没登记的检验放行前补登，更正留原因和原记录；放行时没有记录的默认只提醒，“采购规则”里可以改成不能放行，有不符的要写处理说明；当时的情况记在放行记录上，自查第 12 项按它核对。允许超收的比例在“采购规则”里设，默认不能超收 |
 | 供应商和受托厂审核评价 | GMP 第 28、48 条；检查要点附 2 第 6 项 | `SupplierAuditService`：审核签批，受托厂分别评估质量管理体系运行和生产能力（V91 迁移，`OemAuditRule`）；合格名录只跟日期最近的审核结论走（主数据和导入不能改），不合格移出名录、停止下单；下次审核到期提醒；统计近 12 个月来料拒收 |
 | 留样保存到有效期满后 6 个月 | GMP 第 18 条 | `RetainService`：放行时自动入账，领用留痕，保存期满前不能销毁 |
 | 按留样管理制度定期观察留样，记录使用期限内的质量情况；使用期限内变质及时分析原因、依法召回 | GMP 第 18、56 条；检查要点附 2 第 16 项 | `RetainObservationService`（V63 迁移）：质量部门登记观察日期、观察方面和每份留样的结果，记录只增不改、录错作废留痕；`RetainObservationRule` 按周期（`SCM_RETAIN_OBSERVE_INTERVAL_MONTHS`，默认 6 个月，按制度填）和限期使用日期算下次观察日，到期、逾期在总览提醒（`RETAIN_OBSERVE`）；使用期限内异常自动生成重大偏差挂到批次（同一份留样偏差没关的并入）；GMP 自查第 16 项核对逾期和没关的偏差。**不自动冻结、不自动召回，由质量部门调查偏差后决定** |
@@ -421,7 +422,8 @@ scripts/               依赖漏洞扫描（dep-scan.py）、业务流程架构�
 | 登记寄存仓损耗、整批报废 | QA、QSO（需签批） |
 | 委外加工费 | ADMIN、PURCHASE、FINANCE；往上改、超过免签额度的由另一位 ADMIN、PURCHASE、FINANCE 签批后生效 |
 | 改采购单价 | ADMIN、PURCHASE；高于定标价或协议价、超过免签额度的由另一位 ADMIN、PURCHASE、FINANCE 签批后生效 |
-| 采购规则 `/api/purchase-rules` | 查看 ADMIN、PURCHASE、FINANCE、QA、QSO（免签额度、审批线仅 ADMIN、PURCHASE、FINANCE）；“有条件合格”能否下单、没列入合格名录的来源拦不拦仅 QSO 改，改价免签额度和采购单审批线 ADMIN、FINANCE 改（都需签批） |
+| 采购规则 `/api/purchase-rules` | 查看 ADMIN、PURCHASE、FINANCE、QA、QSO（免签额度、审批线仅 ADMIN、PURCHASE、FINANCE）；“有条件合格”能否下单、没列入合格名录的来源、没有来料验收记录的拦不拦仅 QSO 改，改价免签额度、采购单审批线和允许超收的比例 ADMIN、FINANCE 改（都需签批） |
+| 来料验收 `/api/receipt-checks` | 内部岗位可查；登记、更正 ADMIN、PURCHASE、WAREHOUSE、QA、QSO（只限待检批次，更正要写原因） |
 | 合格物料供应商名录 `/api/approved-materials` | 内部岗位可查；登记和导入 ADMIN、MASTER_DATA、PURCHASE、QA、QSO；签批、退回、移出仅 QSO（签批、移出需签批密码，签批人不能是登记人）；补登待检批次的生产企业 WAREHOUSE、QA、QSO |
 | 凭回签单代供应商、受托厂确认对账 | ADMIN、PURCHASE（需签批，对方没有启用的门户账号时） |
 | 撤回对账单审批 | ADMIN、FINANCE（需签批，付款前） |

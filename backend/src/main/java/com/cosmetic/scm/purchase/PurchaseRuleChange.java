@@ -29,6 +29,12 @@ public class PurchaseRuleChange {
     /** 采购单审批线，含金额。 */
     public static final String PO_APPROVAL = "PO_APPROVAL";
 
+    /** 没有来料验收记录的能不能检验放行。 */
+    public static final String RECEIPT_CHECK = "RECEIPT_CHECK";
+
+    /** 允许超收的比例。 */
+    public static final String OVER_RECEIPT = "OVER_RECEIPT";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;

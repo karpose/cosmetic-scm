@@ -238,6 +238,9 @@ test('采购下单，仓库收货，质量放行', async ({ page }) => {
     await e.fill('2026-10-01')
     await e.press('Enter')
   }
+  // 来料验收逐项登记；国产原料没有进口检验检疫证明，包材没有这一项
+  for (const e of await d.getByRole('button', { name: '其余各项都符合' }).all()) await e.click()
+  await d.getByText('不适用', { exact: true }).click()
   await d.getByRole('button', { name: '确认收货' }).click()
   await toast(page, '已收货')
 

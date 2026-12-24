@@ -35,6 +35,30 @@
         <PurchaseRuleHistory :rows="data.listedSourceChanges" />
       </el-card>
 
+      <el-card shadow="never">
+        <template #header>
+          <div class="head">
+            <b>没有来料验收记录的物料能不能放行</b>
+            <el-button v-if="canConditional" size="small" @click="openReceiptCheck">{{ data.requireReceiptCheck ? '改为只提醒' : '改为不能放行' }}</el-button>
+          </div>
+        </template>
+        <p class="now">现在：<b>{{ data.requireReceiptCheck ? '不能检验放行' : '只提醒' }}</b></p>
+        <p class="muted small">采购来的每批物料都要登记来料验收（送货票证、标签、出厂合格证明、外包装）。验收有不符的不看这条设置，放行时一律要写处理说明。{{ canConditional ? '' : '由质量安全负责人修改。' }}</p>
+        <PurchaseRuleHistory :rows="data.receiptCheckChanges" />
+      </el-card>
+
+      <el-card shadow="never">
+        <template #header>
+          <div class="head">
+            <b>允许超收多少</b>
+            <el-button v-if="canRaiseFree" size="small" @click="openOver">修改超收比例</el-button>
+          </div>
+        </template>
+        <p class="now">现在：<b>{{ data.overReceiptText }}</b></p>
+        <p class="muted small">按采购单每一行的订购数量算，分几次收的累加。超收的部分对账时按实收数量结算。超过比例的不能收，要留下的先由采购改采购单数量。{{ canRaiseFree ? '' : '由财务或管理员修改。' }}</p>
+        <PurchaseRuleHistory :rows="data.overReceiptChanges" />
+      </el-card>
+
       <el-card v-if="data.raiseFreeMode" shadow="never">
         <template #header>
           <div class="head">
@@ -59,6 +83,31 @@
         <PurchaseRuleHistory :rows="data.approvalChanges" />
       </el-card>
     </template>
+
+    <el-dialog v-model="rc.visible" :title="rc.required ? '改为：没有验收记录的不能放行' : '改为：没有验收记录的只提醒'" width="560px">
+      <p v-if="rc.required" class="muted small" style="margin-top:0">签批后，已收货、还在待检的批次也要先补登验收记录才能放行，在“采购入库 → 来料验收”里补登。判不合格不受限制。</p>
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="修改原因"><el-input id="rc-rule-reason" v-model="rc.reason" type="textarea" :rows="2" maxlength="300" /></el-form-item>
+        <el-form-item label="签批密码"><el-input id="rc-rule-password" v-model="rc.password" type="password" show-password autocomplete="current-password" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="rc.visible = false">取消</el-button>
+        <el-button type="primary" :loading="rc.saving" @click="submitReceiptCheck">签批修改</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="ov.visible" title="修改超收比例" width="560px">
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="包材最多超收（%，填 0 不能超收）"><el-input-number id="ov-pk" v-model="ov.pkPct" :min="0" :max="100" :precision="2" :controls="false" style="width:100%" /></el-form-item>
+        <el-form-item label="原料最多超收（%，填 0 不能超收）"><el-input-number id="ov-rm" v-model="ov.rmPct" :min="0" :max="100" :precision="2" :controls="false" style="width:100%" /></el-form-item>
+        <el-form-item label="修改原因"><el-input id="ov-reason" v-model="ov.reason" type="textarea" :rows="2" maxlength="300" /></el-form-item>
+        <el-form-item label="签批密码"><el-input id="ov-password" v-model="ov.password" type="password" show-password autocomplete="current-password" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="ov.visible = false">取消</el-button>
+        <el-button type="primary" :loading="ov.saving" @click="submitOver">签批修改</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="ap.visible" title="修改采购单审批线" width="560px">
       <el-form label-position="top" @submit.prevent>
@@ -225,6 +274,41 @@ async function submitRaiseFree() {
     rf.visible = false
   } finally {
     rf.saving = false
+  }
+}
+
+const rc = reactive({ visible: false, saving: false, required: true, reason: '', password: '' })
+function openReceiptCheck() {
+  Object.assign(rc, { visible: true, saving: false, required: !data.value.requireReceiptCheck, reason: '', password: '' })
+}
+async function submitReceiptCheck() {
+  if (!rc.reason.trim() || !rc.password) return ElMessage.warning('请填写修改原因和签批密码')
+  rc.saving = true
+  try {
+    const { required, reason, password } = rc
+    data.value = await http.post('/purchase-rules/receipt-check', { required, reason, password })
+    ElMessage.success(required ? '已改为不能放行' : '已改为只提醒')
+    rc.visible = false
+  } finally {
+    rc.saving = false
+  }
+}
+
+const ov = reactive({ visible: false, saving: false, rmPct: 0, pkPct: 0, reason: '', password: '' })
+function openOver() {
+  Object.assign(ov, { visible: true, saving: false, rmPct: data.value.overReceiptRmPct, pkPct: data.value.overReceiptPkPct, reason: '', password: '' })
+}
+async function submitOver() {
+  if (ov.rmPct == null || ov.pkPct == null) return ElMessage.warning('请填写超收比例，不能超收的填 0')
+  if (!ov.reason.trim() || !ov.password) return ElMessage.warning('请填写修改原因和签批密码')
+  ov.saving = true
+  try {
+    const { rmPct, pkPct, reason, password } = ov
+    data.value = await http.post('/purchase-rules/over-receipt', { rmPct, pkPct, reason, password })
+    ElMessage.success('超收比例已修改')
+    ov.visible = false
+  } finally {
+    ov.saving = false
   }
 }
 

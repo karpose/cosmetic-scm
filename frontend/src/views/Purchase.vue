@@ -7,6 +7,7 @@
       </div>
       <div class="toolbar">
         <ExportButton v-if="tab === 'expedite'" report="purchase-expedite" label="导出催货清单" />
+        <ExportButton v-else-if="tab === 'receipts'" report="receipt-checks" label="导出验收记录" />
         <ExportButton v-else report="purchases" />
         <el-button v-if="canSeePrice" @click="openPriceList">供应商协议价</el-button>
         <el-button v-if="canCreate" type="primary" @click="openCreate">新建采购单</el-button>
@@ -74,9 +75,11 @@
     <el-tabs v-model="tab" class="seg">
       <el-tab-pane label="采购单列表" name="orders" />
       <el-tab-pane :label="`在途催货看板（${urgentExpediteCount} 项紧急）`" name="expedite" />
+      <el-tab-pane label="来料验收" name="receipts" />
     </el-tabs>
 
-    <el-card v-if="tab === 'expedite'" shadow="never" body-style="padding:0 0 8px">
+    <ReceiptCheckPane v-if="tab === 'receipts'" ref="receiptPane" :narrow="narrow" />
+    <el-card v-else-if="tab === 'expedite'" shadow="never" body-style="padding:0 0 8px">
       <template #header>
         <div class="filters">
           <el-input v-model="et.keyword.value" placeholder="搜索单号、供应商、物料" clearable />
@@ -259,17 +262,19 @@
           <el-option v-for="s in recv.shipments" :key="s.id" :value="s.id" :label="`${s.shipmentNo} · 发货 ${s.shipDate}${s.note ? ' · ' + s.note : ''}`" />
         </el-select>
       </el-form-item>
+      <el-form-item v-if="receiveLines.length" label="送货单号（选填）" label-position="top"><el-input id="rv-delivery" v-model="recv.deliveryNo" maxlength="60" /></el-form-item>
       <p v-if="!receiveLines.length" class="muted small">该通知的物料已收齐，请选择其他通知或手工收货。</p>
       <el-card v-for="l in receiveLines" :key="l.poLineId" shadow="never" style="margin-bottom:12px">
         <div style="margin-bottom:8px">
-          <b>{{ l.itemName }}</b> <span class="muted small">{{ l.itemCode }} · 未收 {{ fmtQty(l.remaining) }} {{ l.unit }}{{ l.shelfMonths ? ` · 保质期 ${l.shelfMonths} 个月` : '' }}</span>
+          <b>{{ l.itemName }}</b> <span class="muted small">{{ l.itemCode }} · 未收 {{ fmtQty(l.remaining) }} {{ l.unit }}{{ l.overPct > 0 ? `，允许超收 ${fmtQty(l.overPct)}%，最多收 ${fmtQty(l.max)}` : '' }}{{ l.shelfMonths ? ` · 保质期 ${l.shelfMonths} 个月` : '' }}</span>
           <template v-if="l.coaAttachmentId || l.coaNo">
             <el-tag v-if="l.extBatchNo.trim() === l.notifiedBatchNo" size="small" type="success" disable-transitions style="margin-left:8px">已绑定 COA{{ l.coaNo ? `：${l.coaNo}` : '' }}（收货自动挂载）</el-tag>
             <p v-else class="warn small" style="margin:4px 0 0">通知批号为 {{ l.notifiedBatchNo }}，本次不会挂载原 COA。请补传实收批次的报告。</p>
           </template>
         </div>
         <div class="form-grid">
-          <el-form-item label="本次收货数量"><el-input-number :id="`rv-qty-${l.poLineId}`" v-model="l.qty" :min="0" :max="Number(l.remaining)" :precision="4" :controls="false" style="width:100%" /></el-form-item>
+          <el-form-item label="本次收货数量"><el-input-number :id="`rv-qty-${l.poLineId}`" v-model="l.qty" :min="0" :max="l.max" :precision="4" :controls="false" style="width:100%" />
+            <p v-if="l.qty > Number(l.remaining)" class="warn small" style="margin:4px 0 0;line-height:1.4">比未收数量多 {{ fmtQty(l.qty - Number(l.remaining)) }} {{ l.unit }}，对账时按实收数量结算</p></el-form-item>
           <el-form-item label="供应商批号"><el-input :id="`rv-ext-${l.poLineId}`" v-model="l.extBatchNo" placeholder="来料标签上的批号" /></el-form-item>
           <el-form-item label="生产日期"><el-date-picker :id="`rv-mfg-${l.poLineId}`" v-model="l.mfgDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
           <el-form-item label="有效期至"><el-date-picker :id="`rv-exp-${l.poLineId}`" v-model="l.expDate" type="date" value-format="YYYY-MM-DD" placeholder="可留空" style="width:100%" /></el-form-item>
@@ -284,6 +289,11 @@
             <p v-if="recvNote(l)" class="warn small" style="margin:4px 0 0;line-height:1.4">{{ recvNote(l) }}</p>
           </el-form-item>
         </div>
+        <div class="check-head">
+          <b>来料验收</b><span class="muted small">　对照实物逐项选。现在没空可以先收货，检验放行前到“来料验收”页签补登。</span>
+          <el-button size="small" :aria-label="`${l.itemName} 其余各项都符合`" @click="restOk(l)">其余都符合</el-button>
+        </div>
+        <ReceiptCheckFields v-model="l.check" :items="checkItems(l.itemType)" :name="l.itemName" />
       </el-card>
       <AttachmentList v-if="recv.po" owner-type="PURCHASE_ORDER" :owner-id="recv.po.id" title="这张单的附件（供应商上传的 COA 也在这里）" empty-text="还没有附件" />
       <template #footer>
@@ -382,6 +392,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
 import AttachmentList from '../components/AttachmentList.vue'
 import PurchaseApprovals from '../components/PurchaseApprovals.vue'
+import ReceiptCheckFields from '../components/ReceiptCheckFields.vue'
+import ReceiptCheckPane from '../components/ReceiptCheckPane.vue'
 import PurchaseChangeDialog from '../components/PurchaseChangeDialog.vue'
 import ExportButton from '../components/ExportButton.vue'
 import ListCapHint from '../components/ListCapHint.vue'
@@ -393,6 +405,7 @@ import { useRefData } from '../utils/refdata'
 import { textMatch, usePaged } from '../utils/table'
 import { fmtQty, fmtTime, startOfBusinessDay, today } from '../utils/format'
 import { latestOnly } from '../utils/latest'
+import { checkItems, checkProblem, isBlank, newCheck } from '../utils/receiptCheck'
 import { makerKey, useSourceCheck } from '../utils/sources'
 
 const auth = useAuth()
@@ -404,6 +417,8 @@ onMounted(() => window.addEventListener('resize', onResize))
 onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 const rd = useRefData()
 const tab = ref('orders')
+const receiptPane = ref(null)
+watch(() => route.query.tab, (v) => { if (['expedite', 'receipts'].includes(v)) tab.value = v }, { immediate: true })
 const orders = ref([])
 const expedite = ref([])
 const expRisk = ref('')
@@ -465,7 +480,7 @@ async function closeOrder(row) {
 }
 
 const create = reactive({ visible: false, saving: false, supplierId: null, expectedDate: null, lines: [] })
-const recv = reactive({ visible: false, saving: false, po: null, lines: [], shipments: [], shipmentId: null, warnings: [], checking: false })
+const recv = reactive({ visible: false, saving: false, po: null, lines: [], shipments: [], shipmentId: null, warnings: [], checking: false, deliveryNo: '' })
 const selectedShipment = computed(() => recv.shipments.find((s) => s.id === recv.shipmentId))
 const receiveLines = computed(() => {
   const shipment = selectedShipment.value
@@ -624,14 +639,16 @@ async function submitCreate() {
 
 async function openReceive(po) {
   await rd.ready()
-  loadReceiptWarnings(po.id)
   const wh = rd.ownWarehouses.value[0]?.id || null
   recv.po = po
   recv.lines = po.lines.filter((l) => Number(l.remaining) > 0).map((l) => ({
     poLineId: l.id, itemName: l.itemName, itemCode: l.itemCode, unit: l.unit, shelfMonths: l.shelfMonths,
     remaining: l.remaining, qty: Number(l.remaining), extBatchNo: '', mfgDate: today(), expDate: null, warehouseId: wh,
-    itemId: l.itemId, orderedMaker: l.makerName, makerName: ''
+    itemId: l.itemId, orderedMaker: l.makerName, makerName: '',
+    itemType: l.itemType, check: newCheck(), max: Number(l.remaining), overPct: 0
   }))
+  recv.deliveryNo = ''
+  loadReceiptWarnings(po.id)
   receiving.check([po.supplierId], recv.lines.map((l) => l.itemId))
   recv.shipments = openShipments(po)
   // 只有一张通知时直接带入，多张让人选
@@ -645,9 +662,15 @@ async function loadReceiptWarnings(poId) {
   const current = latestWarnings()
   recv.warnings = []
   recv.checking = true
-  const warnings = await http.get(`/purchase-orders/${poId}/receipt-warnings`, { silent: true })
-    .catch(() => ['没能核对供应商名录和禁用物料，请先联系质量部确认再收货'])
+  const [warnings, limits] = await Promise.all([
+    http.get(`/purchase-orders/${poId}/receipt-warnings`, { silent: true }).catch(() => ['没能核对供应商名录和禁用物料，请先联系质量部确认再收货']),
+    http.get(`/purchase-orders/${poId}/receipt-limits`, { silent: true }).catch(() => [])
+  ])
   if (!current()) return
+  for (const x of limits) {
+    const l = recv.lines.find((r) => r.poLineId === x.poLineId)
+    if (l) Object.assign(l, { max: Number(x.max), overPct: Number(x.overPct) })
+  }
   recv.warnings = warnings
   recv.checking = false
 }
@@ -665,18 +688,31 @@ function applyShipment() {
   }
 }
 
+// 还没选的都选符合；进口检验检疫适不适用要自己选
+function restOk(l) {
+  for (const i of checkItems(l.itemType)) if (i.item !== 'IMPORT' && !l.check.results[i.item]) l.check.results[i.item] = 'OK'
+}
+
 async function submitReceive() {
   const lines = receiveLines.value.filter((l) => l.qty > 0)
   if (!lines.length) return ElMessage.warning('没有填写收货数量')
   if (lines.some((l) => !l.extBatchNo.trim())) return ElMessage.warning('请填写每一行的供应商批号')
+  // 一项都没选的先收货，之后补登；选了一部分的要选完
+  const unfinished = lines.find((l) => !isBlank(l.check) && checkProblem(l.check, l.itemType))
+  if (unfinished) return ElMessage.warning(`${unfinished.itemName}：${checkProblem(unfinished.check, unfinished.itemType)}`)
   recv.saving = true
   try {
     const res = await http.post(`/purchase-orders/${recv.po.id}/receipts`, {
       shipmentId: recv.shipmentId,
-      lines: lines.map(({ poLineId, qty, extBatchNo, mfgDate, expDate, warehouseId, makerName }) => ({ poLineId, qty, extBatchNo, mfgDate, expDate, warehouseId, makerName: makerName.trim() || null }))
+      lines: lines.map(({ poLineId, qty, extBatchNo, mfgDate, expDate, warehouseId, makerName, check }) => ({
+        poLineId, qty, extBatchNo, mfgDate, expDate, warehouseId, makerName: makerName.trim() || null,
+        check: isBlank(check) ? null : { ...check, deliveryNo: recv.deliveryNo }
+      }))
     })
-    ElMessage.success(`已收货，生成待检批次 ${res.batchNos.join('、')}`)
+    const later = lines.filter((l) => isBlank(l.check)).length
+    ElMessage.success(`已收货，生成待检批次 ${res.batchNos.join('、')}${later ? `。还有 ${later} 批没登记来料验收，检验放行前请补登` : ''}`)
     recv.visible = false
+    receiptPane.value?.load()
     load()
   } finally {
     recv.saving = false
@@ -744,6 +780,8 @@ async function deactivatePrice(row) {
 .price-row { grid-column: 1 / -1; display: grid; grid-template-columns: 2fr 1fr; gap: 8px; margin-bottom: 8px; }
 .maker-row { grid-column: 1 / -1; margin-bottom: 8px; }
 .maker-row p { margin: 4px 0 0; }
+.check-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 4px 0; }
+.check-head .el-button { margin-left: auto; }
 .warn { color: var(--el-color-warning); }
 .late { color: var(--el-color-danger); font-weight: 600; }
 .receipt-detail dt { margin-top: 12px; font-weight: 600; }
