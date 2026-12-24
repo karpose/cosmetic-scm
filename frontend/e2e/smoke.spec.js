@@ -5401,7 +5401,16 @@ test('放行凭据和合同条款：受托厂审核分开体系和产能、放�
   // 上市放行：委托生产的批次没选报告文件不能签批，当场上传后自动选上
   await login(page, 'qso1')
   await page.goto('/quality')
-  const fgRow = page.locator('.el-table__row').filter({ hasText: '烟酰胺精华液' }).filter({ has: page.getByRole('button', { name: '上市放行审核' }) }).first()
+  // 前面的用例会留下没检验的批次，要取检验合格、没被拦住的那批，不能取第一行
+  const batchNo = await page.evaluate(async () => {
+    const get = (u) => fetch(`/api${u}`, { headers: { Authorization: `Bearer ${localStorage.getItem('scm_token')}` } }).then((r) => r.json())
+    for (const b of (await get('/quality/queue')).pendingRelease.filter((x) => x.itemName.includes('烟酰胺精华液'))) {
+      if (!(await get(`/quality/batches/${b.id}/inspections`)).blocker) return b.batchNo
+    }
+    return null
+  })
+  expect(batchNo).toBeTruthy()
+  const fgRow = page.locator('.el-table__row').filter({ hasText: batchNo }).filter({ has: page.getByRole('button', { name: '上市放行审核' }) }).first()
   await fgRow.getByRole('button', { name: '上市放行审核' }).click()
   const rel = dialog(page, '成品上市放行')
   await expect(rel.getByText('委托生产的批次至少选一份')).toBeVisible()
