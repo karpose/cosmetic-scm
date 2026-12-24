@@ -30,7 +30,9 @@ public class SupplierSteps {
         AppUser qa = new AppUser();
         qa.setUsername("qa1");
         qa.setDisplayName("质量部");
+        // 受托厂要分别填体系和产能；供应商填了也不保存
         audits.create(new SupplierAuditService.AuditReq(partnerId, on, AuditType.ROUTINE, null, result,
-                result == AuditResult.PASS ? null : "测试发现的问题", "测试审核员", on.plusYears(1), "不校验"), qa);
+                result == AuditResult.PASS ? null : "测试发现的问题", "测试审核员", on.plusYears(1), "不校验",
+                result, "测试：体系评估", result, "测试：产能评估"), qa);
     }
 }

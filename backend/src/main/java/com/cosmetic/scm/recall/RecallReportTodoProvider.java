@@ -44,7 +44,7 @@ public class RecallReportTodoProvider implements TodoProvider {
         }
         for (RecallService.PendingAck a : recalls.pendingAcks()) {
             todos.add(new Todo("RECALL_STOP_ACK", "受托厂未确认停产", "bad", a.itemName(), a.order().getMoNo(),
-                    a.factoryName() + " 还没在门户确认召回 " + a.recall().getRecallNo() + " 的停产通知，请电话联系受托厂",
+                    a.factoryName() + " 还没在门户确认召回 " + a.recall().getRecallNo() + " 的停产通知；不用门户的，线下通知后在召回详情登记",
                     "/quality-events?tab=recalls"));
         }
         return todos;

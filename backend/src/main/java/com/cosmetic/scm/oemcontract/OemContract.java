@@ -5,6 +5,7 @@ import java.time.LocalDateTime;
 
 import com.cosmetic.scm.domain.ContractStatus;
 import com.cosmetic.scm.domain.ContractSupply;
+import com.cosmetic.scm.domain.RecordKeeper;
 
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -56,6 +57,17 @@ public class OemContract {
 
     /** 签批时确认的约定事项，逗号分隔。 */
     private String clauses;
+
+    /** 委托方提供物料时，进货查验记录由谁保存。V91 以前登记的为空，由质量安全负责人补充确认。 */
+    @Enumerated(EnumType.STRING)
+    private RecordKeeper recordKeeper;
+
+    /** 签批以后最近一次补充确认约定事项的说明、确认人和时间，历次在审计日志里。 */
+    private String supplementNote;
+
+    private String supplementBy;
+
+    private LocalDateTime supplementAt;
 
     @Enumerated(EnumType.STRING)
     private ContractStatus status;

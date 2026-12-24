@@ -106,7 +106,15 @@ public class RecallService {
 
     /** 停产涉及的生产单：停产生效时列出还没完成的，另列确认过停产通知的。 */
     public record StopOrderView(Long moId, String moNo, String moTypeLabel, String factoryName, String statusLabel,
-                                boolean oem, LocalDateTime ackedAt, String ackedBy, String ackNote) {
+                                boolean oem, LocalDateTime ackedAt, String ackedBy, String ackNote,
+                                com.cosmetic.scm.domain.StopNoticeMethod method, String methodLabel, String receiver, LocalDateTime notifiedAt) {
+    }
+
+    /** 登记线下停产通知。notifiedAt 是实际通知受托厂的时间。 */
+    public record StopNoticeReq(@NotNull(message = "请选择通知方式") com.cosmetic.scm.domain.StopNoticeMethod method,
+                                @NotBlank(message = "请填写受托厂接收通知的人") @Size(max = 100, message = "接收人最多 100 个字") String receiver,
+                                @NotNull(message = "请填写通知时间") LocalDateTime notifiedAt,
+                                @Size(max = 300, message = "说明最多 300 个字") String note) {
     }
 
     public record NotifyReq(@Size(max = 300) String note) {
@@ -299,6 +307,51 @@ public class RecallService {
         return single(r);
     }
 
+    /**
+     * 受托厂没有在门户确认的，质量部门登记已经线下通知停产（谁、什么时间、用什么方式通知到的）。
+     * 和门户确认一样先锁委托单（事务第一句），两边同时登记只成一条。
+     */
+    @Transactional
+    @com.cosmetic.scm.common.LocksFirst
+    public RecallView registerStopNotice(Long id, Long moId, StopNoticeReq req) {
+        com.cosmetic.scm.production.MfgOrder mo = mfgOrders.lockById(moId).orElseThrow(() -> BizException.notFound("委托单"));
+        Recall r = recalls.findById(id).orElseThrow(() -> BizException.notFound("召回"));
+        if (!r.stopActive()) {
+            throw new BizException("召回 " + r.getRecallNo() + " 没有生效中的停产，不用登记停产通知");
+        }
+        if (mo.getMoType() != com.cosmetic.scm.domain.MoType.OEM || !mo.getFgItemId().equals(r.getItemId()) || !OPEN_MO.contains(mo.getStatus())) {
+            throw new BizException(mo.getMoNo() + " 不是这次召回要停产的委托单");
+        }
+        if (req.method() == com.cosmetic.scm.domain.StopNoticeMethod.PORTAL) {
+            throw new BizException("门户确认由受托厂自己操作，这里请选择线下通知的方式");
+        }
+        LocalDateTime at = req.notifiedAt().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        // 页面只精确到分钟，发起当分钟内通知的也算
+        if (at.isBefore(r.getOpenedAt().truncatedTo(java.time.temporal.ChronoUnit.MINUTES))) {
+            throw new BizException("通知时间不能早于召回发起时间");
+        }
+        if (at.isAfter(time.now())) {
+            throw new BizException("通知时间不能晚于现在");
+        }
+        stopAcks.findByRecallIdAndMoId(r.getId(), mo.getId()).ifPresent(a -> {
+            throw new BizException(mo.getMoNo() + " 的停产通知已经登记过（" + a.getMethod().getLabel() + "）");
+        });
+        RecallStopAck a = new RecallStopAck();
+        a.setRecallId(r.getId());
+        a.setMoId(mo.getId());
+        a.setFactoryId(mo.getFactoryId());
+        a.setMethod(req.method());
+        a.setReceiver(req.receiver().trim());
+        a.setNotifiedAt(at);
+        a.setNote(blankToNull(req.note()));
+        a.setAckedBy(currentUser.usernameOrSystem());
+        a.setAckedAt(time.now());
+        stopAcks.save(a);
+        audit.log("登记线下停产通知", mo.getMoNo(), "召回 " + r.getRecallNo() + "，" + lookup.partner(mo.getFactoryId()).getName() + " " + a.getReceiver() + " 于 "
+                + at.toString().replace('T', ' ') + " 收到（" + a.getMethod().getLabel() + "）", a.getNote());
+        return single(r);
+    }
+
     /** 质量安全负责人评估后解除停产（比如确认与召回原因无关、整改已完成）。召回关闭后停产自然结束，不用解除。 */
     @Transactional
     @com.cosmetic.scm.common.LocksFirst
@@ -472,7 +525,8 @@ public class RecallService {
             Partner f = pm.get(m.getFactoryId());
             out.add(new StopOrderView(m.getId(), m.getMoNo(), m.getMoType().getLabel(), f == null ? "" : f.getName(), m.getStatus().getLabel(),
                     m.getMoType() == com.cosmetic.scm.domain.MoType.OEM, a == null ? null : a.getAckedAt(), a == null ? null : a.getAckedBy(),
-                    a == null ? null : a.getNote()));
+                    a == null ? null : a.getNote(), a == null ? null : a.getMethod(), a == null ? null : a.getMethod().getLabel(),
+                    a == null ? null : a.getReceiver(), a == null ? null : a.getNotifiedAt()));
         }
         return out;
     }

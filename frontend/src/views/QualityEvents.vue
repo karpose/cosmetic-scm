@@ -372,6 +372,21 @@
       </template>
     </el-dialog>
 
+    <!-- 登记线下停产通知 -->
+    <el-dialog v-model="sn.visible" :title="`登记线下停产通知：${sn.row?.moNo || ''}`" width="480px">
+      <p class="muted small" style="margin-top:0">{{ sn.row?.factoryName }} 没有在门户确认停产。请先联系上受托厂，再登记谁在什么时间收到通知；书面或邮件通知的，把往来文件上传到召回附件。</p>
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="通知方式"><el-select id="sn-method" v-model="sn.method" style="width:100%"><el-option v-for="m in STOP_NOTICE_METHODS" :key="m.value" :value="m.value" :label="m.label" /></el-select></el-form-item>
+        <el-form-item label="受托厂接收人"><el-input id="sn-receiver" v-model="sn.receiver" maxlength="100" placeholder="姓名和职务" /></el-form-item>
+        <el-form-item label="通知时间"><el-date-picker id="sn-at" v-model="sn.notifiedAt" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" placeholder="选择实际通知的时间" style="width:100%" /></el-form-item>
+        <el-form-item label="停产情况（选填）"><el-input id="sn-note" v-model="sn.note" maxlength="300" placeholder="如：已停线，在制品隔离" @keydown.enter.prevent="saveStopNotice" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="sn.visible = false">取消</el-button>
+        <el-button type="primary" :loading="sn.saving" @click="saveStopNotice">登记停产通知</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 召回详情 -->
     <el-drawer v-model="dr.visible" :title="dr.recall ? `召回 ${dr.recall.recallNo}` : ''" size="min(720px, 100%)">
       <template v-if="dr.recall">
@@ -418,13 +433,13 @@
             <template v-else>召回已关闭，停产已结束。</template>
           </div>
           <el-table v-if="dr.recall.stopOrders.length" :data="dr.recall.stopOrders" size="small">
-            <el-table-column label="生产单" min-width="150"><template #default="{ row }"><span class="mono">{{ row.moNo }}</span><div class="muted small">{{ row.moTypeLabel }} · {{ row.statusLabel }}</div></template></el-table-column>
-            <el-table-column prop="factoryName" label="生产方" min-width="140" />
+            <el-table-column label="生产单" :min-width="narrow ? 140 : 150"><template #default="{ row }"><span class="mono">{{ row.moNo }}</span><div class="muted small">{{ row.moTypeLabel }} · {{ row.statusLabel }}</div><div v-if="narrow" class="muted small">{{ row.factoryName }}</div></template></el-table-column>
+            <el-table-column v-if="!narrow" prop="factoryName" label="生产方" min-width="140" />
             <el-table-column label="停产通知" min-width="160">
               <template #default="{ row }">
                 <template v-if="!row.oem"><span class="muted small">自有工厂，无需确认</span></template>
-                <template v-else-if="row.ackedAt"><el-tag type="success" size="small" disable-transitions>受托厂已确认</el-tag><div class="muted small">{{ row.ackedBy }} · {{ fmtTime(row.ackedAt) }}</div><div v-if="row.ackNote" class="muted small">{{ row.ackNote }}</div></template>
-                <el-tag v-else type="warning" size="small" disable-transitions>受托厂未确认</el-tag>
+                <template v-else-if="row.ackedAt"><el-tag type="success" size="small" disable-transitions>{{ row.notifiedAt ? `已线下通知（${row.methodLabel}）` : '受托厂已确认' }}</el-tag><div v-if="row.notifiedAt" class="muted small">{{ row.receiver }} · {{ fmtTime(row.notifiedAt) }}，{{ row.ackedBy }} 登记</div><div v-else class="muted small">{{ row.ackedBy }} · {{ fmtTime(row.ackedAt) }}</div><div v-if="row.ackNote" class="muted small">{{ row.ackNote }}</div></template>
+                <template v-else><el-tag type="warning" size="small" disable-transitions>受托厂未确认</el-tag><div v-if="isQa && dr.recall.stopActive"><el-button size="small" @click="openStopNotice(row)">登记线下通知</el-button></div></template>
               </template>
             </el-table-column>
           </el-table>
@@ -498,6 +513,8 @@ import { latestOnly } from '../utils/latest'
 import { useLoader } from '../utils/loader'
 import { useRefData } from '../utils/refdata'
 import { textMatch, usePaged } from '../utils/table'
+
+const narrow = window.innerWidth < 640 // 手机上把生产方并进第一列，登记按钮不用横向滚动就能看到
 
 const auth = useAuth()
 const route = useRoute()
@@ -720,6 +737,26 @@ async function addReport() {
     load()
   } finally {
     rr.saving = false
+  }
+}
+
+// 受托厂没在门户确认的，登记线下通知停产的情况
+const sn = reactive({ visible: false, saving: false, row: null, method: 'PHONE', receiver: '', notifiedAt: '', note: '' })
+const STOP_NOTICE_METHODS = [{ value: 'PHONE', label: '电话' }, { value: 'WRITTEN', label: '书面或邮件' }, { value: 'ON_SITE', label: '当面' }]
+function openStopNotice(row) {
+  Object.assign(sn, { visible: true, saving: false, row, method: 'PHONE', receiver: '', notifiedAt: '', note: '' })
+}
+async function saveStopNotice() {
+  if (sn.saving) return
+  if (!sn.receiver.trim() || !sn.notifiedAt) return ElMessage.warning('请填写接收人和通知时间')
+  sn.saving = true
+  try {
+    dr.recall = await http.post(`/recalls/${dr.recall.id}/stop-orders/${sn.row.moId}/notice`, { method: sn.method, receiver: sn.receiver, notifiedAt: sn.notifiedAt, note: sn.note })
+    ElMessage.success('已登记停产通知')
+    sn.visible = false
+    load()
+  } finally {
+    sn.saving = false
   }
 }
 

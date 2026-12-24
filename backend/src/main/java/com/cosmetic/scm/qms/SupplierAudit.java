@@ -52,4 +52,21 @@ public class SupplierAudit {
     private String signedBy;
 
     private LocalDateTime signedAt;
+
+    /** 受托厂：质量管理体系建立和运行的评估。供应商和 V91 以前的审核为空，下同。 */
+    @Enumerated(EnumType.STRING)
+    private AuditResult systemResult;
+
+    private String systemNote;
+
+    /** 受托厂：实际生产能力的评估。 */
+    @Enumerated(EnumType.STRING)
+    private AuditResult capacityResult;
+
+    private String capacityNote;
+
+    /** 登记时往来单位上的生产许可证，之后换证不改变这次审核的记录。 */
+    private String licenseNo;
+
+    private LocalDate licenseExpiry;
 }

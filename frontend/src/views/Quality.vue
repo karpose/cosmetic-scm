@@ -252,6 +252,8 @@
       <OemQsoReview :review="rel.batch?.qsoReview" :batch-id="rel.batch?.id" :can-edit="canQc" @changed="refreshReview(rel)" />
       <LabelMakerCheck v-if="rel.batch" :key="`rel-${rel.batch.id}`" :batch-id="rel.batch.id" @loaded="(c) => { rel.label = c }" />
       <InspectionPanel v-if="rel.batch" :batch-id="rel.batch.id" :batch-no="rel.batch.batchNo" :can-record="canQc" :can-void="canRelease" @loaded="onRelPanel" />
+      <ReleaseReports v-if="rel.batch && rel.decision === 'RELEASED'" :key="`rf-${rel.batch.id}`" v-model="rel.reportFileIds" :batch-id="rel.batch.id" :can-upload="canQc"
+                      @loaded="(x) => { rel.reportRequired = x.required }" />
       <el-form label-position="top" style="margin-top:12px" @submit.prevent>
         <el-form-item label="放行检查">
           <div class="checks">
@@ -333,6 +335,7 @@ import BatchNo from '../components/BatchNo.vue'
 import AttachmentList from '../components/AttachmentList.vue'
 import ExportButton from '../components/ExportButton.vue'
 import LabelMakerCheck from '../components/LabelMakerCheck.vue'
+import ReleaseReports from '../components/ReleaseReports.vue'
 import InspectionPanel from '../components/InspectionPanel.vue'
 import { useAuth } from '../stores/auth'
 import { fmtDate, fmtQty, fmtTime } from '../utils/format'
@@ -412,7 +415,7 @@ async function loadArtwork(batch) {
 const rel = reactive({
   visible: false, saving: false, batch: null, panel: null, decision: 'RELEASED', reportNo: '', note: '', password: '',
   oemReleaseReviewed: false, inspectionPassed: false, recordsComplete: false, consistentWithFiling: false,
-  retainQty: null, retainLocation: '', retainSiteId: null, sites: [], retainWarehouseId: null, warehouses: [], label: undefined, labelNote: '', factoryProblems: []
+  retainQty: null, retainLocation: '', retainSiteId: null, sites: [], retainWarehouseId: null, warehouses: [], label: undefined, labelNote: '', factoryProblems: [], reportFileIds: [], reportRequired: false
 })
 const rej = reactive({ visible: false, saving: false, batch: null, reportNo: '', note: '', password: '' })
 const relSite = computed(() => rel.sites.find((x) => x.id === rel.retainSiteId))
@@ -496,15 +499,16 @@ async function openRelease(batch) {
     visible: true, batch, panel: null, label: undefined, labelNote: '', decision: 'RELEASED', reportNo: '', note: '', password: '',
     oemReleaseReviewed: false, inspectionPassed: false, recordsComplete: false, consistentWithFiling: false,
     retainQty: null, retainLocation: '', retainSiteId: def?.id ?? null, sites: active,
-    retainWarehouseId: warehouses.length === 1 ? warehouses[0].id : null, warehouses, factoryProblems
+    retainWarehouseId: warehouses.length === 1 ? warehouses[0].id : null, warehouses, factoryProblems, reportFileIds: [], reportRequired: false
   })
 }
 
 async function submitRelease() {
   if (!rel.note.trim() || !rel.password) return ElMessage.warning('请填写签批说明和签批密码')
+  if (rel.decision === 'RELEASED' && rel.reportRequired && !rel.reportFileIds.length) return ElMessage.warning('请勾选看过的出厂检验报告文件，还没有的先上传')
   rel.saving = true
   try {
-    const { visible, saving, batch, panel, sites, warehouses, label, factoryProblems, ...body } = rel
+    const { visible, saving, batch, panel, sites, warehouses, label, factoryProblems, reportRequired, ...body } = rel
     await http.post(`/quality/batches/${rel.batch.id}/market-release`, body)
     ElMessage.success(rel.decision === 'RELEASED' ? '已上市放行，可以出库' : '已判定不予放行')
     rel.visible = false

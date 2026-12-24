@@ -152,7 +152,8 @@ class FactoryTestItemsTest extends LabelReleaseFixture {
         assertThat(batchCheck().status()).isEqualTo(Status.OK);
         String batchNo = release(null).batchNo();
         assertThat(recordedStatus(batchNo)).isEqualTo("OK");
-        assertThat(item13().details().toString()).doesNotContain(batchNo);
+        // 这批没有选报告文件，会因此列出；出厂检验项目这一项不再列
+        assertThat(item13().details()).noneMatch(x -> x.contains(batchNo) && x.contains("出厂检验项目"));
     }
 
     @Test

@@ -30,6 +30,7 @@
               <el-table-column label="合同和成品" min-width="220">
                 <template #default="{ row }">{{ row.title }}<div class="muted small">{{ row.productNames || '—' }}</div>
                   <div v-if="row.mismatches.length" class="warn small">采购分工和 BOM 有 {{ row.mismatches.length }} 处不一致</div>
+                  <div v-if="row.missingClauses.length || row.keeperMissing" class="warn small">{{ row.missingClauses.length + (row.keeperMissing ? 1 : 0) }} 项约定还没确认</div>
                   <div v-if="row.licenseGaps.length" class="warn small">{{ row.licenseGaps.length }} 个成品超出受托厂许可项目的标注</div>
                 </template>
               </el-table-column>
@@ -110,6 +111,11 @@
             </el-select>
           </el-form-item>
         </div>
+        <el-form-item v-if="ed.rmSupply !== 'OEM' || ed.pkSupply !== 'OEM'" label="委托方提供的物料，进货查验记录由谁保存">
+          <el-select id="oc-keeper" v-model="ed.recordKeeper" placeholder="按合同约定选择" style="width:100%">
+            <el-option v-for="s in data?.recordKeepers || []" :key="s.code" :value="s.code" :label="s.label" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="其他约定（选填）"><el-input id="oc-terms" v-model="ed.otherTerms" type="textarea" :rows="2" maxlength="500" placeholder="如：受托方代采的原料须提供每批检验报告" /></el-form-item>
         <p class="muted small">系统按成品现行 BOM 的供料方式核对采购分工：约定“委托方提供”的，BOM 里应是品牌供料；“受托方采购”的应是工厂代采；“按 BOM 逐项约定”的不核对。保存后上传双方签字盖章的扫描件，再提交签批。</p>
       </el-form>
@@ -128,7 +134,7 @@
         </p>
         <p class="small"><b>期限：</b>{{ dt.row.validFrom }} 至 {{ dt.row.validTo }}，{{ dt.row.signedOn }} 签订<template v-if="dt.row.daysLeft != null">，还有 {{ dt.row.daysLeft }} 天到期</template></p>
         <p class="small"><b>成品：</b>{{ dt.row.products.map((p) => `${p.code} ${p.name}`).join('、') || '—' }}</p>
-        <p class="small"><b>采购分工：</b>原料{{ dt.row.rmSupplyLabel }}，包材{{ dt.row.pkSupplyLabel }}</p>
+        <p class="small"><b>采购分工：</b>原料{{ dt.row.rmSupplyLabel }}，包材{{ dt.row.pkSupplyLabel }}<template v-if="dt.row.recordKeeperLabel">；物料进货查验记录{{ dt.row.recordKeeperLabel }}</template></p>
         <p v-if="dt.row.otherTerms" class="small"><b>其他约定：</b>{{ dt.row.otherTerms }}</p>
         <el-alert v-if="dt.row.mismatches.length" type="warning" :closable="false" show-icon title="合同约定的物料采购分工和成品现行 BOM 不一致" style="margin-bottom:8px">
           <template #default><div v-for="(m, i) in dt.row.mismatches" :key="i" class="small">{{ m }}</div></template>
@@ -141,9 +147,31 @@
         <template v-if="dt.row.checked.length">
           <h4>签批时确认的约定事项</h4>
           <ul class="clauses small"><li v-for="c in dt.row.checked" :key="c">{{ clauseLabel(c) }}</li></ul>
+          <p v-if="dt.row.supplementBy" class="muted small">{{ dt.row.supplementBy }} {{ fmtTime(dt.row.supplementAt) }} 补充确认：{{ dt.row.supplementNote }}</p>
         </template>
+        <el-alert v-if="gapLabels.length" type="warning" :closable="false" show-icon title="这份合同还有约定没确认" style="margin-bottom:12px">
+          <template #default><div v-for="g in gapLabels" :key="g" class="small">{{ g }}</div><div class="small">请质量安全负责人对照原合同确认；原合同没写明的，签补充协议并上传扫描件后再确认。</div></template>
+        </el-alert>
         <AttachmentList owner-type="OEM_CONTRACT" :owner-id="dt.row.id" :can-upload="canEdit && ['DRAFT', 'PENDING', 'ACTIVE'].includes(dt.row.status)"
                         title="合同扫描件" empty-text="还没有上传，签批前必须上传双方签字盖章的扫描件" />
+        <template v-if="gapLabels.length && isQso">
+          <el-divider />
+          <el-form label-position="top" @submit.prevent>
+            <el-form-item v-if="dt.row.missingClauses.length" label="对照原合同或补充协议，勾选写明了的约定">
+              <el-checkbox-group v-model="sp.checked" aria-label="补充确认的约定事项" class="clause-group">
+                <el-checkbox v-for="c in dt.row.missingClauses" :key="c.code" :value="c.code">{{ c.label }}</el-checkbox>
+              </el-checkbox-group>
+            </el-form-item>
+            <el-form-item v-if="dt.row.keeperMissing" label="委托方提供的物料，进货查验记录由谁保存">
+              <el-select id="sp-keeper" v-model="sp.recordKeeper" placeholder="按合同约定选择" clearable style="width:100%">
+                <el-option v-for="s in data?.recordKeepers || []" :key="s.code" :value="s.code" :label="s.label" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="依据"><el-input id="sp-note" v-model="sp.note" maxlength="300" placeholder="如：原合同第 5 条；补充协议 HC-2026-01-B1" /></el-form-item>
+            <el-form-item label="签批密码"><el-input id="sp-pwd" v-model="sp.password" type="password" show-password autocomplete="current-password" @keydown.enter.prevent="submitSupplement" /></el-form-item>
+            <el-button type="primary" :loading="sp.saving" @click="submitSupplement">签批补充确认</el-button>
+          </el-form>
+        </template>
         <template v-if="dt.approve">
           <el-divider />
           <el-form label-position="top" @submit.prevent>
@@ -218,7 +246,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 const clauseLabel = (code) => data.value?.clauses.find((c) => c.code === code)?.label || code
 
 // 登记、修改
-const ed = reactive({ visible: false, saving: false, id: null, no: '', factoryId: null, extNo: '', title: '', signedOn: '', validFrom: '', validTo: '', productIds: [], rmSupply: '', pkSupply: '', otherTerms: '' })
+const ed = reactive({ visible: false, saving: false, id: null, no: '', factoryId: null, extNo: '', title: '', signedOn: '', validFrom: '', validTo: '', productIds: [], rmSupply: '', pkSupply: '', recordKeeper: '', otherTerms: '' })
 async function openCreate() {
   await rd.ready()
   const d = new Date(`${today()}T00:00:00`)
@@ -227,13 +255,13 @@ async function openCreate() {
   const to = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   const oems = rd.oems.value
   Object.assign(ed, { visible: true, saving: false, id: null, no: '', factoryId: oems.length === 1 ? oems[0].id : null, extNo: '', title: '委托加工合同及质量协议',
-    signedOn: today(), validFrom: today(), validTo: to, productIds: [], rmSupply: 'MIXED', pkSupply: 'MIXED', otherTerms: '' })
+    signedOn: today(), validFrom: today(), validTo: to, productIds: [], rmSupply: 'MIXED', pkSupply: 'MIXED', recordKeeper: '', otherTerms: '' })
 }
 async function openEdit(row) {
   await rd.ready()
   Object.assign(ed, { visible: true, saving: false, id: row.id, no: row.contractNo, factoryId: row.factoryId, extNo: row.extNo || '', title: row.title,
     signedOn: row.signedOn, validFrom: row.validFrom, validTo: row.validTo, productIds: row.products.map((p) => p.id), rmSupply: row.rmSupply,
-    pkSupply: row.pkSupply, otherTerms: row.otherTerms || '' })
+    pkSupply: row.pkSupply, recordKeeper: row.recordKeeper || '', otherTerms: row.otherTerms || '' })
 }
 async function submitEdit() {
   if (!ed.factoryId || !ed.title.trim() || !ed.signedOn || !ed.validFrom || !ed.validTo) return ElMessage.warning('请选择受托生产企业，填写合同名称、签订日期和期限')
@@ -241,7 +269,7 @@ async function submitEdit() {
   if (!ed.rmSupply || !ed.pkSupply) return ElMessage.warning('请选择原料、包材分别由谁采购')
   ed.saving = true
   const body = { factoryId: ed.factoryId, extNo: ed.extNo, title: ed.title, signedOn: ed.signedOn, validFrom: ed.validFrom, validTo: ed.validTo,
-    productIds: ed.productIds, rmSupply: ed.rmSupply, pkSupply: ed.pkSupply, otherTerms: ed.otherTerms }
+    productIds: ed.productIds, rmSupply: ed.rmSupply, pkSupply: ed.pkSupply, recordKeeper: ed.recordKeeper || null, otherTerms: ed.otherTerms }
   try {
     const c = ed.id ? await http.put(`/oem-contracts/${ed.id}`, body) : await http.post('/oem-contracts', body)
     ElMessage.success(ed.id ? `合同 ${c.contractNo} 已修改` : `合同 ${c.contractNo} 已登记，请上传扫描件后提交签批`)
@@ -258,6 +286,24 @@ async function submitEdit() {
 const dt = reactive({ visible: false, row: null, approve: false, checked: [], password: '', saving: false })
 function openDetail(row, approve = false) {
   Object.assign(dt, { visible: true, row, approve: approve && isQso.value && row.status === 'PENDING', checked: [], password: '', saving: false })
+  Object.assign(sp, { checked: [], recordKeeper: '', note: '', password: '', saving: false })
+}
+// 已签批的合同补充确认约定事项
+const sp = reactive({ checked: [], recordKeeper: '', note: '', password: '', saving: false })
+const gapLabels = computed(() => !dt.row ? [] : [...dt.row.missingClauses.map((c) => c.label), ...(dt.row.keeperMissing ? ['委托方提供的物料，进货查验记录由谁保存'] : [])])
+async function submitSupplement() {
+  if (sp.saving) return
+  if (!sp.checked.length && !sp.recordKeeper) return ElMessage.warning('请勾选确认的约定')
+  if (!sp.note.trim() || !sp.password) return ElMessage.warning('请填写依据和签批密码')
+  sp.saving = true
+  try {
+    const c = await http.post(`/oem-contracts/${dt.row.id}/supplement`, { checked: sp.checked, recordKeeper: sp.recordKeeper || null, note: sp.note, password: sp.password })
+    ElMessage.success(c.missingClauses.length || c.keeperMissing ? '已确认，还有约定没确认' : `合同 ${c.contractNo} 的约定已全部确认`)
+    openDetail(c)
+    load()
+  } finally {
+    sp.saving = false
+  }
 }
 async function submitForApproval(row) {
   dt.saving = true

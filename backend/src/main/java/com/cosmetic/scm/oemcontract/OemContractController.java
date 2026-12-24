@@ -79,6 +79,13 @@ public class OemContractController {
         return service.approve(id, req);
     }
 
+    /** 已签批的合同补充确认约定事项。 */
+    @PostMapping("/{id}/supplement")
+    @PreAuthorize("hasRole('QSO')")
+    public OemContractService.ContractView supplement(@PathVariable Long id, @Valid @RequestBody OemContractService.SupplementReq req) {
+        return service.supplement(id, req);
+    }
+
     @PostMapping("/{id}/reject")
     @PreAuthorize("hasRole('QSO')")
     public OemContractService.ContractView reject(@PathVariable Long id, @Valid @RequestBody OemContractService.NoteReq req) {

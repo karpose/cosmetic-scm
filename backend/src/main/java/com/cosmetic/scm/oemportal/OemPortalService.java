@@ -128,7 +128,7 @@ public class OemPortalService {
 
     /** 召回停产通知（检查要点第 24 项）：这张单的成品正在召回、已停止生产，受托厂要确认收到。 */
     public record RecallStopView(Long recallId, String recallNo, String batchNo, String reason, LocalDateTime openedAt,
-                                 LocalDateTime ackedAt, String ackedBy, String ackNote) {
+                                 LocalDateTime ackedAt, String ackedBy, String ackNote, boolean offline, String receiver) {
     }
 
     public record StopAckReq(@Size(max = 300) String note) {
@@ -244,7 +244,8 @@ public class OemPortalService {
                 com.cosmetic.scm.recall.RecallStopAck a = acks.get(r.getId() + "/" + m.getId());
                 String batchNo = batchNos.get(r.getBatchId());
                 out.computeIfAbsent(m.getId(), k -> new ArrayList<>()).add(new RecallStopView(r.getId(), r.getRecallNo(), batchNo, r.getReason(),
-                        r.getOpenedAt(), a == null ? null : a.getAckedAt(), a == null ? null : a.getAckedBy(), a == null ? null : a.getNote()));
+                        r.getOpenedAt(), a == null ? null : a.getAckedAt(), a == null ? null : a.getAckedBy(), a == null ? null : a.getNote(),
+                        a != null && a.getMethod() != com.cosmetic.scm.domain.StopNoticeMethod.PORTAL, a == null ? null : a.getReceiver()));
             }
         }
         return out;

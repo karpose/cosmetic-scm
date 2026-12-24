@@ -89,6 +89,8 @@ public class OrderReadiness {
     private final OemContractRepository contracts;
     private final OemContractProductRepository contractProducts;
     private final OemQsoRepository oemQsos;
+    private final com.cosmetic.scm.oemportal.OemReportRepository oemReports;
+    private final com.cosmetic.scm.attachment.AttachmentRepository attachments;
     private final OemSupervisionRepository supervisions;
     private final OemSpecAckRepository specAcks;
     private final QualitySpecRepository specs;
@@ -108,6 +110,8 @@ public class OrderReadiness {
     private boolean requireSpecAck;
     @Value("${scm.oem.require-qso-review-for-release:false}")
     private boolean requireQsoReview;
+    @Value("${scm.oem.require-report-file-for-release:true}")
+    private boolean requireReportFile;
     @Value("${scm.oem.supervision-interval-days:90}")
     private int supervisionDays;
     @Value("${scm.compliance.require-consistency-review-for-issue:false}")
@@ -187,7 +191,7 @@ public class OrderReadiness {
                          List<ContractCoverage.Term> terms, Map<Long, OemContract> contracts, Map<Long, List<ContractCoverage.Line>> bom,
                          Map<ConsistencyChecks.Pair, ConsistencyChecks.Status> consistency, Map<Long, Map<Long, SupplySpecRule.State>> unconfirmed,
                          Map<MfgOrder, List<Long>> materials, LabelChecks.CurrentArtworks artworks, Map<Long, FactoryTests.ProductRow> factoryTests, Map<Long, List<ComplianceDoc>> docs, Map<Long, Long> productVersions,
-                         Map<Long, List<OemQsoRule.Term>> qsos, Map<Long, LocalDate> supervised) {
+                         Map<Long, List<OemQsoRule.Term>> qsos, Map<Long, LocalDate> supervised, Set<Long> reported, Set<Long> withFiles) {
     }
 
     private Facts load(List<MfgOrder> list) {
@@ -214,6 +218,10 @@ public class OrderReadiness {
         if (!oemIds.isEmpty()) {
             supervisions.lastDateByFactory(OemSupervisionService.EFFECTIVE).forEach(r -> supervised.put((Long) r[0], (LocalDate) r[1]));
         }
+        // 受托厂申报完工以后才有出厂检验报告，之前不提醒
+        Set<Long> moIds = list.stream().filter(m -> m.getMoType() == MoType.OEM).map(MfgOrder::getId).filter(Objects::nonNull).collect(Collectors.toSet());
+        Set<Long> reported = moIds.isEmpty() ? Set.of() : oemReports.findByMoIdInAndStatus(moIds, com.cosmetic.scm.domain.OemReportStatus.SUBMITTED).stream()
+                .map(com.cosmetic.scm.oemportal.OemReport::getMoId).collect(Collectors.toSet());
         Map<Long, ProductRegistrations.Status> registrations = ProductRegistrations.of(filings, fgIds, today);
         return new Facts(today, OemContractTerms.stamp(time.now()), items, lookup.partnerMap(), registrations,
                 FilingFactories.load(filingFactories, registrations.values().stream().map(ProductRegistrations.Status::filingId).toList()), recallStops, oemStops,
@@ -226,7 +234,8 @@ public class OrderReadiness {
                         .collect(Collectors.groupingBy(ComplianceDoc::getFgItemId)),
                 versions.findAllById(list.stream().map(MfgOrder::getFormulaVersionId).filter(Objects::nonNull).distinct().toList()).stream()
                         .collect(Collectors.toMap(FormulaVersion::getId, FormulaVersion::productVersionId)),
-                OemQsoTerms.load(oemQsos, oemIds), supervised);
+                OemQsoTerms.load(oemQsos, oemIds), supervised, reported, reported.isEmpty() ? Set.of()
+                        : Set.copyOf(attachments.findOwnerIdsWithFiles(com.cosmetic.scm.domain.OwnerType.MFG_ORDER, reported)));
     }
 
     private View view(MfgOrder m, Facts x) {
@@ -247,6 +256,9 @@ public class OrderReadiness {
         release(c, m, fg, x);
         if (m.getMoType() == MoType.OEM) {
             oversight(c, f, x);
+            if (m.getId() != null && x.reported().contains(m.getId())) {
+                reportFile(c, m, x);
+            }
         }
         Gate first = c.out.stream().map(Check::gate).filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(null);
         return new View(m.getId(), m.getMoNo(), m.getStatus(), m.getStatus() == null ? null : m.getStatus().getLabel(), m.getMoType(), m.getPlannedDate(), fg.getId(), fg.getCode(),
@@ -401,6 +413,16 @@ public class OrderReadiness {
             c.ok("DOCS", "安全评估和标签资料", "都已签批");
         } else {
             c.bad("DOCS", "安全评估和标签资料", "这个配方版本还缺已签批的" + String.join("、", missing), "质量", "/compliance", requireDocs ? new Gate[] {Gate.RELEASE} : new Gate[0]);
+        }
+    }
+
+    private void reportFile(Collector c, MfgOrder m, Facts x) {
+        String title = "出厂检验报告文件";
+        if (x.withFiles().contains(m.getId())) {
+            c.ok("REPORT_FILE", title, "委托单上有附件，放行时由质量安全负责人选看过的报告");
+        } else {
+            c.bad("REPORT_FILE", title, "受托厂已申报完工，还没有上传报告；完工入库后受托厂不能再上传，请先让它补传", "生产计划、质量", "/production",
+                    requireReportFile ? new Gate[] {Gate.RELEASE} : new Gate[0]);
         }
     }
 

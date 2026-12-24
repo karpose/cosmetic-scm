@@ -74,4 +74,7 @@ public class QualityDecision {
 
     /** 物料检验放行时来源的核对结果（ApprovedSourceRule.State 的名称）。期初批次、拒收和 V88 以前的放行为空。 */
     private String sourceStatus;
+
+    /** 上市放行时选了几份出厂检验报告文件（明细在 release_file）。只有委托生产的批次记，自产、期初和 V91 以前的放行为空。 */
+    private Integer reportFileCount;
 }

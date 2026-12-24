@@ -45,8 +45,11 @@ public class OemContractReports {
         oemContracts.listAll().forEach(c -> rows.add(row(c.contractNo(), c.extNo(), c.factoryName(), c.title(), c.signedOn(), c.validFrom(), c.validTo(),
                 c.stateLabel(), c.products().stream().map(p -> p.code() + " " + p.name()).collect(java.util.stream.Collectors.joining("、")),
                 c.rmSupplyLabel(), c.pkSupplyLabel(), c.checked().stream().map(k -> clauses.getOrDefault(k, k)).collect(java.util.stream.Collectors.joining("、")),
-                c.otherTerms(), String.join("；", c.mismatches()), c.createdBy(), c.approvedBy(), c.approvedAt(), c.terminatedAt(), c.endReason())));
+                c.otherTerms(), String.join("；", c.mismatches()), c.createdBy(), c.approvedBy(), c.approvedAt(), c.terminatedAt(), c.endReason(),
+                c.recordKeeperLabel(), c.missingClauses().stream().map(OemContractService.Option::label).collect(java.util.stream.Collectors.joining("、")),
+                c.supplementNote(), c.supplementBy(), c.supplementAt())));
         return new ReportTable("委托生产合同", List.of("系统编号", "合同编号", "受托生产企业", "合同名称", "签订日期", "开始日期", "结束日期", "状态", "覆盖的成品",
-                "原料", "包材", "签批时确认的约定事项", "其他约定", "和 BOM 不一致", "登记人", "签批人", "签批时间", "终止时间", "终止或作废原因"), rows);
+                "原料", "包材", "签批时确认的约定事项", "其他约定", "和 BOM 不一致", "登记人", "签批人", "签批时间", "终止时间", "终止或作废原因",
+                "物料进货查验记录", "还没确认的约定事项", "补充确认依据", "补充确认人", "补充确认时间"), rows);
     }
 }

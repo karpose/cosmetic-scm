@@ -66,17 +66,26 @@ public class SupplierAuditService {
                            @Size(max = 1000) String findings,
                            @NotBlank(message = "请填写审核员") @Size(max = 100) String auditor,
                            LocalDate nextAuditDate,
-                           @NotBlank(message = "请输入签批密码") String password) {
+                           @NotBlank(message = "请输入签批密码") String password,
+                           AuditResult systemResult, @Size(max = 500, message = "质量管理体系评估最多 500 个字") String systemNote,
+                           AuditResult capacityResult, @Size(max = 500, message = "生产能力评估最多 500 个字") String capacityNote) {
+
+        /** 供应商的审核，不分体系和产能。 */
+        public AuditReq(Long partnerId, LocalDate auditDate, AuditType auditType, Integer score, AuditResult result, String findings,
+                        String auditor, LocalDate nextAuditDate, String password) {
+            this(partnerId, auditDate, auditType, score, result, findings, auditor, nextAuditDate, password, null, null, null, null);
+        }
     }
 
     public record AuditView(Long id, String auditNo, Long partnerId, String partnerName, LocalDate auditDate,
                             AuditType auditType, String auditTypeLabel, Integer score, AuditResult result,
                             String resultLabel, String findings, String auditor, LocalDate nextAuditDate,
-                            String signedBy, LocalDateTime signedAt) {
+                            String signedBy, LocalDateTime signedAt, String systemResultLabel, String systemNote,
+                            String capacityResultLabel, String capacityNote, String licenseNo, LocalDate licenseExpiry) {
     }
 
     /** dueState: NONE（没审核过）/ OK / DUE（快到期）/ OVERDUE；licenseState: EXPIRED/EXPIRING/OK/NONE；complianceRisk: HIGH/MEDIUM/OK。 */
-    public record PartnerRow(Long partnerId, String code, String name, String kindLabel, boolean qualified, boolean critical,
+    public record PartnerRow(Long partnerId, String code, String name, String kindLabel, boolean oem, boolean qualified, boolean critical,
                              LocalDate lastAuditDate, String lastResultLabel, LocalDate nextAuditDate, String dueState,
                              Long dueDaysLeft, long received, long rejected, long dueTotal, long onTime,
                              Integer score, String grade,
@@ -161,7 +170,7 @@ public class SupplierAuditService {
             risk = "OK";
             riskLabel = "合规";
         }
-        return new PartnerRow(p.getId(), p.getCode(), p.getName(), p.getKind().getLabel(), p.isQualified(), p.isCriticalSupplier(),
+        return new PartnerRow(p.getId(), p.getCode(), p.getName(), p.getKind().getLabel(), p.getKind() == PartnerKind.OEM, p.isQualified(), p.isCriticalSupplier(),
                 last == null ? null : last.getAuditDate(), last == null ? null : last.getResult().getLabel(), next, state, days,
                 received, rejected, dueTotal, onTime, score == null ? null : score.score(), score == null ? null : score.grade(),
                 p.getLicenseNo(), licExp, licState, licDays, risk, riskLabel);
@@ -200,7 +209,19 @@ public class SupplierAuditService {
         if (req.result() != AuditResult.PASS && (req.findings() == null || req.findings().isBlank())) {
             throw new BizException("结论不是合格时请写明发现的问题");
         }
+        boolean oem = p.getKind() == PartnerKind.OEM;
+        if (oem) {
+            requireParts(req);
+        }
         SupplierAudit a = new SupplierAudit();
+        if (oem) {
+            a.setSystemResult(req.systemResult());
+            a.setSystemNote(req.systemNote().trim());
+            a.setCapacityResult(req.capacityResult());
+            a.setCapacityNote(req.capacityNote().trim());
+            a.setLicenseNo(p.getLicenseNo());
+            a.setLicenseExpiry(p.getLicenseExpiry());
+        }
         a.setAuditNo(docNo.next("SA", today));
         a.setPartnerId(p.getId());
         a.setAuditDate(req.auditDate());
@@ -232,14 +253,32 @@ public class SupplierAuditService {
             nameList = "";
         }
         audit.log("供应商审核", a.getAuditNo(), p.getName() + " " + req.result().getLabel()
-                + (req.score() == null ? "" : "（" + req.score() + " 分）") + nameList + "，签批人 " + signer.getDisplayName(), a.getFindings());
+                + (req.score() == null ? "" : "（" + req.score() + " 分）")
+                + (oem ? "，质量管理体系" + req.systemResult().getLabel() + "，生产能力" + req.capacityResult().getLabel() : "") + nameList + "，签批人 " + signer.getDisplayName(), a.getFindings());
         return toView(a);
+    }
+
+    /** 受托厂的审核要分别评估质量管理体系运行和实际生产能力，过程和结果都要有记录（检查要点第 6 项）。 */
+    private static void requireParts(AuditReq req) {
+        if (req.systemResult() == null || req.systemNote() == null || req.systemNote().isBlank()
+                || req.capacityResult() == null || req.capacityNote() == null || req.capacityNote().isBlank()) {
+            throw new BizException("受托生产企业的审核要分别填写质量管理体系运行和生产能力的结论、评估情况");
+        }
+        if (com.cosmetic.scm.domain.rules.OemAuditRule.tooGood(req.result(), req.systemResult(), req.capacityResult())) {
+            throw new BizException("审核结论不能好于分项：质量管理体系" + req.systemResult().getLabel() + "，生产能力" + req.capacityResult().getLabel()
+                    + "，结论最好只能是“" + com.cosmetic.scm.domain.rules.OemAuditRule.worse(req.systemResult(), req.capacityResult()).getLabel() + "”");
+        }
+    }
+
+    private static String label(AuditResult r) {
+        return r == null ? null : r.getLabel();
     }
 
     private AuditView toView(SupplierAudit a) {
         Map<Long, Partner> pm = lookup.partnerMap();
         return new AuditView(a.getId(), a.getAuditNo(), a.getPartnerId(), pm.get(a.getPartnerId()).getName(), a.getAuditDate(),
                 a.getAuditType(), a.getAuditType().getLabel(), a.getScore(), a.getResult(), a.getResult().getLabel(),
-                a.getFindings(), a.getAuditor(), a.getNextAuditDate(), a.getSignedBy(), a.getSignedAt());
+                a.getFindings(), a.getAuditor(), a.getNextAuditDate(), a.getSignedBy(), a.getSignedAt(),
+                label(a.getSystemResult()), a.getSystemNote(), label(a.getCapacityResult()), a.getCapacityNote(), a.getLicenseNo(), a.getLicenseExpiry());
     }
 }

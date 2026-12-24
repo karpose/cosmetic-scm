@@ -253,7 +253,8 @@ public class DemoDataLoader implements ApplicationRunner {
         // 新建的供应商和受托厂不在合格名录，首次审核合格后才能下单
         for (PartnerView p : List.of(hc, mp, a3)) {
             as("qa1", () -> supplierAudits.create(new SupplierAuditService.AuditReq(p.id(), t.minusDays(700), AuditType.INITIAL, 85, AuditResult.PASS,
-                    null, "质量部 张工（示例）", t.minusDays(335), DEMO_PASSWORD), qa));
+                    null, "质量部 张工（示例）", t.minusDays(335), DEMO_PASSWORD, AuditResult.PASS, "质量管理制度和批记录齐全（示例）",
+                    AuditResult.PASS, "两条灌装线，月产能满足计划（示例）"), qa));
         }
         PartnerView own = as("admin", () -> partner("OWN-01", "自有工厂（示例）", PartnerKind.OWN_FACTORY,
                 "示例生产许可证 0101", t.plusDays(500), "膏霜乳液单元（护肤清洁类）", "OW", null, 0, false));
@@ -329,9 +330,10 @@ public class DemoDataLoader implements ApplicationRunner {
                 "HC-A-01", main.id(), true, null, List.of(
                 new ExtMaterialReq(gly.getId(), "HC-GL-EXT-01", new BigDecimal("15")),
                 new ExtMaterialReq(phe.getId(), "YX-PE-EXT-08", new BigDecimal("2.4")))));
+        Long report1 = sampleFile("qa1", com.cosmetic.scm.domain.OwnerType.MFG_ORDER, mo1.id(), "精华液 HC-A-01 出厂检验报告（示例）.txt");
         Long fg1 = inventory.batchByNo(done1.outBatchNo()).getId();
         as("qso1", () -> quality.marketRelease(fg1, new ReleaseReq(Decision.RELEASED, "QC-" + done1.outBatchNo(),
-                "受托厂放行记录及出厂检验报告已审核（示例）", true, true, true, true, 6, "品质部留样室 B-01", DEMO_PASSWORD), qso));
+                "受托厂放行记录及出厂检验报告已审核（示例）", true, true, true, true, 6, "品质部留样室 B-01", DEMO_PASSWORD, null, null, null, List.of(report1)), qso));
         var soJd = as("sales1", () -> sales.create(new SoReq(jd.id(), main.id(), List.of(new SoLineReq(serum.getId(), new BigDecimal("2000"))))));
         as("sales1", () -> sales.create(new SoReq(tm.id(), main.id(), List.of(new SoLineReq(serum.getId(), new BigDecimal("1000"))))));
 
@@ -342,6 +344,7 @@ public class DemoDataLoader implements ApplicationRunner {
                 "HC-A-02", main.id(), true, null, List.of(
                 new ExtMaterialReq(gly.getId(), "HC-GL-EXT-01", new BigDecimal("7.5")),
                 new ExtMaterialReq(phe.getId(), "YX-PE-EXT-08", new BigDecimal("1.2")))));
+        sampleFile("qa1", com.cosmetic.scm.domain.OwnerType.MFG_ORDER, mo2.id(), "精华液 HC-A-02 出厂检验报告（示例）.txt");
 
         // ---------- 一批 14 个月前生产的老精华液（剩余效期约 61%）：京东 ≥67% 会排除它，天猫 ≥50% 会优先用它 ----------
         MoView mo0 = as("prod1", () -> production.create(new CreateMoReq(a3.id(), serum.getId(), new BigDecimal("1000"), t.minusDays(425))));
@@ -350,9 +353,10 @@ public class DemoDataLoader implements ApplicationRunner {
                 "HC-A-00", main.id(), true, null, List.of(
                 new ExtMaterialReq(gly.getId(), "HC-GL-EXT-00", new BigDecimal("1.5")),
                 new ExtMaterialReq(phe.getId(), "YX-PE-EXT-05", new BigDecimal("0.24")))));
+        Long report0 = sampleFile("qa1", com.cosmetic.scm.domain.OwnerType.MFG_ORDER, mo0.id(), "精华液 HC-A-00 出厂检验报告（示例）.txt");
         Long fg0 = inventory.batchByNo(done0.outBatchNo()).getId();
         as("qso1", () -> quality.marketRelease(fg0, new ReleaseReq(Decision.RELEASED, "QC-" + done0.outBatchNo(),
-                "受托厂放行记录及出厂检验报告已审核（示例）", true, true, true, true, 6, "品质部留样室 B-02", DEMO_PASSWORD), qso));
+                "受托厂放行记录及出厂检验报告已审核（示例）", true, true, true, true, 6, "品质部留样室 B-02", DEMO_PASSWORD, null, null, null, List.of(report0)), qso));
 
         // ---------- 第二个留样地点：同城的华东主仓留样柜，6 天前开始存放套盒外包装，还没向药监部门报告（总览待报告） ----------
         as("qa1", () -> retainSites.create(new com.cosmetic.scm.qms.RetainSiteService.SiteReq("RS-EC", "华东主仓留样柜",
@@ -486,7 +490,7 @@ public class DemoDataLoader implements ApplicationRunner {
         var contract = as("purchase1", () -> oemContractService.create(new com.cosmetic.scm.oemcontract.OemContractService.SaveReq(a3.id(),
                 "委托加工合同及质量协议（示例）", "示例合同编号 HC-2026-01", t.minusDays(3), t.minusDays(3), t.plusYears(1).minusDays(4),
                 com.cosmetic.scm.domain.ContractSupply.MIXED, com.cosmetic.scm.domain.ContractSupply.BRAND, List.of(serum.getId(), cream.getId()),
-                "受托方代采的原料须提供每批检验报告（示例）")));
+                "受托方代采的原料须提供每批检验报告（示例）", com.cosmetic.scm.domain.RecordKeeper.BRAND)));
         as("purchase1", () -> oemContractService.submit(contract.id()));
         // 标签设计稿：面霜瓶的第一版待评审（批准前要上传设计稿文件）
         as("qa1", () -> artworkService.create(new com.cosmetic.scm.plm.ArtworkService.CreateReq(jar.getId(), cream.getId(), "首版设计稿（示例）", null,
@@ -611,7 +615,8 @@ public class DemoDataLoader implements ApplicationRunner {
         as("qa1", () -> supplierAudits.create(new SupplierAuditService.AuditReq(mp.id(), t.minusDays(340), AuditType.ROUTINE, 78, AuditResult.CONDITIONAL,
                 "来料检验记录不完整，已要求整改（示例）", "质量部 张工（示例）", t.plusDays(25), DEMO_PASSWORD), qa));
         as("qa1", () -> supplierAudits.create(new SupplierAuditService.AuditReq(a3.id(), t.minusDays(120), AuditType.ROUTINE, 88, AuditResult.PASS,
-                null, "质量安全负责人（示例）", t.plusDays(245), DEMO_PASSWORD), qa));
+                null, "质量安全负责人（示例）", t.plusDays(245), DEMO_PASSWORD, AuditResult.PASS, "抽查 3 批批生产记录，偏差和放行按制度执行（示例）",
+                AuditResult.PASS, "乳化、灌装设备在校准期内，产能有余量（示例）"), qa));
         DeviationService.DeviationView dv = as("prod1", () -> deviations.create(new DeviationService.DeviationReq(t.minusDays(1), DeviationArea.WAREHOUSE, DeviationLevel.MINOR,
                 null, "华东主仓温湿度记录缺失一天（示例）", "记录仪电池耗尽，缺少一天的数据；前后两天均在规定范围内（示例）", "更换电池并补充人工记录（示例）", t.plusDays(14))));
         as("qa1", () -> deviations.createCapa(new DeviationService.CapaReq(CapaSource.DEVIATION, null, dv.id(), CapaType.PREVENTIVE,
@@ -690,8 +695,8 @@ public class DemoDataLoader implements ApplicationRunner {
         }
     }
 
-    private void sampleFile(String by, com.cosmetic.scm.domain.OwnerType type, Long id, String name) {
-        as(by, () -> attachments.upload(type, id, new DemoFile(name, "示例文件，不是真实资料。"), null));
+    private Long sampleFile(String by, com.cosmetic.scm.domain.OwnerType type, Long id, String name) {
+        return as(by, () -> attachments.upload(type, id, new DemoFile(name, "示例文件，不是真实资料。"), null)).id();
     }
 
     private <T> T as(String username, Supplier<T> action) {

@@ -99,6 +99,8 @@ scm:
     require-spec-ack-for-issue: ${SCM_OEM_REQUIRE_SPEC_ACK_FOR_ISSUE:false}
     # 打开后，委托生产的批次要有受托方质量安全负责人审核记录才能上市放行（自产和期初不查）。默认只显示核对结果
     require-qso-review-for-release: ${SCM_OEM_REQUIRE_QSO_REVIEW_FOR_RELEASE:false}
+    # 委托生产的批次上市放行时要选出厂检验报告文件（自产和期初不查）。默认打开，关闭后只在自查里列出
+    require-report-file-for-release: ${SCM_OEM_REQUIRE_REPORT_FILE_FOR_RELEASE:true}
     # 有在做的委托单、超过这么多天没有监督记录的受托厂进总览待办（1–3650）
     supervision-interval-days: ${SCM_OEM_SUPERVISION_INTERVAL_DAYS:90}
   label:

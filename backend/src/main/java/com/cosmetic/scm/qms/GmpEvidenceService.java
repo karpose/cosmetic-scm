@@ -481,8 +481,18 @@ public class GmpEvidenceService {
         Map<Long, List<SupplierAudit>> byPartner = active.isEmpty() ? Map.of()
                 : audits.findByPartnerIdIn(active).stream().collect(Collectors.groupingBy(SupplierAudit::getPartnerId));
         List<String> problems = new ArrayList<>();
+        // 委托生产前就要审核：首次委托在期间内的，按首次下单日核对
+        Map<Long, LocalDate> firstOrder = new HashMap<>();
+        if (!active.isEmpty()) {
+            mfgOrders.summarizeOemOrders().forEach(s -> firstOrder.merge(s.getFactoryId(), s.getFirstOrderAt().toLocalDate(), (a, b) -> a.isBefore(b) ? a : b));
+        }
+        List<String> manual = new ArrayList<>();
+        List<String> lines = new ArrayList<>();
         for (Long id : active) {
             Partner p = c.partners().get(id);
+            if (p == null || p.getKind() != com.cosmetic.scm.domain.PartnerKind.OEM) {
+                continue;
+            }
             List<SupplierAudit> list = byPartner.getOrDefault(id, List.of()).stream()
                     .sorted(Comparator.comparing(SupplierAudit::getAuditDate).reversed()).toList();
             if (list.isEmpty()) {
@@ -492,10 +502,31 @@ public class GmpEvidenceService {
             } else if (list.get(0).getNextAuditDate() != null && list.get(0).getNextAuditDate().isBefore(c.today())) {
                 problems.add(p.getName() + "：下次审核日期 " + list.get(0).getNextAuditDate() + " 已过");
             }
+            LocalDate first = firstOrder.get(id);
+            if (!list.isEmpty() && first != null && !first.isBefore(c.from()) && !first.isAfter(c.to())
+                    && list.stream().noneMatch(x -> !x.getAuditDate().isAfter(first) && x.getResult() != AuditResult.FAIL)) {
+                problems.add(p.getName() + "：" + first + " 首次委托生产，下单前没有合格的审核记录");
+            }
+            if (!list.isEmpty()) {
+                SupplierAudit last = list.get(0);
+                if (last.getSystemResult() == null) {
+                    manual.add(p.getName() + "：最近一次审核（" + last.getAuditDate() + "）没有分开记质量管理体系运行和生产能力，请人工核对审核报告");
+                } else {
+                    lines.add(p.getName() + "：" + last.getAuditDate() + " 审核" + last.getResult().getLabel() + "，质量管理体系" + last.getSystemResult().getLabel()
+                            + "，生产能力" + last.getCapacityResult().getLabel());
+                }
+            }
         }
-        return problems.isEmpty()
-                ? new Evidence(6, "OK", "期间内委托生产的受托厂都有审核记录，最近一次合格且没过下次审核日期。", List.of())
-                : new Evidence(6, "WARN", problems.size() + " 家受托厂的审核要注意。", limit(problems));
+        List<String> details = new ArrayList<>(problems);
+        details.addAll(manual);
+        details.addAll(lines);
+        if (!problems.isEmpty()) {
+            return new Evidence(6, "WARN", problems.size() + " 处受托厂的审核要注意。", limit(details));
+        }
+        if (!manual.isEmpty()) {
+            return new Evidence(6, "INFO", "期间内委托生产的受托厂都有审核记录，" + manual.size() + " 家没有分开记体系和产能，请人工核对。", limit(details));
+        }
+        return new Evidence(6, "OK", "期间内委托生产的受托厂都有审核记录，最近一次合格且没过下次审核日期。", limit(details));
     }
 
     private Evidence oemList(Ctx c) {
@@ -571,6 +602,11 @@ public class GmpEvidenceService {
                         .forEach(s -> problems.add(x.getContractNo() + " " + s));
             }
             Partner f = c.partners().get(x.getFactoryId());
+            List<String> unconfirmed = com.cosmetic.scm.oemcontract.OemContractTerms.missingClauses(x).stream()
+                    .map(com.cosmetic.scm.oemcontract.OemContractService.CLAUSES::get).toList();
+            if (!unconfirmed.isEmpty()) {
+                problems.add(x.getContractNo() + "：还没确认合同里写了“" + String.join("”“", unconfirmed) + "”");
+            }
             lines.add("执行中：" + x.getContractNo() + " " + (f == null ? "" : f.getName()) + "，" + x.getValidFrom() + " 至 " + x.getValidTo() + "，" + products.size() + " 个成品");
         }
         List<String> details = new ArrayList<>(problems);
@@ -730,13 +766,34 @@ public class GmpEvidenceService {
                 .sorted(Comparator.comparing(com.cosmetic.scm.oemsupervision.OemSupervision::getSupervisedOn).reversed()).toList();
         Map<Long, MfgOrder> mos = new HashMap<>();
         c.orders().forEach(m -> mos.put(m.getId(), m));
-        List<String> details = reviews.stream().map(s -> svLine(c, s, mos)).toList();
+        // 委托方提供物料的，进货查验记录按合同约定由谁保存
+        List<String> noKeeper = new ArrayList<>();
+        List<String> keepers = new ArrayList<>();
+        Set<Long> factories = activeFactories(c);
+        if (!factories.isEmpty()) {
+            for (com.cosmetic.scm.oemcontract.OemContract x : oemContracts.findByFactoryIdInAndStatusIn(factories, List.of(com.cosmetic.scm.domain.ContractStatus.ACTIVE))) {
+                if (x.getValidFrom().isAfter(c.today()) || x.getValidTo().isBefore(c.today())) {
+                    continue;
+                }
+                if (com.cosmetic.scm.oemcontract.OemContractTerms.keeperMissing(x)) {
+                    noKeeper.add(x.getContractNo() + "：有委托方提供的物料，还没登记进货查验记录由谁保存");
+                } else if (x.getRecordKeeper() != null) {
+                    keepers.add(x.getContractNo() + "：物料进货查验记录" + x.getRecordKeeper().getLabel());
+                }
+            }
+        }
+        List<String> details = new ArrayList<>(noKeeper);
+        details.addAll(keepers);
+        reviews.forEach(s -> details.add(svLine(c, s, mos)));
         if (activeFactories(c).isEmpty() && reviews.isEmpty()) {
             return new Evidence(18, "INFO", "期间内没有委托生产。委托方提供物料的，相关记录的保存安排请对照委托生产合同核对。", List.of());
         }
         if (reviews.isEmpty()) {
             return new Evidence(18, "WARN", "期间内有委托生产，但没有调阅或检查受托方生产质量记录的监督记录（在“受托生产监督”里登记方式“调阅记录”，或环节勾“生产质量记录”）。",
-                    List.of());
+                    limit(details));
+        }
+        if (!noKeeper.isEmpty()) {
+            return new Evidence(18, "WARN", "期间内调阅或检查受托方生产质量记录 " + reviews.size() + " 次。" + noKeeper.size() + " 份合同没登记物料进货查验记录由谁保存。", limit(details));
         }
         return new Evidence(18, "OK", "期间内调阅或检查受托方生产质量记录 " + reviews.size() + " 次。委托方提供物料的，相关记录的保存安排请对照委托生产合同核对。", limit(details));
     }
@@ -944,26 +1001,41 @@ public class GmpEvidenceService {
                 problems.add(b.getBatchNo() + "（" + name(c, b.getItemId()) + "）：放行时" + FactoryTestRule.Status.valueOf(d.getFactoryTestStatus()).getLabel());
             }
         }
+        // 出厂检验报告文件按放行时选的（V91 起）
+        List<String> noFileRecord = new ArrayList<>();
+        for (QualityDecision d : c.decisionsInPeriod()) {
+            Batch b = releasedById.get(d.getBatchId());
+            if (b == null || !reviews.containsKey(b.getId()) || d.getStage() != QcStage.MARKET_RELEASE || d.getDecision() != Decision.RELEASED) continue;
+            if (d.getReportFileCount() == null) {
+                noFileRecord.add(b.getBatchNo() + "：放行时系统还没有要求选出厂检验报告文件，请人工核对报告在不在档");
+            } else if (d.getReportFileCount() == 0) {
+                problems.add(b.getBatchNo() + "（" + name(c, b.getItemId()) + "）：委托生产，放行时没有选出厂检验报告文件");
+            }
+        }
         Set<String> signers = c.decisionsInPeriod().stream().filter(d -> d.getStage() == QcStage.MARKET_RELEASE && d.getDecision() == Decision.RELEASED)
                 .map(QualityDecision::getSignedByName).filter(Objects::nonNull).collect(Collectors.toCollection(java.util.TreeSet::new));
         if (!problems.isEmpty()) {
             List<String> details = new ArrayList<>(problems);
             details.addAll(unrecorded);
             details.addAll(noFactoryRecord);
+            details.addAll(noFileRecord);
             return new Evidence(13, "WARN", problems.size() + " 项放行问题要注意。"
                     + (unrecorded.isEmpty() ? "" : unrecorded.size() + " 批没有负责人审核核对记录，请人工核对。")
-                    + (noFactoryRecord.isEmpty() ? "" : noFactoryRecord.size() + " 批没有出厂检验项目核对记录，请人工核对。"), limit(details));
+                    + (noFactoryRecord.isEmpty() ? "" : noFactoryRecord.size() + " 批没有出厂检验项目核对记录，请人工核对。")
+                    + (noFileRecord.isEmpty() ? "" : noFileRecord.size() + " 批没有报告文件记录，请人工核对。"), limit(details));
         }
         String summary = "期间内上市放行 " + released.size() + " 批，都有质量安全负责人签批" + (signers.isEmpty() ? "" : "（" + String.join("、", signers) + "）")
                 + "，委托生产的都有受托厂出厂放行";
-        if (!unrecorded.isEmpty() || !noFactoryRecord.isEmpty()) {
+        if (!unrecorded.isEmpty() || !noFactoryRecord.isEmpty() || !noFileRecord.isEmpty()) {
             List<String> manual = new ArrayList<>(unrecorded);
             manual.addAll(noFactoryRecord);
+            manual.addAll(noFileRecord);
             return new Evidence(13, "INFO", summary + "。"
                     + (unrecorded.isEmpty() ? "" : "其中 " + unrecorded.size() + " 批委托生产在系统记录受托厂负责人审核核对结果之前放行，请对照受托厂记录人工核对。")
-                    + (noFactoryRecord.isEmpty() ? "" : "其中 " + noFactoryRecord.size() + " 批在系统核对出厂检验项目之前放行，请对照检验报告人工核对。"), limit(manual));
+                    + (noFactoryRecord.isEmpty() ? "" : "其中 " + noFactoryRecord.size() + " 批在系统核对出厂检验项目之前放行，请对照检验报告人工核对。")
+                    + (noFileRecord.isEmpty() ? "" : "其中 " + noFileRecord.size() + " 批委托生产在系统要求选报告文件之前放行，请人工核对报告在不在档。"), limit(manual));
         }
-        return new Evidence(13, "OK", summary + "，负责人审核声明与登记一致，检验都包括了标准标出的出厂检验项目。", List.of());
+        return new Evidence(13, "OK", summary + "，负责人审核声明与登记一致，检验都包括了标准标出的出厂检验项目，委托生产的都选了出厂检验报告文件。", List.of());
     }
 
     private Evidence certificates(Ctx c, List<Batch> released) {

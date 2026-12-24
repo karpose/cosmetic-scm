@@ -152,7 +152,8 @@
         <div v-for="st in o.recallStops" :key="st.recallId" class="stop">
           <el-alert type="error" :closable="false" show-icon :title="`停止生产通知：品牌方正在召回 ${o.fgName}（${st.recallNo}，批号 ${st.batchNo}）`">
             <div class="small">召回原因：{{ st.reason }}。请立即停止生产本单产品，等品牌方通知恢复。</div>
-            <div v-if="st.ackedAt" class="small">已于 {{ fmtTime(st.ackedAt) }} 由 {{ st.ackedBy }} 确认收到<template v-if="st.ackNote">：{{ st.ackNote }}</template></div>
+            <div v-if="st.ackedAt && st.offline" class="small">品牌方已登记 {{ st.receiver }} 收到停产通知<template v-if="st.ackNote">：{{ st.ackNote }}</template></div>
+            <div v-else-if="st.ackedAt" class="small">已于 {{ fmtTime(st.ackedAt) }} 由 {{ st.ackedBy }} 确认收到<template v-if="st.ackNote">：{{ st.ackNote }}</template></div>
             <div v-else class="stop-ack">
               <el-input v-model="stopNote[`${o.id}/${st.recallId}`]" size="small" maxlength="300" aria-label="停产情况说明（可选）" placeholder="停产情况（可选），如：已停线，在制品隔离" @keydown.enter.prevent="ackStop(o, st)" />
               <el-button type="danger" size="small" :loading="stopAcking === `${o.id}/${st.recallId}`" @click="ackStop(o, st)">确认收到停产通知</el-button>
@@ -240,6 +241,8 @@
     <!-- 申报完工 -->
     <el-dialog v-model="rp.visible" :title="`完工与出厂放行申报：${rp.order?.moNo || ''}`" width="700px" :close-on-click-modal="false">
       <el-form label-position="top" @submit.prevent>
+        <el-alert v-if="rp.noFiles" type="warning" :closable="false" show-icon style="margin-bottom:12px"
+                  title="这张单还没有上传出厂检验报告" description="品牌方上市放行时要看报告文件。完工入库后本单不能再上传，请先取消，在单子的“附件”里上传报告后再申报。" />
         <div class="form-grid">
           <el-form-item label="本厂留样数量" required>
             <el-input-number id="rp-retain" placeholder="留在本厂，不随货发出" v-model="rp.oemRetainQty" :min="1" :precision="0" :controls="false" style="width:100%" />
@@ -384,7 +387,7 @@ async function submitProgress() {
 }
 
 // ---------- 申报完工 ----------
-const rp = reactive({ visible: false, saving: false, order: null, oemRetainQty: null, actualQty: null, mfgDate: today(), extBatchNo: '', releaseReportNo: '', releasedBy: '', balanceNote: '', mfgDateNote: '', materials: [], confirm: false })
+const rp = reactive({ visible: false, saving: false, order: null, oemRetainQty: null, actualQty: null, mfgDate: today(), extBatchNo: '', releaseReportNo: '', releasedBy: '', balanceNote: '', mfgDateNote: '', materials: [], confirm: false, noFiles: false })
 const rpOutOfRange = computed(() => {
   if (!rp.order || !rp.actualQty) return false
   const r = rp.actualQty / Number(rp.order.plannedQty)
@@ -396,11 +399,11 @@ const rpEarly = computed(() => !!rp.order?.issuedOn && !!rp.mfgDate && rp.mfgDat
 const prefill = latestOnly()
 async function openReport(o) {
   const current = prefill()
-  const qso = await http.get('/portal/oem/qso')
+  const [qso, files] = await Promise.all([http.get('/portal/oem/qso'), http.get(`/portal/oem/orders/${o.id}/attachments`, { silent: true }).catch(() => null)])
   if (!current()) return
   const last = latestReport(o)
   Object.assign(rp, {
-    visible: true, saving: false, order: o, confirm: false,
+    visible: true, saving: false, order: o, confirm: false, noFiles: files?.length === 0,
     qsoReviewed: false, qsoReviewer: qso.name || '', qsoReviewedDate: today(),
     oemRetainQty: last?.oemRetainQty ?? null,
     actualQty: Number(last?.actualQty ?? o.plannedQty), mfgDate: last?.mfgDate || today(), extBatchNo: last?.extBatchNo || '',

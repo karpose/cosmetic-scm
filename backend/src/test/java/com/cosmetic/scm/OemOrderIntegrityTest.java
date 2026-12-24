@@ -534,7 +534,7 @@ class OemOrderIntegrityTest {
     void contractCannotBeSignedAfterOutsourcingStopped() throws Exception {
         Case c = newCase(false);
         long id = ok(call("purchase1", "/api/oem-contracts", Map.of("factoryId", c.factory, "title", "委托合同", "extNo", "HT-" + c.key, "signedOn", today.toString(),
-                "validFrom", today.toString(), "validTo", today.plusYears(1).toString(), "rmSupply", "MIXED", "pkSupply", "MIXED", "productIds", List.of(c.fg)))).get("id").asLong();
+                "validFrom", today.toString(), "validTo", today.plusYears(1).toString(), "rmSupply", "MIXED", "pkSupply", "MIXED", "recordKeeper", "BOTH", "productIds", List.of(c.fg)))).get("id").asLong();
         plm.attach(OwnerType.OEM_CONTRACT, id);
         ok(call("purchase1", "/api/oem-contracts/" + id + "/submit", Map.of()));
         long change = ok(call("qa1", "/api/oem-changes", Map.of("factoryId", c.factory, "types", List.of(com.cosmetic.scm.domain.OemChangeType.values()[0].name()),

@@ -234,7 +234,7 @@
             <el-table-column label="编号" width="150"><template #default="{ row }"><span class="mono">{{ row.auditNo }}</span><div class="muted small mono">{{ row.auditDate }}</div></template></el-table-column>
             <el-table-column prop="partnerName" label="单位" min-width="170" />
             <el-table-column label="结论" width="140"><template #default="{ row }"><el-tag :type="RESULT_TAG[row.result]" size="small" disable-transitions>{{ row.resultLabel }}</el-tag><span v-if="row.score != null" class="mono small"> {{ row.score }} 分</span><div class="muted small">{{ row.auditTypeLabel }}</div></template></el-table-column>
-            <el-table-column label="发现的问题" min-width="220"><template #default="{ row }">{{ row.findings || '—' }}</template></el-table-column>
+            <el-table-column label="发现的问题" min-width="220"><template #default="{ row }">{{ row.findings || '—' }}<div v-if="row.systemResultLabel" class="muted small">体系{{ row.systemResultLabel }}：{{ row.systemNote }}<br>产能{{ row.capacityResultLabel }}：{{ row.capacityNote }}<template v-if="row.licenseNo"><br>许可证 {{ row.licenseNo }}<template v-if="row.licenseExpiry">，{{ row.licenseExpiry }} 到期</template></template></div></template></el-table-column>
             <el-table-column label="审核员 / 签批" width="170"><template #default="{ row }">{{ row.auditor }}<div class="muted small">{{ row.signedBy }}</div></template></el-table-column>
           </el-table>
           <ListPager v-model:page="at.page.value" v-model:size="at.size.value" :total="at.total.value" />
@@ -482,6 +482,15 @@
         </div>
         <el-alert v-if="ad.result === 'FAIL'" type="error" :closable="false" show-icon title="签批后这家单位会移出合格名录，系统停止向其下单。已有审核日期更近的合格审核时，名录不变。" style="margin-bottom:12px" />
         <el-alert v-else-if="adNote" type="info" :closable="false" show-icon :title="adNote" style="margin-bottom:12px" />
+        <template v-if="adOem">
+          <p class="muted small" style="margin:0 0 8px">受托生产企业要分开评估，结论不能好于两项里较差的那项。登记时的生产许可证会一起存进审核记录。</p>
+          <div class="grid2">
+            <el-form-item label="质量管理体系运行"><el-select id="ad-system" v-model="ad.systemResult" placeholder="请选择" style="width:100%"><el-option v-for="(v, k) in AUDIT_RESULTS" :key="k" :value="k" :label="v" /></el-select></el-form-item>
+            <el-form-item label="实际生产能力"><el-select id="ad-capacity" v-model="ad.capacityResult" placeholder="请选择" style="width:100%"><el-option v-for="(v, k) in AUDIT_RESULTS" :key="k" :value="k" :label="v" /></el-select></el-form-item>
+          </div>
+          <el-form-item label="体系评估情况"><el-input id="ad-system-note" v-model="ad.systemNote" type="textarea" :rows="2" maxlength="500" placeholder="看了哪些制度和记录，执行得怎么样" /></el-form-item>
+          <el-form-item label="产能评估情况"><el-input id="ad-capacity-note" v-model="ad.capacityNote" type="textarea" :rows="2" maxlength="500" placeholder="设备、人员、现有订单，能不能满足委托的数量" /></el-form-item>
+        </template>
         <el-form-item label="发现的问题（结论不是合格时必填）"><el-input v-model="ad.findings" type="textarea" :rows="3" maxlength="1000" show-word-limit /></el-form-item>
         <el-form-item label="签批密码"><el-input id="ad-pwd" v-model="ad.password" type="password" show-password autocomplete="current-password" /></el-form-item>
       </el-form>
@@ -781,12 +790,14 @@ async function verifyCapa() {
 }
 
 // ---------- 供应商审核 ----------
-const ad = reactive({ visible: false, saving: false, partnerId: null, auditDate: '', auditType: 'ROUTINE', result: 'PASS', score: null, auditor: '', nextAuditDate: '', findings: '', password: '' })
+const ad = reactive({ visible: false, saving: false, partnerId: null, auditDate: '', auditType: 'ROUTINE', result: 'PASS', score: null, auditor: '', nextAuditDate: '', findings: '', password: '', systemResult: '', systemNote: '', capacityResult: '', capacityNote: '' })
+const AUDIT_RESULTS = { PASS: '合格', CONDITIONAL: '有条件合格', FAIL: '不合格' }
+const adOem = computed(() => !!partners.value.find((x) => x.partnerId === ad.partnerId)?.oem)
 // “有条件合格”能不能下单由质量安全负责人在“采购规则”里定；查不到时按默认的不能下单提示
 const conditionalQualifies = ref(false)
 function openAudit(row) {
   http.get('/purchase-rules', { silent: true }).then((r) => { conditionalQualifies.value = r.conditionalQualifies }).catch(() => {})
-  Object.assign(ad, { visible: true, partnerId: row?.partnerId ?? null, auditDate: today(), auditType: 'ROUTINE', result: 'PASS', score: null, auditor: '', nextAuditDate: plusDays(365), findings: '', password: '' })
+  Object.assign(ad, { visible: true, partnerId: row?.partnerId ?? null, auditDate: today(), auditType: 'ROUTINE', result: 'PASS', score: null, auditor: '', nextAuditDate: plusDays(365), findings: '', password: '', systemResult: '', systemNote: '', capacityResult: '', capacityNote: '' })
 }
 // 名录以审核日期最近的一次“合格”或“不合格”为准
 const adNote = computed(() => {
@@ -798,10 +809,11 @@ const adNote = computed(() => {
     : '签批后这家单位列入合格名录，可以下单。'
 })
 async function saveAudit() {
+  if (adOem.value && (!ad.systemResult || !ad.systemNote.trim() || !ad.capacityResult || !ad.capacityNote.trim())) return ElMessage.warning('请分别填写质量管理体系运行和生产能力的结论、评估情况')
   ad.saving = true
   try {
     const { visible, saving, ...body } = ad
-    await http.post('/qms/audits', { ...body, nextAuditDate: body.nextAuditDate || null })
+    await http.post('/qms/audits', { ...body, nextAuditDate: body.nextAuditDate || null, systemResult: body.systemResult || null, capacityResult: body.capacityResult || null })
     ElMessage.success('审核结论已签批')
     ad.visible = false
     load()
