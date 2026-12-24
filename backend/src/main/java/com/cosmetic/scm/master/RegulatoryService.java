@@ -5,12 +5,15 @@ import java.text.Normalizer;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -19,6 +22,7 @@ import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.ItemType;
+import com.cosmetic.scm.domain.RawMaterialKind;
 import com.cosmetic.scm.domain.RegulatedCatalog;
 import com.cosmetic.scm.domain.rules.FormulaCompliance;
 import com.cosmetic.scm.domain.rules.SameSubstanceLimit;
@@ -55,15 +59,13 @@ public class RegulatoryService {
     private final ItemRepository items;
     private final BomRepository boms;
     private final BomLineRepository bomLines;
+    private final RawMaterialCompositions compositions;
     private final Validator validator;
     private final AuditService audit;
     private final TimeProvider time;
     private final CurrentUser currentUser;
 
     private static final int AUDIT_PART_CHARS = 950;
-
-    public record Rule(RegulatedCatalog catalog, BigDecimal maxPct, String source) {
-    }
 
     public record RowReq(@NotNull(message = "请填写类别") RegulatedCatalog catalog,
                          @NotBlank(message = "请填写 INCI 名称") @Size(max = 200) String inciName,
@@ -121,40 +123,18 @@ public class RegulatoryService {
         return Normalizer.normalize(inci.trim(), Normalizer.Form.NFKD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT).trim();
     }
 
-    /** 物料适用的目录规则。只有原料才有。按 INCI、别名、CAS 号都能对上；对上多条时取最严的。 */
-    public Optional<Rule> ruleOf(Item item) {
-        if (item.getItemType() != ItemType.RM) {
-            return Optional.empty();
-        }
-        List<RegulatedSubstance> found = new ArrayList<>();
-        if (item.getInci() != null && !item.getInci().isBlank()) {
-            String k = key(item.getInci());
-            substances.findByInciKeyAndActiveTrue(k).ifPresent(found::add);
-            aliasRepo.findByAliasKey(k).flatMap(a -> substances.findById(a.getSubstanceId())).filter(RegulatedSubstance::isActive).ifPresent(found::add);
-        }
-        if (item.getCasNo() != null && !item.getCasNo().isBlank()) {
-            List<Long> ids = casRepo.findByCas(item.getCasNo()).stream().map(RegulatedCas::getSubstanceId).toList();
-            substances.findAllById(ids).stream().filter(RegulatedSubstance::isActive).forEach(found::add);
-        }
-        return strictest(found).map(x -> new Rule(x.getCatalog(), x.getMaxPct(), x.getSource()));
-    }
-
     /** 禁用最严；限用里上限越小越严；限用没上限的最松。 */
     static Optional<RegulatedSubstance> strictest(java.util.Collection<RegulatedSubstance> list) {
         return list.stream().min(java.util.Comparator.<RegulatedSubstance>comparingInt(s -> s.getCatalog() == RegulatedCatalog.BANNED ? 0 : s.getMaxPct() != null ? 1 : 2)
                 .thenComparing(s -> s.getMaxPct() == null ? BigDecimal.valueOf(Long.MAX_VALUE) : s.getMaxPct()));
     }
 
-    /** 物料上标了禁用，或目录里是禁用。 */
+    /** 物料上标了禁用、目录里是禁用，或签批过的组成里有禁用组分。 */
     public boolean isBanned(Item item) {
-        return item.isBanned() || ruleOf(item).filter(r -> r.catalog() == RegulatedCatalog.BANNED).isPresent();
+        return materialRules(List.of(item)).get(item.getId()).banned();
     }
 
     /** 物料上的上限和目录的上限取严的。 */
-    public BigDecimal effectiveLimit(Item item) {
-        return effectiveLimit(item.getLimitPct(), ruleOf(item).map(Rule::maxPct).orElse(null));
-    }
-
     private static BigDecimal effectiveLimit(BigDecimal mine, BigDecimal rule) {
         if (mine == null) {
             return rule;
@@ -162,28 +142,14 @@ public class RegulatoryService {
         return rule == null || mine.compareTo(rule) <= 0 ? mine : rule;
     }
 
-    /** 一批物料只对照一次。保留所有命中的条目，较宽松的条目也能把不同名称连起来。 */
-    private Map<Long, List<RegulatedSubstance>> matches(Collection<Item> materials) {
-        Set<String> names = new HashSet<>();
-        Set<String> numbers = new HashSet<>();
-        for (Item m : materials) {
-            if (m.getItemType() != ItemType.RM) continue;
-            String name = key(m.getInci());
-            if (!name.isEmpty()) names.add(name);
-            if (m.getCasNo() != null && !m.getCasNo().isBlank()) numbers.add(m.getCasNo());
-        }
-        Catalog catalog = catalog(names, numbers);
-        Map<Long, List<RegulatedSubstance>> result = new HashMap<>();
-        for (Item m : materials) {
-            if (m.getItemType() != ItemType.RM) continue;
-            List<RegulatedSubstance> found = new ArrayList<>(catalog.byName().getOrDefault(key(m.getInci()), List.of()));
-            found.addAll(catalog.byCas().getOrDefault(m.getCasNo(), List.of()));
-            result.put(m.getId(), found);
-        }
-        return result;
-    }
-
     private record Catalog(Map<String, List<RegulatedSubstance>> byName, Map<String, List<RegulatedSubstance>> byCas) {
+
+        /** 保留所有命中的条目，较宽松的条目也能把不同名称连起来。 */
+        List<RegulatedSubstance> find(String inciKey, String cas) {
+            List<RegulatedSubstance> found = new ArrayList<>(byName.getOrDefault(inciKey, List.of()));
+            if (cas != null) found.addAll(byCas.getOrDefault(cas, List.of()));
+            return found;
+        }
     }
 
     private Catalog catalog(Set<String> names, Set<String> numbers) {
@@ -213,42 +179,142 @@ public class RegulatoryService {
         return new Catalog(byName, byCas);
     }
 
-    /** 一种物料的物质标识、是否禁用、取严后的上限。禁用的没有标识：已逐行拦截，不参与合计。 */
-    public record MaterialRule(Set<String> keys, boolean banned, BigDecimal limitPct) {
+    /**
+     * 物料里的一种物质。component 为空表示物料本身，按全量算；否则是签批过的组成里的组分，sharePct 是它在原料里的含量 %。
+     */
+    public record Part(String component, Set<String> keys, BigDecimal sharePct, BigDecimal limitPct) {
     }
 
-    /** 一批物料的规则一次查完，结论和 isBanned、effectiveLimit 一致。 */
+    /**
+     * limitPct：对整个物料用量的上限；parts：参与同一物质合计的各部分，禁用的没有（已逐行拦截）；
+     * bannedComponent：组成里的禁用组分；itemized：物料自己的 INCI、CAS 号对应的物质已经在组成里按含量列出，不再按全量算。
+     */
+    public record MaterialRule(boolean banned, String bannedComponent, BigDecimal limitPct, List<Part> parts, boolean itemized) {
+    }
+
+    /** 一批物料的规则一次查完，目录和组成都只查一次。 */
     public Map<Long, MaterialRule> materialRules(Collection<Item> materials) {
-        var matched = matches(materials);
+        List<Item> raw = materials.stream().filter(m -> m.getItemType() == ItemType.RM).toList();
+        Map<Long, List<RawMaterialCompositions.Composition>> formulas = compositions.approved(raw.stream().map(Item::getId).toList());
+        Set<String> names = new HashSet<>();
+        Set<String> numbers = new HashSet<>();
+        for (Item m : raw) {
+            collect(names, numbers, key(m.getInci()), m.getCasNo());
+        }
+        formulas.values().forEach(l -> l.forEach(f -> f.components().forEach(c -> collect(names, numbers, c.getInciKey(), c.getCasNo()))));
+        Catalog catalog = catalog(names, numbers);
         Map<Long, MaterialRule> rules = new HashMap<>();
         for (Item m : materials) {
-            List<RegulatedSubstance> found = matched.getOrDefault(m.getId(), List.of());
-            var rule = strictest(found);
-            boolean banned = m.isBanned() || rule.filter(s -> s.getCatalog() == RegulatedCatalog.BANNED).isPresent();
-            Set<String> keys = new HashSet<>();
-            if (m.getItemType() == ItemType.RM && !banned) {
-                String inci = key(m.getInci());
-                if (!inci.isEmpty()) keys.add("inci:" + inci);
-                if (m.getCasNo() != null && !m.getCasNo().isBlank()) keys.add("cas:" + m.getCasNo());
-                found.forEach(s -> keys.add("id:" + s.getId()));
-            }
-            BigDecimal limit = effectiveLimit(m.getLimitPct(), rule.map(RegulatedSubstance::getMaxPct).orElse(null));
-            rules.put(m.getId(), new MaterialRule(keys, banned, limit));
+            rules.put(m.getId(), m.getItemType() == ItemType.RM ? ruleFor(m, formulas.getOrDefault(m.getId(), List.of()), catalog)
+                    : new MaterialRule(m.isBanned(), null, m.getLimitPct(), List.of(), false));
         }
         return rules;
     }
 
+    private static void collect(Set<String> names, Set<String> numbers, String inciKey, String cas) {
+        if (!inciKey.isEmpty()) names.add(inciKey);
+        if (cas != null && !cas.isBlank()) numbers.add(cas);
+    }
+
+    /** 名称或 CAS 号对上的一种物质。profile 是第几份组成，物料本身为 -1。 */
+    private record Piece(int profile, String component, Set<String> keys, BigDecimal share, BigDecimal limit) {
+    }
+
+    private static MaterialRule ruleFor(Item m, List<RawMaterialCompositions.Composition> formulas, Catalog catalog) {
+        List<RegulatedSubstance> own = catalog.find(key(m.getInci()), m.getCasNo());
+        Set<String> ownKeys = keysOf(key(m.getInci()), m.getCasNo(), own);
+        boolean banned = m.isBanned() || banned(own);
+        String bannedComponent = null;
+        // 每一份组成都把物料自己的物质列出来了，才能不按全量算；有一份没列（比如另一家供的是单一成分）就还按全量
+        boolean itemized = !formulas.isEmpty() && !ownKeys.isEmpty();
+        List<Piece> pieces = new ArrayList<>();
+        for (int i = 0; i < formulas.size(); i++) {
+            boolean listed = false;
+            for (RawMaterialComponent c : formulas.get(i).components()) {
+                List<RegulatedSubstance> found = catalog.find(c.getInciKey(), c.getCasNo());
+                Set<String> keys = keysOf(c.getInciKey(), c.getCasNo(), found);
+                if (bannedComponent == null && banned(found)) {
+                    bannedComponent = c.getCnName();
+                }
+                listed |= !Collections.disjoint(keys, ownKeys);
+                pieces.add(new Piece(i, c.getCnName(), keys, c.limitShare(), strictest(found).map(RegulatedSubstance::getMaxPct).orElse(null)));
+            }
+            itemized &= listed && formulas.get(i).profile().getKind() == RawMaterialKind.COMPOUND;
+        }
+        BigDecimal limit = itemized ? m.getLimitPct() : effectiveLimit(m.getLimitPct(), strictest(own).map(RegulatedSubstance::getMaxPct).orElse(null));
+        if (banned || bannedComponent != null) {
+            return new MaterialRule(true, bannedComponent, limit, List.of(), itemized);
+        }
+        if (!itemized && !ownKeys.isEmpty()) {
+            pieces.add(0, new Piece(-1, null, ownKeys, null, limit));
+        }
+        return new MaterialRule(false, null, limit, merge(pieces), itemized);
+    }
+
+    /** 同一物质：同一份组成里的加起来，几家生产商的取含量最高的；和物料本身是同一物质的按全量，不重复算。 */
+    private static List<Part> merge(List<Piece> pieces) {
+        List<List<Piece>> groups = new ArrayList<>();
+        for (Piece p : pieces) {
+            List<Piece> joined = new ArrayList<>();
+            for (var it = groups.iterator(); it.hasNext(); ) {
+                List<Piece> g = it.next();
+                if (g.stream().anyMatch(x -> !Collections.disjoint(x.keys(), p.keys()))) {
+                    joined.addAll(g);
+                    it.remove();
+                }
+            }
+            joined.add(p);
+            groups.add(joined);
+        }
+        List<Part> parts = new ArrayList<>();
+        for (List<Piece> g : groups) {
+            Set<String> keys = new HashSet<>();
+            g.forEach(p -> keys.addAll(p.keys()));
+            BigDecimal limit = g.stream().map(Piece::limit).filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(null);
+            if (g.stream().anyMatch(p -> p.component() == null)) {
+                parts.add(new Part(null, keys, null, limit));
+                continue;
+            }
+            Map<Integer, BigDecimal> shares = new HashMap<>();
+            g.forEach(p -> shares.merge(p.profile(), p.share(), BigDecimal::add));
+            parts.add(new Part(g.get(0).component(), keys, shares.values().stream().max(Comparator.naturalOrder()).orElseThrow(), limit));
+        }
+        return parts;
+    }
+
+    private static boolean banned(List<RegulatedSubstance> found) {
+        return found.stream().anyMatch(s -> s.getCatalog() == RegulatedCatalog.BANNED);
+    }
+
+    private static Set<String> keysOf(String inciKey, String cas, List<RegulatedSubstance> found) {
+        Set<String> keys = new HashSet<>();
+        if (!inciKey.isEmpty()) keys.add("inci:" + inciKey);
+        if (cas != null && !cas.isBlank()) keys.add("cas:" + cas);
+        found.forEach(s -> keys.add("id:" + s.getId()));
+        return keys;
+    }
+
     public record MaterialLine(Item item, BigDecimal qtyPer, MaterialRule rule) {
         FormulaCompliance.Check check(Item fg) {
-            return FormulaCompliance.check(item.getName(), item.getItemType() == ItemType.RM, rule.banned(),
+            String name = rule.bannedComponent() == null ? item.getName() : item.getName() + "（含禁用的" + rule.bannedComponent() + "）";
+            return FormulaCompliance.check(name, item.getItemType() == ItemType.RM, rule.banned(),
                     rule.limitPct(), qtyPer, item.getUnit(), fg.getNetG());
         }
     }
 
-    /** 同一物质分在几个原料里、合计超限的组。下标对应传入的行。 */
+    /** 复配组分超限，或同一物质分在几个原料里合计超限的组。下标对应传入的行。 */
     public static List<SameSubstanceLimit.Excess> excesses(Item fg, List<MaterialLine> lines) {
-        return SameSubstanceLimit.check(lines.stream().map(l -> new SameSubstanceLimit.Line(l.item().getName(),
-                l.rule().keys(), l.rule().limitPct(), l.qtyPer(), l.item().getUnit())).toList(), fg.getNetG());
+        List<SameSubstanceLimit.Line> parts = new ArrayList<>();
+        List<Integer> rows = new ArrayList<>();
+        for (int i = 0; i < lines.size(); i++) {
+            MaterialLine l = lines.get(i);
+            for (Part p : l.rule().parts()) {
+                parts.add(new SameSubstanceLimit.Line(l.item().getName(), p.keys(), p.limitPct(), l.qtyPer(), l.item().getUnit(), p.component(), p.sharePct()));
+                rows.add(i);
+            }
+        }
+        return SameSubstanceLimit.check(parts, fg.getNetG()).stream()
+                .map(e -> new SameSubstanceLimit.Excess(e.indices().stream().map(rows::get).distinct().toList(), e.totalPct(), e.limitPct(), e.message())).toList();
     }
 
     @Transactional(readOnly = true)
@@ -498,13 +564,17 @@ public class RegulatoryService {
             }
         }
         List<ItemGap> gaps = new ArrayList<>();
-        for (Item i : items.findAll()) {
-            if (i.getItemType() != ItemType.RM || !i.isActive()) {
-                continue;
-            }
+        List<Item> raw = items.findByItemTypeOrderByCode(ItemType.RM).stream().filter(Item::isActive).toList();
+        Map<Long, MaterialRule> composed = materialRules(raw);
+        for (Item i : raw) {
+            MaterialRule mine = composed.get(i.getId());
             boolean noInci = i.getInci() == null || i.getInci().isBlank();
             boolean noCas = i.getCasNo() == null || i.getCasNo().isBlank();
             if (noInci && noCas) {
+                // 登记过组分的，按组分对照
+                if (!mine.parts().isEmpty() || mine.bannedComponent() != null) {
+                    continue;
+                }
                 gaps.add(new ItemGap(i.getId(), i.getCode(), i.getName(), null, "NO_INCI", "INCI 和 CAS 号都没填，法规目录对不上，不会被校验"));
                 continue;
             }
@@ -521,7 +591,7 @@ public class RegulatoryService {
             }
             if (s.getCatalog() == RegulatedCatalog.BANNED && !i.isBanned()) {
                 gaps.add(new ItemGap(i.getId(), i.getCode(), i.getName(), i.getInci(), "BANNED_NOT_MARKED", "目录里是禁用（" + s.getInciName() + "），物料上没标。系统已按禁用处理，请把物料也改过来"));
-            } else if (s.getMaxPct() != null && (i.getLimitPct() == null || i.getLimitPct().compareTo(s.getMaxPct()) > 0)) {
+            } else if (!mine.itemized() && s.getMaxPct() != null && (i.getLimitPct() == null || i.getLimitPct().compareTo(s.getMaxPct()) > 0)) {
                 gaps.add(new ItemGap(i.getId(), i.getCode(), i.getName(), i.getInci(), "LIMIT_LOOSER",
                         "目录上限 " + plain(s.getMaxPct()) + "%（" + s.getInciName() + "），物料上是 " + (i.getLimitPct() == null ? "没填" : plain(i.getLimitPct()) + "%") + "。系统已按目录校验"));
             }
@@ -543,6 +613,7 @@ public class RegulatoryService {
         for (Object[] row : matched) {
             if (((Item) row[1]).getItemType() == ItemType.RM) bomIds.add(((BomLine) row[0]).getBomId());
         }
+        bomIds.addAll(bomLines.findBomIdsWithRegulatedComponents());
         // 逐行结果仍按原查询返回，只有合计需要展开候选配方的全部行。
         Set<Long> allIds = new HashSet<>(bomIds);
         matched.forEach(row -> allIds.add(((BomLine) row[0]).getBomId()));
@@ -553,6 +624,8 @@ public class RegulatoryService {
         byId.values().forEach(b -> itemIds.add(b.getFgItemId()));
         if (itemIds.isEmpty()) return out;
         Map<Long, Item> im = items.findAllById(itemIds).stream().collect(Collectors.toMap(Item::getId, i -> i));
+        // 目录和组成只批量查一次，合计则按配方隔开，保留行号顺序。
+        var rules = materialRules(im.values());
         // 同一配方行可能按名称、别名、CAS 号各对上一次，只报一次
         Set<String> reported = new HashSet<>();
         for (Object[] row : matched) {
@@ -564,13 +637,15 @@ public class RegulatoryService {
             if (fg == null || !fg.isActive()) {
                 continue;
             }
+            // 这种物质已经在组成里按含量列出，超不超限看下面的合计
+            if (s.getCatalog() != RegulatedCatalog.BANNED && rules.containsKey(m.getId()) && rules.get(m.getId()).itemized()) {
+                continue;
+            }
             FormulaCompliance.Check c = FormulaCompliance.check(m.getName(), true, s.getCatalog() == RegulatedCatalog.BANNED, s.getMaxPct(), line.getQtyPer(), m.getUnit(), fg.getNetG());
             if (c.blocking() && reported.add(fg.getId() + "/" + m.getId())) {
                 out.add(new Violation(fg.getId(), fg.getCode(), fg.getName(), m.getCode(), c.message()));
             }
         }
-        // 目录只批量查一次，合计则按配方隔开，保留行号顺序。
-        var rules = materialRules(im.values());
         Map<Long, List<MaterialLine>> grouped = new LinkedHashMap<>();
         for (BomLine line : lines) {
             Item m = im.get(line.getItemId());
@@ -583,6 +658,11 @@ public class RegulatoryService {
             Bom bom = byId.get(id);
             Item fg = bom == null ? null : im.get(bom.getFgItemId());
             if (fg == null || !fg.isActive()) return;
+            for (MaterialLine line : formula) {
+                if (line.rule().bannedComponent() != null && reported.add(fg.getId() + "/" + line.item().getId())) {
+                    out.add(new Violation(fg.getId(), fg.getCode(), fg.getName(), line.item().getCode(), line.check(fg).message()));
+                }
+            }
             for (var excess : excesses(fg, formula)) {
                 String codes = excess.indices().stream().map(i -> formula.get(i).item().getCode()).collect(Collectors.joining("、"));
                 out.add(new Violation(fg.getId(), fg.getCode(), fg.getName(), codes, excess.message()));

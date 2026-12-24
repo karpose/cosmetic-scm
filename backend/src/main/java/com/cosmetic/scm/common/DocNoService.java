@@ -2,6 +2,8 @@ package com.cosmetic.scm.common;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.stream.IntStream;
 
 import lombok.RequiredArgsConstructor;
 
@@ -23,10 +25,20 @@ public class DocNoService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public String next(String prefix, LocalDate date) {
+        return nextBatch(prefix, date, 1).get(0);
+    }
+
+    /** 一次锁流水行，连续取出整批单号。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<String> nextBatch(String prefix, LocalDate date, int count) {
+        if (count < 1) {
+            throw new IllegalArgumentException("单号数量必须大于零");
+        }
         String key = prefix + "-" + date.format(DAY);
         DocSequence seq = repository.lockByKey(key).orElseGet(() -> new DocSequence(key, 0));
-        seq.setSeqValue(seq.getSeqValue() + 1);
+        int start = seq.getSeqValue();
+        seq.setSeqValue(Math.addExact(start, count));
         repository.save(seq);
-        return key + "-" + String.format("%02d", seq.getSeqValue());
+        return IntStream.rangeClosed(1, count).mapToObj(i -> key + "-" + String.format("%02d", start + i)).toList();
     }
 }

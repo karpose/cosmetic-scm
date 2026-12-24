@@ -7,8 +7,8 @@
       </div>
       <div class="toolbar">
         <ExportButton v-if="tab === 'products'" report="compliance-status" label="导出合规台账" />
-        <ExportButton v-else-if="auth.canSeeFormula()" report="regulatory-violations" label="导出冲突清单" />
-        <el-button :loading="loader.loading.value" @click="load">刷新</el-button>
+        <ExportButton v-else-if="tab === 'regulatory' && auth.canSeeFormula()" report="regulatory-violations" label="导出冲突清单" />
+        <el-button :loading="loader.loading.value" @click="refresh">刷新</el-button>
         <el-button v-if="tab === 'products' && canRegister" type="primary" @click="openCreate()">登记资料</el-button>
         <el-button v-if="tab === 'regulatory' && canEditCatalog" type="primary" @click="importOpen = true">导入法规目录</el-button>
       </div>
@@ -36,9 +36,11 @@
     <el-tabs v-model="tab" class="seg">
       <el-tab-pane :label="`产品档案（${incomplete} 个不全）`" name="products" />
       <el-tab-pane :label="`法规目录（${activeRules} 条）`" name="regulatory" />
+      <el-tab-pane v-if="auth.canSeeFormula()" label="原料资料" name="materials" />
     </el-tabs>
 
-    <LoadError v-if="loader.error.value" :message="loader.error.value" :loading="loader.loading.value" @retry="load" />
+    <RawMaterialPane v-if="tab === 'materials'" ref="materials" @changed="load" />
+    <LoadError v-else-if="loader.error.value" :message="loader.error.value" :loading="loader.loading.value" @retry="load" />
 
     <template v-else-if="tab === 'products'">
       <el-card shadow="never" body-style="padding:0 0 8px">
@@ -80,7 +82,7 @@
     </template>
 
     <template v-else>
-      <el-alert type="warning" :closable="false" show-icon title="系统不内置法规内容。目录要按官方发布的版本导入，并写明来源；法规更新时要重新导入。只按 INCI 名称对照。" />
+      <el-alert type="warning" :closable="false" show-icon title="系统不内置法规内容。目录要按官方发布的版本导入，并写明来源；法规更新时要重新导入。按 INCI 名称、别名和 CAS 号对照，复配原料按签批过的组分对照。" />
       <el-card v-if="compare?.violations.length" shadow="never" class="block" body-style="padding:0 0 8px">
         <template #header><b class="late">生效配方不符合目录（{{ compare.violations.length }}）</b></template>
         <el-table :data="compare.violations" size="small">
@@ -170,7 +172,7 @@
       <template v-if="ing.data">
         <el-alert type="warning" :closable="false" show-icon title="这只是草稿，不能直接用于标签。" :description="ing.data.problems.join('；')" />
         <el-table :data="ing.data.lines" size="small" max-height="300" style="margin-top:12px" scrollbar-tabindex="0">
-          <el-table-column prop="itemName" label="原料" min-width="150" />
+          <el-table-column label="原料" min-width="150"><template #default="{ row }">{{ row.itemName }}<div v-if="row.from" class="muted small">来自 {{ row.from }}</div></template></el-table-column>
           <el-table-column prop="inci" label="INCI" min-width="170" />
           <el-table-column label="含量" width="100" align="right"><template #default="{ row }"><span class="mono">{{ row.pct != null ? `${fmtQty(row.pct)}%` : '—' }}</span></template></el-table-column>
         </el-table>
@@ -194,6 +196,7 @@ import ImportDialog from '../components/ImportDialog.vue'
 import ListCapHint from '../components/ListCapHint.vue'
 import ListPager from '../components/ListPager.vue'
 import LoadError from '../components/LoadError.vue'
+import RawMaterialPane from '../components/RawMaterialPane.vue'
 import StatusTag from '../components/StatusTag.vue'
 import { useAuth } from '../stores/auth'
 import { fmtQty, startOfBusinessDay, today } from '../utils/format'
@@ -208,7 +211,8 @@ const STATE = {
 }
 const route = useRoute()
 const auth = useAuth()
-const tab = ref(route.query.tab === 'regulatory' ? 'regulatory' : 'products')
+const tab = ref(route.query.tab === 'regulatory' || (route.query.tab === 'materials' && auth.canSeeFormula()) ? route.query.tab : 'products')
+const materials = ref(null)
 const canRegister = computed(() => auth.hasAny('MASTER_DATA', 'QA', 'QSO'))
 const canEditCatalog = computed(() => auth.hasAny('QA', 'QSO'))
 const isQso = computed(() => auth.hasAny('QSO'))
@@ -236,6 +240,10 @@ const loader = useLoader(async () => {
   summary.value = s
 })
 const load = () => loader.run()
+function refresh() {
+  load()
+  materials.value?.load()
+}
 const pt = usePaged(products, { match: textMatch('fgCode', 'fgName') })
 const dt = usePaged(docs, { pageSize: 10 })
 const rt = usePaged(rules, { match: textMatch('inciName', 'cnName', 'casNo', 'source', 'aliases') })

@@ -187,6 +187,20 @@ class ConcurrencyIntegrationTest {
         })).isEqualTo(1);
     }
 
+    @Autowired com.cosmetic.scm.plm.RawMaterialService rawMaterials;
+
+    /** 登记按生产商和规格查重，签批会停用同一来源的旧资料：都先锁原料行，同时点只成功一次。 */
+    @Test
+    void rawMaterialProfileIsRegisteredAndApprovedOnlyOnce() throws Exception {
+        Long itemId = item("RM-HA-003").getId();
+        Long[] id = new Long[1];
+        assertThat(race("purchase1", i -> id[0] = rawMaterials.register(itemId, new com.cosmetic.scm.plm.RawMaterialService.RegisterReq(
+                com.cosmetic.scm.domain.RawMaterialKind.SINGLE, "并发生产商", null, null, null, null, null, List.of())).id())).isEqualTo(1);
+        as("purchase1", () -> plm.attach(com.cosmetic.scm.domain.OwnerType.RAW_MATERIAL, id[0]));
+        assertThat(race("qso1", i -> rawMaterials.approve(itemId, id[0], new com.cosmetic.scm.plm.RawMaterialService.ApproveReq("Demo@12345")))).isEqualTo(1);
+        assertThat(race("qso1", i -> rawMaterials.retire(itemId, id[0], new com.cosmetic.scm.plm.RawMaterialService.RetireReq("停用" + i, "Demo@12345")))).isEqualTo(1);
+    }
+
     @Autowired com.cosmetic.scm.staff.StaffService staffService;
     @Autowired com.cosmetic.scm.staff.TrainingService trainingService;
 

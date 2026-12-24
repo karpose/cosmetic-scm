@@ -54,6 +54,7 @@ public class ComplianceService {
     private final MasterService master;
     private final MasterLookup lookup;
     private final AttachmentRepository attachments;
+    private final com.cosmetic.scm.master.RawMaterialCompositions compositions;
     private final SignatureService signature;
     private final DocNoService docNo;
     private final AuditService audit;
@@ -84,7 +85,8 @@ public class ComplianceService {
         }
     }
 
-    public record Ingredient(String itemCode, String itemName, String inci, BigDecimal pct) {
+    /** 一种成分。itemCode：来自哪些原料，几种原料里都有的合并成一行；from：复配原料的名称，单一成分的为空。 */
+    public record Ingredient(String itemCode, String itemName, String inci, BigDecimal pct, String from) {
     }
 
     /** 按含量排序的全成分表草稿。problems 是生成时发现的问题，要人工核对。 */
@@ -238,7 +240,8 @@ public class ComplianceService {
 
     /**
      * 全成分表草稿：配方里的原料按含量从高到低，含量不超过 0.1% 的排在后面。
-     * 只是草稿：复配原料没有拆开，溶剂等配方外的成分也不在里面，要人工核对后才能上标签。
+     * 签批过组成的复配原料拆成各组分，几种原料里都有的成分合计（《化妆品注册备案资料管理规定》附 11 的“实际成分含量”）。
+     * 只是草稿：没登记组成的复配原料拆不开，溶剂等配方外的成分也不在里面，要人工核对后才能上标签。
      */
     @Transactional(readOnly = true)
     public IngredientList ingredients(Long fgItemId) {
@@ -250,7 +253,10 @@ public class ComplianceService {
         if (fg.getNetG() == null || fg.getNetG().signum() <= 0) {
             problems.add(fg.getName() + " 没有净含量，算不出含量，顺序不可靠");
         }
-        for (BomLine l : master.versionLines(v.getId())) {
+        List<BomLine> formula = master.versionLines(v.getId());
+        Map<Long, List<com.cosmetic.scm.master.RawMaterialCompositions.Composition>> composed = compositions.approved(formula.stream().map(BomLine::getItemId).toList());
+        List<String> unknown = new ArrayList<>();
+        for (BomLine l : formula) {
             Item m = items.get(l.getItemId());
             if (m.getItemType() != ItemType.RM) {
                 continue;
@@ -260,19 +266,53 @@ public class ComplianceService {
             if (pct == null && grams == null) {
                 problems.add(m.getName() + " 的单位不是质量单位，算不出含量");
             }
+            var mine = composed.getOrDefault(m.getId(), List.of());
+            if (mine.isEmpty()) {
+                unknown.add(m.getName());
+            }
+            // 几家生产商的组成可能不一样，按最早签批的展开
+            var compound = mine.stream().filter(c -> c.profile().getKind() == com.cosmetic.scm.domain.RawMaterialKind.COMPOUND).findFirst().orElse(null);
+            if (compound != null) {
+                if (mine.size() > 1) {
+                    problems.add(m.getName() + " 有 " + mine.size() + " 份使用中的资料，这里按 " + compound.profile().getMakerName() + " 的组成展开");
+                }
+                for (var c : compound.components()) {
+                    lines.add(new Ingredient(m.getCode(), c.getCnName(), c.getInciName(),
+                            pct == null ? null : grams.multiply(c.getPct()).divide(fg.getNetG(), 6, RoundingMode.HALF_UP), m.getName()));
+                }
+                continue;
+            }
             if (m.getInci() == null || m.getInci().isBlank()) {
                 problems.add(m.getName() + " 没填 INCI 名称");
             }
-            lines.add(new Ingredient(m.getCode(), m.getName(), m.getInci(), pct));
+            lines.add(new Ingredient(m.getCode(), m.getName(), m.getInci(), pct, null));
         }
+        lines = mergeSame(lines);
         lines.sort(Comparator.comparing(Ingredient::pct, Comparator.nullsLast(Comparator.reverseOrder())));
         BigDecimal total = lines.stream().map(Ingredient::pct).filter(java.util.Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
         if (total.compareTo(BigDecimal.valueOf(100)) < 0) {
-            problems.add("配方里的原料合计 " + total.stripTrailingZeros().toPlainString() + "%，其余（如水）没有录在配方里，不在这份清单中");
+            problems.add("配方里的原料合计 " + total.setScale(4, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString() + "%，其余（如水）没有录在配方里，不在这份清单中");
         }
-        problems.add("复配原料没有拆成单一成分，请核对");
+        if (!unknown.isEmpty()) {
+            problems.add("没有签批过组成的原料：" + String.join("、", unknown) + "。是复配原料的没有拆成单一成分，请核对");
+        }
         String text = lines.stream().map(i -> i.pct() != null && i.pct().compareTo(LABEL_ORDER_LINE) <= 0 ? "（≤0.1%）" + i.itemName() : i.itemName()).collect(Collectors.joining("、"));
         return new IngredientList(fgItemId, fg.getName(), v.getVersionNo(), lines, text, problems);
+    }
+
+    /** INCI 相同的成分合成一行，含量相加；没填 INCI 的不合并。 */
+    private static List<Ingredient> mergeSame(List<Ingredient> lines) {
+        Map<String, Ingredient> out = new java.util.LinkedHashMap<>();
+        for (Ingredient i : lines) {
+            String inci = com.cosmetic.scm.master.RegulatoryService.key(i.inci());
+            out.merge(inci.isEmpty() ? "#" + out.size() : inci, i, (a, b) -> new Ingredient(join(a.itemCode(), b.itemCode()), a.from() == null ? a.itemName() : b.itemName(), a.inci(),
+                    a.pct() == null || b.pct() == null ? null : a.pct().add(b.pct()), join(a.from(), b.from())));
+        }
+        return new ArrayList<>(out.values());
+    }
+
+    private static String join(String a, String b) {
+        return a == null ? b : b == null ? a : a + "、" + b;
     }
 
     private static void requireStatus(ComplianceDoc d, ComplianceDocStatus need, String action) {
