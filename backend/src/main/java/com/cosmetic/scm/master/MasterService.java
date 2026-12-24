@@ -75,6 +75,7 @@ public class MasterService {
     public MasterSummary summary() {
         LocalDate today = time.today();
         List<Item> allItems = items.findAll();
+        var rules = regulatory.materialRules(allItems);
         int activeItems = 0, activeRm = 0, activePk = 0, activeFg = 0, bannedRm = 0;
         for (Item i : allItems) {
             if (i.isActive()) {
@@ -87,7 +88,7 @@ public class MasterService {
                     activeFg++;
                 }
             }
-            if (i.getItemType() == ItemType.RM && regulatory.isBanned(i)) {
+            if (i.getItemType() == ItemType.RM && rules.get(i.getId()).banned()) {
                 bannedRm++;
             }
         }
@@ -620,18 +621,12 @@ public class MasterService {
 
     /** 只看这一行，不和同一配方的其它行合计；原料反查用。 */
     public BomLineView lineView(Item fg, Item m, BigDecimal qtyPer, com.cosmetic.scm.domain.SupplyMode mode) {
-        return lineView(m, qtyPer, mode, check(fg, m, qtyPer));
+        return checkedViews(fg, List.of(new BomLineReq(m.getId(), qtyPer, mode)), Map.of(m.getId(), m)).get(0);
     }
 
     private static BomLineView lineView(Item m, BigDecimal qtyPer, com.cosmetic.scm.domain.SupplyMode mode, FormulaCompliance.Check c) {
         return new BomLineView(m.getId(), m.getCode(), m.getName(), m.getItemType().name(), m.getUnit(), qtyPer, mode,
                 c.level().name(), c.concentrationPct(), c.message());
-    }
-
-    /** 物料上人工标的和法规目录都要看，取严的。 */
-    private FormulaCompliance.Check check(Item fg, Item m, BigDecimal qtyPer) {
-        return FormulaCompliance.check(m.getName(), m.getItemType() == ItemType.RM, regulatory.isBanned(m), regulatory.effectiveLimit(m),
-                qtyPer, m.getUnit(), fg.getNetG());
     }
 
     private Item requireFg(Long id) {

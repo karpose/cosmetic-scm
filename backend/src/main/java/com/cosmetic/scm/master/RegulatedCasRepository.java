@@ -10,8 +10,6 @@ import org.springframework.data.repository.query.Param;
 
 public interface RegulatedCasRepository extends JpaRepository<RegulatedCas, Long> {
 
-    List<RegulatedCas> findByCas(String cas);
-
     List<RegulatedCas> findByCasIn(Collection<String> numbers);
 
     /** 导入时整批删掉这些条目的旧 CAS 号，只执行一次。 */

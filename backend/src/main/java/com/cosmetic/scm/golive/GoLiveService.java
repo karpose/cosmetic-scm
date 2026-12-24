@@ -57,6 +57,7 @@ public class GoLiveService {
     private final TimeProvider time;
     private final com.cosmetic.scm.master.RegulatedSubstanceRepository regulated;
     private final com.cosmetic.scm.master.RegulatoryService regulatory;
+    private final com.cosmetic.scm.plm.RawMaterialUsage rawMaterialUsage;
     private final ComplianceService complianceDocs;
     private final com.cosmetic.scm.plm.StabilityService stability;
     private final com.cosmetic.scm.quality.QualitySpecService qualitySpecs;
@@ -190,6 +191,9 @@ public class GoLiveService {
         if (violations > 0) {
             c.add(new Check(g, "配方和法规", "BLOCK", violations + " 处生效配方不符合法规目录", "/compliance?tab=regulatory"));
         }
+        List<String> noProfile = rawMaterialUsage.missing();
+        c.add(noProfile.isEmpty() ? new Check(g, "原料资料", "OK", "在用原料都有签批过的生产商、组成和安全信息", "/compliance?tab=materials")
+                : new Check(g, "原料资料", "WARN", noProfile.size() + " 种在用原料没有签批过的资料，复配原料里的限用物质查不出来", "/compliance?tab=materials"));
         List<ComplianceService.ProductStatus> products = complianceDocs.statuses().stream().filter(p -> p.versionId() != null).toList();
         long incomplete = products.stream().filter(p -> !p.complete()).count();
         c.add(incomplete == 0 ? new Check(g, "产品合规资料", "OK", products.isEmpty() ? "还没有配方，导入后再检查" : "安全评估和标签都已签批", "/compliance")
