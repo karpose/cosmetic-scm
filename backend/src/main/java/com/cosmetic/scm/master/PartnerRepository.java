@@ -1,6 +1,7 @@
 package com.cosmetic.scm.master;
 
 import java.util.Optional;
+import java.util.Set;
 
 import jakarta.persistence.LockModeType;
 
@@ -14,6 +15,13 @@ public interface PartnerRepository extends JpaRepository<Partner, Long> {
     boolean existsByCode(String code);
 
     Optional<Partner> findByCode(String code);
+
+    /** 只查编码，不把实体读进持久化上下文，之后还要加锁读。 */
+    @Query("select x.code from Partner x")
+    Set<String> findAllCodes();
+
+    @Query("select x.id from Partner x where x.code = :code")
+    Optional<Long> findIdByCode(@Param("code") String code);
 
     /** 只在写事务里用。 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)

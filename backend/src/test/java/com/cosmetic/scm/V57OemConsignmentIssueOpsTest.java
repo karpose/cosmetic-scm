@@ -53,6 +53,7 @@ class V57OemConsignmentIssueOpsTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
 
+    @Autowired SupplierSteps suppliers;
     @Autowired PlmSteps plm;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
@@ -89,6 +90,7 @@ class V57OemConsignmentIssueOpsTest {
             Long oemId = master.createPartner(new MasterDtos.PartnerReq(
                     "OEM-V57", "V57 测试受托厂", PartnerKind.OEM, "LIC-V57", today.plusYears(2),
                     "护肤类", "V57", null, 0, null, null, true, false)).id();
+            suppliers.qualify(oemId);
             Long oemWhId = master.createWarehouse(new MasterDtos.WarehouseReq(
                     "WH-OEM-V57", "V57 受托厂寄存仓", WarehouseKind.OEM, oemId)).id();
             Item rm = master.createItem(new MasterDtos.ItemReq(
@@ -225,9 +227,9 @@ class V57OemConsignmentIssueOpsTest {
     @Test
     void supplementKeepsTheInventoryPathOfAnAlreadyIssuedOrder() {
         LocalDate today = LocalDate.now();
-        Long factoryId = as("admin", () -> master.createPartner(new MasterDtos.PartnerReq(
+        Long factoryId = as("admin", () -> suppliers.qualify(master.createPartner(new MasterDtos.PartnerReq(
                 "OEM-V57-OLD", "V57 历史受托厂", PartnerKind.OEM, "LIC-V57-OLD", today.plusYears(2),
-                "护肤类", "V57OLD", null, 0, null, null, true, false)).id());
+                "护肤类", "V57OLD", null, 0, null, null, true, false)).id()));
         var items = master.listItems();
         Long fgId = items.stream().filter(i -> "FG-SER-001".equals(i.getCode())).findFirst().orElseThrow().getId();
         Long rmId = items.stream().filter(i -> "RM-NIA-001".equals(i.getCode())).findFirst().orElseThrow().getId();

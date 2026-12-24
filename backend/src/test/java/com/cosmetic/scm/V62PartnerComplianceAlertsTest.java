@@ -37,6 +37,7 @@ class V62PartnerComplianceAlertsTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
 
+    @Autowired SupplierSteps suppliers;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired MasterService master;
@@ -60,12 +61,12 @@ class V62PartnerComplianceAlertsTest {
     void auditPartnersClassifiesLicenseAndAuditComplianceRisksAndExportsReport() throws Exception {
         LocalDate today = LocalDate.now();
         as("admin", () -> {
-            master.createPartner(new MasterDtos.PartnerReq(
+            suppliers.qualify(master.createPartner(new MasterDtos.PartnerReq(
                     "SUP-V62-EXP", "V62 证照过期厂", PartnerKind.SUPPLIER, "LIC-EXP", today.minusDays(5),
-                    null, null, null, 0, null, null, true, false));
-            master.createPartner(new MasterDtos.PartnerReq(
+                    null, null, null, 0, null, null, true, false)).id());
+            suppliers.qualify(master.createPartner(new MasterDtos.PartnerReq(
                     "SUP-V62-WARN", "V62 证照临期厂", PartnerKind.SUPPLIER, "LIC-WARN", today.plusDays(30),
-                    null, null, null, 0, null, null, true, false));
+                    null, null, null, 0, null, null, true, false)).id());
             return null;
         });
 

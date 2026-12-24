@@ -93,8 +93,8 @@ class AuditTrailTest {
         as("admin");
         Partner p = partners.findAll().stream().filter(x -> x.getKind() == PartnerKind.SUPPLIER && x.isQualified()).findFirst().orElseThrow();
         master.updatePartner(p.getId(), new MasterDtos.PartnerReq(p.getCode(), p.getName(), p.getKind(), p.getLicenseNo(), p.getLicenseExpiry(), p.getLicenseScope(),
-                p.getBatchPrefix(), p.getChannel(), p.getMinShelfPct(), "新联系人", p.getAddress(), false, p.isCriticalSupplier()));
-        assertThat(latest("修改往来单位", p.getCode()).getDetail()).contains("合格名录 是 → 否").contains("联系人").contains("新联系人");
+                p.getBatchPrefix(), p.getChannel(), p.getMinShelfPct(), "新联系人", p.getAddress(), null, !p.isCriticalSupplier()));
+        assertThat(latest("修改往来单位", p.getCode()).getDetail()).contains("关键供应商").contains("联系人").contains("新联系人");
     }
 
     @Test

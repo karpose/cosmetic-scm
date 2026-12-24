@@ -38,6 +38,7 @@ class ProductEvidenceTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
 
+    @Autowired SupplierSteps suppliers;
     @Autowired PlmSteps plm;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
@@ -84,8 +85,8 @@ class ProductEvidenceTest {
     }
 
     private long factory(String code) throws Exception {
-        return ok(send("admin", post("/api/partners"), Map.of("code", code, "name", "工厂" + code, "kind", "OEM", "qualified", true, "active", true,
-                "licenseNo", "许" + code, "licenseExpiry", time.today().plusYears(2).toString()))).get("id").asLong();
+        return suppliers.qualify(ok(send("admin", post("/api/partners"), Map.of("code", code, "name", "工厂" + code, "kind", "OEM", "qualified", true, "active", true,
+                "licenseNo", "许" + code, "licenseExpiry", time.today().plusYears(2).toString()))).get("id").asLong());
     }
 
     private void claims(long fg, String... names) throws Exception {

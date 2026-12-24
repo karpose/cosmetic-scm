@@ -112,13 +112,13 @@ test('主数据岗位下载模板导入物料、往来单位和配方，质量�
   ])
   await page.goto('/master')
   await page.getByRole('tab', { name: '往来单位' }).click()
-  await importCsv(page, '批量导入', '批量导入往来单位', '编码,名称,类别,资质编号,资质有效期,许可范围,批号前缀,渠道,最低剩余效期（%）,联系人,地址,合格名录,关键供应商,税号,开户银行,银行账号,默认账期（天）,默认税率（%）,财务客商编码,许可标注眼部护肤类,许可标注儿童护肤类', [
-    'SUP-1,华澄原料,物料供应商,L1,2030-01-01,,,,,张经理,上海,是,否,,,,45,6,FIN-SUP-1,,',
-    'SUP-2,明源物料,物料供应商,L4,2030-01-01,,,,,,,是,否,,,,60,9,FIN-SUP-2,,',
-    'OEM-1,禾川受托,受托生产企业,L2,2030-01-01,,HC,,,,,是,否,,,,,,,,',
-    'OWN-1,自有工厂,自有工厂,L3,2030-01-01,,ZY,,,,,是,否,,,,,,,,',
-    'CUS-1,华东客户,客户渠道,,,,,线下,,陈经理,杭州,是,否,,,,,,,,',
-    'CUS-2,天猫旗舰店,客户渠道,,,,,电商,,店长,杭州,是,否,,,,,,,,'
+  await importCsv(page, '批量导入', '批量导入往来单位', '编码,名称,类别,资质编号,资质有效期,许可范围,批号前缀,渠道,最低剩余效期（%）,联系人,地址,关键供应商,税号,开户银行,银行账号,默认账期（天）,默认税率（%）,财务客商编码,许可标注眼部护肤类,许可标注儿童护肤类', [
+    'SUP-1,华澄原料,物料供应商,L1,2030-01-01,,,,,张经理,上海,否,,,,45,6,FIN-SUP-1,,',
+    'SUP-2,明源物料,物料供应商,L4,2030-01-01,,,,,,,否,,,,60,9,FIN-SUP-2,,',
+    'OEM-1,禾川受托,受托生产企业,L2,2030-01-01,,HC,,,,,否,,,,,,,,',
+    'OWN-1,自有工厂,自有工厂,L3,2030-01-01,,ZY,,,,,否,,,,,,,,',
+    'CUS-1,华东客户,客户渠道,,,,,线下,,陈经理,杭州,否,,,,,,,,',
+    'CUS-2,天猫旗舰店,客户渠道,,,,,电商,,店长,杭州,否,,,,,,,,'
   ])
   const supplier = (await api(page, '/partners')).find((p) => p.code === 'SUP-1')
   expect(supplier?.financeCode).toBe('FIN-SUP-1')
@@ -154,6 +154,22 @@ test('质量安全负责人导入期初库存', async ({ page }) => {
   await toast(page, '已导入')
   await page.goto('/trace?no=OLD-A1')
   await expect(page.getByText('这是期初导入的批次')).toBeVisible()
+})
+
+test('质检登记首次审核，供应商和受托厂列入合格名录后才能下单', async ({ page }) => {
+  await login(page, 'buy_wang')
+  expect((await api(page, '/partners')).filter((p) => p.code !== 'OWN-1' && p.kind !== 'CUSTOMER' && p.usable)).toHaveLength(0)
+  await login(page, 'qa_zhang')
+  for (const code of ['SUP-1', 'SUP-2', 'OEM-1']) {
+    await page.goto('/qms?tab=audits')
+    await row(page, code).getByRole('button', { name: '登记审核' }).click()
+    await choose(page, field(dialog(page), '类型').locator('.el-select'), '首次审核')
+    await page.locator('#ad-auditor').fill('张质检')
+    await page.locator('#ad-pwd').fill(SIGN)
+    await dialog(page).getByRole('button', { name: '签批审核结论' }).click()
+    await toast(page, '审核结论已签批')
+  }
+  expect((await api(page, '/partners')).filter((p) => p.kind !== 'CUSTOMER' && !p.usable)).toHaveLength(0)
 })
 
 test('采购下单，仓库收货，质量放行', async ({ page }) => {
@@ -222,7 +238,14 @@ test('采购下单，仓库收货，质量放行', async ({ page }) => {
     dialog(page).getByRole('button', { name: '生成并发给供应商' }).click()
   ])
   await toast(page, '等供应商确认')
-  expect((await statement.json()).creditDays).toBe(45)
+  const made = await statement.json()
+  expect(made.creditDays).toBe(45)
+  // 供应商还没有门户账号：凭回签单确认，不会卡在这一步
+  await row(page, made.statementNo).getByRole('button', { name: '凭回签单确认' }).click()
+  await page.locator('#of-ref').fill('盖章件')
+  await page.locator('#of-password').fill(SIGN)
+  await dialog(page).getByRole('button', { name: '确认对账' }).click()
+  await toast(page, '已确认，可以登记发票')
 })
 
 test('供应商账号：确认订单、发送货通知，仓库按通知收货', async ({ page }) => {

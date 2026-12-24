@@ -1,5 +1,12 @@
 # SRM 默认规则（V28 已升级）
 
+## 合格名录和收货（V86）
+- **谁能让供应商进名录**：只有质量部登记的审核结论（`SupplierAuditService.create`，QA / QSO 签批）。主数据新增的供应商、受托厂一律不在名录，保存和导入都不能改；自有工厂不走审核，仍在主数据勾选（`MasterService.qualifiedOf`）
+- **按哪次结论**：审核日期最近的一次合格或不合格；补登的旧审核不改变现在的状态。“有条件通过”不改变名录状态，**新供应商只有“有条件通过”时不能下单，要质量部确认**
+- **已有的供应商**：升级不改变现有的名录状态。在名录里却没有审核记录的，上线检查“供应商审核记录”列出来，由质量部补登
+- **下单后情况变了**：供应商移出名录、资质过期、物料改成禁用的，收货时提示并记进审计，不拦（货已经到了，先收成待检）；禁用物料不能检验放行，其他由质量部判断（`PurchaseService.receiptWarnings`、`QualityService.materialDecision`）
+- **放行后发现不合格**：先冻结，再把冻结的物料判不合格，不用先解冻
+
 ## 询价比价
 - **比价最少家数**：3 家。不足 3 家能定标，但要写原因（`RfqService.MIN_QUOTES`）
 - **没选最低价**：能定标，但要写原因（`RfqService.award`）
@@ -20,6 +27,10 @@
 - **票号查重**：同一供应商的有效对账单不能重复使用同一发票号。比较时忽略首尾空格和字母大小写，冲突提示会给出已登记的对账单号。退回和作废后，原记录留档，票号可重新登记。
 - **红字冲减对账单与供应商退款（V28 新增）**：当结算后退货冲减超过当期新入库货款（`totalAmount < 0`）时，支持勾选“允许生成红字冲减对账单”，由供应商登记红字发票，财务审批后通过 `POST /api/statements/{id}/refund` 登记供应商退款（`SettlementService.refund`）
 - **审批人**：不能是制单人，要输入签批密码（`SettlementService.approve`）
+- **没有门户账号的供应商（V86）**：采购凭对方盖章的回签单代确认，要填回签日期、凭证号和签批密码，对账单上留下“凭回签单”的标记；有启用中的门户账号的不能代确认（`SettlementService.offlineConfirm`）。**代确认人可以就是制单人，因为后面还有财务审批，要财务确认**
+- **撤回审批（V86）**：已审批、没有付款、凭证没有同步到财务系统的，财务可以写原因签批撤回，回到待审批（`SettlementService.withdrawApproval`）
+- **批次全部退供后**：不再拦这张对账单的审批和付款，退货在下一张对账单冲减；只退了一部分、剩下的不是放行状态的照旧拦
+- **改采购单价（V86）**：改后高于基准价（询价生成的单看定标价，其他看下单当天的协议价）并且高于现价的，要另一位有价格权限的人签批后才生效；申请人可以撤回。降价和没有基准价的，写原因直接保存（`PoPriceService`）。**没有设免签的金额或比例，要采购、财务确认**
 - **外部财务系统对接（V39 新增）**：
   - 凭证拉取/导出：外部财务系统可通过 `GET /api/integration/finance/vouchers`（财务系统自己的钥匙 `X-Api-Key` 加 HMAC 签名认证，电商 ERP 的钥匙调不了，支持 `syncStatus`、`pendingOnly` 过滤）拉取已审批/已结清对账单（含往来单位税号、开户行、财务客商编码、分税率汇总、发票与批次明细）；内部财务也可在结算页通过 `GET /api/statements/finance-vouchers` 导出凭证 JSON。
   - 凭证回执：`POST /api/integration/finance/vouchers/{statementNo}/ack` 回写外部凭证号与同步状态（`SYNCED` / `FAILED`）。失败单仍可通过 `pendingOnly=true` 拉取重试。首次成功后保留原凭证号、时间和备注，同号重试或迟到的失败回执均返回当前已同步状态。成功回执带不同凭证号时返回 HTTP 409，需在财务系统核对。
@@ -57,7 +68,7 @@
 - **受托厂门户（OEM Portal）委外对账协同**：受托生产企业账号可在门户查看本单位委外对账单（`GET /api/portal/oem/statements`），支持在线确认对账（`confirm`）、提交异议（`dispute`）及登记/更正委外加工费发票（`invoices`），与内部采购/财务审批流完全打通。
 - **协议价闭环增强**：询价定标（`RfqService.award`）可一键将中标价沉淀为有效协议价（`saveToContractPrice`）；总览待办自动对 30 天内到期协议价发出预警（`PRICE_EXPIRING`，按价格权限隔离）；支持通过 `/api/reports/supplier-prices` 导出全量协议价 Excel。
 - **客户应收对账与回款核销（V42 AR）**：在 `so_line` 扩展销售单价与税率，新增 `customer_statement` / `customer_statement_line` / `customer_receipt` 三表；支持按客户已出库销售单生成应收对账单（`/api/ar-statements`）、登记销项发票、财务签批与回款核销；外部财务系统可通过 `GET /api/integration/finance/ar-vouchers`、`POST /api/integration/finance/ar-vouchers/{statementNo}/ack` 与 `POST /api/integration/finance/receipts` 拉取应收凭证并按外部回款单号幂等核销。规则和应付一致：凭证首次回执成功后保留原凭证号，同号重试和迟到的失败回执返回当前已同步状态，换凭证号返回 HTTP 409；同一外部回款单号的回款日期、金额相同（参考号可省略）的重试返回原回款记录，日期、金额或明确不同的参考号返回 HTTP 409；同一回款单号用于另一张对账单时（含并发），后到的返回 HTTP 409。失败的回执和回调也写对接日志（另开事务，业务回滚也留下记录）。
-- **供应商绩效考核台账**：`GET /api/analytics/supplier-performance` 与 Excel 导出（`supplier-performance`）按时间区间汇总各供应商的来料合格率（权重 50）、准时交货率（权重 30）与协作扣分项（收货异议/退供，权重 20），给出综合评分与 A/B/C/D 等级，不暴露任何价格或金额，可供质量与采购共用复审；经营看板（`Analytics.vue`）直接提供绩效台账筛选与导出入口。
+- **供应商绩效考核台账**：`GET /api/analytics/supplier-performance` 与 Excel 导出（`supplier-performance`）和供应商审核页用同一套评分（`SupplierScore`：来料 50、交货 30、最近一次审核 20，没有数据的项不计），默认近 12 个月；来料按批次生产日期、准时按第一次承诺的交期算，到期没交的也计入；收货异议和退供次数只列出、不扣分。不暴露任何价格或金额，可供质量与采购共用复审；经营看板（`Analytics.vue`）直接提供绩效台账筛选与导出入口。
 - **销售出库单价录入与经销商门户对账**：销售出库单支持按权限（管理员/销售/财务）录入含税单价与税率（留空取客户默认税率）直接衔接客户应收对账；总览待办自动对 7 天内到期及已逾期客户回款发出提醒（`AR_COLLECT`，正文不含金额）；经销商门户（`/api/portal/dealer/ar-statements`）开放本客户应收对账单与回款进度查询。
 - **应付 / 应收账龄分析（AP & AR Aging）**：`GET /api/statements/aging?side=AP|AR` 与 Excel 导出（`ap-aging` / `ar-aging`）按往来单位汇总已审批未结清余额在未到期、1–30 天、31–60 天、61–90 天与 90 天以上五个区间的分布，在结算页“账龄分析”页签提供切换与一键导出。
 

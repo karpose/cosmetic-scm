@@ -44,6 +44,7 @@ class V65PurchaseExpediteBoardTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
 
+    @Autowired SupplierSteps suppliers;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired TimeProvider time;
@@ -73,6 +74,7 @@ class V65PurchaseExpediteBoardTest {
             Long supId = master.createPartner(new MasterDtos.PartnerReq(
                     "SUP-V65", "V65 原料商", PartnerKind.SUPPLIER, "LIC-V65", today.plusYears(2),
                     null, null, null, 0, "张经理 13800138000", null, true, false)).id();
+            suppliers.qualify(supId);
             Item rm = master.createItem(new MasterDtos.ItemReq(
                     "RM-V65", "V65 神经酰胺", ItemType.RM, "kg", null, null, false, 24,
                     null, null, true, new BigDecimal("150"), null));

@@ -169,7 +169,11 @@
             </div>
           </div>
         </template>
-        <el-table :data="perf.rows" v-loading="perf.loading" size="small" empty-text="暂无供应商绩效数据">
+        <p class="muted small" style="margin:8px 16px;overflow-wrap:anywhere">
+          不选日期时统计近 12 个月。与“质量体系 → 供应商审核”共用评分规则，质量占 50 分、交货占 30 分、最近一次审核占 20 分，缺少数据的项不计，其余按比例折算。
+          来料按批次生产日期统计，合格率为 1 减去不合格批数占比。交货按首次承诺的交期统计，未承诺时按采购期望日。收货异议和退供仅供参考，不扣分。
+        </p>
+        <el-table :data="perf.rows" v-loading="perf.loading" size="small" scrollbar-tabindex="0" empty-text="暂无供应商绩效数据">
           <el-table-column label="供应商" min-width="160">
             <template #default="{ row }">
               {{ row.supplierName }}
@@ -179,14 +183,20 @@
           <el-table-column label="准入" width="80">
             <template #default="{ row }"><el-tag size="small" :type="row.qualified ? 'success' : 'info'" disable-transitions>{{ row.qualified ? '合格' : '未批准' }}</el-tag></template>
           </el-table-column>
-          <el-table-column label="来料批数" width="95" align="right">
-            <template #default="{ row }"><span class="mono">{{ row.releasedBatches }}/{{ row.totalBatches }}</span></template>
+          <el-table-column label="放行 / 来料批数" width="115" align="right">
+            <template #default="{ row }"><span class="mono">{{ row.releasedBatches }} / {{ row.totalBatches }}</span></template>
           </el-table-column>
           <el-table-column label="合格率" width="85" align="right">
-            <template #default="{ row }"><span class="mono">{{ row.passRatePct == null ? '—' : `${row.passRatePct}%` }}</span></template>
+            <template #default="{ row }">
+              <span class="mono">{{ row.passRatePct == null ? '—' : `${row.passRatePct}%` }}</span>
+              <div v-if="row.totalBatches > 0" class="muted small">不合格 {{ row.rejectedBatches }} 批</div>
+            </template>
           </el-table-column>
-          <el-table-column label="准时交货率" width="95" align="right">
-            <template #default="{ row }"><span class="mono">{{ row.onTimeRatePct == null ? '—' : `${row.onTimeRatePct}%` }}</span></template>
+          <el-table-column label="准时交货率" width="110" align="right">
+            <template #default="{ row }">
+              <span class="mono">{{ row.onTimeRatePct == null ? '—' : `${row.onTimeRatePct}%` }}</span>
+              <div v-if="row.duePoCount > 0" class="muted small">按时 {{ row.onTimePoCount }} / 到期 {{ row.duePoCount }}</div>
+            </template>
           </el-table-column>
           <el-table-column label="异议 / 退供" width="95" align="right">
             <template #default="{ row }"><span class="mono">{{ row.receiptDisputeCount }} / {{ row.returnCount }}</span></template>

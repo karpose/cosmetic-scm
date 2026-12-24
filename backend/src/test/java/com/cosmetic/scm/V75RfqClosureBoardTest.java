@@ -44,6 +44,7 @@ class V75RfqClosureBoardTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
 
+    @Autowired SupplierSteps suppliers;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired TimeProvider time;
@@ -73,6 +74,7 @@ class V75RfqClosureBoardTest {
             Long supId = master.createPartner(new MasterDtos.PartnerReq(
                     "SUP-V75", "V75 原料供应商", PartnerKind.SUPPLIER, "LIC-V75", today.plusYears(2),
                     null, null, null, 0, "周经理 13600136000", null, true, false)).id();
+            suppliers.qualify(supId);
             Item rm = master.createItem(new MasterDtos.ItemReq(
                     "RM-V75", "V75 玻色因原料", ItemType.RM, "kg", null, null, false, 24,
                     null, null, true, new BigDecimal("320"), null));

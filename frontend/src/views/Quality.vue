@@ -135,7 +135,8 @@
         <el-table-column label="当前库存" width="110" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.onHand) }}</span></template></el-table-column>
         <el-table-column prop="freezeReason" label="冻结原因" min-width="200" />
         <el-table-column label="" width="90" fixed="right">
-          <template #default="{ row }"><el-button size="small" :disabled="!canRelease" @click="openUnfreeze(row)">解冻</el-button></template>
+          <template #default="{ row }"><el-button size="small" :disabled="!canRelease" @click="openUnfreeze(row)">解冻</el-button>
+            <el-button v-if="row.itemType !== 'FG' && canQc" size="small" text type="danger" @click="openQc(row, true)">判不合格</el-button></template>
         </el-table-column>
       </el-table>
     </el-card>
@@ -158,7 +159,7 @@
     </template>
 
     <!-- 物料检验 -->
-    <el-dialog v-model="qc.visible" :title="`物料检验放行：${qc.batch?.batchNo || ''}`" width="520px">
+    <el-dialog v-model="qc.visible" :title="`${qc.frozen ? '冻结物料判不合格' : '物料检验放行'}：${qc.batch?.batchNo || ''}`" width="520px">
       <el-descriptions v-if="qc.batch" :column="1" size="small" border>
         <el-descriptions-item label="物料">{{ qc.batch.itemName }}（{{ qc.batch.itemCode }}）</el-descriptions-item>
         <el-descriptions-item label="供应商">{{ qc.batch.partnerName }} · 来料批号 {{ qc.batch.extBatchNo || '—' }}</el-descriptions-item>
@@ -178,10 +179,11 @@
       <AttachmentList v-if="qc.batch" :key="qc.attKey" style="margin-top:12px" owner-type="BATCH" :owner-id="qc.batch.id" :can-upload="auth.canAttach()"
                       title="供应商 COA / 检验报告" empty-text="还没有上传 COA 或检验报告" />
       <el-form label-position="top" style="margin-top:12px" @submit.prevent>
+        <el-alert v-if="qc.batch?.itemType !== 'FG' && supplierNote && qc.decision === 'RELEASED'" type="warning" :closable="false" show-icon :title="supplierNote" style="margin-bottom:12px" />
         <el-form-item label="结论">
           <el-radio-group id="qc-decision" v-model="qc.decision">
-            <el-radio value="RELEASED">合格，放行</el-radio>
-            <el-radio value="REJECTED">不合格，拒收</el-radio>
+            <el-radio v-if="!qc.frozen" value="RELEASED">合格，放行</el-radio>
+            <el-radio value="REJECTED">不合格，{{ qc.frozen ? '不再使用' : '拒收' }}</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item label="检验报告编号"><el-input id="qc-report" v-model="qc.reportNo" placeholder="内部检验或供应商 COA 编号" /></el-form-item>
@@ -316,7 +318,14 @@ const filteredNcr = computed(() => {
 const canQc = computed(() => auth.hasAny('QA', 'QSO'))
 const canRelease = computed(() => auth.hasAny('QSO'))
 
-const qc = reactive({ visible: false, saving: false, attKey: 0, batch: null, panel: null, decision: 'RELEASED', reportNo: '', note: '', password: '', artwork: undefined, artworkConfirmed: false, proof: null, proofRequired: false, supplierName: '' })
+const qc = reactive({ visible: false, saving: false, attKey: 0, batch: null, frozen: false, panel: null, decision: 'RELEASED', reportNo: '', note: '', password: '', artwork: undefined, artworkConfirmed: false, proof: null, proofRequired: false, supplierName: '' })
+// 下单以后供应商可能被移出名录或资质过期，放行前提醒
+const partners = ref([])
+const supplierNote = computed(() => {
+  const p = partners.value.find((x) => x.id === qc.batch?.partnerId)
+  if (!p || p.usable || p.kind !== 'SUPPLIER') return ''
+  return p.qualified ? `${p.name} 的资质已过期，请核对后再放行` : `${p.name} 已不在合格供应商名录内，请核对后再放行`
+})
 // 包材有已批准的设计稿时要确认印刷内容，供应商收货的还要有这家供应商的签样；设计稿读完之前不能签批
 const artworkBlocks = computed(() => !!qc.artwork && (qc.artwork.stale || !qc.artworkConfirmed || (qc.proofRequired && !qc.proof)))
 const artworkReq = latestOnly()
@@ -377,9 +386,11 @@ async function load() {
   }
 }
 
-function openQc(batch) {
-  Object.assign(qc, { visible: true, batch, panel: null, decision: 'RELEASED', reportNo: '', note: '', password: '', artwork: undefined, artworkConfirmed: false, proof: null, proofRequired: false, supplierName: '' })
+// frozen：放行后发现问题冻结的，只能判不合格；要继续使用走解冻
+function openQc(batch, frozen = false) {
+  Object.assign(qc, { visible: true, batch, frozen, panel: null, decision: frozen ? 'REJECTED' : 'RELEASED', reportNo: '', note: '', password: '', artwork: undefined, artworkConfirmed: false, proof: null, proofRequired: false, supplierName: '' })
   loadArtwork(batch)
+  http.get('/partners', { silent: true }).then((list) => { partners.value = list }).catch(() => {})
 }
 
 async function submitQc() {

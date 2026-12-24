@@ -68,6 +68,11 @@ public class SupplierStatement {
 
     private LocalDateTime confirmedAt;
 
+    /** 供应商没有启用的门户账号时，采购凭回签单代确认：回签日期和凭证号。门户确认的为空。 */
+    private LocalDate confirmedOn;
+
+    private String confirmReference;
+
     private String invoiceNo;
 
     private LocalDate invoiceDate;

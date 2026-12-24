@@ -145,7 +145,7 @@ npm run dev
 31. **批次标签与扫码**：在“库存”勾选批次（或在追溯页）点“打印标签”，支持 60×40 mm 标签纸和 A4（每页 21 张），二维码内容是批号。在“扫码作业”用扫码枪、摄像头或手工输入：查批次状态和库存，或选一张生产单 / 出库单逐个核对批次，扫错当场拦下，结果记入审计日志。摄像头需要 HTTPS（或 localhost）和支持 BarcodeDetector 的浏览器，否则不显示该按钮，扫码枪照常可用。
 32. **配方与备案**：用 `qso1` 打开“配方与备案”，示例里精华液有一个提高透明质酸钠用量的 V2 待签批。因为改了原料，备案没完成时点“签批生效”会被拒；在“备案登记”登记完成后再签批（示例的备案资料已经由 `qso1` 审核并登记提交；新的备案要先送审），配方才生效。还没发料的生产单自动改用新版本，已发料的保留当时的版本。修改配方由 `admin` 在这里“发起配方变更”；只换包材不需要备案。备案编号首次可以在主数据或 CSV 里填（同时生成已完成的备案记录），之后只能在“备案登记”修改。“配方版本”里可以对比任意两个版本，打印 PIF 产品信息档案和 PQR 年度质量回顾；“原料反查”列出用到某个原料或包材的成品。“成本试算”里选原料、填含量或用量就能看到每件和每公斤的原料成本（不含包材、损耗和加工费），满意了再建成配方；录入首版和发起变更的弹窗里也会实时显示。
 33. **偏差与 CAPA**：在“质量体系”登记偏差。重大及以上的偏差关联批次后，这批不能放行；关闭要先写根本原因，并且 CAPA 全部由完成人以外的人验证有效。
-34. **供应商审核与留样**：同一页登记审核，结论不合格会自动移出合格名录、停止下单，合格恢复；示例里明瓶包装 25 天后到期，总览有提醒。留样在上市放行时自动入账，可以领用，保存期满前不能销毁。
+34. **供应商审核与留样**：同一页登记审核，合格名录只由这里的审核结论决定：不合格移出名录、停止下单，合格恢复；示例里明瓶包装 25 天后到期，总览有提醒。留样在上市放行时自动入账，可以领用，保存期满前不能销毁。
 35. **自产批生产记录**：示例面霜已维护工艺路线（在“配方与备案 → 工艺路线”）。用 `prod1` 给自产面霜发料后，在生产单明细里填批记录：开工前清场 → 按顺序执行工序 → 关键工序由 `qa1` 复核 → 完工后清场，都做完才能入库。把乳化温度填成 85 试试：超限会自动生成重大偏差，入库后挂到成品批次上，关闭前不能上市放行。明细里可以打印批记录。
 36. **导出和提醒**：库存、采购、生产、出库、投诉、审计和质量体系页面都能导出 Excel，导出的是全部数据（页面只显示最近几百条），每次导出写审计日志；审计日志可按日期范围查询和导出。用 `admin` 打开“消息提醒”，能看到今天要推送的内容、谁会收到和发送记录；在“账号与权限”给账号填邮箱后，这个人只收自己岗位的事项。
 37. **取消单据**：生产单未发料可以直接取消；已发料未开工的取消时物料退回原批次和原仓库；开了工的不能取消，要登记偏差。采购单没收过货的可以取消，部分收货的可以关闭（余量不再收，也不算在途）。都要写原因，单据和记录保留。
@@ -247,7 +247,7 @@ docker compose start backend
 | 原料、内包材、成品按批号管理，全程可追溯 | GMP 第 14 条 | `batch`、`batch_genealogy`、`mfg_issue`、`so_allocation` 四张表串起来；`TraceService` 正反向追溯；供应商和受托厂的批号也能查（`TraceService.search`），结果可打印存档；答案已知的回归在 `TraceRecallDrillTest` |
 | 禁用原料不得使用，限用原料不得超限 | GMP 第 29 条 | `FormulaCompliance`：BOM 保存时校验；采购单拒绝禁用原料；复配原料按签批过的组分折算（`RegulatoryService.materialRules`） |
 | 列明原料组成和生产商，原料安全信息由企业存档备查；生产商、质量规格变化的更新维护或申请变更 | 《化妆品注册备案资料管理规定》第 29、42 条；国家药监局 2026 年第 70 号公告第三条 | V80 迁移。`RawMaterialService`：按原料、生产商和规格登记组成，附文件后由质量安全负责人签批；变化时列出已备案的成品，等质量部门登记处理情况；缺资料的进总览和上线检查，只提醒不拦 |
-| 合格供应商名录，资质过期不能下单 | GMP 第 28、48、51 条 | `Partner.usable()`；采购单、生产单下单前检查；到期前 60 天在总览提醒 |
+| 合格供应商名录，资质过期不能下单 | GMP 第 28、48、51 条 | `Partner.usable()`；采购单、生产单下单前检查；下单后才不合格的，收货和检验时提示；到期前 60 天在总览提醒 |
 | 物料放行后才能用于生产 | GMP 第 32 条 | 收货批次为“待检”；FEFO 分配只取“已放行”批次 |
 | 委托方在受托厂出厂放行基础上上市放行 | GMP 第 45、55 条 | 成品完工为“待上市放行”；委托生产必须勾选受托厂已放行；上市放行接口只授予 `QSO` 角色；用到的物料批次被冻结或判定不合格时不能放行 |
 | 双方质量安全负责人审核批准生产和质量记录 | GMP 第 55 条第一款，委托生产版检查要点第 13 项（关键项） | V59 迁移。受托厂按任命文件登记负责人，门户完工申报声明审核人和日期。申报没有声明的（不用门户、旧申报），QA / QSO 按受托厂的审核记录做线下登记（V60 迁移，`OemQsoService.registerOffline`）。委托方 QSO 签批时，`QualityService.marketRelease` 按审核日核对已采纳申报或线下登记，结果记审计和放行签批。`scm.oem.require-qso-review-for-release` 默认关闭，打开后核对一致才能放行。自查第 13 项按放行时记下的结果列出异常。系统不核实资质。 |
@@ -286,7 +286,7 @@ docker compose start backend
 | 按质量标准检验，合格才放行，检验项目至少包括出厂检验项目；检验记录可追溯 | GMP 质量控制要求、第 55 条第一款；检查要点附 2 第 13 项 | `QualitySpecService`：标准按物料分版本，QSO 签批生效（提交人不能签）；有生效标准的物料放行前要逐项录入结果，有上下限的由系统判定，最近一次有效检验合格才能放行；不合格自动生成重大偏差；结果不能改，录错由 QSO 作废重录，记录保留；标准里标了“可采用供方报告”的项目可以照供方检验报告录入（供方要在合格名录内、要有报告编号和扫描件，可设连续采用的批数上限，到了要全项自检），标准可以写取样要求，录入时记取样情况；检验结果可导出。成品标准要标出出厂检验项目（V73 迁移，检查要点附 2 第 13 项），`FactoryTests` 列出没有标准或没标出的成品并进总览，上市放行时核对检验有没有覆盖，只提醒不拦，结果记在放行记录上，自查第 13 项按它核对。**标准内容由企业制定，系统不内置** |
 | 偏差调查与纠正预防措施 | GMP 质量管理要求 | `DeviationService`：重大及以上的偏差未关闭不能放行；关闭须根本原因、CAPA 全部验证有效；严重偏差只有 QSO 能关闭；CAPA 验证人不能是完成人 |
 | 建立质量管理制度并受控执行 | GMP 第 54 条；检查要点附 2 第 11 项 | `DocControlService`：文件按版本由 QSO 签批，按生效日期定现行版，定期复审，纸质副本发放和回收；按岗位确认已读（`doc_ack`），需要时登记培训考核（`doc_assessment`）；文件标注对应的制度，`ProcedureCoverage` 按检查要点整理的 22 项制度算覆盖，上线检查和 GMP 自查都引用。**文件内容由企业制定，系统不内置** |
-| 供应商审核评价 | GMP 第 28、48 条 | `SupplierAuditService`：审核签批，不合格自动移出合格名录、停止下单；下次审核到期提醒；统计近 12 个月来料拒收 |
+| 供应商审核评价 | GMP 第 28、48 条 | `SupplierAuditService`：审核签批，合格名录只跟日期最近的审核结论走（主数据和导入不能改），不合格移出名录、停止下单；下次审核到期提醒；统计近 12 个月来料拒收 |
 | 留样保存到有效期满后 6 个月 | GMP 第 18 条 | `RetainService`：放行时自动入账，领用留痕，保存期满前不能销毁 |
 | 按留样管理制度定期观察留样，记录使用期限内的质量情况；使用期限内变质及时分析原因、依法召回 | GMP 第 18、56 条；检查要点附 2 第 16 项 | `RetainObservationService`（V63 迁移）：质量部门登记观察日期、观察方面和每份留样的结果，记录只增不改、录错作废留痕；`RetainObservationRule` 按周期（`SCM_RETAIN_OBSERVE_INTERVAL_MONTHS`，默认 6 个月，按制度填）和限期使用日期算下次观察日，到期、逾期在总览提醒（`RETAIN_OBSERVE`）；使用期限内异常自动生成重大偏差挂到批次（同一份留样偏差没关的并入）；GMP 自查第 16 项核对逾期和没关的偏差。**不自动冻结、不自动召回，由质量部门调查偏差后决定** |
 | 设备校准有效 | GMP 设备管理要求 | `EquipmentService`：校准过期或停用的设备不能写进批记录；校准不合格自动停用并生成偏差，列出受影响工单 |
@@ -415,6 +415,9 @@ scripts/               依赖漏洞扫描（dep-scan.py）、业务流程架构�
 | 贮存区域和温湿度范围 `/api/storage-env/areas` | 新增、修改 ADMIN、QA、QSO；录入、导入温湿度记录 ADMIN、WAREHOUSE、QA、QSO；**作废记录仅 QA、QSO**（写原因） |
 | 生产补料、余料退库 | ADMIN、PRODUCTION、WAREHOUSE（要写原因） |
 | 委外加工费 | ADMIN、PURCHASE、FINANCE |
+| 改采购单价 | ADMIN、PURCHASE；高于定标价或协议价的由另一位 ADMIN、PURCHASE、FINANCE 签批后生效 |
+| 凭回签单代供应商确认对账 | ADMIN、PURCHASE（需签批，供应商没有启用的门户账号时） |
+| 撤回对账单审批 | ADMIN、FINANCE（需签批，付款前） |
 | 供应商协议价 `/api/supplier-prices` | 查看 ADMIN、PURCHASE、FINANCE；维护 ADMIN、PURCHASE |
 | 客户协议价 `/api/customer-prices`、销售单价、缺单价和补单价（`/api/sales-orders/unpriced-lines`、`/api/sales-orders/customers/{id}/line-prices`） | 仅 ADMIN、SALES、FINANCE |
 | 客户应收 `/api/ar-statements` | 生成、查看 ADMIN、SALES、FINANCE；登记发票、审批（需签批，不能是制单人）、登记回款、作废 ADMIN、FINANCE |
@@ -456,7 +459,7 @@ mvn test -Dgroups=mysql -Dscm.test.mysql=true   # 并发用例换到 MySQL 8 上
 - `DemandForecastTest`：移动平均、同比（增长率封顶）、季节指数（旺季、近期水平、最多看 3 年）。
 - `PasswordPolicyTest`、`ReplenishmentTest`、`SerialCodesTest`：密码复杂度、补货计算、防伪码生成与规范化规则。
 - 回归和边界：`TraceRecallDrillTest`（追溯和召回的标准答案）、`NumbersGroundTruthTest`（看板和补货的手算结果，关掉示例数据）、`InputBoundaryTest`、`AuditTrailTest`、`DeploymentSecretsCheckTest`。
-- 供应商协同和财务：`SupplierPortalTest`、`SupplierNotifyTest`、`SourcingSettlementTest`、`SupplierReturnTest`、`SupplierPriceTest`、`OutsourcingSettlementTest`、`ArSettlementTest`、`CustomerPriceCreditAndPlanningTest`、`AgingAndDealerPortalTest`、`FinanceIntegrationTest`、`SupplierPerformanceTest`。其中 `SourcingSettlementTest.pricesAndAmountsDoNotLeakToOtherInternalRoles` 扫一遍所有不带路径参数的 GET 接口，确认只读、质量、生产、销售账号看不到采购价格和金额。
+- 供应商协同和财务：`SrmControlGapsTest`、`SupplierPortalTest`、`SupplierNotifyTest`、`SourcingSettlementTest`、`SupplierReturnTest`、`SupplierPriceTest`、`OutsourcingSettlementTest`、`ArSettlementTest`、`CustomerPriceCreditAndPlanningTest`、`AgingAndDealerPortalTest`、`FinanceIntegrationTest`、`SupplierPerformanceTest`。其中 `SourcingSettlementTest.pricesAndAmountsDoNotLeakToOtherInternalRoles` 扫一遍所有不带路径参数的 GET 接口，确认只读、质量、生产、销售账号看不到采购价格和金额。
 - 研发和质量体系：`ComplianceRegulatoryTest`、`ComplianceReleaseGateTest`、`StabilityStudyFlowTest`、`QualitySpecInspectionTest`、`NpdFlowTest`、`DocChangeControlTest`、`ChangeFormulaLinkTest`、`ChangeArtworkLinkTest`、`ArtworkFlowTest`、`GmpSelfCheckTest`、`PlmInsightsTest`；纯规则 `CasNumberTest`、`SpecLimitTest`、`SettlementRuleTest`、`SupplierScoreTest`、`GmpJudgementTest`。
 - 委托生产和 GMP 自查：`OemContractTest`、`ContractCoverageTest`（合同依据）、`LicenseScopeTest`（眼部、儿童护肤类许可标注）、`OemSupervisionTest`、`SupervisionRuleTest`、`OemSupplySpecTest`、`SupplySpecRuleTest`（委托方提供物料的验收标准）、`OemQsoIntegrationTest`（含开关打开后的 `OemQsoStrictTest`）、`OemQsoRuleTest`（受托方质量安全负责人审核和线下登记）、`QsoAppointmentTest`、`GmpEvidenceTest`（自查各项的系统核对）。
 - 贮存、运输、留样和召回演练：`StorageMonitorTest`、`StorageConditionTest`、`TransportRecordTest`、`TransportRuleTest`、`RetainSiteTest`、`RetainSiteRuleTest`、`RetainObservationTest`、`RetainObservationRuleTest`、`RecallDrillTest`、`RecallDrillRuleTest`；销售记录和补单价：`SalesRecordTest`、`SoLinePriceFillTest`。

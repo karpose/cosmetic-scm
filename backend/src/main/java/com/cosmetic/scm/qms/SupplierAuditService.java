@@ -98,7 +98,7 @@ public class SupplierAuditService {
         Stats st = stats();
         List<PartnerRow> out = new ArrayList<>();
         for (Partner p : partners.findAll()) {
-            if (p.getKind() == PartnerKind.SUPPLIER || p.getKind() == PartnerKind.OEM) {
+            if (p.getKind().audited()) {
                 out.add(toRow(p, st));
             }
         }
@@ -173,10 +173,15 @@ public class SupplierAuditService {
         };
     }
 
+    /**
+     * 登记审核结论。合格名录以审核日期最近的一次“合格”或“不合格”为准，补录以前的审核不会盖掉后来的结论；
+     * “有条件合格”不改变名录。先锁单位：同一家的两次审核、主数据修改要排队。
+     */
     @Transactional
+    @com.cosmetic.scm.common.LocksFirst
     public AuditView create(AuditReq req, AppUser signer) {
-        Partner p = lookup.partner(req.partnerId());
-        if (p.getKind() != PartnerKind.SUPPLIER && p.getKind() != PartnerKind.OEM) {
+        Partner p = partners.lockById(req.partnerId()).orElseThrow(() -> BizException.notFound("往来单位"));
+        if (!p.getKind().audited()) {
             throw new BizException(p.getName() + " 不是供应商或受托厂，不需要审核");
         }
         LocalDate today = time.today();
@@ -207,13 +212,21 @@ public class SupplierAuditService {
         audits.save(a);
 
         boolean before = p.isQualified();
-        if (req.result() == AuditResult.FAIL) {
-            p.setQualified(false);
-        } else if (req.result() == AuditResult.PASS) {
-            p.setQualified(true);
+        SupplierAudit deciding = audits.findByPartnerIdOrderByAuditDateDescIdDesc(p.getId()).stream()
+                .filter(x -> x.getResult() != AuditResult.CONDITIONAL).findFirst().orElse(null);
+        if (deciding != null) {
+            p.setQualified(deciding.getResult() == AuditResult.PASS);
         }
         partners.save(p);
-        String nameList = before == p.isQualified() ? "" : p.isQualified() ? "，恢复合格名录" : "，移出合格名录并停止下单";
+        String nameList;
+        if (before != p.isQualified()) {
+            nameList = p.isQualified() ? "，列入合格名录" : "，移出合格名录并停止下单";
+        } else if (deciding != null && !deciding.getId().equals(a.getId()) && req.result() != AuditResult.CONDITIONAL) {
+            nameList = "，补录的审核早于 " + deciding.getAuditNo() + "（" + deciding.getAuditDate() + "，"
+                    + deciding.getResult().getLabel() + "），合格名录不变";
+        } else {
+            nameList = "";
+        }
         audit.log("供应商审核", a.getAuditNo(), p.getName() + " " + req.result().getLabel()
                 + (req.score() == null ? "" : "（" + req.score() + " 分）") + nameList + "，签批人 " + signer.getDisplayName(), a.getFindings());
         return toView(a);

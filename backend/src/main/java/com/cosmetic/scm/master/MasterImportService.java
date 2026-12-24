@@ -94,10 +94,10 @@ public class MasterImportService {
 
     @Transactional
     public ImportResult importPartners(PartnerImportReq req) {
-        Set<String> existing = partners.findAll().stream().map(Partner::getCode).collect(Collectors.toSet());
+        Set<String> existing = partners.findAllCodes();
         return run("往来单位", req.rows(), req.dryRun(), PartnerReq::code, existing,
                 r -> master.createPartner(r),
-                r -> master.updatePartner(partners.findByCode(r.code().trim()).orElseThrow().getId(), r));
+                r -> master.updatePartner(partners.findIdByCode(r.code().trim()).orElseThrow(), r));
     }
 
     /**

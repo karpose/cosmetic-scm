@@ -32,6 +32,7 @@
         <el-tag v-else-if="parseErrors.length" type="danger" disable-transitions>{{ parseErrors.length }} 处格式问题</el-tag>
       </div>
 
+      <p v-for="m in retiredNotes" :key="m" class="ignored small">{{ m }}</p>
       <p v-if="ignoredHeaders.length" class="ignored small">这些列系统不认识，不会导入：{{ ignoredHeaders.join('、') }}。如果是要导入的列，请改成模板里的名字。</p>
 
       <el-table v-if="issues.length" :data="issues" size="small" max-height="240" class="issues">
@@ -246,6 +247,8 @@ const SPECS = {
   },
   partners: {
     title: '往来单位', url: '/import/partners', listUrl: '/partners', file: '往来单位导入模板.csv',
+    // 旧模板里有、现在不再导入的列
+    retired: { 合格名录: '合格名录不再从文件导入：供应商和受托厂由质量部在“质量体系 → 供应商审核”审核合格后列入，自有工厂默认列入。' },
     columns: [
       { header: '编码', key: 'code', conv: text, example: 'SUP-NEW' },
       { header: '名称', key: 'name', conv: text, example: '某某原料有限公司' },
@@ -258,7 +261,6 @@ const SPECS = {
       { header: '最低剩余效期（%）', key: 'minShelfPct', conv: int('最低剩余效期'), example: '' },
       { header: '联系人', key: 'contact', conv: text, example: '张经理 139****0000' },
       { header: '地址', key: 'address', conv: text, example: '' },
-      { header: '合格名录', key: 'qualified', conv: flag('合格名录', true), show: yn, example: '是' },
       { header: '关键供应商', key: 'criticalSupplier', conv: flag('关键供应商', false), show: yn, example: '否' },
       { header: '税号', key: 'taxId', conv: text, example: '' },
       { header: '开户银行', key: 'bankName', conv: text, example: '' },
@@ -280,6 +282,7 @@ const fileName = ref('')
 const rows = ref([])
 const parseErrors = ref([])
 const ignoredHeaders = ref([])
+const retiredNotes = ref([])
 const changes = ref([])
 const result = ref(null)
 const busy = ref('')
@@ -295,6 +298,7 @@ function reset() {
   rows.value = []
   parseErrors.value = []
   ignoredHeaders.value = []
+  retiredNotes.value = []
   changes.value = []
   lineOf.value = []
   result.value = null
@@ -404,7 +408,10 @@ async function onFile(e) {
   const cols = spec.value.columns
   const names = (c) => [c.header, ...(c.aliases || [])].map(normHeader)
   const known = new Set(cols.flatMap(names))
-  ignoredHeaders.value = table[0].filter((h) => clean(h) && !known.has(normHeader(h))).map(clean)
+  const retired = spec.value.retired || {}
+  const unknown = table[0].filter((h) => clean(h) && !known.has(normHeader(h))).map(clean)
+  retiredNotes.value = unknown.filter((h) => retired[h]).map((h) => retired[h])
+  ignoredHeaders.value = unknown.filter((h) => !retired[h])
   // 表头可以是模板的名字或别名（记录仪导出的表头各家不同），取第一个对上的列
   const index = Object.fromEntries(cols.map((c) => [c.key, header.findIndex((h) => names(c).includes(h))]))
   const requiredKeys = spec.value.required || ['code', 'name', 'itemType', 'unit', 'kind']

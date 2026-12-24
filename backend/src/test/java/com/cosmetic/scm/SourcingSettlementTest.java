@@ -57,6 +57,7 @@ class SourcingSettlementTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
 
+    @Autowired SupplierSteps suppliers;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired PartnerRepository partners;
@@ -893,7 +894,7 @@ class SourcingSettlementTest {
                 "defaultTaxRate", new BigDecimal("9.00"),
                 "financeCode", "ERP-SUP-037"
         )).andExpect(status().isOk()));
-        long supplierId = created.get("id").asLong();
+        long supplierId = suppliers.qualify(created.get("id").asLong());
         assertThat(created.get("taxId").asText()).isEqualTo("91310000MA1FL0001X");
         assertThat(created.get("defaultCreditDays").asInt()).isEqualTo(45);
         assertThat(created.get("defaultTaxRate").decimalValue()).isEqualByComparingTo("9.00");

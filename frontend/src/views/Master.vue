@@ -249,8 +249,11 @@
         </div>
         <AttachmentList v-if="partner.id && partner.kind !== 'CUSTOMER'" style="margin-bottom:12px" owner-type="PARTNER" :owner-id="partner.id"
                         :can-upload="auth.canAttach()" title="资质证书（营业执照、生产许可证、体系证书）" empty-text="还没有上传资质证书" />
+        <p v-if="audited" class="muted small" style="margin:0 0 8px">
+          合格名录：{{ partner.id && partner.qualified ? '在名录内' : '不在名录内，不能下单' }}。由质量部在“质量体系 → 供应商审核”登记审核结论后变更，这里不能改。
+        </p>
         <div v-if="partner.kind !== 'CUSTOMER'" class="toolbar">
-          <el-checkbox id="pt-qualified" v-model="partner.qualified">已审核，列入合格名录</el-checkbox>
+          <el-checkbox v-if="partner.kind === 'OWN_FACTORY'" id="pt-qualified" v-model="partner.qualified">可以下生产单（列入合格名录）</el-checkbox>
           <el-checkbox v-if="partner.kind === 'SUPPLIER'" id="pt-critical" v-model="partner.criticalSupplier">关键原料供应商</el-checkbox>
         </div>
       </el-form>
@@ -356,6 +359,8 @@ const item = reactive({ visible: false, saving: false, ...emptyItem() })
 const partner = reactive({ visible: false, saving: false, ...emptyPartner() })
 const wh = reactive({ visible: false, saving: false, code: '', name: '', kind: 'OWN', partnerId: null })
 const bom = reactive({ visible: false, saving: false, spec: false, fgItemId: null, fgName: '', lines: [], checks: [] })
+// 供应商和受托厂在不在名录由审核结论决定
+const audited = computed(() => partner.kind === 'SUPPLIER' || partner.kind === 'OEM')
 const isFactory = computed(() => partner.kind === 'OEM' || partner.kind === 'OWN_FACTORY')
 const importOpen = ref(false)
 const error = ref('')
@@ -420,7 +425,7 @@ async function savePartner() {
   const body = {
     code: rest.code, name: rest.name, kind: rest.kind, licenseNo: rest.licenseNo, licenseExpiry: rest.licenseExpiry,
     licenseScope: rest.licenseScope, batchPrefix: rest.batchPrefix, channel: rest.channel, minShelfPct: rest.minShelfPct,
-    contact: rest.contact, address: rest.address, qualified: rest.qualified, criticalSupplier: rest.criticalSupplier,
+    contact: rest.contact, address: rest.address, qualified: audited.value ? null : rest.qualified, criticalSupplier: rest.criticalSupplier,
     taxId: rest.taxId, bankName: rest.bankName, bankAccount: rest.bankAccount,
     defaultCreditDays: rest.defaultCreditDays, defaultTaxRate: rest.defaultTaxRate, financeCode: rest.financeCode, creditLimit: rest.creditLimit,
     licenseEyeCare: rest.licenseEyeCare, licenseChildCare: rest.licenseChildCare
@@ -429,7 +434,7 @@ async function savePartner() {
   try {
     if (id) await http.put(`/partners/${id}`, body)
     else await http.post('/partners', body)
-    ElMessage.success('已保存')
+    ElMessage.success(!id && audited.value ? '已保存，质量部审核合格后才能下单' : '已保存')
     partner.visible = false
     load()
   } finally {
