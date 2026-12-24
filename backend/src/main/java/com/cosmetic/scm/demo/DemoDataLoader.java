@@ -378,7 +378,9 @@ public class DemoDataLoader implements ApplicationRunner {
         String demoSource = "示例数据，不是法规原文";
         as("qa1", () -> regulatoryService.importRows(new com.cosmetic.scm.master.RegulatoryService.ImportReq(List.of(
                 new com.cosmetic.scm.master.RegulatoryService.RowReq(com.cosmetic.scm.domain.RegulatedCatalog.RESTRICTED, "Phenoxyethanol", "苯氧乙醇", null, new BigDecimal("1.0"), "（示例）", demoSource),
-                new com.cosmetic.scm.master.RegulatoryService.RowReq(com.cosmetic.scm.domain.RegulatedCatalog.BANNED, "Demo Banned Substance", "示例禁用物质", null, null, "（示例）", demoSource)), false)));
+                new com.cosmetic.scm.master.RegulatoryService.RowReq(com.cosmetic.scm.domain.RegulatedCatalog.BANNED, "Demo Banned Substance", "示例禁用物质", null, null, "（示例）", demoSource),
+                // 90 天后施行的一版：演示提前核对，现行的上限不变
+                new com.cosmetic.scm.master.RegulatoryService.RowReq(com.cosmetic.scm.domain.RegulatedCatalog.RESTRICTED, "Phenoxyethanol", "苯氧乙醇", null, new BigDecimal("0.5"), "（示例）", demoSource, null, t.plusDays(90))), false)));
         // 原料资料：甘油已签批；苯氧乙醇是复配原料，待签批；其余原料还没登记。组成是演示用的，不是真实产品
         var glycerin = as("purchase1", () -> rawMaterials.register(gly.getId(), new com.cosmetic.scm.plm.RawMaterialService.RegisterReq(com.cosmetic.scm.domain.RawMaterialKind.SINGLE,
                 "示例油脂化工", "甘油 99（示例）", "含量 ≥ 99%（示例）", "安全信息 2026 版（示例）", null, null, List.of())));

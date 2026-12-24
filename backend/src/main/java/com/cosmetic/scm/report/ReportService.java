@@ -870,6 +870,10 @@ public class ReportService {
         List<List<Object>> rows = new ArrayList<>();
         cmp.violations().forEach(v -> rows.add(row("配方冲突", v.fgCode(), v.fgName(), v.itemCode(), null, v.message())));
         cmp.gaps().forEach(g -> rows.add(row("物料差异", g.code(), g.name(), g.inci(), g.state(), g.detail())));
+        cmp.upcoming().forEach(u -> {
+            u.issues().forEach(i -> rows.add(row("施行后配方冲突", i.fgCode(), i.fgName() + " V" + i.versionNo() + "（" + i.statusLabel() + "）", i.itemCode(), u.effectiveFrom() + " 起", i.message())));
+            u.materials().forEach(m -> rows.add(row("施行后物料变化", m.code(), m.name(), null, u.effectiveFrom() + " 起", m.from() + " → " + m.to())));
+        });
         return new Table("法规目录冲突与差异清单", List.of("类型", "编码", "名称", "关联物料/INCI", "差异分类", "问题描述"), rows);
     }
 

@@ -99,6 +99,10 @@ class FormulaLeakScanTest {
                 List.of(Map.of("itemId", rm, "qtyPer", new BigDecimal("0.02"), "supplyMode", "BRAND")))));
         ok(call(qa, "/api/regulatory/import", Map.of("rows", List.of(new HashMap<>(Map.of("catalog", "RESTRICTED", "inciName", "Leak Scan Substance",
                 "maxPct", new BigDecimal("1"), "source", "测试数据"))), "dryRun", false)));
+        // 还没施行的一版更严，提前核对的结果里也有浓度
+        ok(call(qa, "/api/regulatory/import", Map.of("rows", List.of(new HashMap<>(Map.of("catalog", "RESTRICTED", "inciName", "Leak Scan Substance",
+                "maxPct", new BigDecimal("0.5"), "source", "测试数据", "effectiveFrom", today.plusDays(30).toString()))), "dryRun", false)));
+        assertThat(ok(mvc.perform(get("/api/regulatory/comparison").header("Authorization", "Bearer " + qa))).get("upcoming").toString()).contains("1.3793");
         long doc = ok(call(qa, "/api/compliance/docs", Map.of("fgItemId", fg, "docType", "SAFETY", "title", "安全评估", "evaluator", "机构", "docDate", today.toString()))).get("id").asLong();
         plm.attach(OwnerType.COMPLIANCE_DOC, doc);
 

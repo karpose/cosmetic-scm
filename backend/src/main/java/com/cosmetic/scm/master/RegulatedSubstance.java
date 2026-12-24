@@ -1,6 +1,7 @@
 package com.cosmetic.scm.master;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 import com.cosmetic.scm.domain.RegulatedCatalog;
@@ -17,7 +18,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-/** 法规目录的一条。内容只由导入进来，系统不内置法规数据。 */
+/** 法规目录的一条。内容只由导入进来，系统不内置法规数据。同一物质按施行日期可以有几版，见 RegulatedVersions。 */
 @Entity
 @Table(name = "regulated_substance")
 @Getter
@@ -51,6 +52,12 @@ public class RegulatedSubstance {
 
     /** 来源文件和版本，必填：说不清出处的数据不能当法规用。 */
     private String source;
+
+    /** 施行日期。空表示已施行、没登记日期；晚于今天的还不参与校验。 */
+    private LocalDate effectiveFrom;
+
+    /** 同一物质的第几版，和 inci_key 一起唯一。 */
+    private int versionNo = 1;
 
     private boolean active = true;
 

@@ -85,7 +85,7 @@
     </template>
 
     <template v-else>
-      <el-alert type="warning" :closable="false" show-icon title="系统不内置法规内容。目录要按官方发布的版本导入，并写明来源；法规更新时要重新导入。按 INCI 名称、别名和 CAS 号对照，复配原料按签批过的组分对照。" />
+      <el-alert type="warning" :closable="false" show-icon title="系统不内置法规内容。目录要按官方发布的版本导入，并写明来源；法规更新时要重新导入。按 INCI 名称、别名和 CAS 号对照，复配原料按签批过的组分对照。还没施行的新规填上施行日期就可以先导入：现在不拦，到那天自动生效。" />
       <el-card v-if="compare?.violations.length" shadow="never" class="block" body-style="padding:0 0 8px">
         <template #header><b class="late">生效配方不符合目录（{{ compare.violations.length }}）</b></template>
         <el-table :data="compare.violations" size="small">
@@ -93,6 +93,25 @@
           <el-table-column prop="itemCode" label="物料" width="140" />
           <el-table-column prop="message" label="问题" min-width="260" />
         </el-table>
+      </el-card>
+      <el-card v-for="u in compare?.upcoming || []" :key="u.effectiveFrom" shadow="never" class="block" body-style="padding:0 0 8px">
+        <template #header>
+          <b><span class="mono">{{ u.effectiveFrom }}</span> 起施行（{{ u.ruleCount }} 条，还有 {{ u.daysLeft }} 天）</b>
+          <div class="muted small">{{ u.issues.length ? `${upcomingProducts(u)} 个成品的配方到时会不符合，请在施行前调整配方并办变更。施行前已经生产的能卖到什么时候，以公告为准。` : '现在的配方到时都符合。' }}</div>
+        </template>
+        <el-table v-if="u.issues.length" :data="u.issues" size="small" max-height="280" scrollbar-tabindex="0">
+          <el-table-column label="成品和配方" min-width="180"><template #default="{ row }">{{ row.fgName }}<div class="muted small"><span class="mono">{{ row.fgCode }} V{{ row.versionNo }}</span> {{ row.statusLabel }}</div></template></el-table-column>
+          <el-table-column v-if="auth.canSeeFormula()" prop="itemCode" label="物料" width="140" />
+          <el-table-column prop="message" label="施行后的问题" min-width="240" />
+        </el-table>
+        <template v-if="u.materials.length">
+          <p class="sub small"><b>处理方式会变的原料（{{ u.materials.length }}）</b></p>
+          <el-table :data="u.materials" size="small" max-height="240" scrollbar-tabindex="0">
+            <el-table-column label="物料" min-width="170"><template #default="{ row }">{{ row.name }}<div class="muted small mono">{{ row.code }}</div></template></el-table-column>
+            <el-table-column prop="from" label="现在" min-width="130" />
+            <el-table-column prop="to" label="施行后" min-width="130" />
+          </el-table>
+        </template>
       </el-card>
       <el-card v-if="compare?.gaps.length" shadow="never" class="block" body-style="padding:0 0 8px">
         <template #header><b>物料和目录不一致（{{ compare.gaps.length }}）</b></template>
@@ -110,7 +129,7 @@
           <el-table-column label="上限" width="90" align="right"><template #default="{ row }"><span class="mono">{{ row.maxPct != null ? `${fmtQty(row.maxPct)}%` : '—' }}</span></template></el-table-column>
           <el-table-column prop="conditions" label="条件" min-width="150" />
           <el-table-column prop="source" label="来源" min-width="170" />
-          <el-table-column label="状态" width="150"><template #default="{ row }"><el-tag :type="row.active ? 'success' : 'info'" size="small" disable-transitions>{{ row.active ? '有效' : '已停用' }}</el-tag> <el-button v-if="row.active && canEditCatalog" size="small" text @click="retire(row)">停用</el-button></template></el-table-column>
+          <el-table-column label="状态" width="170"><template #default="{ row }"><el-tag :type="RULE_TAG[row.state]" size="small" disable-transitions>{{ row.stateLabel }}</el-tag> <el-button v-if="canEditCatalog && ['IN_FORCE', 'UPCOMING'].includes(row.state)" size="small" text @click="retire(row)">停用</el-button><div v-if="row.effectiveFrom" class="muted small"><span class="mono">{{ row.effectiveFrom }}</span> 施行</div></template></el-table-column>
         </el-table>
         <ListPager v-model:page="rt.page.value" v-model:size="rt.size.value" :total="rt.total.value" />
       </el-card>
@@ -225,6 +244,7 @@ const STATE = {
   STALE: { tag: 'danger', label: '要重新评估' },
   MISSING: { tag: 'info', label: '未登记' }
 }
+const RULE_TAG = { IN_FORCE: 'success', UPCOMING: 'warning', REPLACED: 'info', RETIRED: 'info' }
 const route = useRoute()
 const auth = useAuth()
 const tab = ref(['regulatory', 'evidence'].includes(route.query.tab) || (route.query.tab === 'materials' && auth.canSeeFormula()) ? route.query.tab : 'products')
@@ -269,7 +289,8 @@ const dt = usePaged(computed(() => docs.value.filter((d) => EVIDENCE_TYPES.inclu
 const rt = usePaged(rules, { match: textMatch('inciName', 'cnName', 'casNo', 'source', 'aliases') })
 const incomplete = computed(() => products.value.filter((p) => p.versionId && !(p.safety === 'OK' && p.label === 'OK')).length)
 const evidenceOpen = computed(() => evidence.value.filter((e) => e.needs.some((n) => n.state === 'MISSING' || n.state === 'PENDING')).length)
-const activeRules = computed(() => rules.value.filter((r) => r.active).length)
+const activeRules = computed(() => rules.value.filter((r) => r.state === 'IN_FORCE').length)
+const upcomingProducts = (u) => new Set(u.issues.map((i) => i.fgItemId)).size
 const withFormula = computed(() => products.value.filter((p) => p.versionId))
 const startOfToday = startOfBusinessDay()
 const narrow = ref(window.innerWidth <= 768)
@@ -361,7 +382,7 @@ async function openIngredients(row) {
 async function retire(row) {
   let reason
   try {
-    reason = (await ElMessageBox.prompt('停用后不再校验，记录会保留。', `停用 ${row.inciName}`, { confirmButtonText: '停用', cancelButtonText: '取消', inputValidator: (v) => !!v?.trim() || '请写明停用原因' })).value
+    reason = (await ElMessageBox.prompt(row.state === 'UPCOMING' ? '停用后到施行日也不会生效，现行的一版不受影响，记录会保留。' : '停用后不再校验，记录会保留。', `停用 ${row.inciName}${row.state === 'UPCOMING' ? `（${row.effectiveFrom} 施行）` : ''}`, { confirmButtonText: '停用', cancelButtonText: '取消', inputValidator: (v) => !!v?.trim() || '请写明停用原因' })).value
   } catch {
     return
   }
@@ -377,5 +398,6 @@ async function retire(row) {
 .kpi-card.warn { border-color: var(--el-color-danger-light-5); }
 .kpi-val { font-size: 20px; font-weight: 600; }
 .block { margin-top: 14px; }
+.sub { margin: 14px 12px 6px; }
 .late { color: var(--el-color-danger); }
 </style>

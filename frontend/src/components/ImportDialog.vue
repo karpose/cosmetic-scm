@@ -26,6 +26,7 @@
         <template v-if="result">
           <el-tag v-if="!issues.length" type="success" disable-transitions>预检通过：{{ spec.unit ? `${result.created} ${spec.unit}` : spec.sign ? `${result.created} 个批次` : `新增 ${result.created}，修改 ${result.updated}` }}{{ result.skipped ? `，已有 ${result.skipped} 条跳过` : '' }}</el-tag>
           <el-tag v-if="!issues.length && result.outOfRange" type="danger" disable-transitions>超限 {{ result.outOfRange }} 条{{ result.newExcursions ? `，新的超限 ${result.newExcursions} 次，各生成一份偏差` : '，并入还没关闭的超限' }}</el-tag>
+          <el-tag v-if="!issues.length && result.upcoming" type="warning" disable-transitions>其中 {{ result.upcoming }} 条还没到施行日期，先用来提前核对</el-tag>
           <el-tag v-if="issues.length" type="danger" disable-transitions>{{ issues.length }} 处问题，修改文件后重新上传</el-tag>
         </template>
         <el-tag v-else-if="parseErrors.length" type="danger" disable-transitions>{{ parseErrors.length }} 处格式问题</el-tag>
@@ -216,7 +217,7 @@ const SPECS = {
   },
   regulated: {
     title: '法规目录', url: '/regulatory/import', file: '法规目录导入模板.csv', codeKey: 'inciName', required: ['catalog', 'inciName', 'source'], unit: '条法规目录',
-    hint: '请按官方发布的版本填写，来源必填。全成或全不成；INCI 已存在的按修改处理。类别、上限和别名会影响校验，别名用分号分隔，不能和别的条目重复。下面的示例不是法规内容。',
+    hint: '请按官方发布的版本填写，来源必填。全成或全不成；INCI 已存在的按修改处理。类别、上限和别名会影响校验，别名用分号分隔，不能和别的条目重复。施行日期填将来的，会另存一版：现行的照旧校验，到那天自动换成新的；已经施行的可以留空。下面的示例不是法规内容。',
     columns: [
       { header: '类别', key: 'catalog', conv: enumOf('类别', { BANNED: '禁用', RESTRICTED: '限用' }, true), show: (v) => ({ BANNED: '禁用', RESTRICTED: '限用' }[v]), example: '限用' },
       { header: 'INCI 名称', key: 'inciName', conv: text, example: 'Example Substance' },
@@ -225,7 +226,8 @@ const SPECS = {
       { header: '浓度上限（%）', key: 'maxPct', conv: num('浓度上限'), example: '1' },
       { header: '使用条件', key: 'conditions', conv: text, example: '' },
       { header: '来源文件和版本', key: 'source', conv: text, example: '请填文件名和版本' },
-      { header: '别名（其它 INCI 写法，分号分隔）', key: 'aliases', conv: text, example: '' }
+      { header: '别名（其它 INCI 写法，分号分隔）', key: 'aliases', conv: text, example: '' },
+      { header: '施行日期', key: 'effectiveFrom', conv: date('施行日期'), example: '' }
     ]
   },
   env: {
