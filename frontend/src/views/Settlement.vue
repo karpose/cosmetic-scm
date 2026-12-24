@@ -275,7 +275,6 @@
         </el-table-column>
         <el-table-column label="" width="220" :fixed="narrow ? false : 'right'">
           <template #default="{ row }">
-            <el-button v-if="row.status === 'SENT' && row.statementType === 'OUTSOURCING' && canBuy" size="small" @click="confirmOutsourcing(row)">确认对账</el-button>
             <el-button v-if="row.offlineConfirmAllowed && canBuy" size="small" @click="openOffline(row)">凭回签单确认</el-button>
             <el-button v-if="row.status === 'CONFIRMED' && canBuy" size="small" @click="openInvoice(row)">{{ row.invoiceCorrectionPending ? '代更正发票' : '代登记发票' }}</el-button>
             <el-button v-if="row.status === 'INVOICED' && canFinance" size="small" type="primary" @click="openApprove(row)">审批</el-button>
@@ -1045,12 +1044,6 @@ async function submitFinanceSync() {
   } finally {
     fs.saving = false
   }
-}
-
-async function confirmOutsourcing(row) {
-  await http.post(`/statements/${row.id}/confirm`)
-  ElMessage.success('委外对账单已确认，请登记发票')
-  load()
 }
 
 async function exportVouchers() {

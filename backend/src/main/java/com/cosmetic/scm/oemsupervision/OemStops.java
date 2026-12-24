@@ -1,5 +1,9 @@
 package com.cosmetic.scm.oemsupervision;
 
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.domain.OemChangeStatus;
 import com.cosmetic.scm.master.Partner;
@@ -11,6 +15,23 @@ import com.cosmetic.scm.master.Partner;
 public final class OemStops {
 
     private OemStops() {
+    }
+
+    /**
+     * 生产方现在的问题：不在合格名录、许可证过期、已停止委托。发料以后才出现的不拦完工和放行（货已经做出来了），
+     * 但要让登记完工和上市放行的人看到，并留在记录里。
+     */
+    public static List<String> problems(OemChangeRepository changes, Partner factory, LocalDate today) {
+        List<String> out = new ArrayList<>();
+        if (!factory.isQualified()) {
+            out.add(factory.getName() + " 现在不在合格名录内");
+        }
+        if (factory.licenseExpired(today)) {
+            out.add(factory.getName() + " 的生产许可证已于 " + factory.getLicenseExpiry() + " 过期");
+        }
+        changes.findFirstByFactoryIdAndStatusOrderById(factory.getId(), OemChangeStatus.STOPPED)
+                .ifPresent(c -> out.add(factory.getName() + " 经评估已停止委托（" + c.getChangeNo() + "）"));
+        return out;
     }
 
     /** 这家受托厂评估结论是停止委托、还没恢复的就拒绝：action 写“下委托单”“发料”。 */

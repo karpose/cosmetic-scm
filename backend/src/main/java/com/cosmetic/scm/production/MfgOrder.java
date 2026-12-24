@@ -78,9 +78,22 @@ public class MfgOrder {
     /** 委外加工含税单位加工费（仅委托生产单用于对账）。 */
     private BigDecimal processingUnitFee;
 
+    /** 加工费的基准：第一次录入的加工费，之后改到超过它要另一个人签批。 */
+    private BigDecimal processingBaseFee;
+
     /** 委外加工费税率（%）。 */
     private BigDecimal processingTaxRate;
 
     /** 委外发料转入的受托厂寄存仓 ID（仅受托厂配置了寄存仓时非空，完工核销或取消时从此仓扣减）。 */
     private Long oemWarehouseId;
+
+    /** 整批报废的原因、签批人和时间。 */
+    private String scrapReason;
+
+    private String scrappedBy;
+
+    private LocalDateTime scrappedAt;
+
+    /** 生产日期早于发料日期时的说明。 */
+    private String mfgDateNote;
 }

@@ -82,12 +82,6 @@ public class SettlementController {
         return settlement.cancel(id, req);
     }
 
-    @PostMapping("/{id}/confirm")
-    @PreAuthorize(BUYER)
-    public StatementView internalConfirm(@PathVariable Long id) {
-        return settlement.internalConfirm(id);
-    }
-
     @PostMapping("/{id}/offline-confirm")
     @PreAuthorize(BUYER)
     public StatementView offlineConfirm(@PathVariable Long id, @Valid @RequestBody SettlementService.OfflineConfirmReq req) {

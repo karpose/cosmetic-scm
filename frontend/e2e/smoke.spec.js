@@ -5037,3 +5037,164 @@ test('产品执行的标准：登记、签批、登记到现行备案、打印�
   await expect(row).toContainText('现行第 1 版')
   await expect(page.getByRole('button', { name: '查看 FG-CRM-002 的标准' })).toHaveCount(0)
 })
+
+test('委托生产的例外：代采两个批号、寄存仓损耗、申报不一致、整批报废、加工费改价、冻结成品判不合格', async ({ page }) => {
+  test.setTimeout(150_000)
+  const axe = async (el) => {
+    await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+    return el.evaluate(async (e) => (await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((v) => `${v.id}：${v.nodes[0].target[0]}`))
+  }
+  await login(page, 'prod1')
+  const [first, second] = await page.evaluate(async () => {
+    const h = { Authorization: `Bearer ${localStorage.getItem('scm_token')}`, 'Content-Type': 'application/json' }
+    const get = (u) => fetch(`/api${u}`, { headers: h }).then((r) => r.json())
+    const post = async (u, b) => {
+      const r = await fetch(`/api${u}`, { method: 'POST', headers: h, body: JSON.stringify(b || {}) })
+      const body = await r.json()
+      if (!r.ok) throw new Error(body.message)
+      return body
+    }
+    const factoryId = (await get('/partners')).find((p) => p.code === 'OEM-A3').id
+    const fgItemId = (await get('/items')).find((i) => i.code === 'FG-SER-001').id
+    const out = []
+    for (let i = 0; i < 2; i++) {
+      const m = await post('/mfg-orders', { factoryId, fgItemId, plannedQty: 10 })
+      await post(`/mfg-orders/${m.id}/issue`)
+      out.push(m.moNo)
+    }
+    return out
+  })
+
+  // 受托厂：一种代采原料用了两个批号，分两行登记
+  await login(page, 'oem1')
+  const card = page.locator('section.order').filter({ hasText: first })
+  await card.getByRole('button', { name: '申报完工与出厂放行' }).click()
+  const rp = dialog(page, '完工与出厂放行申报')
+  await rp.locator('.el-form-item').filter({ hasText: '本厂成品批号' }).locator('input').fill('HC-TWO-01')
+  await rp.locator('.el-form-item').filter({ hasText: '出厂检验报告编号' }).locator('input').fill('QC-TWO-01')
+  await rp.locator('.el-form-item').filter({ hasText: '质量放行人' }).locator('input').fill('禾川 QA')
+  await rp.locator('#rp-retain').fill('1')
+  for (const input of await rp.getByPlaceholder('原料批号').all()) await input.fill('EXT-A')
+  const qty = rp.getByLabel(/第 1 个批号的用量$/).first()
+  const half = Number(await qty.inputValue()) / 2
+  await qty.fill(String(half))
+  await qty.press('Tab')
+  await rp.getByRole('button', { name: '加一个批号' }).first().click()
+  await expect(rp.getByLabel(/第 2 个批号的用量$/)).not.toHaveValue('')
+  await rp.getByRole('textbox', { name: /第 2 个批号$/ }).fill('EXT-A')
+  await rp.getByText('本厂质量安全负责人已审核批准生产和质量记录').click()
+  await rp.getByText('本厂已完成出厂检验并合格').click()
+  await rp.getByRole('button', { name: '提交申报' }).click()
+  await toast(page, '批号相同')
+  await rp.getByRole('textbox', { name: /第 2 个批号$/ }).fill('EXT-B')
+  await sleep(300)
+  expect(await axe(rp)).toEqual([])
+  await rp.getByRole('button', { name: '提交申报' }).click()
+  await toast(page, '申报已提交')
+
+  // 质量部门：寄存仓里打翻 1 个，记到这张单上
+  await login(page, 'qa1')
+  await page.goto('/production')
+  const line = (no) => page.locator('.el-table__row').filter({ hasText: no }).first()
+  const drawer = page.locator('.el-drawer:visible')
+  await line(first).getByRole('button', { name: '明细' }).click()
+  await expect(drawer).toContainText('EXT-B')
+  await drawer.getByRole('button', { name: '登记寄存仓损耗' }).click()
+  const ls = dialog(page, `登记寄存仓损耗：${first}`)
+  await ls.locator('.el-select').click()
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: '瓶' }).first().click()
+  await ls.locator('#ol-qty').fill('1')
+  await ls.locator('#ol-reason').fill('受托厂卸货时打碎')
+  await ls.locator('#ol-password').fill(DEMO)
+  await sleep(300)
+  expect(await axe(ls)).toEqual([])
+  await ls.getByRole('button', { name: '签批损耗' }).click()
+  await toast(page, '损耗已登记')
+  await expect(drawer.getByText('寄存仓损耗', { exact: true })).toBeVisible()
+  await page.locator('.el-drawer__close-btn').click()
+
+  // 第二张单整批没有做成
+  await line(second).getByRole('button', { name: '明细' }).click()
+  await drawer.getByRole('button', { name: '整批报废' }).click()
+  const sc = dialog(page, `整批报废：${second}`)
+  await expect(sc).toContainText('将核销的物料')
+  await sc.locator('#os-reason').fill('乳化失败，整锅报废')
+  await sc.locator('#os-password').fill(DEMO)
+  await sleep(300)
+  expect(await axe(sc)).toEqual([])
+  await sc.getByRole('button', { name: '签批整批报废' }).click()
+  await toast(page, '已整批报废')
+  await expect(drawer.getByRole('button', { name: '整批报废' })).toHaveCount(0)
+  await page.locator('.el-drawer__close-btn').click()
+  await expect(line(second)).toContainText('乳化失败')
+
+  // 完工：两个批号带出来，改了产量要写原因
+  await login(page, 'prod1')
+  await page.goto('/production')
+  await line(first).getByRole('button', { name: '完工入库' }).click()
+  const done = dialog(page, '完工入库')
+  await expect(done.getByRole('textbox', { name: /第 2 个批号$/ })).toHaveValue('EXT-B')
+  await expect(done).toContainText('净发料少于理论用量的 95%')
+  await expect(done.locator('#cp-diff-note')).toHaveCount(0)
+  await done.locator('#cp-qty').fill('9')
+  await done.locator('#cp-qty').press('Tab')
+  await expect(done).toContainText('和受托厂申报不一致的原因（实际产量）')
+  await done.locator('#cp-received').fill('9')
+  await done.locator('#cp-balance').fill('打碎 1 个瓶子')
+  await done.getByRole('button', { name: '确认入库' }).click()
+  await toast(page, '写明原因')
+  await done.locator('#cp-diff-note').fill('到货清点 9 瓶')
+  await sleep(300)
+  expect(await axe(done)).toEqual([])
+  await done.getByRole('button', { name: '确认入库' }).click()
+  await toast(page, '已入库')
+  await line(first).getByRole('button', { name: '明细' }).click()
+  await expect(drawer).toContainText('实际产量申报 10，登记 9')
+  const batchNo = (await api(page, '/mfg-orders')).find((m) => m.moNo === first).outBatchNo
+  // 按第二个批号也能查到这批成品
+  expect(JSON.stringify(await api(page, '/trace/search?q=EXT-B'))).toContain(batchNo)
+
+  // 加工费改高要另一个人签批
+  await login(page, 'purchase1')
+  await page.goto('/production')
+  const setFee = async (value, reason) => {
+    await line(first).getByRole('button', { name: '加工费' }).click()
+    const fee = dialog(page, `委外加工费：${first}`)
+    await fee.locator('input').first().fill(value)
+    await fee.locator('input').last().fill(reason)
+    await fee.getByRole('button', { name: '保存加工费' }).click()
+  }
+  await setFee('2', '')
+  await toast(page, '委外加工费已保存')
+  await setFee('3', '新报价单')
+  await toast(page, '要另一位同事签批')
+  const pane = page.locator('.el-card').filter({ hasText: '待签批的加工费改价' }).first()
+  await expect(pane).toContainText('新报价单')
+  await expect(pane.getByRole('button', { name: '同意' })).toHaveCount(0)
+  await login(page, 'finance1')
+  await page.goto('/production')
+  await pane.getByRole('button', { name: '同意' }).click()
+  const fc = dialog(page, `同意加工费改价：${first}`)
+  await fc.locator('#fc-password').fill(DEMO)
+  await sleep(300)
+  expect(await axe(fc)).toEqual([])
+  await fc.getByRole('button', { name: '签批新加工费' }).click()
+  await toast(page, '新加工费已生效')
+  await expect(line(first)).toContainText('加工费 ¥3')
+
+  // 冻结的成品直接判不合格
+  await login(page, 'qso1')
+  const frozen = await page.evaluate(async ({ no, password }) => (await fetch('/api/quality/freeze', { method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('scm_token')}` },
+    body: JSON.stringify({ batchNos: [no], reason: '复检菌落总数超标', password }) })).status, { no: batchNo, password: DEMO })
+  expect(frozen).toBe(200)
+  await page.goto('/quality')
+  await page.locator('.el-table__row').filter({ hasText: batchNo }).getByRole('button', { name: '判不合格' }).click()
+  const rj = dialog(page, `冻结成品判不合格：${batchNo}`)
+  await rj.locator('#rej-note').fill('调查确认是产品质量问题')
+  await rj.locator('#rej-password').fill(DEMO)
+  await sleep(300)
+  expect(await axe(rj)).toEqual([])
+  await rj.getByRole('button', { name: '签批判不合格' }).click()
+  await toast(page, '已判定不合格')
+})

@@ -43,7 +43,7 @@
           </div>
         </template>
         <p class="now">现在：<b>{{ data.raiseFreeText }}</b></p>
-        <p class="muted small">改后单价高于定标价或协议价时，另一位同事签批后才生效；整张采购单累计多付的金额没超过免签额度的，写明原因后直接生效。按整张单累计算，分几次小额抬价也会累加。{{ canRaiseFree ? '' : '由财务或管理员修改。' }}</p>
+        <p class="muted small">改后单价高于定标价或协议价时，另一位同事签批后才生效；整张采购单累计多付的金额没超过免签额度的，写明原因后直接生效。按整张单累计算，分几次小额抬价也会累加。委外加工费改高时用同一个额度，按每张委托单算。{{ canRaiseFree ? '' : '由财务或管理员修改。' }}</p>
         <PurchaseRuleHistory :rows="data.raiseFreeChanges" />
       </el-card>
 

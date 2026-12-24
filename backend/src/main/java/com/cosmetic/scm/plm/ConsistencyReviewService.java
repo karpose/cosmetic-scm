@@ -225,7 +225,7 @@ public class ConsistencyReviewService {
         if (reviews.existsByFgItemIdAndFactoryIdAndStatus(fg.getId(), f.getId(), ConsistencyStatus.PENDING)) {
             throw new BizException(fg.getName() + " 在 " + f.getName() + " 已经有一份待审核的生产一致性审核");
         }
-        boolean started = orders.existsByFgItemIdAndFactoryIdAndStatusIn(fg.getId(), f.getId(), EnumSet.of(MoStatus.ISSUED, MoStatus.COMPLETED));
+        boolean started = orders.existsByFgItemIdAndFactoryIdAndStatusIn(fg.getId(), f.getId(), EnumSet.of(MoStatus.ISSUED, MoStatus.COMPLETED, MoStatus.SCRAPPED));
         ConsistencyReview r = new ConsistencyReview();
         r.setReviewNo(docNo.next("YZ", time.today()));
         r.setKind(started ? ConsistencyKind.PERIODIC : ConsistencyKind.FIRST);

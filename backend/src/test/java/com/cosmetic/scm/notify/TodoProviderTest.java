@@ -68,7 +68,7 @@ class TodoProviderTest {
                 "OemContractTodoProvider", "OemSupervisionTodoProvider", "OemSupplyTodoProvider",
                 "StorageTodoProvider", "TransportTodoProvider", "BatchCorrectionTodoProvider", "RetainSiteTodoProvider", "RetainObservationTodoProvider",
                 "RecordTodoProvider", "RecallReportTodoProvider", "RecallDrillTodoProvider", "ComplaintTodoProvider", "CauseCheckTodoProvider", "SelfCheckTodoProvider", "PlmControlTodoProvider", "QualitySpecTodoProvider",
-                "SupplierPriceTodoProvider", "PoPriceTodoProvider", "ApprovedMaterialTodoProvider", "StabilityTodoProvider");
+                "SupplierPriceTodoProvider", "PoPriceTodoProvider", "FeeChangeTodoProvider", "ApprovedMaterialTodoProvider", "StabilityTodoProvider");
         // 示例数据里有的类型：主线的发货在前，各模块的在中间，缺单价和退货等在后
         assertThat(dashboard.summary().todos()).extracting(DashboardService.Todo::kind).containsSubsequence(
                 "SHIPMENT", "COMPLIANCE_MISSING", "DOC_APPROVE", "ARTWORK_REVIEW", "SALES_RECORD_GAPS", "OEM_CONTRACT_APPROVE",
@@ -105,6 +105,7 @@ class TodoProviderTest {
         assertRoles("NPD_LATE", Role.MASTER_DATA);
         assertRoles("PRICE_EXPIRING", Role.PURCHASE, Role.FINANCE);
         assertRoles("PO_PRICE_CHANGE", Role.PURCHASE, Role.FINANCE);
+        assertRoles("OEM_FEE_CHANGE", Role.PURCHASE, Role.FINANCE);
         assertRoles("APPROVED_MATERIAL_SIGN", Role.QSO);
         assertRoles("APPROVED_MATERIAL_GAP", Role.PURCHASE, Role.QA);
         assertRoles("APPROVED_MATERIAL_BATCH", Role.QA, Role.QSO);

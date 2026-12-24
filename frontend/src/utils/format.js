@@ -51,7 +51,7 @@ export const STATUS_TAG = {
   DONE: 'success', SENT: 'primary', VOID: 'info', DISPUTED: 'danger', CONFIRMED: 'warning', INVOICED: 'warning', PAID: 'success', AWARDED: 'success',
   QUARANTINE: 'warning', PENDING_RELEASE: 'primary', RELEASED: 'success', REJECTED: 'danger', FROZEN: 'danger',
   OPEN: 'warning', PARTIAL: 'primary', RECEIVED: 'success',
-  PLANNED: 'info', ISSUED: 'primary', COMPLETED: 'success',
+  PLANNED: 'info', ISSUED: 'primary', COMPLETED: 'success', SCRAPPED: 'danger',
   CLOSED: 'info', PENDING: 'warning', RESTOCK: 'success', SCRAP: 'danger',
   TRANSFER: 'primary', ADJUST: 'warning',
   SUBMITTED: 'warning', APPROVED: 'success', CANCELLED: 'info', ACTIVE: 'primary', REVIEW: 'warning', EFFECTIVE: 'success', SUPERSEDED: 'info', PROPOSED: 'warning', LAUNCH_REVIEW: 'warning', LAUNCHED: 'success', ASSESSED: 'warning', OBSOLETE: 'info', DRAFT: 'info',
