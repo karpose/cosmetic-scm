@@ -4568,8 +4568,8 @@ test('产品执行的标准：登记、签批、登记到现行备案、打印�
   await b.getByRole('button', { name: '保存首版配方' }).click()
   await toast(page, '首版配方已保存')
 
-  // 只读账号看得到状态，看不到内容
-  await login(page, 'viewer1')
+  // 销售看得到状态，看不到内容（只读账号 viewer1 被前面的锁定用例锁住了）
+  await login(page, 'sales1')
   await page.goto('/formulas?tab=standards')
   await expect(row).toContainText('现行第 1 版')
   await expect(page.getByRole('button', { name: '查看 FG-CRM-002 的标准' })).toHaveCount(0)
