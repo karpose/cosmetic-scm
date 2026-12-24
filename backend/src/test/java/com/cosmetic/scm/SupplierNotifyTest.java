@@ -11,7 +11,6 @@ import static org.mockito.Mockito.verify;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.List;
 
 import com.cosmetic.scm.common.TimeProvider;
@@ -34,6 +33,7 @@ import com.cosmetic.scm.settlement.SupplierStatement;
 import com.cosmetic.scm.settlement.SupplierStatementRepository;
 import com.cosmetic.scm.supplierreturn.SupplierReturn;
 import com.cosmetic.scm.supplierreturn.SupplierReturnRepository;
+import com.cosmetic.scm.support.BusinessTime;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -94,12 +94,12 @@ class SupplierNotifyTest {
         p.setOrderDate(time.today());
         p.setStatus(PoStatus.OPEN);
         p.setCreatedBy("test");
-        p.setCreatedAt(LocalDateTime.now());
+        p.setCreatedAt(BusinessTime.now());
         p.setExpectedDate(expected);
         if (promised != null) {
             p.setPromisedDate(promised);
             p.setFirstPromisedDate(promised);
-            p.setSupplierConfirmedAt(LocalDateTime.now());
+            p.setSupplierConfirmedAt(BusinessTime.now());
         }
         return orders.save(p);
     }
@@ -232,7 +232,7 @@ class SupplierNotifyTest {
         r.setDeadline(time.today().plusDays(3));
         r.setStatus(com.cosmetic.scm.domain.RfqStatus.OPEN);
         r.setCreatedBy("test");
-        r.setCreatedAt(LocalDateTime.now());
+        r.setCreatedAt(BusinessTime.now());
         rfqs.save(r);
         com.cosmetic.scm.sourcing.RfqSupplier inv = new com.cosmetic.scm.sourcing.RfqSupplier();
         inv.setRfqId(r.getId());

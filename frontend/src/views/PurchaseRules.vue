@@ -46,7 +46,33 @@
         <p class="muted small">改后单价高于定标价或协议价时，另一位同事签批后才生效；整张采购单累计多付的金额没超过免签额度的，写明原因后直接生效。按整张单累计算，分几次小额抬价也会累加。委外加工费改高时用同一个额度，按每张委托单算。{{ canRaiseFree ? '' : '由财务或管理员修改。' }}</p>
         <PurchaseRuleHistory :rows="data.raiseFreeChanges" />
       </el-card>
+
+      <el-card v-if="data.approvalText" shadow="never">
+        <template #header>
+          <div class="head">
+            <b>采购单按金额审批</b>
+            <el-button v-if="canRaiseFree" size="small" @click="openApproval">修改审批线</el-button>
+          </div>
+        </template>
+        <p class="now">现在：<b>{{ data.approvalText }}</b></p>
+        <p class="muted small">按整张采购单的含税金额算。达到审批线的，另一位有采购价格权限的同事批准后供应商才能看到、才能收货；加数量、加物料或改价使金额变大的也要审批。没设审批线时，下单价高于协议价超出免签额度的仍要审批。{{ canRaiseFree ? '' : '由财务或管理员修改。' }}</p>
+        <PurchaseRuleHistory :rows="data.approvalChanges" />
+      </el-card>
     </template>
+
+    <el-dialog v-model="ap.visible" title="修改采购单审批线" width="560px">
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="含税金额达到多少元要审批（留空不按金额审批）"><el-input-number id="ap-from" v-model="ap.approveFrom" :min="0" :precision="2" :controls="false" style="width:100%" /></el-form-item>
+        <el-form-item label="达到多少元要由财务或管理员审批（留空不分档）"><el-input-number id="ap-senior" v-model="ap.seniorFrom" :min="0" :precision="2" :controls="false" style="width:100%" /></el-form-item>
+        <p class="muted small" style="margin-top:0">只影响之后的下单、改价和变更，已经在等审批的采购单照旧要批。</p>
+        <el-form-item label="修改原因"><el-input id="ap-reason" v-model="ap.reason" type="textarea" :rows="2" maxlength="300" /></el-form-item>
+        <el-form-item label="签批密码"><el-input id="ap-password" v-model="ap.password" type="password" show-password autocomplete="current-password" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="ap.visible = false">取消</el-button>
+        <el-button type="primary" :loading="ap.saving" @click="submitApproval">签批修改</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="cd.visible" :title="cd.qualifies ? '改为：有条件合格可以下单' : '改为：有条件合格不能下单'" width="560px">
       <el-alert v-if="cd.error" type="error" :closable="false" show-icon :title="cd.error" style="margin-bottom:12px" />
@@ -199,6 +225,24 @@ async function submitRaiseFree() {
     rf.visible = false
   } finally {
     rf.saving = false
+  }
+}
+
+const ap = reactive({ visible: false, saving: false, approveFrom: undefined, seniorFrom: undefined, reason: '', password: '' })
+function openApproval() {
+  Object.assign(ap, { visible: true, saving: false, approveFrom: data.value.approveFrom ?? undefined, seniorFrom: data.value.seniorFrom ?? undefined, reason: '', password: '' })
+}
+async function submitApproval() {
+  if (!ap.reason.trim() || !ap.password) return ElMessage.warning('请填写修改原因和签批密码')
+  ap.saving = true
+  try {
+    data.value = await http.post('/purchase-rules/po-approval', {
+      approveFrom: ap.approveFrom > 0 ? ap.approveFrom : null, seniorFrom: ap.seniorFrom > 0 ? ap.seniorFrom : null, reason: ap.reason, password: ap.password
+    })
+    ElMessage.success('审批线已修改')
+    ap.visible = false
+  } finally {
+    ap.saving = false
   }
 }
 </script>

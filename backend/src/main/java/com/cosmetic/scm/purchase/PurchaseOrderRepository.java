@@ -8,6 +8,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
+import com.cosmetic.scm.domain.PoApproval;
 import com.cosmetic.scm.domain.PoStatus;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -30,13 +31,15 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
     @Query("select x.status, count(x) from PurchaseOrder x group by x.status")
     List<Object[]> countGroupByStatus();
 
-    List<PurchaseOrder> findTop300BySupplierIdOrderByIdDesc(Long supplierId);
+    List<PurchaseOrder> findTop300BySupplierIdAndApprovalStatusInOrderByIdDesc(Long supplierId, Collection<PoApproval> approvals);
+
+    List<PurchaseOrder> findByApprovalStatusOrderById(PoApproval approval);
 
     List<PurchaseOrder> findBySupplierIdAndStatusInOrderById(Long supplierId, Collection<PoStatus> statuses);
 
-    /** 已超过交期（供应商回复的优先，否则看采购期望）还没到齐的单子。 */
+    /** 已超过交期（供应商回复的优先，否则看采购期望）还没到齐的单子，待审批的不算。 */
     @Query("""
-            select p from PurchaseOrder p where p.status in :open
+            select p from PurchaseOrder p where p.status in :open and p.approvalStatus <> com.cosmetic.scm.domain.PoApproval.PENDING
             and coalesce(p.promisedDate, p.expectedDate) < :today order by p.id
             """)
     List<PurchaseOrder> findOverdue(@Param("open") Collection<PoStatus> open, @Param("today") java.time.LocalDate today);
@@ -57,7 +60,7 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
                    sum(case when p.status in :done or coalesce(p.firstPromisedDate, p.expectedDate) < :today then 1 else 0 end),
                    sum(case when p.status = :received and p.lastReceivedOn <= coalesce(p.firstPromisedDate, p.expectedDate) then 1 else 0 end)
             from PurchaseOrder p
-            where p.status <> :cancelled and coalesce(p.firstPromisedDate, p.expectedDate) between :since and :until
+            where p.status <> :cancelled and p.approvalStatus <> com.cosmetic.scm.domain.PoApproval.PENDING and coalesce(p.firstPromisedDate, p.expectedDate) between :since and :until
             group by p.supplierId
             """)
     List<Object[]> deliveryStatsBetween(@Param("since") java.time.LocalDate since, @Param("until") java.time.LocalDate until,

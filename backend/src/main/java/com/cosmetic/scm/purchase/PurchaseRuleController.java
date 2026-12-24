@@ -52,4 +52,10 @@ public class PurchaseRuleController {
     public PurchaseRuleService.RulesView setRaiseFree(@Valid @RequestBody PurchaseRuleService.RaiseFreeReq req) {
         return rules.setRaiseFree(req);
     }
+
+    @PostMapping("/po-approval")
+    @PreAuthorize("hasAnyRole('ADMIN','FINANCE')")
+    public PurchaseRuleService.RulesView setPoApproval(@Valid @RequestBody PurchaseRuleService.PoApprovalReq req) {
+        return rules.setPoApproval(req);
+    }
 }

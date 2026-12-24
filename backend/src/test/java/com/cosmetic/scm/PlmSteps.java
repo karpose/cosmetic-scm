@@ -1,6 +1,5 @@
 package com.cosmetic.scm;
 
-import java.time.LocalDateTime;
 import java.util.UUID;
 
 import lombok.RequiredArgsConstructor;
@@ -10,6 +9,7 @@ import com.cosmetic.scm.attachment.AttachmentRepository;
 import com.cosmetic.scm.domain.OwnerType;
 import com.cosmetic.scm.plm.FormulaService;
 import com.cosmetic.scm.security.AppUser;
+import com.cosmetic.scm.support.BusinessTime;
 
 import org.springframework.stereotype.Component;
 
@@ -40,7 +40,7 @@ public class PlmSteps {
         a.setSha256("0".repeat(64));
         a.setStorageKey("test/" + UUID.randomUUID() + ".pdf");
         a.setUploadedBy("qa1");
-        a.setUploadedAt(LocalDateTime.now());
+        a.setUploadedAt(BusinessTime.now());
         attachments.save(a);
     }
 }

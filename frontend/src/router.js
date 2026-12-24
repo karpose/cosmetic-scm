@@ -12,6 +12,7 @@ const routes = [
   { path: '/cause-check-print', name: 'cause-check-print', component: () => import('./views/CauseCheckPrint.vue'), meta: { title: '有因启动自查报告' } },
   { path: '/self-check-report', name: 'self-check-report', component: () => import('./views/SelfCheckReportPrint.vue'), meta: { title: 'GMP 自查报告' } },
   { path: '/stability-report', name: 'stability-report', component: () => import('./views/StabilityReportPrint.vue'), meta: { title: '稳定性试验报告' } },
+  { path: '/purchase-order-print', name: 'purchase-order-print', component: () => import('./views/PurchaseOrderPrint.vue'), meta: { title: '采购单打印', roles: ['ADMIN', 'PURCHASE', 'FINANCE'] } },
   { path: '/statement-print', name: 'statement-print', component: () => import('./views/StatementPrint.vue'), meta: { title: '对账单打印' } },
   { path: '/standard-print', name: 'standard-print', component: () => import('./views/StandardPrint.vue'), meta: { title: '产品执行的标准' } },
   { path: '/pif-report', name: 'pif-report', component: () => import('./views/PifReportPrint.vue'), meta: { title: '产品信息档案 (PIF)' } },

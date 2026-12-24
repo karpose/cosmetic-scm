@@ -28,6 +28,8 @@ import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.BatchStatus;
 import com.cosmetic.scm.domain.ItemType;
 import com.cosmetic.scm.domain.PartnerKind;
+import com.cosmetic.scm.domain.PoApproval;
+import com.cosmetic.scm.domain.PoChangeStatus;
 import com.cosmetic.scm.domain.PoStatus;
 import com.cosmetic.scm.domain.ShipmentStatus;
 import com.cosmetic.scm.domain.SourceType;
@@ -69,6 +71,8 @@ public class PurchaseService {
     private final com.cosmetic.scm.master.RegulatoryService regulatory;
     private final com.cosmetic.scm.sourcing.SupplierPriceService supplierPrices;
     private final com.cosmetic.scm.approvedlist.ApprovedSources approvedSources;
+    private final PoApprovals approvals;
+    private final PoChangeRepository poChanges;
 
     /** makerName：要哪家企业生产的，选填；没填、名录里只有一家时用那一家。 */
     public record PoLineReq(@NotNull Long itemId, @NotNull @Positive @Qty BigDecimal qty,
@@ -132,7 +136,9 @@ public class PurchaseService {
                          PoStatus status, String statusLabel, String createdBy, LocalDateTime createdAt,
                          List<PoLineView> lines, String closeReason, String closedBy, LocalDateTime closedAt,
                          LocalDate expectedDate, LocalDate promisedDate, LocalDateTime supplierConfirmedAt,
-                         LocalDate lastReceivedOn, List<ShipmentView> shipments, boolean supplierHasPortal) {
+                         LocalDate lastReceivedOn, List<ShipmentView> shipments, boolean supplierHasPortal,
+                         PoApproval approvalStatus, String approvalLabel, String approvalReason, String approvedBy,
+                         LocalDateTime approvedAt, String approvalNote, int revisionNo, boolean changePending) {
     }
 
     public record ShipmentLineView(Long id, Long poLineId, String itemCode, String itemName, String unit, BigDecimal qty,
@@ -146,7 +152,7 @@ public class PurchaseService {
 
     public record PoSummary(
             int totalCount, int openCount, int partialCount, int receivedCount, int closedOrCancelledCount,
-            int overdueCount, int openShipmentsCount, int unresolvedDisputesCount, int unconfirmedPortalCount) {
+            int overdueCount, int openShipmentsCount, int unresolvedDisputesCount, int unconfirmedPortalCount, int pendingApprovalCount) {
     }
 
     public record ExpediteRow(Long poId, String poNo, Long supplierId, String supplierName, String supplierContact,
@@ -176,8 +182,12 @@ public class PurchaseService {
                 closedOrCancelled += n;
             }
         }
-        int overdueCount = 0, unconfirmedPortal = 0;
+        int overdueCount = 0, unconfirmedPortal = 0, pendingApproval = 0;
         for (PurchaseOrder po : orders.findByStatusIn(List.of(PoStatus.OPEN, PoStatus.PARTIAL))) {
+            if (po.getApprovalStatus() == PoApproval.PENDING) {
+                pendingApproval++;
+                continue;
+            }
             LocalDate due = po.getPromisedDate() != null ? po.getPromisedDate() : po.getExpectedDate();
             if (due != null && due.isBefore(today)) {
                 overdueCount++;
@@ -190,7 +200,7 @@ public class PurchaseService {
         int unresolvedDisputes = (int) shipments.countByReceiptResolvedAtIsNullAndReceiptDisputedAtIsNotNull();
         return new PoSummary(
                 total, openCount, partialCount, receivedCount, closedOrCancelled,
-                overdueCount, openShipments, unresolvedDisputes, unconfirmedPortal);
+                overdueCount, openShipments, unresolvedDisputes, unconfirmedPortal, pendingApproval);
     }
 
     @Transactional(readOnly = true)
@@ -231,7 +241,11 @@ public class PurchaseService {
             String risk;
             String riskLabel;
             String action;
-            if (daysLeft != null && daysLeft < 0) {
+            if (po.getApprovalStatus() == PoApproval.PENDING) {
+                risk = "APPROVAL";
+                riskLabel = "待审批";
+                action = "还没批准，供应商看不到这张单，请先联系审批人";
+            } else if (daysLeft != null && daysLeft < 0) {
                 risk = "OVERDUE";
                 riskLabel = "已超期";
                 action = !sh.isEmpty()
@@ -275,11 +289,12 @@ public class PurchaseService {
             case "OVERDUE" -> 0;
             case "DUE_SOON" -> 1;
             case "IN_TRANSIT" -> 2;
-            default -> 3;
+            case "APPROVAL" -> 3;
+            default -> 4;
         };
     }
 
-    private List<PoView> views(List<PurchaseOrder> list) {
+    List<PoView> views(List<PurchaseOrder> list) {
         Map<Long, List<PoLine>> byPo = list.isEmpty() ? Map.of()
                 : lines.findByPoIdIn(list.stream().map(PurchaseOrder::getId).toList()).stream()
                 .collect(Collectors.groupingBy(PoLine::getPoId));
@@ -288,7 +303,8 @@ public class PurchaseService {
         Map<Long, PoLine> lineMap = byPo.values().stream().flatMap(List::stream).collect(Collectors.toMap(PoLine::getId, l -> l));
         Map<Long, List<ShipmentView>> sm = shipmentViews(list.stream().map(PurchaseOrder::getId).toList(), lineMap, im, false);
         Set<Long> withPortal = users.partnersWithAccounts();
-        return list.stream().map(po -> toView(po, byPo.getOrDefault(po.getId(), List.of()), im, pm, sm.getOrDefault(po.getId(), List.of()), withPortal)).toList();
+        Set<Long> changing = poChanges.findByStatusOrderById(PoChangeStatus.PENDING).stream().map(PoChange::getPoId).collect(Collectors.toSet());
+        return list.stream().map(po -> toView(po, byPo.getOrDefault(po.getId(), List.of()), im, pm, sm.getOrDefault(po.getId(), List.of()), withPortal, changing.contains(po.getId()))).toList();
     }
 
     @Transactional(readOnly = true)
@@ -299,6 +315,16 @@ public class PurchaseService {
 
     @Transactional
     public PoView create(CreatePoReq req) {
+        return create(req, false);
+    }
+
+    /** 询价定标生成的采购单：定标人已经签批过单价，不再和协议价比；金额达到审批线的照样要审批。 */
+    @Transactional
+    public PoView createAwarded(CreatePoReq req) {
+        return create(req, true);
+    }
+
+    private PoView create(CreatePoReq req, boolean awarded) {
         LocalDate today = time.today();
         Partner supplier = lookup.partner(req.supplierId());
         if (supplier.getKind() != PartnerKind.SUPPLIER) {
@@ -307,24 +333,11 @@ public class PurchaseService {
         if (req.expectedDate() != null && req.expectedDate().isBefore(today)) {
             throw new BizException("期望到货日不能早于今天");
         }
-        if (!supplier.isQualified()) {
-            throw new BizException(supplier.getName() + " 不在合格供应商名录内，不能下单");
-        }
-        if (supplier.licenseExpired(today)) {
-            throw new BizException(supplier.getName() + " 的资质已于 " + supplier.getLicenseExpiry() + " 过期，不能下单");
-        }
+        requireSupplier(supplier);
         Set<Long> seen = new HashSet<>();
         for (PoLineReq l : req.lines()) {
             Item item = lookup.item(l.itemId());
-            if (item.getItemType() == ItemType.FG) {
-                throw new BizException("采购单只能采购原料和包材，" + item.getName() + " 是成品");
-            }
-            if (regulatory.isBanned(item)) {
-                throw new BizException(item.getName() + " 为禁用原料，物料审查不通过，不能采购");
-            }
-            if (!item.isActive()) {
-                throw new BizException(item.getName() + " 已停用");
-            }
+            requireMaterial(item);
             if (!seen.add(l.itemId())) {
                 throw new BizException(item.getName() + " 在同一采购单中重复，请合并为一行");
             }
@@ -343,32 +356,83 @@ public class PurchaseService {
         orders.save(po);
         int no = 1;
         List<String> deviations = new ArrayList<>();
+        List<PoLine> made = new ArrayList<>();
         for (PoLineReq l : req.lines()) {
-            PoLine line = new PoLine();
-            line.setPoId(po.getId());
-            line.setLineNo(no++);
-            line.setItemId(l.itemId());
-            line.setQty(l.qty());
-            line.setReceivedQty(BigDecimal.ZERO);
-            line.setMakerName(listed.makerFor(supplier.getId(), l.itemId(), l.makerName()));
-            var contract = supplierPrices.effectivePrice(supplier.getId(), l.itemId(), today).orElse(null);
-            BigDecimal resolvedPrice = l.unitPrice() != null ? l.unitPrice() : (contract == null ? null : contract.getUnitPrice());
-            BigDecimal resolvedRate = l.taxRate() != null ? l.taxRate()
-                    : (contract != null ? contract.getTaxRate() : supplier.getDefaultTaxRate());
-            line.setUnitPrice(resolvedPrice);
-            line.setTaxRate(resolvedPrice == null ? null : resolvedRate);
+            PoLine line = newLine(po, no++, l);
             lines.save(line);
+            made.add(line);
+            var contract = supplierPrices.effectivePrice(supplier.getId(), l.itemId(), today).orElse(null);
             if (contract != null && l.unitPrice() != null && l.unitPrice().compareTo(contract.getUnitPrice()) != 0) {
                 Item item = lookup.item(l.itemId());
                 deviations.add(item.getName() + " 协议价 " + plain(contract.getUnitPrice()) + "，下单价 " + plain(l.unitPrice()));
             }
         }
+        List<String> approval = approvals.reasons(po, made, awarded);
+        if (!approval.isEmpty()) {
+            po.setApprovalStatus(PoApproval.PENDING);
+            po.setApprovalReason(String.join("；", approval));
+            orders.save(po);
+        }
         audit.log("新建采购单", po.getPoNo(), supplier.getName() + "，" + req.lines().size() + " 行"
+                + (approval.isEmpty() ? "" : "，待审批：" + po.getApprovalReason())
                 + (notListed.isEmpty() ? "" : "。下单时提醒：" + String.join("；", notListed)));
         if (!deviations.isEmpty()) {
             audit.logMoney("采购单偏离协议价", po.getPoNo(), supplier.getName() + "：" + String.join("；", deviations));
         }
         return get(po.getId());
+    }
+
+    private void requireSupplier(Partner supplier) {
+        if (!supplier.isQualified()) {
+            throw new BizException(supplier.getName() + " 不在合格供应商名录内，不能下单");
+        }
+        if (supplier.licenseExpired(time.today())) {
+            throw new BizException(supplier.getName() + " 的资质已于 " + supplier.getLicenseExpiry() + " 过期，不能下单");
+        }
+    }
+
+    private void requireMaterial(Item item) {
+        if (item.getItemType() == ItemType.FG) {
+            throw new BizException("采购单只能采购原料和包材，" + item.getName() + " 是成品");
+        }
+        if (regulatory.isBanned(item)) {
+            throw new BizException(item.getName() + " 为禁用原料，物料审查不通过，不能采购");
+        }
+        if (!item.isActive()) {
+            throw new BizException(item.getName() + " 已停用");
+        }
+    }
+
+    /** 加量、加行和审批前，按下单的规则再核对一遍供应商、物料和名录，返回只提醒的说明。 */
+    List<String> requireOrderable(Long supplierId, List<PoLineReq> reqLines) {
+        Partner supplier = lookup.partner(supplierId);
+        requireSupplier(supplier);
+        reqLines.forEach(l -> requireMaterial(lookup.item(l.itemId())));
+        return requireOrderable(supplier, reqLines, approvedSources.ofSuppliers(List.of(supplierId)));
+    }
+
+    void requireStillOrderable(PurchaseOrder po, List<PoLine> own) {
+        requireOrderable(po.getSupplierId(), own.stream().filter(l -> l.getQty().signum() > 0)
+                .map(l -> new PoLineReq(l.getItemId(), l.getQty(), null, null, l.getMakerName())).toList());
+    }
+
+    /** 还没保存的采购行。单价和税率留空的取今天的协议价，生产企业留空、名录里只有一家时用那一家。 */
+    PoLine newLine(PurchaseOrder po, int no, PoLineReq l) {
+        PoLine line = new PoLine();
+        line.setPoId(po.getId());
+        line.setLineNo(no);
+        line.setItemId(l.itemId());
+        line.setQty(l.qty());
+        line.setReceivedQty(BigDecimal.ZERO);
+        line.setMakerName(approvedSources.ofSuppliers(List.of(po.getSupplierId())).makerFor(po.getSupplierId(), l.itemId(), l.makerName()));
+        var contract = supplierPrices.effectivePrice(po.getSupplierId(), l.itemId(), time.today()).orElse(null);
+        BigDecimal price = l.unitPrice() != null ? l.unitPrice() : contract == null ? null : contract.getUnitPrice();
+        line.setUnitPrice(price);
+        if (price != null) {
+            line.setTaxRate(l.taxRate() != null ? l.taxRate()
+                    : contract != null ? contract.getTaxRate() : lookup.partner(po.getSupplierId()).getDefaultTaxRate());
+        }
+        return line;
     }
 
     /** 核对合格物料供应商名录，返回只提醒的说明。移出名录的一律不能下单，其他没列入的看采购规则。 */
@@ -403,6 +467,12 @@ public class PurchaseService {
         orders.save(po);
         // 单子结束了，没收的送货通知也作废，否则总览上一直显示待收货
         settleShipments(poId, ShipmentStatus.CANCELLED);
+        for (PoChange c : poChanges.findByPoIdAndStatus(poId, PoChangeStatus.PENDING)) {
+            c.setStatus(PoChangeStatus.REJECTED);
+            c.setDecidedBy(po.getClosedBy());
+            c.setDecidedAt(po.getClosedAt());
+            c.setDecisionNote("采购单已" + (partial ? "关闭" : "取消"));
+        }
         audit.log(partial ? "关闭采购单" : "取消采购单", po.getPoNo(), lookup.partner(po.getSupplierId()).getName(), po.getCloseReason());
         return toView(po, lines.findByPoIdOrderByLineNo(poId), lookup.itemMap(), lookup.partnerMap());
     }
@@ -413,6 +483,9 @@ public class PurchaseService {
         PurchaseOrder po = orders.lockById(poId).orElseThrow(() -> BizException.notFound("采购单"));
         if (po.getStatus() != PoStatus.OPEN && po.getStatus() != PoStatus.PARTIAL) {
             throw new BizException("采购单 " + po.getPoNo() + " 当前为" + po.getStatus().getLabel() + "，不能收货");
+        }
+        if (po.getApprovalStatus() == PoApproval.PENDING) {
+            throw new BizException("采购单 " + po.getPoNo() + " 还没审批，批准后才能收货");
         }
         PoShipment shipment = lockShipmentForReceipt(po, req.shipmentId());
         Map<Long, PoShipmentLine> shipmentLineMap = new HashMap<>();
@@ -607,10 +680,11 @@ public class PurchaseService {
 
     private PoView toView(PurchaseOrder po, List<PoLine> poLines, Map<Long, Item> im, Map<Long, Partner> pm) {
         Map<Long, PoLine> lineMap = poLines.stream().collect(Collectors.toMap(PoLine::getId, l -> l));
-        return toView(po, poLines, im, pm, shipmentViews(List.of(po.getId()), lineMap, im, false).getOrDefault(po.getId(), List.of()), users.partnersWithAccounts());
+        return toView(po, poLines, im, pm, shipmentViews(List.of(po.getId()), lineMap, im, false).getOrDefault(po.getId(), List.of()), users.partnersWithAccounts(),
+                poChanges.existsByPoIdAndStatus(po.getId(), PoChangeStatus.PENDING));
     }
 
-    private PoView toView(PurchaseOrder po, List<PoLine> poLines, Map<Long, Item> im, Map<Long, Partner> pm, List<ShipmentView> sv, Set<Long> withPortal) {
+    private PoView toView(PurchaseOrder po, List<PoLine> poLines, Map<Long, Item> im, Map<Long, Partner> pm, List<ShipmentView> sv, Set<Long> withPortal, boolean changePending) {
         Partner s = pm.get(po.getSupplierId());
         // 单价只给采购和财务看。仓库收货、车间领料不需要知道价格
         boolean showPrice = com.cosmetic.scm.security.PriceAccess.allowed();
@@ -625,7 +699,9 @@ public class PurchaseService {
         return new PoView(po.getId(), po.getPoNo(), po.getSupplierId(), s == null ? null : s.getName(),
                 po.getOrderDate(), po.getStatus(), po.getStatus().getLabel(), po.getCreatedBy(), po.getCreatedAt(), lv, po.getCloseReason(), po.getClosedBy(), po.getClosedAt(),
                 po.getExpectedDate(), po.getPromisedDate(), po.getSupplierConfirmedAt(), po.getLastReceivedOn(),
-                sv, withPortal.contains(po.getSupplierId()));
+                sv, withPortal.contains(po.getSupplierId()),
+                po.getApprovalStatus(), po.getApprovalStatus().getLabel(), po.getApprovalReason(), po.getApprovedBy(), po.getApprovedAt(),
+                po.getApprovalNote(), po.getRevisionNo(), changePending);
     }
 
     private static String plain(BigDecimal v) {

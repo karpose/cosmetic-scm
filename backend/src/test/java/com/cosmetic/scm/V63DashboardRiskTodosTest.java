@@ -27,6 +27,7 @@ import com.cosmetic.scm.master.MasterService;
 import com.cosmetic.scm.production.ProductionService;
 import com.cosmetic.scm.quality.QualityService;
 import com.cosmetic.scm.security.UserRepository;
+import com.cosmetic.scm.support.BusinessTime;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -79,7 +80,7 @@ class V63DashboardRiskTodosTest {
 
     @Test
     void dashboardSurfacesNcrAndMaterialOveruseTodosWithoutLeakingPrices() throws Exception {
-        LocalDate today = LocalDate.now();
+        LocalDate today = BusinessTime.today();
         var ctx = as("admin", () -> {
             Long oemId = master.createPartner(new MasterDtos.PartnerReq(
                     "OEM-V63", "V63 测试厂", PartnerKind.OEM, "LIC-V63", today.plusYears(2),
