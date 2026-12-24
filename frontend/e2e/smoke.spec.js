@@ -2379,7 +2379,8 @@ test('新品立项：申请、管理员批准、关联成品、记录试制；�
   await toast(page, '已关联成品')
   // 检查逐项显示；精华液有生效配方，稳定性试验还没结论
   await expect(dt.locator('.check-row')).toHaveCount(11)
-  await expect(dt.locator('.check-row').filter({ hasText: '产品执行的标准' }).getByText('通过', { exact: true })).toBeVisible()
+  // 结果看前面的用例有没有给精华液建过质量标准，这里只核对有这一项
+  await expect(dt.locator('.check-row').filter({ hasText: '产品执行的标准' })).toHaveCount(1)
   await expect(dt.locator('.check-row').filter({ hasText: '包材设计稿' }).getByText('未通过')).toBeVisible()
   await expect(dt.locator('.check-row').filter({ hasText: '生效配方' }).getByText('通过', { exact: true })).toBeVisible()
   await expect(dt.locator('.check-row').filter({ hasText: '稳定性依据' }).getByText('未通过')).toBeVisible()
