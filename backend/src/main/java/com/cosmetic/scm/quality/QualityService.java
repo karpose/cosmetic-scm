@@ -80,6 +80,7 @@ public class QualityService {
     @org.springframework.beans.factory.annotation.Value("${scm.label.require-check-for-release:false}")
     private boolean requireLabelCheck;
     private final com.cosmetic.scm.master.MasterService master;
+    private final com.cosmetic.scm.master.RegulatoryService regulatory;
 
     private final QualityDecisionRepository decisions;
     private final com.cosmetic.scm.inventory.GenealogyRepository genealogy;
@@ -261,7 +262,7 @@ public class QualityService {
         return toViews(decisions.findByBatchIdOrderByIdDesc(batchId));
     }
 
-    /** 物料（原料、包材）检验放行或拒收。 */
+    /** 物料（原料、包材）检验放行或拒收。放行后发现问题冻结的，调查后可以直接判不合格，不用先解冻。 */
     @Transactional
     public BatchView materialDecision(Long batchId, MaterialDecisionReq req, AppUser signer) {
         Batch b = lockBatch(batchId);
@@ -269,8 +270,15 @@ public class QualityService {
         if (item.getItemType() == ItemType.FG) {
             throw new BizException("成品批次请走上市放行");
         }
-        if (b.getStatus() != BatchStatus.QUARANTINE) {
+        boolean frozen = b.getStatus() == BatchStatus.FROZEN;
+        if (frozen && req.decision() == Decision.RELEASED) {
+            throw new BizException("批次 " + b.getBatchNo() + " 已冻结，要继续使用请由质量安全负责人解冻");
+        }
+        if (!frozen && b.getStatus() != BatchStatus.QUARANTINE) {
             throw new BizException("批次 " + b.getBatchNo() + " 当前为" + b.getStatus().getLabel() + "，不是待检状态");
+        }
+        if (req.decision() == Decision.RELEASED && regulatory.isBanned(item)) {
+            throw new BizException(item.getName() + " 是禁用原料，不能放行。请判不合格后退回供应商或报废");
         }
         if (req.decision() == Decision.RELEASED && ShelfLife.isExpired(b.getExpDate(), time.today())) {
             throw new BizException("批次 " + b.getBatchNo() + " 已过有效期，不能放行");
@@ -293,7 +301,7 @@ public class QualityService {
         QualityDecision d = newDecision(b, QcStage.MATERIAL_QC, req.decision(), req.reportNo(), req.note(), signer);
         d.setChecklist(artworkCheck);
         decisions.save(d);
-        audit.log(req.decision() == Decision.RELEASED ? "物料检验放行" : "物料检验拒收", b.getBatchNo(),
+        audit.log(req.decision() == Decision.RELEASED ? "物料检验放行" : frozen ? "冻结物料判不合格" : "物料检验拒收", b.getBatchNo(),
                 item.getName() + "，报告 " + req.reportNo().trim() + (artworkCheck == null ? "" : "，" + artworkCheck), req.note().trim());
         return single(b);
     }

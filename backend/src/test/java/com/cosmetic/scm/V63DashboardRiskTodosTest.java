@@ -50,6 +50,7 @@ class V63DashboardRiskTodosTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
 
+    @Autowired SupplierSteps suppliers;
     @Autowired PlmSteps plm;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
@@ -83,6 +84,7 @@ class V63DashboardRiskTodosTest {
             Long oemId = master.createPartner(new MasterDtos.PartnerReq(
                     "OEM-V63", "V63 测试厂", PartnerKind.OEM, "LIC-V63", today.plusYears(2),
                     "护肤", "V63", null, 0, null, null, true, false)).id();
+            suppliers.qualify(oemId);
             Item rm = master.createItem(new MasterDtos.ItemReq(
                     "RM-V63", "V63 原料", ItemType.RM, "kg", null, null, false, 24,
                     null, null, true, new BigDecimal("500.00"), null));

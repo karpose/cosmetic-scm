@@ -75,7 +75,8 @@ public final class MasterDtos {
             @Min(0) @Max(100) Integer minShelfPct,
             @Size(max = 100) String contact,
             @Size(max = 200) String address,
-            boolean qualified,
+            /** 合格名录。供应商和受托厂由质量部的审核结论决定，这里只能留空或和现在一致；自有工厂在主数据里维护。 */
+            Boolean qualified,
             boolean criticalSupplier,
             @Size(max = 40) String taxId,
             @Size(max = 120) String bankName,
@@ -89,14 +90,14 @@ public final class MasterDtos {
             Boolean licenseChildCare) {
         public PartnerReq(String code, String name, PartnerKind kind, String licenseNo, LocalDate licenseExpiry,
                           String licenseScope, String batchPrefix, String channel, Integer minShelfPct,
-                          String contact, String address, boolean qualified, boolean criticalSupplier) {
+                          String contact, String address, Boolean qualified, boolean criticalSupplier) {
             this(code, name, kind, licenseNo, licenseExpiry, licenseScope, batchPrefix, channel, minShelfPct,
                     contact, address, qualified, criticalSupplier, null, null, null, null, null, null, null);
         }
 
         public PartnerReq(String code, String name, PartnerKind kind, String licenseNo, LocalDate licenseExpiry,
                           String licenseScope, String batchPrefix, String channel, Integer minShelfPct,
-                          String contact, String address, boolean qualified, boolean criticalSupplier,
+                          String contact, String address, Boolean qualified, boolean criticalSupplier,
                           String taxId, String bankName, String bankAccount,
                           Integer defaultCreditDays, BigDecimal defaultTaxRate, String financeCode) {
             this(code, name, kind, licenseNo, licenseExpiry, licenseScope, batchPrefix, channel, minShelfPct,
@@ -106,7 +107,7 @@ public final class MasterDtos {
 
         public PartnerReq(String code, String name, PartnerKind kind, String licenseNo, LocalDate licenseExpiry,
                           String licenseScope, String batchPrefix, String channel, Integer minShelfPct,
-                          String contact, String address, boolean qualified, boolean criticalSupplier,
+                          String contact, String address, Boolean qualified, boolean criticalSupplier,
                           String taxId, String bankName, String bankAccount,
                           Integer defaultCreditDays, BigDecimal defaultTaxRate, String financeCode, BigDecimal creditLimit) {
             this(code, name, kind, licenseNo, licenseExpiry, licenseScope, batchPrefix, channel, minShelfPct,

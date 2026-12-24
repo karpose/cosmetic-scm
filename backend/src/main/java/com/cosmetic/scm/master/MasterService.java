@@ -304,13 +304,16 @@ public class MasterService {
         p.setCode(req.code().trim());
         applyPartner(p, req);
         partners.save(p);
-        audit.log("新增往来单位", p.getCode(), p.getName() + "（" + p.getKind().getLabel() + "）");
+        audit.log("新增往来单位", p.getCode(), p.getName() + "（" + p.getKind().getLabel() + "）"
+                + (p.getKind().audited() ? "，未列入合格名录，待质量部审核" : ""));
         return toView(p, time.today());
     }
 
     @Transactional
+    @com.cosmetic.scm.common.LocksFirst
     public PartnerView updatePartner(Long id, PartnerReq req) {
-        Partner p = lookup.partner(id);
+        // 先锁再读：质量部可能同时在签批审核，整行保存会把刚移出名录的又写回去
+        Partner p = partners.lockById(id).orElseThrow(() -> BizException.notFound("往来单位"));
         if (!p.getCode().equals(req.code().trim())) {
             throw new BizException("往来单位编码创建后不能修改");
         }
@@ -321,11 +324,30 @@ public class MasterService {
         return toView(p, time.today());
     }
 
+    /**
+     * 供应商和受托厂在不在合格名录，只由质量部的审核结论决定（SupplierAuditService）：新建的、改了类别的都要先审核。
+     * 自有工厂和客户没有审核流程，照填写的值，留空保留原值。
+     */
+    private static boolean qualifiedOf(Partner p, PartnerReq req) {
+        if (!req.kind().audited()) {
+            return req.qualified() == null ? p.getId() == null || p.isQualified() : req.qualified();
+        }
+        if (p.getId() == null || p.getKind() != req.kind()) {
+            return false;
+        }
+        if (req.qualified() != null && req.qualified() != p.isQualified()) {
+            throw new BizException(p.getName() + (p.isQualified() ? " 在合格名录内" : " 不在合格名录内")
+                    + "，主数据里不能改。请质量部在“质量体系 → 供应商审核”登记审核结论");
+        }
+        return p.isQualified();
+    }
+
     private void applyPartner(Partner p, PartnerReq req) {
         boolean factory = req.kind() == PartnerKind.OEM || req.kind() == PartnerKind.OWN_FACTORY;
         if (factory && (req.licenseNo() == null || req.licenseNo().isBlank())) {
             throw new BizException("受托生产企业和自有工厂必须登记化妆品生产许可证编号");
         }
+        p.setQualified(qualifiedOf(p, req));
         p.setName(req.name().trim());
         p.setKind(req.kind());
         p.setLicenseNo(blankToNull(req.licenseNo()));
@@ -336,7 +358,6 @@ public class MasterService {
         p.setMinShelfPct(req.kind() == PartnerKind.CUSTOMER && req.minShelfPct() != null ? req.minShelfPct() : 0);
         p.setContact(blankToNull(req.contact()));
         p.setAddress(blankToNull(req.address()));
-        p.setQualified(req.qualified());
         p.setCriticalSupplier(req.kind() == PartnerKind.SUPPLIER && req.criticalSupplier());
         p.setTaxId(blankToNull(req.taxId()));
         p.setBankName(blankToNull(req.bankName()));

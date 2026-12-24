@@ -15,5 +15,9 @@ public interface SupplierAuditRepository extends JpaRepository<SupplierAudit, Lo
 
     List<SupplierAudit> findByPartnerIdOrderByAuditDateDescIdDesc(Long partnerId);
 
+    /** 有过审核记录的单位。 */
+    @org.springframework.data.jpa.repository.Query("select distinct a.partnerId from SupplierAudit a")
+    java.util.Set<Long> findAuditedPartnerIds();
+
     List<SupplierAudit> findByPartnerIdIn(java.util.Collection<Long> partnerIds);
 }

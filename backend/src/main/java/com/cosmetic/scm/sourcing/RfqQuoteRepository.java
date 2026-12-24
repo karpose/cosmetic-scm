@@ -17,5 +17,9 @@ public interface RfqQuoteRepository extends JpaRepository<RfqQuote, Long> {
 
     List<RfqQuote> findByRfqIdInAndSupplierId(Collection<Long> rfqIds, Long supplierId);
 
+    /** 这张采购单的定标价：[itemId, unitPrice]。 */
+    @Query("select l.itemId, q.unitPrice from RfqQuote q, RfqLine l where l.id = q.rfqLineId and q.poId = :poId and q.awarded = true")
+    List<Object[]> awardedPrices(@Param("poId") Long poId);
+
     Optional<RfqQuote> findByRfqLineIdAndSupplierId(Long rfqLineId, Long supplierId);
 }

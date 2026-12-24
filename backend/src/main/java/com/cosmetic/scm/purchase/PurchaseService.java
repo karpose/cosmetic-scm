@@ -355,44 +355,6 @@ public class PurchaseService {
         return get(po.getId());
     }
 
-    /** 录入或修改单价。进了有效对账单的不能改，否则对账单和采购单对不上。 */
-    @Transactional
-    public PoView setPrices(Long poId, SetPriceReq req) {
-        PurchaseOrder po = orders.lockById(poId).orElseThrow(() -> BizException.notFound("采购单"));
-        if (po.getStatus() == PoStatus.CANCELLED) {
-            throw new BizException("采购单 " + po.getPoNo() + " 已取消");
-        }
-        Map<Long, PoLine> lineMap = lines.findByPoIdOrderByLineNo(poId).stream().collect(Collectors.toMap(PoLine::getId, l -> l));
-        String reason = req.reason() == null || req.reason().isBlank() ? null : req.reason().trim();
-        List<String> detail = new ArrayList<>();
-        for (LinePriceReq r : req.lines()) {
-            PoLine line = lineMap.get(r.poLineId());
-            if (line == null) {
-                throw new BizException("这一行不属于采购单 " + po.getPoNo());
-            }
-            Item item = lookup.item(line.getItemId());
-            boolean same = line.getUnitPrice() != null && line.getUnitPrice().compareTo(r.unitPrice()) == 0
-                    && line.getTaxRate() != null && line.getTaxRate().compareTo(r.taxRate()) == 0;
-            if (same) {
-                continue;
-            }
-            if (statementLines.countBilled(line.getId(), com.cosmetic.scm.domain.StatementStatus.CANCELLED) > 0) {
-                throw new BizException(item.getName() + " 已进了对账单，不能改单价。要改请先作废对账单");
-            }
-            if (line.getUnitPrice() != null && reason == null) {
-                throw new BizException("修改已有单价要写明原因");
-            }
-            detail.add(item.getName() + " " + (line.getUnitPrice() == null ? "未录入" : plain(line.getUnitPrice()) + "（税率 " + plain(line.getTaxRate() == null ? BigDecimal.ZERO : line.getTaxRate()) + "%）") + " 改为 " + plain(r.unitPrice()) + "（税率 " + plain(r.taxRate()) + "%）");
-            line.setUnitPrice(r.unitPrice());
-            line.setTaxRate(r.taxRate());
-            lines.save(line);
-        }
-        if (!detail.isEmpty()) {
-            audit.logMoney("修改采购单价", po.getPoNo(), String.join("，", detail), reason);
-        }
-        return get(poId);
-    }
-
     /** 结束采购单：没收过货的取消，收过一部分的关闭（余量不再收，也不再算在途）。 */
     @Transactional
     public PoView close(Long poId, CloseReq req) {
@@ -490,8 +452,37 @@ public class PurchaseService {
         if (allDone) {
             settleShipments(poId, ShipmentStatus.CLOSED);
         }
-        audit.log("采购收货", po.getPoNo(), "生成待检批次 " + String.join("、", made));
+        List<String> warnings = receiptWarnings(po, req.lines().stream().map(r -> lookup.item(lineMap.get(r.poLineId()).getItemId())).distinct().toList());
+        audit.log("采购收货", po.getPoNo(), "生成待检批次 " + String.join("、", made)
+                + (warnings.isEmpty() ? "" : "。收货时提醒：" + String.join("；", warnings)));
         return made;
+    }
+
+    /** 下单以后供应商或物料的状态变了，收货时提醒。货已经到了，照常收进待检，能不能用由质量部判断。 */
+    @Transactional(readOnly = true)
+    public List<String> receiptWarnings(Long poId) {
+        PurchaseOrder po = orders.findById(poId).orElseThrow(() -> BizException.notFound("采购单"));
+        Map<Long, Item> im = lookup.itemMap();
+        return receiptWarnings(po, lines.findByPoIdOrderByLineNo(poId).stream().filter(l -> l.remaining().signum() > 0)
+                .map(l -> im.get(l.getItemId())).toList());
+    }
+
+    private List<String> receiptWarnings(PurchaseOrder po, List<Item> received) {
+        List<String> out = new ArrayList<>();
+        Partner supplier = lookup.partner(po.getSupplierId());
+        if (!supplier.isQualified()) {
+            out.add(supplier.getName() + " 已不在合格供应商名录内");
+        }
+        if (supplier.licenseExpired(time.today())) {
+            out.add(supplier.getName() + " 的资质已于 " + supplier.getLicenseExpiry() + " 过期");
+        }
+        var rules = regulatory.materialRules(received);
+        for (Item item : received) {
+            if (rules.get(item.getId()).banned()) {
+                out.add(item.getName() + " 是禁用原料，检验时不能放行，请联系质量部处理");
+            }
+        }
+        return out;
     }
 
     private PoShipment lockShipmentForReceipt(PurchaseOrder po, Long shipmentId) {

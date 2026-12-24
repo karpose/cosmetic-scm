@@ -24,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class PurchaseController {
 
     private final PurchaseService purchase;
+    private final PoPriceService prices;
     private final ReceiptDisputeService receiptDisputes;
 
     @GetMapping("/summary")
@@ -54,8 +55,28 @@ public class PurchaseController {
 
     @PostMapping("/{id}/prices")
     @PreAuthorize("hasAnyRole('ADMIN','PURCHASE')")
-    public PoView setPrices(@PathVariable Long id, @Valid @RequestBody PurchaseService.SetPriceReq req) {
-        return purchase.setPrices(id, req);
+    public PoPriceService.SetPriceResult setPrices(@PathVariable Long id, @Valid @RequestBody PurchaseService.SetPriceReq req) {
+        return prices.setPrices(id, req);
+    }
+
+    /** 等签批的改价申请，带金额，只给有采购价格权限的岗位。 */
+    @GetMapping("/price-changes")
+    @PreAuthorize("hasAnyRole('ADMIN','PURCHASE','FINANCE')")
+    public List<PoPriceService.ChangeView> priceChanges() {
+        return prices.pending();
+    }
+
+    @PostMapping("/price-changes/{changeId}/decide")
+    @PreAuthorize("hasAnyRole('ADMIN','PURCHASE','FINANCE')")
+    public PoView decidePriceChange(@PathVariable Long changeId, @Valid @RequestBody PoPriceService.DecideReq req) {
+        return prices.decide(changeId, req);
+    }
+
+    /** 收货前要看到的提醒：供应商已移出名录、资质过期，物料已禁用。 */
+    @GetMapping("/{id}/receipt-warnings")
+    @PreAuthorize("hasAnyRole('ADMIN','PURCHASE','WAREHOUSE')")
+    public List<String> receiptWarnings(@PathVariable Long id) {
+        return purchase.receiptWarnings(id);
     }
 
     @PostMapping("/{id}/close")

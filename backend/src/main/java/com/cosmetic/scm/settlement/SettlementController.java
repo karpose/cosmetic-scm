@@ -88,6 +88,18 @@ public class SettlementController {
         return settlement.internalConfirm(id);
     }
 
+    @PostMapping("/{id}/offline-confirm")
+    @PreAuthorize(BUYER)
+    public StatementView offlineConfirm(@PathVariable Long id, @Valid @RequestBody SettlementService.OfflineConfirmReq req) {
+        return settlement.offlineConfirm(id, req);
+    }
+
+    @PostMapping("/{id}/withdraw-approval")
+    @PreAuthorize(FINANCE)
+    public StatementView withdrawApproval(@PathVariable Long id, @Valid @RequestBody SettlementService.WithdrawApprovalReq req) {
+        return settlement.withdrawApproval(id, req);
+    }
+
     @PostMapping("/{id}/invoice")
     @PreAuthorize(BUYER)
     public StatementView invoice(@PathVariable Long id, @Valid @RequestBody InvoiceReq req) {

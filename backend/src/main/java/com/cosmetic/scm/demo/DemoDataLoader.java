@@ -249,6 +249,11 @@ public class DemoDataLoader implements ApplicationRunner {
                 "示例质量体系证书 ISO-2207", t.plusDays(43), null, null, null, 0, false));
         PartnerView a3 = as("admin", () -> partner("OEM-A3", "禾川生物（示例）", PartnerKind.OEM,
                 "示例生产许可证 0003", t.plusDays(240), "一般液态单元（护肤水类）；膏霜乳液单元", "A3", null, 0, false));
+        // 新建的供应商和受托厂不在合格名录，首次审核合格后才能下单
+        for (PartnerView p : List.of(hc, mp, a3)) {
+            as("qa1", () -> supplierAudits.create(new SupplierAuditService.AuditReq(p.id(), t.minusDays(700), AuditType.INITIAL, 85, AuditResult.PASS,
+                    null, "质量部 张工（示例）", t.minusDays(335), DEMO_PASSWORD), qa));
+        }
         PartnerView own = as("admin", () -> partner("OWN-01", "自有工厂（示例）", PartnerKind.OWN_FACTORY,
                 "示例生产许可证 0101", t.plusDays(500), "膏霜乳液单元（护肤清洁类）", "OW", null, 0, false));
         PartnerView tm = as("admin", () -> partner("CUS-TM", "天猫旗舰店（示例）", PartnerKind.CUSTOMER, null, null, null, null, "电商", 50, false));

@@ -46,6 +46,7 @@ class V64MrpKittingClosureTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
 
+    @Autowired SupplierSteps suppliers;
     @Autowired PlmSteps plm;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
@@ -77,6 +78,7 @@ class V64MrpKittingClosureTest {
             Long oemId = master.createPartner(new MasterDtos.PartnerReq(
                     "OEM-V64", "V64 受托厂", PartnerKind.OEM, "LIC-V64", today.plusYears(2),
                     "护肤", "V64", null, 0, null, null, true, false)).id();
+            suppliers.qualify(oemId);
             master.createItem(new MasterDtos.ItemReq(
                     "RM-V64", "V64 活性肽", ItemType.RM, "kg", null, null, false, 24,
                     null, null, true, new BigDecimal("100"), null));

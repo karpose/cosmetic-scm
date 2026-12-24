@@ -48,6 +48,7 @@ class QualitySpecInspectionTest {
 
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
 
+    @Autowired SupplierSteps suppliers;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired TimeProvider time;
@@ -281,9 +282,9 @@ class QualitySpecInspectionTest {
 
     // ---------- 采用供方报告、取样、导出 ----------
 
-    private Map<String, Object> partner(String code, boolean qualified) {
+    private Map<String, Object> partner(String code) {
         Map<String, Object> m = new HashMap<>(Map.of("code", code, "name", "供方" + code, "kind", "SUPPLIER", "licenseNo", "LIC-" + code,
-                "licenseExpiry", time.today().plusYears(1).toString(), "qualified", qualified, "criticalSupplier", false));
+                "licenseExpiry", time.today().plusYears(1).toString(), "criticalSupplier", false));
         return m;
     }
 
@@ -322,8 +323,8 @@ class QualitySpecInspectionTest {
         String qa = login("qa1");
         String qso = login("qso1");
         long m = item(admin, "QS-RM5", "RM");
-        JsonNode sup = body(call(admin, "/api/partners", partner("QS-SUP1", true)).andExpect(status().isOk()));
-        long s1 = sup.get("id").asLong();
+        JsonNode sup = body(call(admin, "/api/partners", partner("QS-SUP1")).andExpect(status().isOk()));
+        long s1 = suppliers.qualify(sup.get("id").asLong());
         String supName = sup.get("name").asText();
 
         // 没有可采用供方报告的项目，不能设连续批数；批数至少 1
@@ -401,7 +402,7 @@ class QualitySpecInspectionTest {
         Batch b5 = received(m, s1, "QS-C-5", "PO-NONE-5");
         String u5 = "/api/quality/batches/" + b5.getId() + "/inspections";
         assertThat(read(qa, u5).get("coaBlocker").isNull()).isTrue();
-        long s2 = body(call(admin, "/api/partners", partner("QS-SUP2", true)).andExpect(status().isOk())).get("id").asLong();
+        long s2 = suppliers.qualify(body(call(admin, "/api/partners", partner("QS-SUP2")).andExpect(status().isOk())).get("id").asLong());
         Batch other = received(m, s2, "QS-C-OTHER", "PO-NONE-6");
         assertThat(read(qa, "/api/quality/batches/" + other.getId() + "/inspections").get("coaBlocker").asText()).contains("还没有全项自检");
 
@@ -419,8 +420,7 @@ class QualitySpecInspectionTest {
         Batch b7 = received(m, s1, "QS-C-7", "PO-NONE-8");
         String u7 = "/api/quality/batches/" + b7.getId() + "/inspections";
         assertThat(read(qa, u7).get("coaBlocker").isNull()).isTrue();
-        mvc.perform(put("/api/partners/" + s1).header("Authorization", "Bearer " + admin).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(partner("QS-SUP1", false)))).andExpect(status().isOk());
+        suppliers.audit(s1, time.today(), com.cosmetic.scm.domain.AuditResult.FAIL);
         assertThat(read(qa, u7).get("coaBlocker").asText()).contains("不在合格名录");
         upload(qa, "BATCH", b7.getId());
         call(qa, u7, results(spec, "99", true, "3 桶各 50 g", "COA-7")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("不在合格名录")));
@@ -445,7 +445,7 @@ class QualitySpecInspectionTest {
         String qa = login("qa1");
         String qso = login("qso1");
         long m = item(admin, "QS-RM6", "RM");
-        long s1 = body(call(admin, "/api/partners", partner("QS-SUP3", true)).andExpect(status().isOk())).get("id").asLong();
+        long s1 = suppliers.qualify(body(call(admin, "/api/partners", partner("QS-SUP3")).andExpect(status().isOk())).get("id").asLong());
         // 两个项目都可以采用，没有取样要求、不限连续批数
         long specId = body(call(qa, "/api/quality/specs", Map.of("itemId", m, "changeNote", "首版", "lines", List.of(Map.of("name", "外观", "criteria", "测试", "coaAllowed", true),
                 Map.of("name", "含量", "unit", "%", "minValue", new BigDecimal("98"), "coaAllowed", true)))).andExpect(status().isOk())).get("id").asLong();

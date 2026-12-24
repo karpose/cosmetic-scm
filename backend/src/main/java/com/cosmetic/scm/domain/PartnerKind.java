@@ -13,6 +13,11 @@ public enum PartnerKind {
         this.label = label;
     }
 
+    /** 要经质量部审核才能列入合格名录的单位。自有工厂和客户没有审核流程。 */
+    public boolean audited() {
+        return this == SUPPLIER || this == OEM;
+    }
+
     public String getLabel() {
         return label;
     }

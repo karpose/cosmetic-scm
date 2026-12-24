@@ -49,6 +49,7 @@ public class GoLiveService {
     private final WarehouseRepository warehouses;
     private final ItemRepository items;
     private final PartnerRepository partners;
+    private final com.cosmetic.scm.qms.SupplierAuditRepository supplierAudits;
     private final FormulaVersionRepository formulas;
     private final ProductFilingRepository filings;
     private final com.cosmetic.scm.plm.FilingFactoryRepository filingFactories;
@@ -153,8 +154,14 @@ public class GoLiveService {
                 : new Check(g, "生产方", "OK", factories.size() + " 家", "/master"));
         List<Partner> bad = all.stream().filter(p -> p.getKind() != PartnerKind.CUSTOMER && !p.usable(today)).toList();
         boolean noVendors = all.stream().allMatch(p -> p.getKind() == PartnerKind.CUSTOMER);
-        c.add(bad.isEmpty() ? new Check(g, "供应商和受托厂资质", "OK", noVendors ? "还没有供应商和受托厂，导入后再检查" : "都在合格名录内且未过期", "/master")
-                : new Check(g, "供应商和受托厂资质", "WARN", bad.size() + " 家不能下单（不在名录或资质过期）：" + names(bad), "/master"));
+        c.add(bad.isEmpty() ? new Check(g, "供应商和受托厂资质", "OK", noVendors ? "还没有供应商和受托厂，导入后再检查" : "都在合格名录内且未过期", "/qms?tab=audits")
+                : new Check(g, "供应商和受托厂资质", "WARN", bad.size() + " 家不能下单（不在名录或资质过期）：" + names(bad)
+                        + "。名录由质量部在供应商审核里登记", "/qms?tab=audits"));
+        // 2026-12-24 以前主数据里能直接勾选名录，升级后还在名录内但没有审核记录的要补
+        java.util.Set<Long> audited = supplierAudits.findAuditedPartnerIds();
+        List<Partner> neverAudited = all.stream().filter(p -> p.getKind().audited() && p.isQualified() && !audited.contains(p.getId())).toList();
+        c.add(neverAudited.isEmpty() ? new Check(g, "供应商审核记录", "OK", noVendors ? "还没有供应商和受托厂，导入后再检查" : "名录内的都有审核记录", "/qms?tab=audits")
+                : new Check(g, "供应商审核记录", "WARN", neverAudited.size() + " 家在合格名录内但没有审核记录：" + names(neverAudited), "/qms?tab=audits"));
         List<Partner> noContact = all.stream().filter(p -> p.getKind() == PartnerKind.CUSTOMER && (p.getContact() == null || p.getAddress() == null)).toList();
         boolean noCustomers = all.stream().noneMatch(p -> p.getKind() == PartnerKind.CUSTOMER);
         c.add(noContact.isEmpty() ? new Check(g, "客户联系方式", "OK", noCustomers ? "还没有客户，导入后再检查" : "都已填写", "/master")

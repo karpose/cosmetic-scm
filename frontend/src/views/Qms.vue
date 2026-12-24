@@ -203,7 +203,7 @@
               <template #default="{ row }"><el-tag :type="row.complianceRisk === 'HIGH' ? 'danger' : row.complianceRisk === 'MEDIUM' ? 'warning' : 'success'" size="small" disable-transitions>{{ row.complianceRiskLabel }}</el-tag></template>
             </el-table-column>
             <el-table-column label="单位" min-width="200"><template #default="{ row }">{{ row.name }} <el-tag v-if="row.critical" size="small" type="warning" disable-transitions>关键</el-tag><div class="muted small mono">{{ row.code }} · {{ row.kindLabel }}</div></template></el-table-column>
-            <el-table-column label="合格名录" width="95"><template #default="{ row }"><el-tag :type="row.qualified ? 'success' : 'danger'" size="small" disable-transitions>{{ row.qualified ? '在名录' : '已移出' }}</el-tag></template></el-table-column>
+            <el-table-column label="合格名录" width="95"><template #default="{ row }"><el-tag :type="row.qualified ? 'success' : 'danger'" size="small" disable-transitions>{{ row.qualified ? '在名录' : '不在名录' }}</el-tag></template></el-table-column>
             <el-table-column label="准时（按时 / 到期）" width="140" align="right"><template #default="{ row }"><span v-if="row.dueTotal" class="mono">{{ row.onTime }} / {{ row.dueTotal }}</span><span v-else class="muted">—</span></template></el-table-column>
             <el-table-column width="110" align="center">
               <template #header><el-tooltip content="质量 50、交货 30、审核 20，没有数据的项不计。只作参考，不影响下单" placement="top"><span>综合评分</span></el-tooltip></template>
@@ -476,7 +476,8 @@
           <el-form-item label="审核员"><el-input id="ad-auditor" v-model="ad.auditor" maxlength="100" /></el-form-item>
           <el-form-item label="下次审核日期"><el-date-picker v-model="ad.nextAuditDate" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
         </div>
-        <el-alert v-if="ad.result === 'FAIL'" type="error" :closable="false" show-icon title="签批后这家单位会移出合格名录，系统停止向其下单。" style="margin-bottom:12px" />
+        <el-alert v-if="ad.result === 'FAIL'" type="error" :closable="false" show-icon title="签批后这家单位会移出合格名录，系统停止向其下单。已有审核日期更近的合格审核时，名录不变。" style="margin-bottom:12px" />
+        <el-alert v-else-if="adNote" type="info" :closable="false" show-icon :title="adNote" style="margin-bottom:12px" />
         <el-form-item label="发现的问题（结论不是合格时必填）"><el-input v-model="ad.findings" type="textarea" :rows="3" maxlength="1000" show-word-limit /></el-form-item>
         <el-form-item label="签批密码"><el-input id="ad-pwd" v-model="ad.password" type="password" show-password autocomplete="current-password" /></el-form-item>
       </el-form>
@@ -779,6 +780,15 @@ const ad = reactive({ visible: false, saving: false, partnerId: null, auditDate:
 function openAudit(row) {
   Object.assign(ad, { visible: true, partnerId: row?.partnerId ?? null, auditDate: today(), auditType: 'ROUTINE', result: 'PASS', score: null, auditor: '', nextAuditDate: plusDays(365), findings: '', password: '' })
 }
+// 名录以审核日期最近的一次“合格”或“不合格”为准
+const adNote = computed(() => {
+  const p = partners.value.find((x) => x.partnerId === ad.partnerId)
+  if (!p || p.qualified) return ''
+  if (ad.result === 'CONDITIONAL') return '有条件合格不改变合格名录，这家单位仍然不能下单。'
+  return p.lastAuditDate && ad.auditDate < p.lastAuditDate
+    ? `这次审核早于最近一次审核（${p.lastAuditDate}，${p.lastResultLabel}），合格名录以审核日期最近的合格或不合格结论为准。`
+    : '签批后这家单位列入合格名录，可以下单。'
+})
 async function saveAudit() {
   ad.saving = true
   try {

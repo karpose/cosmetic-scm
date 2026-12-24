@@ -276,12 +276,14 @@
         <el-table-column label="" width="220" :fixed="narrow ? false : 'right'">
           <template #default="{ row }">
             <el-button v-if="row.status === 'SENT' && row.statementType === 'OUTSOURCING' && canBuy" size="small" @click="confirmOutsourcing(row)">确认对账</el-button>
+            <el-button v-if="row.offlineConfirmAllowed && canBuy" size="small" @click="openOffline(row)">凭回签单确认</el-button>
             <el-button v-if="row.status === 'CONFIRMED' && canBuy" size="small" @click="openInvoice(row)">{{ row.invoiceCorrectionPending ? '代更正发票' : '代登记发票' }}</el-button>
             <el-button v-if="row.status === 'INVOICED' && canFinance" size="small" type="primary" @click="openApprove(row)">审批</el-button>
             <el-button v-if="row.status === 'INVOICED' && canFinance" size="small" @click="openInvoiceReturn(row)">退回发票</el-button>
             <el-button v-if="row.status === 'APPROVED' && canFinance && Number(row.totalAmount) > 0" size="small" type="primary" @click="openCash(row, false)">登记付款</el-button>
             <el-button v-if="row.status === 'APPROVED' && canFinance && Number(row.totalAmount) < 0" size="small" type="warning" @click="openCash(row, true)">登记退款</el-button>
             <el-button v-if="(row.status === 'APPROVED' || row.status === 'PAID') && canFinance" size="small" text @click="openFinanceSync(row)">财务凭证</el-button>
+            <el-button v-if="row.status === 'APPROVED' && canFinance && Number(row.paidAmount) === 0 && row.financeSyncStatus !== 'SYNCED'" size="small" text @click="openWithdraw(row)">撤回审批</el-button>
             <el-button v-if="canVoid(row) && canBuy" size="small" text @click="voidStatement(row)">作废</el-button>
           </template>
         </el-table-column>
@@ -358,7 +360,7 @@
           <el-descriptions-item label="合计"><b class="mono" :class="{ late: Number(dt.s.totalAmount) < 0 }">{{ fmtMoney(dt.s.totalAmount) }}</b></el-descriptions-item>
           <el-descriptions-item :label="Number(dt.s.totalAmount) < 0 ? '已收退款 / 待收' : '已付 / 未付'"><span class="mono">{{ fmtMoney(Math.abs(Number(dt.s.paidAmount))) }} / {{ fmtMoney(Math.abs(Number(dt.s.unpaid))) }}</span></el-descriptions-item>
           <el-descriptions-item label="制单">{{ dt.s.createdBy }} · {{ fmtTime(dt.s.createdAt) }}</el-descriptions-item>
-          <el-descriptions-item label="供应商确认">{{ dt.s.confirmedBy ? `${dt.s.confirmedBy} · ${fmtTime(dt.s.confirmedAt)}` : '-' }}</el-descriptions-item>
+          <el-descriptions-item label="供应商确认">{{ dt.s.confirmedBy ? `${dt.s.confirmedBy} · ${fmtTime(dt.s.confirmedAt)}` : '-' }}<div v-if="dt.s.confirmReference" class="muted small">采购凭回签单确认：{{ dt.s.confirmedOn }} · {{ dt.s.confirmReference }}</div></el-descriptions-item>
           <el-descriptions-item label="发票汇总">{{ dt.s.invoiceNo ? `${dt.s.invoiceNo} · ${dt.s.invoiceDate} · ${fmtMoney(dt.s.invoiceAmount)}` : '-' }}</el-descriptions-item>
           <el-descriptions-item label="审批">{{ dt.s.approvedBy ? `${dt.s.approvedBy} · ${fmtTime(dt.s.approvedAt)}` : '-' }}</el-descriptions-item>
           <el-descriptions-item label="财务凭证同步" :span="2">
@@ -473,6 +475,31 @@
       <template #footer>
         <el-button @click="rv.visible = false">取消</el-button>
         <el-button type="warning" :loading="rv.saving" @click="submitInvoiceReturn">签批退回</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="of.visible" :title="`凭回签单确认：${of.s?.statementNo || ''}`" width="480px" :close-on-click-modal="false">
+      <el-form label-position="top" @submit.prevent>
+        <p class="muted small" style="margin-top:0">{{ of.s?.supplierName }} 没有启用的门户账号。请先收到对方盖章或邮件回签的对账单，合计 {{ fmtMoney(of.s?.totalAmount) }}，再在这里登记。</p>
+        <el-form-item label="回签日期"><el-date-picker id="of-date" v-model="of.confirmedOn" type="date" value-format="YYYY-MM-DD" :clearable="false" style="width:100%" /></el-form-item>
+        <el-form-item label="回签凭证号（盖章件编号或邮件标题）"><el-input id="of-ref" v-model="of.reference" maxlength="100" /></el-form-item>
+        <el-form-item label="签批密码"><el-input id="of-password" v-model="of.password" type="password" show-password autocomplete="current-password" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="of.visible = false">取消</el-button>
+        <el-button type="primary" :loading="of.saving" @click="submitOffline">确认对账</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="wd.visible" :title="`撤回审批：${wd.s?.statementNo || ''}`" width="480px" :close-on-click-modal="false">
+      <el-form label-position="top" @submit.prevent>
+        <p class="muted small" style="margin-top:0">撤回后回到已登记发票，可以重新审批、退回发票，或由采购作废重做。</p>
+        <el-form-item label="撤回原因"><el-input id="wd-reason" v-model="wd.reason" type="textarea" :rows="3" maxlength="300" show-word-limit /></el-form-item>
+        <el-form-item label="签批密码"><el-input id="wd-password" v-model="wd.password" type="password" show-password autocomplete="current-password" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="wd.visible = false">取消</el-button>
+        <el-button type="warning" :loading="wd.saving" @click="submitWithdraw">签批撤回</el-button>
       </template>
     </el-dialog>
 
@@ -933,6 +960,36 @@ async function submitInvoiceReturn() {
     load()
   } finally {
     rv.saving = false
+  }
+}
+
+const of = reactive({ visible: false, saving: false, s: null, confirmedOn: null, reference: '', password: '' })
+function openOffline(s) { Object.assign(of, { visible: true, saving: false, s, confirmedOn: today(), reference: '', password: '' }) }
+async function submitOffline() {
+  if (!of.confirmedOn || !of.reference.trim() || !of.password) return ElMessage.warning('请填写回签日期、凭证号和签批密码')
+  of.saving = true
+  try {
+    await http.post(`/statements/${of.s.id}/offline-confirm`, { confirmedOn: of.confirmedOn, reference: of.reference, password: of.password })
+    ElMessage.success('已确认，可以登记发票')
+    of.visible = false
+    load()
+  } finally {
+    of.saving = false
+  }
+}
+
+const wd = reactive({ visible: false, saving: false, s: null, reason: '', password: '' })
+function openWithdraw(s) { Object.assign(wd, { visible: true, saving: false, s, reason: '', password: '' }) }
+async function submitWithdraw() {
+  if (!wd.reason.trim() || !wd.password) return ElMessage.warning('请填写撤回原因和签批密码')
+  wd.saving = true
+  try {
+    await http.post(`/statements/${wd.s.id}/withdraw-approval`, { reason: wd.reason, password: wd.password })
+    ElMessage.success('审批已撤回')
+    wd.visible = false
+    load()
+  } finally {
+    wd.saving = false
   }
 }
 

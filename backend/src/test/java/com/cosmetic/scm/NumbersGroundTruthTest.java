@@ -56,6 +56,7 @@ import org.springframework.test.context.TestPropertySource;
 @TestPropertySource(properties = {"spring.datasource.url=jdbc:h2:mem:scm-numbers;MODE=MySQL;DB_CLOSE_DELAY=-1", "scm.demo-data=false"})
 class NumbersGroundTruthTest {
 
+    @Autowired SupplierSteps suppliers;
     @Autowired PlmSteps plm;
     @Autowired MasterService master;
     @Autowired com.cosmetic.scm.master.MasterImportService imports;
@@ -250,7 +251,7 @@ class NumbersGroundTruthTest {
     void licenseIsUsableOnItsLastDayAndWarnsFromSixtyDaysOut() {
         var views = as("admin", () -> {
             for (Object[] c : new Object[][] {{"LIC-TODAY", today}, {"LIC-YEST", today.minusDays(1)}, {"LIC-60", today.plusDays(60)}, {"LIC-61", today.plusDays(61)}}) {
-                master.createPartner(new MasterDtos.PartnerReq((String) c[0], (String) c[0], PartnerKind.SUPPLIER, "L", (LocalDate) c[1], null, null, null, 0, null, null, true, false));
+                suppliers.qualify(master.createPartner(new MasterDtos.PartnerReq((String) c[0], (String) c[0], PartnerKind.SUPPLIER, "L", (LocalDate) c[1], null, null, null, 0, null, null, true, false)).id());
             }
             return master.listPartners();
         });
@@ -278,7 +279,7 @@ class NumbersGroundTruthTest {
     void factoryDeliveryAndSupplyMatchHandCalculation() {
         AppUser signer = admin();
         var ids = as("admin", () -> {
-            var fid = master.createPartner(new MasterDtos.PartnerReq("F-T", "工厂 T", PartnerKind.OEM, "L", null, null, "FT", null, 0, null, null, true, false)).id();
+            var fid = suppliers.qualify(master.createPartner(new MasterDtos.PartnerReq("F-T", "工厂 T", PartnerKind.OEM, "L", null, null, "FT", null, 0, null, null, true, false)).id());
             var rm = master.createItem(new MasterDtos.ItemReq("MT", "代采料", ItemType.RM, "kg", null, null, false, 36, null, null, true, new BigDecimal("1"), null));
             var fg = master.createItem(new MasterDtos.ItemReq("T", "成品 T", ItemType.FG, "瓶", null, null, false, 36, "备案-T", new BigDecimal("30"), true, new BigDecimal("30"), null));
             imports.importBoms(new com.cosmetic.scm.master.MasterImportService.BomImportReq(List.of(

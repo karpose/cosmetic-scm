@@ -36,6 +36,37 @@
       </div>
     </div>
 
+    <el-card v-if="priceChanges.length" shadow="never" body-style="padding:0" style="margin-bottom:12px">
+      <template #header><b>待签批的改价（{{ priceChanges.length }}）</b><span class="muted small">　改后单价高于定标价或协议价，签批前采购单仍按原价</span></template>
+      <el-table :data="priceChanges" size="small" scrollbar-tabindex="0">
+        <el-table-column label="采购单 / 供应商" min-width="160"><template #default="{ row }"><span class="mono">{{ row.poNo }}</span><div class="muted small">{{ row.supplierName }}</div></template></el-table-column>
+        <el-table-column label="改价内容" min-width="260">
+          <template #default="{ row }">
+            <div v-for="l in row.lines" :key="l.poLineId">{{ l.itemName }} <span class="mono">{{ l.oldPrice == null ? '未录入' : `¥${fmtQty(l.oldPrice)}` }} → <b>¥{{ fmtQty(l.unitPrice) }}</b></span>
+              <span v-if="l.referencePrice != null" class="muted small mono"> · {{ l.referenceLabel }} ¥{{ fmtQty(l.referencePrice) }}</span></div>
+          </template>
+        </el-table-column>
+        <el-table-column label="原因 / 申请人" min-width="180"><template #default="{ row }">{{ row.reason }}<div class="muted small">{{ row.requestedBy }} · {{ fmtTime(row.requestedAt) }}</div></template></el-table-column>
+        <el-table-column label="" width="150">
+          <template #default="{ row }">
+            <el-button v-if="row.requestedBy !== auth.user?.username" size="small" type="primary" @click="openDecide(row, true)">同意</el-button>
+            <el-button size="small" text @click="openDecide(row, false)">{{ row.requestedBy === auth.user?.username ? '撤回' : '退回' }}</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
+    <el-dialog v-model="dec.visible" :title="`${dec.approve ? '同意改价' : dec.own ? '撤回改价申请' : '退回改价'}：${dec.row?.poNo || ''}`" width="480px">
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item :label="dec.approve ? '说明（选填）' : '原因'"><el-input id="pc-note" v-model="dec.note" type="textarea" :rows="2" maxlength="300" /></el-form-item>
+        <el-form-item label="签批密码"><el-input id="pc-password" v-model="dec.password" type="password" show-password autocomplete="current-password" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="dec.visible = false">取消</el-button>
+        <el-button :type="dec.approve ? 'primary' : 'warning'" :loading="dec.saving" @click="submitDecide">{{ dec.approve ? '签批新单价' : dec.own ? '撤回申请' : '退回申请' }}</el-button>
+      </template>
+    </el-dialog>
+
     <el-tabs v-model="tab" class="seg">
       <el-tab-pane label="采购单列表" name="orders" />
       <el-tab-pane :label="`在途催货看板（${urgentExpediteCount} 项紧急）`" name="expedite" />
@@ -180,7 +211,7 @@
 
     <!-- 单价 -->
     <el-dialog v-model="price.visible" :title="`单价：${price.po?.poNo || ''}`" width="620px">
-      <p class="muted small" style="margin-top:0">含税单价，对账按它算。修改已有单价要写原因；进了对账单的不能改。</p>
+      <p class="muted small" style="margin-top:0">含税单价，对账按它算。修改已有单价要写原因；改后高于定标价或协议价的，要另一位同事签批后才生效；进了对账单的不能改。</p>
       <el-form label-position="top" @submit.prevent>
         <div v-for="l in price.lines" :key="l.poLineId" class="form-grid">
           <el-form-item :label="`${l.itemName} 含税单价（元 / ${l.unit}）`"><el-input-number :id="`pr-price-${l.poLineId}`" v-model="l.unitPrice" :min="0" :precision="4" :controls="false" style="width:100%" /></el-form-item>
@@ -197,6 +228,7 @@
     <!-- 收货 -->
     <el-dialog v-model="recv.visible" :title="`收货：${recv.po?.poNo || ''}`" width="860px">
       <p class="muted small" style="margin-top:0">供应商：{{ recv.po?.supplierName }}。收货后系统生成内部批号，批次状态为“待检”。有效期留空时按物料保质期推算。</p>
+      <el-alert v-for="w in recv.warnings" :key="w" type="warning" :closable="false" show-icon :title="w" style="margin-bottom:8px" />
       <el-form-item v-if="recv.shipments.length" label="按供应商的送货通知收货（带入批号、日期和数量，到货后请和实物核对）" label-position="top">
         <el-select id="rv-shipment" v-model="recv.shipmentId" clearable placeholder="不按通知，手工填写" style="width:100%" @change="applyShipment">
           <el-option v-for="s in recv.shipments" :key="s.id" :value="s.id" :label="`${s.shipmentNo} · 发货 ${s.shipDate}${s.note ? ' · ' + s.note : ''}`" />
@@ -390,7 +422,7 @@ async function closeOrder(row) {
 }
 
 const create = reactive({ visible: false, saving: false, supplierId: null, expectedDate: null, lines: [] })
-const recv = reactive({ visible: false, saving: false, po: null, lines: [], shipments: [], shipmentId: null })
+const recv = reactive({ visible: false, saving: false, po: null, lines: [], shipments: [], shipmentId: null, warnings: [] })
 const selectedShipment = computed(() => recv.shipments.find((s) => s.id === recv.shipmentId))
 const receiveLines = computed(() => {
   const shipment = selectedShipment.value
@@ -414,12 +446,30 @@ async function submitPrice() {
   if (!lines.length) return ElMessage.warning('请至少填一行单价')
   price.saving = true
   try {
-    await http.post(`/purchase-orders/${price.po.id}/prices`, { lines, reason: price.reason })
-    ElMessage.success('单价已保存')
+    const res = await http.post(`/purchase-orders/${price.po.id}/prices`, { lines, reason: price.reason })
+    if (res.change) ElMessage.warning('改后单价高于定标价或协议价，已提交，等另一位同事签批后生效')
+    else ElMessage.success('单价已保存')
     price.visible = false
     load()
   } finally {
     price.saving = false
+  }
+}
+const priceChanges = ref([])
+const dec = reactive({ visible: false, saving: false, row: null, approve: true, own: false, note: '', password: '' })
+function openDecide(row, approve) {
+  Object.assign(dec, { visible: true, saving: false, row, approve, own: row.requestedBy === auth.user?.username, note: '', password: '' })
+}
+async function submitDecide() {
+  if (!dec.password || (!dec.approve && !dec.note.trim())) return ElMessage.warning(dec.approve ? '请输入签批密码' : '请填写原因和签批密码')
+  dec.saving = true
+  try {
+    await http.post(`/purchase-orders/price-changes/${dec.row.id}/decide`, { approve: dec.approve, note: dec.note, password: dec.password })
+    ElMessage.success(dec.approve ? '新单价已生效' : dec.own ? '申请已撤回' : '申请已退回')
+    dec.visible = false
+    load()
+  } finally {
+    dec.saving = false
   }
 }
 const dueOf = (po) => po.promisedDate || po.expectedDate
@@ -469,14 +519,16 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const [list, sum, exp] = await Promise.all([
+    const [list, sum, exp, pc] = await Promise.all([
       http.get('/purchase-orders'),
       http.get('/purchase-orders/summary', { silent: true }).catch(() => null),
-      http.get('/purchase-orders/expedite')
+      http.get('/purchase-orders/expedite'),
+      canSeePrice.value ? http.get('/purchase-orders/price-changes') : []
     ])
     orders.value = list
     summary.value = sum
     expedite.value = exp
+    priceChanges.value = pc
   } catch (e) {
     loadError.value = e.message
   } finally {
@@ -507,7 +559,8 @@ async function submitCreate() {
 }
 
 async function openReceive(po) {
-  await rd.ready()
+  const [warnings] = await Promise.all([http.get(`/purchase-orders/${po.id}/receipt-warnings`), rd.ready()])
+  recv.warnings = warnings
   const wh = rd.ownWarehouses.value[0]?.id || null
   recv.po = po
   recv.lines = po.lines.filter((l) => Number(l.remaining) > 0).map((l) => ({

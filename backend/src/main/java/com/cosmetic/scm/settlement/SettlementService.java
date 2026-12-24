@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +23,7 @@ import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.BatchStatus;
 import com.cosmetic.scm.domain.PartnerKind;
+import com.cosmetic.scm.domain.Role;
 import com.cosmetic.scm.domain.SourceType;
 import com.cosmetic.scm.domain.StatementStatus;
 import com.cosmetic.scm.domain.SupplierReturnStatus;
@@ -97,6 +99,8 @@ public class SettlementService {
     private final AuditService audit;
     private final TimeProvider time;
     private final CurrentUser currentUser;
+    private final com.cosmetic.scm.security.UserRepository users;
+    private final com.cosmetic.scm.inventory.StockRepository stocks;
 
     public record CreateReq(@NotNull(message = "请选择供应商") Long supplierId,
                             @NotNull(message = "请选择对账截止日期") LocalDate periodTo,
@@ -134,6 +138,16 @@ public class SettlementService {
     }
 
     public record CancelReq(@NotBlank(message = "请填写作废原因") @Size(max = 300) String reason) {
+    }
+
+    /** 供应商没有启用的门户账号时，凭回签单代确认。 */
+    public record OfflineConfirmReq(@NotNull(message = "请选择回签日期") LocalDate confirmedOn,
+                                    @NotBlank(message = "请填写回签凭证号") @Size(max = 100) String reference,
+                                    @NotBlank(message = "请输入签批密码") String password) {
+    }
+
+    public record WithdrawApprovalReq(@NotBlank(message = "请填写撤回原因") @Size(max = 300) String reason,
+                                      @NotBlank(message = "请输入签批密码") String password) {
     }
 
     public record ApproveReq(@NotBlank(message = "请输入签批密码") String password, @PositiveOrZero Integer invoiceReviewVersion) {
@@ -208,6 +222,7 @@ public class SettlementService {
                                 StatementStatus status, String statusLabel, BigDecimal goodsAmount, BigDecimal taxAmount,
                                 BigDecimal adjustment, String adjustmentNote, BigDecimal totalAmount, String disputeNote,
                                 String cancelReason, String confirmedBy, LocalDateTime confirmedAt,
+                                LocalDate confirmedOn, String confirmReference, boolean offlineConfirmAllowed,
                                 String invoiceNo, LocalDate invoiceDate, BigDecimal invoiceAmount,
                                 int invoiceReviewVersion, boolean invoiceCorrectionPending, List<InvoiceReturnView> invoiceReturns,
                                 String approvedBy, LocalDateTime approvedAt, BigDecimal paidAmount, BigDecimal unpaid,
@@ -510,7 +525,8 @@ public class SettlementService {
     public StatementView cancel(Long id, CancelReq req) {
         SupplierStatement st = locked(id);
         if (st.getStatus() == StatementStatus.APPROVED || st.getStatus() == StatementStatus.PAID || st.getStatus() == StatementStatus.CANCELLED) {
-            throw new BizException("对账单 " + st.getStatementNo() + " 当前为" + st.getStatus().getLabel() + ", 不能作废");
+            throw new BizException("对账单 " + st.getStatementNo() + " 当前为" + st.getStatus().getLabel() + ", 不能作废"
+                    + (st.getStatus() == StatementStatus.APPROVED && st.getPaidAmount().signum() == 0 ? "。还没有付款，请财务先撤回审批" : ""));
         }
         st.setStatus(StatementStatus.CANCELLED);
         st.setCancelReason(req.reason().trim());
@@ -581,6 +597,30 @@ public class SettlementService {
         st.setApprovedAt(time.now());
         statements.save(st);
         audit.logMoney("审批对账单", st.getStatementNo(), name(st) + ", 合计 " + st.getTotalAmount().toPlainString());
+        return views(List.of(st)).get(0);
+    }
+
+    /** 撤回审批：审批后批次被冻结等情况要改单时用。付过款或财务系统已制证的不能撤，回到已登记发票，可以再审批、退回发票或作废。 */
+    @Transactional
+    @com.cosmetic.scm.common.LocksFirst
+    public StatementView withdrawApproval(Long id, WithdrawApprovalReq req) {
+        SupplierStatement st = locked(id);
+        require(st, StatementStatus.APPROVED, "撤回审批");
+        if (st.getPaidAmount().signum() != 0) {
+            throw new BizException("对账单 " + st.getStatementNo() + " 已有收付款记录，不能撤回审批");
+        }
+        if (st.effectiveFinanceSyncStatus() == com.cosmetic.scm.domain.FinanceSyncStatus.SYNCED) {
+            throw new BizException("财务系统已制证" + (st.getExtVoucherNo() == null ? "" : "（凭证 " + st.getExtVoucherNo() + "）")
+                    + "，请先在财务系统冲销，再把凭证状态改回待制证");
+        }
+        AppUser signer = signature.verify(req.password());
+        String approvedBy = st.getApprovedBy();
+        st.setStatus(StatementStatus.INVOICED);
+        st.setApprovedBy(null);
+        st.setApprovedAt(null);
+        statements.save(st);
+        audit.logMoney("撤回对账单审批", st.getStatementNo(), name(st) + ", 合计 " + st.getTotalAmount().toPlainString()
+                + ", 原审批人 " + approvedBy + ", 撤回人 " + signer.getUsername(), req.reason().trim());
         return views(List.of(st)).get(0);
     }
 
@@ -698,13 +738,43 @@ public class SettlementService {
         SupplierStatement st = locked(id);
         require(st, StatementStatus.SENT, "确认");
         if (!"OUTSOURCING".equals(st.effectiveStatementType())) {
-            throw new BizException("采购对账单请由供应商在门户确认");
+            throw new BizException("采购对账单请由供应商在门户确认；供应商没有启用的门户账号时，凭回签单代确认");
         }
         st.setStatus(StatementStatus.CONFIRMED);
         st.setConfirmedBy(currentUser.usernameOrSystem());
         st.setConfirmedAt(time.now());
         statements.save(st);
         audit.logMoney("确认委外对账单", st.getStatementNo(), name(st) + ", 合计 " + st.getTotalAmount().toPlainString());
+        return views(List.of(st)).get(0);
+    }
+
+    /** 采购对账单代确认：供应商没有启用的门户账号时，采购凭对方盖章或邮件回签的对账单登记。 */
+    @Transactional
+    @com.cosmetic.scm.common.LocksFirst
+    public StatementView offlineConfirm(Long id, OfflineConfirmReq req) {
+        SupplierStatement st = locked(id);
+        require(st, StatementStatus.SENT, "确认");
+        if ("OUTSOURCING".equals(st.effectiveStatementType())) {
+            throw new BizException("委外加工费对账单请用“确认对账”");
+        }
+        if (!users.partnersWithEnabledPortalRole(Role.SUPPLIER_PORTAL, List.of(st.getSupplierId())).isEmpty()) {
+            throw new BizException("供应商有启用的门户账号，请由供应商在门户确认");
+        }
+        if (req.confirmedOn().isAfter(time.today())) {
+            throw new BizException("回签日期不能晚于今天");
+        }
+        if (req.confirmedOn().isBefore(st.getCreatedAt().toLocalDate())) {
+            throw new BizException("回签日期不能早于对账单生成日期 " + st.getCreatedAt().toLocalDate());
+        }
+        AppUser signer = signature.verify(req.password());
+        st.setStatus(StatementStatus.CONFIRMED);
+        st.setConfirmedBy(signer.getUsername());
+        st.setConfirmedAt(time.now());
+        st.setConfirmedOn(req.confirmedOn());
+        st.setConfirmReference(req.reference().trim());
+        statements.save(st);
+        audit.logMoney("代供应商确认对账单", st.getStatementNo(), name(st) + ", 合计 " + st.getTotalAmount().toPlainString()
+                + ", 回签日期 " + st.getConfirmedOn() + ", 凭证 " + st.getConfirmReference());
         return views(List.of(st)).get(0);
     }
 
@@ -831,12 +901,29 @@ public class SettlementService {
     /** 生成对账单之后批次被冻结或判不合格，不能接着审批和付款：问题还没有结论，钱付出去就要不回来了。 */
     private void requireStillReleased(SupplierStatement st) {
         // 冲减行不算：退回去的货本来就可能是不合格的
+        // 已经全部退回供应商、没有库存也没有待签批退供的不算：处置完了，退货的钱在下一张对账单冲减
         List<Long> ids = statementLines.findByStatementIdInOrderById(List.of(st.getId())).stream().filter(l -> l.getReturnId() == null).map(SupplierStatementLine::getBatchId).toList();
-        List<String> bad = batches.findAllById(ids).stream().filter(b -> b.getStatus() != BatchStatus.RELEASED)
+        List<Batch> held = batches.findAllById(ids).stream().filter(b -> b.getStatus() != BatchStatus.RELEASED).toList();
+        Set<Long> settledByReturn = returnedInFull(held);
+        List<String> bad = held.stream().filter(b -> !settledByReturn.contains(b.getId()))
                 .map(b -> b.getBatchNo() + " (" + b.getStatus().getLabel() + ") ").toList();
         if (!bad.isEmpty()) {
-            throw new BizException("批次 " + String.join(", ", bad) + " 已不是放行状态。请等质量结论，或作废对账单后调整金额重新生成");
+            throw new BizException("批次 " + String.join(", ", bad) + " 已不是放行状态。请等质量结论，或作废对账单后调整金额重新生成"
+                    + (st.getStatus() == StatementStatus.APPROVED && st.getPaidAmount().signum() == 0 ? "（已审批没付款的，由财务先撤回审批）" : ""));
         }
+    }
+
+    /** 不合格的批次里已经处置完的：退过供应商、没有待签批的退供、各仓都没有库存。 */
+    private Set<Long> returnedInFull(List<Batch> held) {
+        if (held.isEmpty()) {
+            return Set.of();
+        }
+        List<Long> ids = held.stream().map(Batch::getId).toList();
+        Set<Long> out = returns.findByBatchIdInAndStatus(ids, SupplierReturnStatus.DONE).stream().map(SupplierReturn::getBatchId)
+                .collect(Collectors.toCollection(HashSet::new));
+        returns.findByBatchIdInAndStatus(ids, SupplierReturnStatus.PENDING).forEach(r -> out.remove(r.getBatchId()));
+        stocks.findByBatchIdIn(ids).stream().filter(s -> s.getQty().signum() > 0).forEach(s -> out.remove(s.getBatchId()));
+        return out;
     }
 
     private SupplierStatement locked(Long id) {
@@ -1024,6 +1111,8 @@ public class SettlementService {
                         p.getPaymentType() == null ? "PAY" : p.getPaymentType(),
                         "REFUND".equals(p.getPaymentType()) ? "供应商退款" : "付款",
                         p.getPayDate(), p.getAmount(), p.getReferenceNo(), p.getExtPaymentNo(), p.getCreatedBy(), p.getCreatedAt()), Collectors.toList())));
+        List<Long> waiting = list.stream().filter(s -> s.getStatus() == StatementStatus.SENT).map(SupplierStatement::getSupplierId).distinct().toList();
+        Set<Long> withPortal = waiting.isEmpty() ? Set.of() : users.partnersWithEnabledPortalRole(Role.SUPPLIER_PORTAL, waiting);
         return list.stream().map(s -> {
             List<SupplierStatementLine> sLines = byStatement.getOrDefault(s.getId(), List.of());
             List<TaxBreakdown> taxBreakdown = SettlementRule.breakdownByTaxRate(
@@ -1037,7 +1126,9 @@ public class SettlementService {
                     s.getSupplierId(), sp.getName(), sp.getTaxId(), s.getPeriodTo(),
                     s.getCreditDays(), dueDate, overdueDays > 0, overdueDays,
                     s.getStatus(), s.statusLabel(), s.getGoodsAmount(), s.getTaxAmount(), s.getAdjustment(), s.getAdjustmentNote(), s.getTotalAmount(), s.getDisputeNote(),
-                    s.getCancelReason(), s.getConfirmedBy(), s.getConfirmedAt(), s.getInvoiceNo(), s.getInvoiceDate(), s.getInvoiceAmount(),
+                    s.getCancelReason(), s.getConfirmedBy(), s.getConfirmedAt(), s.getConfirmedOn(), s.getConfirmReference(),
+                    s.getStatus() == StatementStatus.SENT && !"OUTSOURCING".equals(s.effectiveStatementType()) && !withPortal.contains(s.getSupplierId()),
+                    s.getInvoiceNo(), s.getInvoiceDate(), s.getInvoiceAmount(),
                     s.getInvoiceReviewVersion(), s.invoiceCorrectionPending(), corrections.getOrDefault(s.getId(), List.of()), s.getApprovedBy(), s.getApprovedAt(),
                     s.getPaidAmount(), s.outstandingAmount(),
                     syncStatus, syncStatus.getLabel(), s.getExtVoucherNo(), s.getFinanceSyncedAt(), s.getFinanceSyncNote(),

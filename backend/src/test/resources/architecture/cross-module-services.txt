@@ -77,6 +77,7 @@ purchase.PurchaseService -> sourcing.SupplierPriceService
 qms.GmpEvidenceService -> sales.SalesRecordService
 qms.QmsController -> analytics.QualityGovernanceService
 quality.QualityService -> master.MasterService
+quality.QualityService -> master.RegulatoryService
 quality.QualityService -> plm.ArtworkProofService
 quality.QualityService -> plm.ComplianceService
 quality.QualitySpecService -> qms.DeviationService
