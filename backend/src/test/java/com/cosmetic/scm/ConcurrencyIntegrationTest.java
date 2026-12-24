@@ -29,6 +29,7 @@ import com.cosmetic.scm.purchase.PurchaseService;
 import com.cosmetic.scm.qms.RetainSampleRepository;
 import com.cosmetic.scm.qms.RetainService;
 import com.cosmetic.scm.sales.SalesService;
+import com.cosmetic.scm.support.BusinessTime;
 import com.cosmetic.scm.support.MySqlTestDb;
 
 import org.junit.jupiter.api.Tag;
@@ -313,7 +314,7 @@ class ConcurrencyIntegrationTest {
                 .map(r -> new ProductionService.ExtMaterialReq(r.itemId(), "EXT", r.requiredQty())).toList();
         Long wh = mainWarehouse();
         long before = batches.count();
-        int ok = race("prod1", i -> production.complete(mo.id(), new ProductionService.CompleteReq(BigDecimal.TEN, LocalDate.now(), null, wh, true, null, ext)));
+        int ok = race("prod1", i -> production.complete(mo.id(), new ProductionService.CompleteReq(BigDecimal.TEN, BusinessTime.today(), null, wh, true, null, ext)));
         assertThat(ok).isEqualTo(1);
         assertThat(batches.count()).isEqualTo(before + 1);
     }
@@ -348,7 +349,7 @@ class ConcurrencyIntegrationTest {
         Long wh = mainWarehouse();
         long before = batches.count();
         int ok = race("purchase1", i -> purchases.receive(po[0].id(), new PurchaseService.ReceiveReq(List.of(
-                new PurchaseService.ReceiveLineReq(line, BigDecimal.TEN, "RACE-" + i, LocalDate.now().minusDays(1), null, wh)))));
+                new PurchaseService.ReceiveLineReq(line, BigDecimal.TEN, "RACE-" + i, BusinessTime.today().minusDays(1), null, wh)))));
         assertThat(ok).isEqualTo(1);
         assertThat(batches.count()).isEqualTo(before + 1);
         assertThat(purchases.get(po[0].id()).lines().get(0).receivedQty()).isEqualByComparingTo("10");
@@ -426,7 +427,7 @@ class ConcurrencyIntegrationTest {
 
     private void addStock(String code, String batchNo, int qty, com.cosmetic.scm.domain.BatchStatus status) {
         as("qso1", () -> {
-            var row = new com.cosmetic.scm.inventory.OpeningStockService.OpeningRow(code, batchNo, null, LocalDate.now().minusDays(30), null, "WH-MAIN",
+            var row = new com.cosmetic.scm.inventory.OpeningStockService.OpeningRow(code, batchNo, null, BusinessTime.today().minusDays(30), null, "WH-MAIN",
                     BigDecimal.valueOf(qty), status, null, "RPT-" + batchNo, status == com.cosmetic.scm.domain.BatchStatus.RELEASED ? 2 : null, status == com.cosmetic.scm.domain.BatchStatus.RELEASED ? "留样柜" : null);
             var res = opening.run(new com.cosmetic.scm.inventory.OpeningStockService.OpeningReq(List.of(row), false, null), user("qso1"));
             assertThat(res.errors()).isEmpty();
@@ -460,7 +461,7 @@ class ConcurrencyIntegrationTest {
         String code = "FG-OPEN-" + System.nanoTime() % 100000;
         as("admin", () -> master.createItem(new com.cosmetic.scm.master.MasterDtos.ItemReq(code, "并发期初", com.cosmetic.scm.domain.ItemType.FG, "瓶", null, null,
                 false, 36, "备案-" + code, new BigDecimal("30"), true, null, null)));
-        var row = new com.cosmetic.scm.inventory.OpeningStockService.OpeningRow(code, code + "-B1", null, LocalDate.now().minusDays(30), null, "WH-MAIN",
+        var row = new com.cosmetic.scm.inventory.OpeningStockService.OpeningRow(code, code + "-B1", null, BusinessTime.today().minusDays(30), null, "WH-MAIN",
                 new BigDecimal("50"), com.cosmetic.scm.domain.BatchStatus.RELEASED, null, "RPT", 2, "留样柜");
         race("qso1", i -> {
             var res = opening.run(new com.cosmetic.scm.inventory.OpeningStockService.OpeningReq(List.of(row), false, null), user("qso1"));
@@ -628,8 +629,8 @@ class ConcurrencyIntegrationTest {
         // 同时审核、同时登记提交都只成一次
         assertThat(race("qso1", i -> filings.review(filing[0].id(), com.cosmetic.scm.plm.FilingReviews.allPass(
                 com.cosmetic.scm.domain.FilingReviewSubject.FILING, null, com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD)))).isEqualTo(1);
-        assertThat(race("qa1", i -> filings.submit(filing[0].id(), new com.cosmetic.scm.plm.FilingService.SubmitReq(LocalDate.now())))).isEqualTo(1);
-        assertThat(race("qa1", i -> filings.complete(filing[0].id(), new com.cosmetic.scm.plm.FilingService.CompleteReq("备案-" + i, LocalDate.now(), null)))).isEqualTo(1);
+        assertThat(race("qa1", i -> filings.submit(filing[0].id(), new com.cosmetic.scm.plm.FilingService.SubmitReq(BusinessTime.today())))).isEqualTo(1);
+        assertThat(race("qa1", i -> filings.complete(filing[0].id(), new com.cosmetic.scm.plm.FilingService.CompleteReq("备案-" + i, BusinessTime.today(), null)))).isEqualTo(1);
 
         assertThat(race("qso1", i -> formulas.approve(v, user("qso1")))).isEqualTo(1);
         assertThat(master.bomLines(fgId[0])).hasSize(1);
@@ -645,9 +646,9 @@ class ConcurrencyIntegrationTest {
         plm.attach(com.cosmetic.scm.domain.OwnerType.PRODUCT_FILING, moving);
         as("qso1", () -> filings.review(moving, com.cosmetic.scm.plm.FilingReviews.allPass(com.cosmetic.scm.domain.FilingReviewSubject.FILING, null,
                 com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD)));
-        as("qa1", () -> filings.submit(moving, new com.cosmetic.scm.plm.FilingService.SubmitReq(LocalDate.now())));
-        race("qso1", i -> i % 2 == 0 ? filings.complete(moving, new com.cosmetic.scm.plm.FilingService.CompleteReq("备案-换厂", LocalDate.now(), null))
-                : filings.cancel(fgId[0], new com.cosmetic.scm.plm.FilingService.CancelReq(com.cosmetic.scm.domain.FilingCancelKind.REFILE, LocalDate.now(), "重新备案",
+        as("qa1", () -> filings.submit(moving, new com.cosmetic.scm.plm.FilingService.SubmitReq(BusinessTime.today())));
+        race("qso1", i -> i % 2 == 0 ? filings.complete(moving, new com.cosmetic.scm.plm.FilingService.CompleteReq("备案-换厂", BusinessTime.today(), null))
+                : filings.cancel(fgId[0], new com.cosmetic.scm.plm.FilingService.CancelReq(com.cosmetic.scm.domain.FilingCancelKind.REFILE, BusinessTime.today(), "重新备案",
                         com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD)));
         assertThat(filings.listByItem(fgId[0]).stream().map(com.cosmetic.scm.plm.FilingService.FilingView::status)
                 .filter(x -> x == com.cosmetic.scm.domain.FilingStatus.FILED || x == com.cosmetic.scm.domain.FilingStatus.CANCELLED).distinct()).hasSize(1);
@@ -665,10 +666,10 @@ class ConcurrencyIntegrationTest {
             try {
                 if (i == 0) {
                     return filings.cancel(fgId[0], new com.cosmetic.scm.plm.FilingService.CancelReq(com.cosmetic.scm.domain.FilingCancelKind.REFILE,
-                            LocalDate.now(), "重新备案", com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD));
+                            BusinessTime.today(), "重新备案", com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD));
                 }
                 Thread.sleep(15L * i);  // 错开一点，落在注销锁住成品、还在核对密码的时候
-                return filings.complete(filed, new com.cosmetic.scm.plm.FilingService.CompleteReq("备案-又点", LocalDate.now(), null));
+                return filings.complete(filed, new com.cosmetic.scm.plm.FilingService.CompleteReq("备案-又点", BusinessTime.today(), null));
             } catch (InterruptedException e) {
                 throw new IllegalStateException(e);
             } catch (org.springframework.dao.ConcurrencyFailureException e) {
@@ -699,7 +700,7 @@ class ConcurrencyIntegrationTest {
                 return purchaseRules.setConditional(new com.cosmetic.scm.purchase.PurchaseRuleService.ConditionalReq(true, "并发测试",
                         com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD));
             }
-            supplierSteps.audit(ids.get(i), LocalDate.now().minusDays(1), com.cosmetic.scm.domain.AuditResult.CONDITIONAL);
+            supplierSteps.audit(ids.get(i), BusinessTime.today().minusDays(1), com.cosmetic.scm.domain.AuditResult.CONDITIONAL);
             return true;
         })).isEqualTo(THREADS);
         assertThat(partners.findAllById(ids.subList(1, THREADS))).allMatch(Partner::isQualified);
@@ -836,11 +837,11 @@ class ConcurrencyIntegrationTest {
         var dev = new com.cosmetic.scm.qms.DeviationService.DeviationView[1];
         var capa = new com.cosmetic.scm.qms.DeviationService.CapaView[1];
         as("qa1", () -> {
-            dev[0] = deviations.create(new com.cosmetic.scm.qms.DeviationService.DeviationReq(LocalDate.now(), com.cosmetic.scm.domain.DeviationArea.PRODUCTION,
-                    com.cosmetic.scm.domain.DeviationLevel.MAJOR, null, "并发偏差", "描述", null, LocalDate.now().plusDays(7)));
+            dev[0] = deviations.create(new com.cosmetic.scm.qms.DeviationService.DeviationReq(BusinessTime.today(), com.cosmetic.scm.domain.DeviationArea.PRODUCTION,
+                    com.cosmetic.scm.domain.DeviationLevel.MAJOR, null, "并发偏差", "描述", null, BusinessTime.today().plusDays(7)));
             deviations.investigate(dev[0].id(), new com.cosmetic.scm.qms.DeviationService.InvestigateReq("根本原因"));
             capa[0] = deviations.createCapa(new com.cosmetic.scm.qms.DeviationService.CapaReq(com.cosmetic.scm.domain.CapaSource.DEVIATION, null, dev[0].id(),
-                    com.cosmetic.scm.domain.CapaType.CORRECTIVE, "措施", "负责人", LocalDate.now().plusDays(7)));
+                    com.cosmetic.scm.domain.CapaType.CORRECTIVE, "措施", "负责人", BusinessTime.today().plusDays(7)));
         });
         assertThat(race("prod1", i -> deviations.finishCapa(capa[0].id(), new com.cosmetic.scm.qms.DeviationService.CapaDoneReq("已完成")))).isEqualTo(1);
         assertThat(race("qa1", i -> deviations.verifyCapa(capa[0].id(), new com.cosmetic.scm.qms.DeviationService.CapaVerifyReq(true, "有效", null), user("qa1")))).isEqualTo(1);
@@ -893,7 +894,7 @@ class ConcurrencyIntegrationTest {
         var made = new Long[3];
         as("admin", () -> {
             made[0] = supplierSteps.qualify(master.createPartner(new com.cosmetic.scm.master.MasterDtos.PartnerReq("OEM-C" + key, "并发受托厂" + key, PartnerKind.OEM,
-                    "LIC-C" + key, LocalDate.now().plusYears(2), "护肤类", null, null, 0, null, null, true, false)).id());
+                    "LIC-C" + key, BusinessTime.today().plusYears(2), "护肤类", null, null, 0, null, null, true, false)).id());
             made[1] = master.createWarehouse(new com.cosmetic.scm.master.MasterDtos.WarehouseReq("WH-C" + key, "并发寄存仓" + key, com.cosmetic.scm.domain.WarehouseKind.OEM, made[0])).id();
             master.createItem(new com.cosmetic.scm.master.MasterDtos.ItemReq("RM-C" + key, "并发供料" + key, com.cosmetic.scm.domain.ItemType.RM, "kg", null, null, false, 24, null, null, true, BigDecimal.TEN, null));
             made[2] = master.createItem(new com.cosmetic.scm.master.MasterDtos.ItemReq("FG-C" + key, "并发成品" + key, com.cosmetic.scm.domain.ItemType.FG, "瓶", null, null, false, 36, "备案C" + key,
@@ -903,7 +904,7 @@ class ConcurrencyIntegrationTest {
             plm.approveFirst();
         });
         as("qso1", () -> assertThat(opening.run(new com.cosmetic.scm.inventory.OpeningStockService.OpeningReq(List.of(new com.cosmetic.scm.inventory.OpeningStockService.OpeningRow(
-                "RM-C" + key, "LOT-C" + key, "S", LocalDate.now().minusDays(9), LocalDate.now().plusYears(1), "WH-MAIN", new BigDecimal("100"),
+                "RM-C" + key, "LOT-C" + key, "S", BusinessTime.today().minusDays(9), BusinessTime.today().plusYears(1), "WH-MAIN", new BigDecimal("100"),
                 com.cosmetic.scm.domain.BatchStatus.RELEASED, null, "COA", null, null)), false, null), user("qso1")).errors()).isEmpty());
         return new Consignment(made[0], made[1], made[2], batches.findByBatchNo("LOT-C" + key).orElseThrow());
     }
@@ -985,7 +986,7 @@ class ConcurrencyIntegrationTest {
         Long wh = mainWarehouse();
         assertThat(race("qa1", i -> {
             if (i % 2 == 0) {
-                return production.complete(mo, new ProductionService.CompleteReq(BigDecimal.TEN, LocalDate.now(), null, wh, true, null, List.of()));
+                return production.complete(mo, new ProductionService.CompleteReq(BigDecimal.TEN, BusinessTime.today(), null, wh, true, null, List.of()));
             }
             orderExceptions.scrapOrder(mo, new com.cosmetic.scm.production.OrderExceptionService.ScrapOrderReq("乳化失败", "已验过"), user("qa1"));
             return true;

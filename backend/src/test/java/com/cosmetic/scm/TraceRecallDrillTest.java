@@ -37,6 +37,7 @@ import com.cosmetic.scm.sales.SalesService;
 import com.cosmetic.scm.salesreturn.ReturnService;
 import com.cosmetic.scm.security.AppUser;
 import com.cosmetic.scm.security.UserRepository;
+import com.cosmetic.scm.support.BusinessTime;
 import com.cosmetic.scm.trace.TraceService;
 
 import org.junit.jupiter.api.BeforeAll;
@@ -113,7 +114,7 @@ class TraceRecallDrillTest {
 
     private void openingRow(String code, String no, String ext, LocalDate exp, String qty) {
         as("qso1", () -> {
-            var row = new OpeningStockService.OpeningRow(code, no, ext, LocalDate.now().minusDays(30), exp, "WH-MAIN", new BigDecimal(qty), BatchStatus.RELEASED, null, "COA-" + no, null, null);
+            var row = new OpeningStockService.OpeningRow(code, no, ext, BusinessTime.today().minusDays(30), exp, "WH-MAIN", new BigDecimal(qty), BatchStatus.RELEASED, null, "COA-" + no, null, null);
             assertThat(opening.run(new OpeningStockService.OpeningReq(List.of(row), false, null), user("qso1")).errors()).isEmpty();
             return null;
         });
@@ -132,7 +133,7 @@ class TraceRecallDrillTest {
     private String complete(ProductionService.MoView mo) {
         var ext = as("prod1", () -> production.detail(mo.id())).requirements().stream().filter(r -> r.supplyMode() == SupplyMode.OEM)
                 .map(r -> new ProductionService.ExtMaterialReq(r.itemId(), "OEM-LOT-9", r.requiredQty())).toList();
-        as("prod1", () -> production.complete(mo.id(), new ProductionService.CompleteReq(new BigDecimal("100"), LocalDate.now(), null, wh, true, null, ext)));
+        as("prod1", () -> production.complete(mo.id(), new ProductionService.CompleteReq(new BigDecimal("100"), BusinessTime.today(), null, wh, true, null, ext)));
         return as("prod1", () -> production.detail(mo.id())).mo().outBatchNo();
     }
 
@@ -167,8 +168,8 @@ class TraceRecallDrillTest {
             return null;
         });
         fg = items.findAll().stream().filter(i -> "FG-DRILL".equals(i.getCode())).findFirst().orElseThrow();
-        openingRow("RM-DRILL-A", "A1", "SUP-A1", LocalDate.now().plusMonths(6), "0.6");
-        openingRow("RM-DRILL-A", "A2", "SUP-A2", LocalDate.now().plusMonths(24), "5");
+        openingRow("RM-DRILL-A", "A1", "SUP-A1", BusinessTime.today().plusMonths(6), "0.6");
+        openingRow("RM-DRILL-A", "A2", "SUP-A2", BusinessTime.today().plusMonths(24), "5");
 
         f1 = complete(issued());
         as("qso1", () -> quality.marketRelease(batchId(f1), release(), user("qso1")));
@@ -242,7 +243,7 @@ class TraceRecallDrillTest {
     void openingBatchCanBeRecalledEvenWithoutShipmentsInTheSystem() {
         as("admin", () -> master.createItem(new MasterDtos.ItemReq("FG-OPEN-RC", "老产品", ItemType.FG, "瓶", null, null, false, 36, "备案-OLD", new BigDecimal("30"), true, null, null)));
         as("qso1", () -> {
-            var row = new OpeningStockService.OpeningRow("FG-OPEN-RC", "OLD-1", null, LocalDate.now().minusDays(30), null, "WH-MAIN", BigDecimal.TEN, BatchStatus.RELEASED, null, "RPT", 2, "留样柜");
+            var row = new OpeningStockService.OpeningRow("FG-OPEN-RC", "OLD-1", null, BusinessTime.today().minusDays(30), null, "WH-MAIN", BigDecimal.TEN, BatchStatus.RELEASED, null, "RPT", 2, "留样柜");
             assertThat(opening.run(new OpeningStockService.OpeningReq(List.of(row), false, null), user("qso1")).errors()).isEmpty();
             return null;
         });

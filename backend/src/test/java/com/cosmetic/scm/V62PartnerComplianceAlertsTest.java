@@ -14,6 +14,7 @@ import com.cosmetic.scm.demo.DemoDataLoader;
 import com.cosmetic.scm.domain.PartnerKind;
 import com.cosmetic.scm.master.MasterDtos;
 import com.cosmetic.scm.master.MasterService;
+import com.cosmetic.scm.support.BusinessTime;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -59,7 +60,7 @@ class V62PartnerComplianceAlertsTest {
 
     @Test
     void auditPartnersClassifiesLicenseAndAuditComplianceRisksAndExportsReport() throws Exception {
-        LocalDate today = LocalDate.now();
+        LocalDate today = BusinessTime.today();
         as("admin", () -> {
             suppliers.qualify(master.createPartner(new MasterDtos.PartnerReq(
                     "SUP-V62-EXP", "V62 证照过期厂", PartnerKind.SUPPLIER, "LIC-EXP", today.minusDays(5),

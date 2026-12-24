@@ -6,7 +6,6 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -23,6 +22,7 @@ import com.cosmetic.scm.production.MfgIssue;
 import com.cosmetic.scm.production.MfgIssueRepository;
 import com.cosmetic.scm.production.MfgOrder;
 import com.cosmetic.scm.production.MfgOrderRepository;
+import com.cosmetic.scm.support.BusinessTime;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -69,7 +69,7 @@ class V66BatchCostAnomalyTest {
 
     @Test
     void batchCostAnomalyClassifiesOverrunAndSavingAndEnforcesPriceAccess() throws Exception {
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = BusinessTime.now();
         var ids = as("admin", () -> {
             Item rm = master.createItem(new MasterDtos.ItemReq(
                     "RM-V66", "V66 测试原料", ItemType.RM, "kg", null, null, false, 24,
@@ -91,7 +91,7 @@ class V66BatchCostAnomalyTest {
         overrunMo.setFgItemId(ids[1]);
         overrunMo.setPlannedQty(new BigDecimal("100"));
         overrunMo.setActualQty(new BigDecimal("80"));
-        overrunMo.setPlannedDate(LocalDate.now());
+        overrunMo.setPlannedDate(BusinessTime.today());
         overrunMo.setStatus(MoStatus.COMPLETED);
         overrunMo.setCreatedBy("prod1");
         overrunMo.setCreatedAt(now.minusHours(2));
@@ -117,7 +117,7 @@ class V66BatchCostAnomalyTest {
         savingMo.setFgItemId(ids[1]);
         savingMo.setPlannedQty(new BigDecimal("100"));
         savingMo.setActualQty(new BigDecimal("100"));
-        savingMo.setPlannedDate(LocalDate.now());
+        savingMo.setPlannedDate(BusinessTime.today());
         savingMo.setStatus(MoStatus.COMPLETED);
         savingMo.setCreatedBy("prod1");
         savingMo.setCreatedAt(now.minusHours(2));

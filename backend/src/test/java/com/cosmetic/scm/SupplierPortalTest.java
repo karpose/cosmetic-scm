@@ -11,7 +11,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +33,7 @@ import com.cosmetic.scm.purchase.PurchaseOrderRepository;
 import com.cosmetic.scm.qms.SupplierAuditService;
 import com.cosmetic.scm.security.UserRepository;
 import com.cosmetic.scm.security.UserService;
+import com.cosmetic.scm.support.BusinessTime;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -491,7 +491,7 @@ class SupplierPortalTest {
         po.setOrderDate(today().minusMonths(14));
         po.setStatus(status);
         po.setCreatedBy("test");
-        po.setCreatedAt(LocalDateTime.now());
+        po.setCreatedAt(BusinessTime.now());
         po.setFirstPromisedDate(firstPromise);
         po.setPromisedDate(firstPromise);
         po.setLastReceivedOn(lastReceived);

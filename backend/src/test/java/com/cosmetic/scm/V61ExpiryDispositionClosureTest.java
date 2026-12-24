@@ -20,6 +20,7 @@ import com.cosmetic.scm.inventory.OpeningStockService;
 import com.cosmetic.scm.master.MasterDtos;
 import com.cosmetic.scm.master.MasterService;
 import com.cosmetic.scm.security.UserRepository;
+import com.cosmetic.scm.support.BusinessTime;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -67,7 +68,7 @@ class V61ExpiryDispositionClosureTest {
 
     @Test
     void expiryRiskProvidesRecommendedActionsAndEnforcesPriceAccess() throws Exception {
-        LocalDate today = LocalDate.now();
+        LocalDate today = BusinessTime.today();
         as("admin", () -> {
             master.createItem(new MasterDtos.ItemReq(
                     "FG-V61", "V61 面霜", ItemType.FG, "瓶", null, null, false, 24,
