@@ -166,7 +166,7 @@
         <section v-for="o in shown" :key="o.id" class="order glass">
           <header class="oh">
             <div>
-              <h3 class="mono">{{ o.poNo }}</h3>
+              <h3 class="mono">{{ o.poNo }}<span v-if="o.revisionNo > 1" class="muted small"> 第 {{ o.revisionNo }} 版</span></h3>
               <div class="muted small">下单 {{ o.orderDate }}<template v-if="o.expectedDate"> · 期望到货 {{ o.expectedDate }}</template></div>
               <div v-if="o.promisedDate" class="small">贵司交期 <b class="mono">{{ o.promisedDate }}</b></div>
             </div>
@@ -176,8 +176,13 @@
             </div>
           </header>
 
+          <el-alert v-if="o.revisions.length" :type="isOpen(o) && !o.confirmedAt ? 'warning' : 'info'" :closable="false" show-icon
+                    :title="isOpen(o) && !o.confirmedAt ? '采购单有变更，请核对后重新确认' : '采购单变更过'">
+            <div v-for="r in o.revisions" :key="r">{{ r }}</div>
+          </el-alert>
+
           <div class="lines">
-            <div v-for="l in o.lines" :key="l.id" class="mat">
+            <div v-for="l in o.lines.filter((x) => Number(x.qty) > 0)" :key="l.id" class="mat">
               <span>{{ l.itemName }} <span class="muted small mono">{{ l.itemCode }}</span><span v-if="l.makerName" class="muted small"> · 生产企业 {{ l.makerName }}</span></span>
               <span class="small mono"><template v-if="l.unitPrice != null">¥{{ fmtQty(l.unitPrice) }} · </template>订购 {{ fmtQty(l.qty) }} · 已收 {{ fmtQty(l.receivedQty) }}<template v-if="Number(l.notifiedQty) > 0"> · 已通知 {{ fmtQty(l.notifiedQty) }}</template> {{ l.unit }}</span>
             </div>

@@ -1931,6 +1931,112 @@ test('采购规则：质量安全负责人改有条件合格能否下单，财�
   await expect(page.getByText('现在：不免签')).toBeVisible()
 })
 
+test('采购单审批和变更：达到审批线的另一人批准后供应商才看得到，变更出新版本并能打印', async ({ page }) => {
+  test.setTimeout(180_000)
+  await page.addInitScript(() => { window.open = (u) => { window.__opened = u } })
+  const setLine = async (amount, note) => {
+    await login(page, 'finance1')
+    await page.goto('/purchase-rules')
+    await page.getByRole('button', { name: '修改审批线' }).click()
+    const d = dialog(page, '修改采购单审批线')
+    await d.locator('#ap-from').fill(amount)
+    await d.locator('#ap-reason').fill(note)
+    await d.locator('#ap-password').fill(DEMO)
+    await d.getByRole('button', { name: '签批修改' }).click()
+    await toast(page, '审批线已修改')
+  }
+  const axe = async (el) => {
+    await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+    return page.evaluate(async (e) => (await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((v) => `${v.id} ${v.nodes[0].target[0]}`), el)
+  }
+  await setLine('1000', '超过一千元要审批')
+  await expect(page.locator('.el-table__row').filter({ hasText: '超过一千元要审批' })).toBeVisible()
+
+  // 下单：10 × 200，没有协议价
+  await login(page, 'purchase1')
+  const created = await page.evaluate(async () => {
+    const headers = { Authorization: `Bearer ${localStorage.getItem('scm_token')}`, 'Content-Type': 'application/json' }
+    const call = async (url, body) => {
+      const r = await fetch(`/api${url}`, body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers })
+      const j = await r.json()
+      if (!r.ok) throw new Error(`${url}: ${j.message}`)
+      return j
+    }
+    const from = (await call('/purchase-orders')).find((p) => p.supplierHasPortal && p.lines.some((l) => l.itemCode.startsWith('RM-')))
+    const line = from.lines.find((l) => l.itemCode.startsWith('RM-'))
+    return call('/purchase-orders', { supplierId: from.supplierId, lines: [{ itemId: line.itemId, qty: 10, unitPrice: 200, taxRate: 13 }] })
+  })
+  const poNo = created.poNo
+  await page.goto('/purchase')
+  const card = page.locator('.el-card').filter({ hasText: '待审批的采购单和变更' })
+  const wait = card.locator('.el-table__row').filter({ hasText: poNo })
+  const order = page.locator('.el-card').filter({ hasNotText: '待审批的采购单和变更' }).locator('.el-table__row').filter({ hasText: poNo }).last()
+  await expect(wait).toContainText('等另一位同事审批')
+  await expect(wait.getByRole('button', { name: '批准' })).toHaveCount(0)
+  await expect(order).toContainText('待审批')
+  await expect(order.getByRole('button', { name: '收货' })).toHaveCount(0)
+  await login(page, 'sup1')
+  await expect(page.locator('body')).toContainText('PO')
+  await expect(page.getByText(poNo)).toHaveCount(0)
+
+  await login(page, 'finance1')
+  await page.goto('/purchase')
+  await wait.getByRole('button', { name: '批准' }).click()
+  const pa = dialog(page, `批准采购单：${poNo}`)
+  await pa.locator('#pa-password').fill(DEMO)
+  await pa.getByRole('button', { name: '批准采购单' }).click()
+  await toast(page, `${poNo} 已批准`)
+  await expect(wait).toHaveCount(0)
+  await expect(order).toContainText('finance1 已审批')
+
+  // 加数量：批准前照原来的内容执行
+  await login(page, 'purchase1')
+  await page.goto('/purchase')
+  const more = async (name) => {
+    await order.getByRole('button', { name: `${poNo} 更多操作` }).click()
+    await page.getByRole('menuitem', { name }).click()
+  }
+  await more('改数量、加物料')
+  const ch = dialog(page, `变更采购单：${poNo}`)
+  await ch.getByRole('button', { name: '加物料' }).click()
+  expect(await axe('.el-dialog')).toEqual([])
+  await ch.getByRole('button', { name: '删除这一行' }).click()
+  await ch.locator('input[id^=ch-qty]').fill('12')
+  await ch.locator('#ch-reason').fill('备安全库存')
+  await ch.getByRole('button', { name: '保存变更' }).click()
+  await toast(page, '等另一位同事批准后生效')
+  await expect(order).toContainText('有变更待审批')
+  await expect(order).toContainText('/ 10')
+  await login(page, 'finance1')
+  await page.goto('/purchase')
+  await expect(wait).toContainText('备安全库存')
+  expect(await axe('main')).toEqual([])
+  await wait.getByRole('button', { name: '批准' }).click()
+  const pc = dialog(page, `批准变更：${poNo}`)
+  await pc.locator('#pa-password').fill(DEMO)
+  await pc.getByRole('button', { name: '批准变更' }).click()
+  await toast(page, `${poNo} 已批准`)
+  await expect(order).toContainText('第 2 版')
+  await expect(order).toContainText('/ 12')
+  await more('变更记录')
+  await expect(dialog(page, `变更记录：${poNo}`)).toContainText('备安全库存')
+  await dialog(page, `变更记录：${poNo}`).getByRole('button', { name: '关闭此对话框' }).click()
+
+  await more('打印采购单')
+  await page.goto(await page.evaluate(() => window.__opened))
+  await expect(page.locator('.doc')).toContainText(`${poNo}（第 2 版）`)
+  await expect(page.locator('.doc')).toContainText('2,400')
+  await expect(page.locator('.doc')).toContainText('审批：finance1')
+  expect(await axe('.print-page')).toEqual([])
+
+  await login(page, 'sup1')
+  const mine = page.locator('.el-card, .glass').filter({ hasText: poNo }).last()
+  await expect(mine).toContainText('第 2 版')
+  await expect(mine).toContainText('采购单有变更，请核对后重新确认')
+
+  await setLine('', '恢复不按金额审批')
+})
+
 test('合格名录：采购登记，质量安全负责人批量签批，下单收货放行时核对生产企业', async ({ page }) => {
   test.setTimeout(150_000)
   await login(page, 'admin', 'Admin@123456')
