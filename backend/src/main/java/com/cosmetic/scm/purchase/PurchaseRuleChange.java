@@ -1,0 +1,37 @@
+package com.cosmetic.scm.purchase;
+
+import java.time.LocalDateTime;
+
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+/** 采购规则的一次修改，只增不改。 */
+@Entity
+@Table(name = "purchase_rule_change")
+@Getter
+@Setter
+@NoArgsConstructor
+public class PurchaseRuleChange {
+
+    /** 有条件合格能否下单。 */
+    public static final String CONDITIONAL = "CONDITIONAL";
+    /** 采购改价免签额度，含金额。 */
+    public static final String RAISE_FREE = "RAISE_FREE";
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    private String ruleCode;
+    private String beforeText;
+    private String afterText;
+    private String reason;
+    private String changedBy;
+    private LocalDateTime changedAt;
+}

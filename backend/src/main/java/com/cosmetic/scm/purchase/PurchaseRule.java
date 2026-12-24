@@ -1,0 +1,35 @@
+package com.cosmetic.scm.purchase;
+
+import java.math.BigDecimal;
+
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+import com.cosmetic.scm.domain.RaiseFreeMode;
+
+/** 页面上能改的采购规则，整张表只有 id 为 1 的一行（迁移写入）。 */
+@Entity
+@Table(name = "purchase_rule")
+@Getter
+@Setter
+@NoArgsConstructor
+public class PurchaseRule {
+
+    @Id
+    private Long id;
+
+    /** 审核结论“有条件合格”也列入合格名录。 */
+    private boolean conditionalQualifies;
+
+    @Enumerated(EnumType.STRING)
+    private RaiseFreeMode raiseFreeMode;
+
+    /** 元或百分比，看 raiseFreeMode；NONE 时是 0。 */
+    private BigDecimal raiseFreeValue;
+}

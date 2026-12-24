@@ -415,7 +415,8 @@ scripts/               依赖漏洞扫描（dep-scan.py）、业务流程架构�
 | 贮存区域和温湿度范围 `/api/storage-env/areas` | 新增、修改 ADMIN、QA、QSO；录入、导入温湿度记录 ADMIN、WAREHOUSE、QA、QSO；**作废记录仅 QA、QSO**（写原因） |
 | 生产补料、余料退库 | ADMIN、PRODUCTION、WAREHOUSE（要写原因） |
 | 委外加工费 | ADMIN、PURCHASE、FINANCE |
-| 改采购单价 | ADMIN、PURCHASE；高于定标价或协议价的由另一位 ADMIN、PURCHASE、FINANCE 签批后生效 |
+| 改采购单价 | ADMIN、PURCHASE；高于定标价或协议价、超过免签额度的由另一位 ADMIN、PURCHASE、FINANCE 签批后生效 |
+| 采购规则 `/api/purchase-rules` | 查看 ADMIN、PURCHASE、FINANCE、QA、QSO（免签额度仅 ADMIN、PURCHASE、FINANCE）；“有条件合格”能否下单仅 QSO 改，改价免签额度 ADMIN、FINANCE 改（都需签批） |
 | 凭回签单代供应商确认对账 | ADMIN、PURCHASE（需签批，供应商没有启用的门户账号时） |
 | 撤回对账单审批 | ADMIN、FINANCE（需签批，付款前） |
 | 供应商协议价 `/api/supplier-prices` | 查看 ADMIN、PURCHASE、FINANCE；维护 ADMIN、PURCHASE |

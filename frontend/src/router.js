@@ -51,6 +51,7 @@ const routes = [
       { path: 'golive', name: 'golive', component: () => import('./views/GoLive.vue'), meta: { title: '上线检查', roles: ['ADMIN', 'MASTER_DATA', 'QA', 'QSO'] } },
       { path: 'scan', name: 'scan', component: () => import('./views/Scan.vue'), meta: { title: '扫码作业' } },
       { path: 'purchase', name: 'purchase', component: () => import('./views/Purchase.vue'), meta: { title: '采购入库' } },
+      { path: 'purchase-rules', name: 'purchase-rules', component: () => import('./views/PurchaseRules.vue'), meta: { title: '采购规则', roles: ['ADMIN', 'PURCHASE', 'FINANCE', 'QA', 'QSO'] } },
       { path: 'production', name: 'production', component: () => import('./views/Production.vue'), meta: { title: '生产与委托' } },
       { path: 'quality', name: 'quality', component: () => import('./views/Quality.vue'), meta: { title: '质量放行' } },
       { path: 'stock', name: 'stock', component: () => import('./views/Stock.vue'), meta: { title: '库存' } },

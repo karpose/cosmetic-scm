@@ -60,8 +60,18 @@ class SrmControlGapsTest {
     @Autowired UserRepository users;
     @Autowired UserService userService;
     @Autowired TimeProvider time;
+    @Autowired com.cosmetic.scm.purchase.PurchaseRuleRepository rules;
 
     private final Map<String, String> tokens = new HashMap<>();
+
+    @BeforeEach
+    void defaultRules() {
+        com.cosmetic.scm.purchase.PurchaseRule r = rules.current();
+        r.setConditionalQualifies(false);
+        r.setRaiseFreeMode(com.cosmetic.scm.domain.RaiseFreeMode.NONE);
+        r.setRaiseFreeValue(BigDecimal.ZERO);
+        rules.save(r);
+    }
 
     @BeforeEach
     void secondBuyerAndFinance() {
@@ -353,7 +363,7 @@ class SrmControlGapsTest {
         JsonNode second = setPrice(po, "45").get("change");
         ok(send("finance1", post("/api/purchase-orders/price-changes/" + second.get("id").asLong() + "/decide"), yes));
         assertThat(priceOf(poId)).isEqualByComparingTo("45");
-        assertThat(ok(send("purchase1", get("/api/purchase-orders/price-changes"), null))).isEmpty();
+        assertThat(ok(send("purchase1", get("/api/purchase-orders/price-changes"), null)).toString()).doesNotContain(po.get("poNo").asText());
         // 从签批过的价往下改不用再签批
         assertThat(setPrice(po, "44").get("change").isNull()).isTrue();
 
@@ -363,6 +373,91 @@ class SrmControlGapsTest {
                 "validFrom", time.today().toString())));
         JsonNode po2 = ok(order(s, m2, "10", "5"));
         assertThat(setPrice(po2, "6").get("change").get("lines").get(0).get("referenceLabel").asText()).isEqualTo("协议价");
+    }
+
+    /** 质量安全负责人改成“有条件合格可以下单”，名录马上按新规则重算；改回去的移出名录。 */
+    @Test
+    void theQsoDecidesWhetherConditionalAuditsAllowOrders() throws Exception {
+        LocalDate today = time.today();
+        long m = material();
+        long onlyConditional = supplier();
+        suppliers.audit(onlyConditional, today.minusDays(5), AuditResult.CONDITIONAL);
+        long passedBefore = suppliers.qualify(supplier());
+        suppliers.audit(passedBefore, today, AuditResult.CONDITIONAL);
+        long failedLast = supplier();
+        suppliers.audit(failedLast, today.minusDays(5), AuditResult.CONDITIONAL);
+        suppliers.audit(failedLast, today, AuditResult.FAIL);
+        refused(order(onlyConditional, m, "1", "10"), "不在合格供应商名录");
+
+        String url = "/api/purchase-rules/conditional";
+        Map<String, Object> on = Map.of("qualifies", true, "reason", "先小批量试用", "password", PWD);
+        send("admin", post(url), on).andExpect(status().isForbidden());
+        send("qa1", post(url), on).andExpect(status().isForbidden());
+        refused(send("qso1", post(url), Map.of("qualifies", true, "reason", "试用", "password", "wrong")), "密码");
+        refused(send("qso1", post(url), Map.of("qualifies", true, "password", PWD)), "修改原因");
+        JsonNode preview = ok(send("qa1", get("/api/purchase-rules/conditional-affected?qualifies=true"), null));
+        assertThat(preview.findValuesAsText("partnerId")).contains(String.valueOf(onlyConditional))
+                .doesNotContain(String.valueOf(passedBefore), String.valueOf(failedLast));
+        assertThat(partners.findById(onlyConditional).orElseThrow().isQualified()).isFalse();
+
+        assertThat(ok(send("qso1", post(url), on))).isEqualTo(preview);
+        ok(order(onlyConditional, m, "1", "10"));
+        refused(order(failedLast, m, "1", "10"), "不在合格供应商名录");
+        refused(send("qso1", post(url), on), "没有变化");
+        // 打开以后登记的有条件合格直接列入，不合格以后再有条件合格的也恢复
+        long later = supplier();
+        suppliers.audit(later, today, AuditResult.CONDITIONAL);
+        assertThat(partners.findById(later).orElseThrow().isQualified()).isTrue();
+        suppliers.audit(failedLast, today, AuditResult.CONDITIONAL);
+        assertThat(partners.findById(failedLast).orElseThrow().isQualified()).isTrue();
+
+        ok(send("qso1", post(url), Map.of("qualifies", false, "reason", "试用结束", "password", PWD)));
+        for (long id : new long[] {onlyConditional, later, failedLast}) {
+            assertThat(partners.findById(id).orElseThrow().isQualified()).isFalse();
+        }
+        assertThat(partners.findById(passedBefore).orElseThrow().isQualified()).isTrue();
+        JsonNode history = ok(send("purchase1", get("/api/purchase-rules"), null)).get("conditionalChanges");
+        assertThat(history.get(0).get("before").asText()).isEqualTo("可以下单");
+        assertThat(history.get(0).get("after").asText()).isEqualTo("不能下单");
+        assertThat(history.get(0).get("reason").asText()).isEqualTo("试用结束");
+        assertThat(ok(send("qa1", get("/api/audit?q=有条件合格能否下单"), null)).toString()).contains("可以下单 → 不能下单", "试用结束");
+        assertThat(ok(send("qa1", get("/api/audit?q=" + partners.findById(later).orElseThrow().getCode()), null)).toString()).contains("移出合格名录并停止下单");
+        send("sales1", get("/api/purchase-rules"), null).andExpect(status().isForbidden());
+    }
+
+    /** 财务设免签额度：按整张单累计，分几次抬也算在一起；质量部看不到额度。 */
+    @Test
+    void smallRaisesWithinTheFreeLimitTakeEffectWithoutASecondPerson() throws Exception {
+        String url = "/api/purchase-rules/raise-free";
+        Map<String, Object> amount = Map.of("mode", "AMOUNT", "value", 7654.32, "reason", "零星涨价", "password", PWD);
+        send("purchase1", post(url), amount).andExpect(status().isForbidden());
+        send("qso1", post(url), amount).andExpect(status().isForbidden());
+        refused(send("finance1", post(url), Map.of("mode", "AMOUNT", "value", 0, "reason", "零星涨价", "password", PWD)), "大于 0");
+        refused(send("finance1", post(url), Map.of("mode", "PCT", "value", 101, "reason", "零星涨价", "password", PWD)), "不能超过 100%");
+        assertThat(ok(send("finance1", post(url), amount)).get("raiseFreeText").asText()).contains("7654.32 元");
+        JsonNode forQa = ok(send("qa1", get("/api/purchase-rules"), null));
+        assertThat(forQa.get("raiseFreeMode").isNull()).isTrue();
+        assertThat(forQa.toString()).doesNotContain("7654");
+        assertThat(ok(send("qa1", get("/api/audit?q=采购改价免签额度"), null)).toString()).doesNotContain("7654");
+        ok(send("admin", post(url), Map.of("mode", "AMOUNT", "value", 10, "reason", "改小", "password", "Admin@123456")));
+
+        long s = suppliers.qualify(supplier());
+        long m = material();
+        ok(send("purchase1", post("/api/supplier-prices"), Map.of("supplierId", s, "itemId", m, "unitPrice", 5, "taxRate", 13,
+                "validFrom", time.today().toString())));
+        // 10 件：每件多 0.6 合计 6 元免签；再多 0.5 累计 11 元要签批
+        JsonNode po = ok(order(s, m, "10", "5"));
+        long poId = po.get("id").asLong();
+        assertThat(setPrice(po, "5.6").get("change").isNull()).isTrue();
+        assertThat(priceOf(poId)).isEqualByComparingTo("5.6");
+        assertThat(ok(send("admin", get("/api/audit?q=" + po.get("poNo").asText()), null)).toString()).contains("在免签额度内");
+        assertThat(setPrice(po, "6.1").get("change").isNull()).isFalse();
+        assertThat(priceOf(poId)).isEqualByComparingTo("5.6");
+
+        ok(send("finance1", post(url), Map.of("mode", "PCT", "value", 2, "reason", "按比例", "password", PWD)));
+        JsonNode po2 = ok(order(s, m, "10", "5"));
+        assertThat(setPrice(po2, "5.1").get("change").isNull()).isTrue();
+        assertThat(setPrice(po2, "5.11").get("change").isNull()).isFalse();
     }
 
     private static Map<String, Object> award(long line, long supplier) {

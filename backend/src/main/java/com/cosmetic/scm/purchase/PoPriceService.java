@@ -20,6 +20,7 @@ import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.PoStatus;
 import com.cosmetic.scm.domain.PriceChangeStatus;
 import com.cosmetic.scm.domain.StatementStatus;
+import com.cosmetic.scm.domain.rules.PriceRaiseRule;
 import com.cosmetic.scm.master.Item;
 import com.cosmetic.scm.master.MasterLookup;
 import com.cosmetic.scm.purchase.PurchaseService.LinePriceReq;
@@ -38,6 +39,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * 采购单的单价。改已有单价要写原因；改高到超过定标价（没有定标的看下单日的协议价）时先存成申请，
  * 由另一个人输入密码签批后才写到采购单上，否则定标人签批过的价格可以被一个人改掉。
+ * 整张单累计多付的金额没超过免签额度（PurchaseRule，默认不免签）的不用签批。
  */
 @Service
 @RequiredArgsConstructor
@@ -50,6 +52,7 @@ public class PoPriceService {
     private final RfqQuoteRepository quotes;
     private final SupplierStatementLineRepository statementLines;
     private final SupplierPriceRepository supplierPrices;
+    private final PurchaseRuleRepository rules;
     private final PurchaseService purchase;
     private final MasterLookup lookup;
     private final SignatureService signature;
@@ -101,10 +104,7 @@ public class PoPriceService {
             if (references.containsKey(line.getId())) {
                 throw new BizException("同一行重复填写了单价");
             }
-            Reference ref = awards.containsKey(line.getItemId()) ? new Reference(awards.get(line.getItemId()), PoPriceChangeLine.AWARD)
-                    : supplierPrices.findBySupplierIdAndItemIdAndActiveTrueOrderByValidFromDescIdDesc(po.getSupplierId(), line.getItemId()).stream()
-                    .filter(p -> p.isEffectiveOn(po.getOrderDate())).findFirst()
-                    .map(p -> new Reference(p.getUnitPrice(), PoPriceChangeLine.CONTRACT)).orElse(new Reference(null, null));
+            Reference ref = reference(po, line, awards);
             references.put(line.getId(), ref);
             if (same(line, r)) {
                 continue;
@@ -120,16 +120,39 @@ public class PoPriceService {
                 raised = true;
             }
         }
+        String free = "";
         if (raised) {
             if (reason == null) {
-                throw new BizException("单价高于定标价或协议价，请写明原因，由另一位同事签批后生效");
+                throw new BizException("单价高于定标价或协议价，请写明原因");
             }
-            return new SetPriceResult(purchase.get(poId), request(po, lineMap, changed, references, reason));
+            PurchaseRule rule = rules.current();
+            List<PriceRaiseRule.Line> after = afterChange(po, lineMap, changed, awards);
+            if (!PriceRaiseRule.withinFree(after, rule.getRaiseFreeMode(), rule.getRaiseFreeValue())) {
+                return new SetPriceResult(purchase.get(poId), request(po, lineMap, changed, references, reason));
+            }
+            free = "；整张单比定标价或协议价累计多付 " + plain(PriceRaiseRule.excess(after)) + " 元，在免签额度内（" + PurchaseRuleService.text(rule) + "），没有另行签批";
         }
         if (!changed.isEmpty()) {
-            audit.logMoney("修改采购单价", po.getPoNo(), apply(lineMap, changed), reason);
+            audit.logMoney("修改采购单价", po.getPoNo(), apply(lineMap, changed) + free, reason);
         }
         return new SetPriceResult(purchase.get(poId), null);
+    }
+
+    /** 有定标价的看定标价，没有的看下单日有效的协议价。 */
+    private Reference reference(PurchaseOrder po, PoLine line, Map<Long, BigDecimal> awards) {
+        if (awards.containsKey(line.getItemId())) {
+            return new Reference(awards.get(line.getItemId()), PoPriceChangeLine.AWARD);
+        }
+        return supplierPrices.findBySupplierIdAndItemIdAndActiveTrueOrderByValidFromDescIdDesc(po.getSupplierId(), line.getItemId()).stream()
+                .filter(p -> p.isEffectiveOn(po.getOrderDate())).findFirst()
+                .map(p -> new Reference(p.getUnitPrice(), PoPriceChangeLine.CONTRACT)).orElse(new Reference(null, null));
+    }
+
+    /** 整张单改完以后的单价和基准价，没改的行也算进去。 */
+    private List<PriceRaiseRule.Line> afterChange(PurchaseOrder po, Map<Long, PoLine> lineMap, List<LinePriceReq> changed, Map<Long, BigDecimal> awards) {
+        Map<Long, BigDecimal> wanted = changed.stream().collect(Collectors.toMap(LinePriceReq::poLineId, LinePriceReq::unitPrice));
+        return lineMap.values().stream().map(l -> new PriceRaiseRule.Line(l.getQty(),
+                wanted.getOrDefault(l.getId(), l.getUnitPrice()), reference(po, l, awards).price())).toList();
     }
 
     @Transactional(readOnly = true)

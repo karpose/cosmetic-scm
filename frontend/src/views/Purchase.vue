@@ -211,7 +211,7 @@
 
     <!-- 单价 -->
     <el-dialog v-model="price.visible" :title="`单价：${price.po?.poNo || ''}`" width="620px">
-      <p class="muted small" style="margin-top:0">含税单价，对账按它算。修改已有单价要写原因；改后高于定标价或协议价的，要另一位同事签批后才生效；进了对账单的不能改。</p>
+      <p class="muted small" style="margin-top:0">含税单价，对账按它算。修改已有单价要写原因；改后高于定标价或协议价的，要另一位同事签批后才生效{{ price.free ? `（免签额度：${price.free}）` : '' }}；进了对账单的不能改。</p>
       <el-form label-position="top" @submit.prevent>
         <div v-for="l in price.lines" :key="l.poLineId" class="form-grid">
           <el-form-item :label="`${l.itemName} 含税单价（元 / ${l.unit}）`"><el-input-number :id="`pr-price-${l.poLineId}`" v-model="l.unitPrice" :min="0" :precision="4" :controls="false" style="width:100%" /></el-form-item>
@@ -428,7 +428,7 @@ const receiveLines = computed(() => {
   const shipment = selectedShipment.value
   return shipment ? recv.lines.filter((l) => shipment.lines.some((n) => n.poLineId === l.poLineId)) : recv.lines
 })
-const price = reactive({ visible: false, saving: false, po: null, lines: [], reason: '' })
+const price = reactive({ free: '', visible: false, saving: false, po: null, lines: [], reason: '' })
 const defaultTaxRateFor = (supplierId) => {
   const s = rd.suppliers.value.find((p) => p.id === supplierId)
   return s?.defaultTaxRate != null ? Number(s.defaultTaxRate) : 13
@@ -436,6 +436,8 @@ const defaultTaxRateFor = (supplierId) => {
 const createDefaultTaxRate = computed(() => defaultTaxRateFor(create.supplierId))
 const newPurchaseLine = () => ({ itemId: null, qty: null, unitPrice: undefined, taxRate: undefined })
 function openPrice(po) {
+  price.free = ''
+  http.get('/purchase-rules', { silent: true }).then((r) => { if (r.raiseFreeMode !== 'NONE') price.free = r.raiseFreeText }).catch(() => {})
   const fallback = defaultTaxRateFor(po.supplierId)
   Object.assign(price, { visible: true, saving: false, po, reason: '', lines: po.lines.map((l) => ({
     poLineId: l.id, itemName: l.itemName, unit: l.unit, unitPrice: l.unitPrice ?? undefined, taxRate: l.taxRate ?? fallback

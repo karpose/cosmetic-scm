@@ -777,16 +777,19 @@ async function verifyCapa() {
 
 // ---------- 供应商审核 ----------
 const ad = reactive({ visible: false, saving: false, partnerId: null, auditDate: '', auditType: 'ROUTINE', result: 'PASS', score: null, auditor: '', nextAuditDate: '', findings: '', password: '' })
+// “有条件合格”能不能下单由质量安全负责人在“采购规则”里定；查不到时按默认的不能下单提示
+const conditionalQualifies = ref(false)
 function openAudit(row) {
+  http.get('/purchase-rules', { silent: true }).then((r) => { conditionalQualifies.value = r.conditionalQualifies }).catch(() => {})
   Object.assign(ad, { visible: true, partnerId: row?.partnerId ?? null, auditDate: today(), auditType: 'ROUTINE', result: 'PASS', score: null, auditor: '', nextAuditDate: plusDays(365), findings: '', password: '' })
 }
 // 名录以审核日期最近的一次“合格”或“不合格”为准
 const adNote = computed(() => {
   const p = partners.value.find((x) => x.partnerId === ad.partnerId)
   if (!p || p.qualified) return ''
-  if (ad.result === 'CONDITIONAL') return '有条件合格不改变合格名录，这家单位仍然不能下单。'
+  if (ad.result === 'CONDITIONAL' && !conditionalQualifies.value) return '有条件合格不改变合格名录，这家单位仍然不能下单。'
   return p.lastAuditDate && ad.auditDate < p.lastAuditDate
-    ? `这次审核早于最近一次审核（${p.lastAuditDate}，${p.lastResultLabel}），合格名录以审核日期最近的合格或不合格结论为准。`
+    ? `这次审核早于最近一次审核（${p.lastAuditDate}，${p.lastResultLabel}），合格名录以审核日期最近的结论为准。`
     : '签批后这家单位列入合格名录，可以下单。'
 })
 async function saveAudit() {
