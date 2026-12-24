@@ -998,7 +998,8 @@ class ConcurrencyIntegrationTest {
         assertThat(inConsignment(c)).isEqualByComparingTo("1");
         assertThat(heldByOrders(c)).isEqualByComparingTo("1");
 
-        // 盘盈 10 kg 不属于任何单子：每次报废 4 kg 最多成功 2 次，同时的发料和损耗不受影响
+        // 盘盈 10 kg 不属于任何单子，是余料：报废每次 4 kg，发料每张 1 kg 也先用它，谁先到谁用。
+        // 不管先后，记在单子上的料不会被报废掉，剩下的余料也不够再报废一次
         as("prod1", () -> stockOps.adjust(new com.cosmetic.scm.inventory.StockOpsService.AdjustReq(c.warehouse(), "盘盈",
                 List.of(new com.cosmetic.scm.inventory.StockOpsService.CountLineReq(c.lot().getId(), new BigDecimal("11"))))));
         List<Long> planned = new ArrayList<>();
@@ -1015,7 +1016,7 @@ class ConcurrencyIntegrationTest {
             return production.issue(planned.get(i));
         });
         assertThat(heldByOrders(c)).isEqualByComparingTo("5");
-        assertThat(inConsignment(c)).isEqualByComparingTo("7");
+        assertThat(inConsignment(c).subtract(heldByOrders(c))).isBetween(BigDecimal.ZERO, new BigDecimal("3"));
     }
 
     /** 升级前已经少掉的 5 kg，两张单同时登记损耗时只抵一次。 */
