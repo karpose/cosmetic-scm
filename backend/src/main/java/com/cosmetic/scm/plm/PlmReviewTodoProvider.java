@@ -24,6 +24,7 @@ public class PlmReviewTodoProvider implements TodoProvider {
     private static final Map<String, Set<Role>> ROUTES = Map.ofEntries(
             Map.entry("COMPLIANCE_STALE", Set.of(Role.QA, Role.QSO)),
             Map.entry("COMPLIANCE_MISSING", Set.of(Role.QA, Role.QSO)),
+            Map.entry("PRODUCT_EVIDENCE", Set.of(Role.MASTER_DATA, Role.QA)),
             Map.entry("DOC_APPROVE", Set.of(Role.QSO)),
             Map.entry("ARTWORK_REVIEW", Set.of(Role.QSO)),
             Map.entry("ARTWORK_STALE", Set.of(Role.QA, Role.QSO)),
@@ -33,6 +34,7 @@ public class PlmReviewTodoProvider implements TodoProvider {
             Map.entry("DOC_ASSESS", Set.of(Role.QA, Role.QSO)));
 
     private final ComplianceService compliance;
+    private final ProductEvidence evidence;
     private final DocControlService docControl;
     private final ArtworkService artworkService;
     private final ArtworkProofService artworkProofs;
@@ -54,6 +56,11 @@ public class PlmReviewTodoProvider implements TodoProvider {
         }
         if (complianceMissing > 0) {
             todos.add(new Todo("COMPLIANCE_MISSING", "合规资料不全", "info", complianceMissing + " 个成品", "—", "缺已签批的安全评估或标签", "/compliance"));
+        }
+        // 上线初期会有很多，只算一条总数
+        long noEvidence = evidence.all().stream().filter(r -> r.gaps() > 0).count();
+        if (noEvidence > 0) {
+            todos.add(new Todo("PRODUCT_EVIDENCE", "检验报告或功效依据不全", "info", noEvidence + " 个成品", "—", "缺已签批的检验报告、功效宣称评价，或还没登记宣称", "/compliance?tab=evidence"));
         }
         for (com.cosmetic.scm.plm.DocControlService.DocRow d : docControl.pendingApproval()) {
             todos.add(new Todo("DOC_APPROVE", "受控文件待签批", "warn", d.title(), d.docCode(), "新版本等待质量安全负责人签批", "/docs"));

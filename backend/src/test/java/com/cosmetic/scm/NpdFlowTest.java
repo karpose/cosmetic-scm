@@ -162,7 +162,7 @@ class NpdFlowTest {
         call(qa, base + "/trials", trial("PILOT", effectiveVersion(qa, pm2[0]), "PASS")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message", containsString("不属于")));
 
         // 有配方、有备案，其余都没有
-        assertThat(checks(d)).isEqualTo("关联成品=true;生效配方=true;备案或注册=true;安全评估和标签=false;包材设计稿=false;稳定性依据=false;质量标准=false;中试通过=false;");
+        assertThat(checks(d)).isEqualTo("关联成品=true;生效配方=true;备案或注册=true;安全评估和标签=false;检验报告=false;功效宣称评价=false;包材设计稿=false;稳定性依据=false;质量标准=false;中试通过=false;");
         long v1 = effectiveVersion(qa, fg);
 
         // 补齐：合规资料
@@ -171,6 +171,21 @@ class NpdFlowTest {
             plm.attach(com.cosmetic.scm.domain.OwnerType.COMPLIANCE_DOC, doc);
             ok(call(qso, "/api/compliance/docs/" + doc + "/approve", Map.of("password", PWD)));
         }
+        // 检验报告和功效依据：只登记了宣称不够，要有签批过的
+        mvc.perform(put("/api/compliance/products/" + fg + "/claims").header("Authorization", "Bearer " + qa).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"claims\":[{\"claim\":\"CLEANSING\"}]}")).andExpect(status().isOk());
+        assertThat(read(qa, base).get("checks").toString()).contains("功效宣称评价\",\"ok\":true").contains("检验报告\",\"ok\":false");
+        long factory = 0;
+        for (JsonNode x : read(qa, "/api/partners")) {
+            if ("OEM".equals(x.get("kind").asText())) {
+                factory = x.get("id").asLong();
+            }
+        }
+        long report = ok(call(qa, "/api/compliance/docs", Map.of("fgItemId", fg, "docType", "TEST_REPORT", "title", "备案检验", "evaluator", "测试", "docDate", today.toString(),
+                "evidence", Map.of("factoryId", factory, "sampleLot", "L1", "tests", List.of("MICRO_CHEM", "TOXICOLOGY").stream().map(x -> Map.of("category", x, "outcome", "PASS",
+                        "labKind", "REGISTERED", "labName", "机构", "reportNo", x, "reportDate", today.toString())).toList())))).get("id").asLong();
+        plm.attach(com.cosmetic.scm.domain.OwnerType.COMPLIANCE_DOC, report);
+        ok(call(qso, "/api/compliance/docs/" + report + "/approve", Map.of("password", PWD)));
         // 稳定性：支持 24 个月，等于标的保质期
         JsonNode st = ok(call(qa, "/api/stability/studies", Map.of("fgItemId", fg, "studyType", "LONG_TERM", "sampleRef", "中试样品", "condition", "测试", "startDate", today.toString(),
                 "timepoints", List.of(Map.of("months", 0, "days", 0)), "tests", List.of(Map.of("name", "外观")))));

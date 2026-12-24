@@ -57,7 +57,7 @@
         </tbody>
       </table>
 
-      <h2>四、安全评估、功效与标签合规资料</h2>
+      <h2>四、安全评估、检验报告、功效与标签合规资料</h2>
       <table>
         <thead><tr><th>单号</th><th>类型</th><th>配方版本</th><th>标题</th><th>评估人 / 机构</th><th>日期</th><th>状态 / 签批人</th></tr></thead>
         <tbody>
@@ -65,7 +65,7 @@
             <td class="mono">{{ d.docNo }}</td>
             <td>{{ d.docTypeLabel }}</td>
             <td class="mono">{{ d.versionNo ? `V${d.versionNo}` : '—' }}</td>
-            <td>{{ d.title }}</td>
+            <td>{{ d.title }}<EvidenceDetail :doc="d" /></td>
             <td>{{ d.evaluator }}</td>
             <td class="mono">{{ d.docDate }}</td>
             <td>{{ d.statusLabel }}<span v-if="d.signedBy"> · {{ d.signedBy }}</span></td>
@@ -112,6 +112,7 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { Printer } from '@element-plus/icons-vue'
+import EvidenceDetail from '../components/EvidenceDetail.vue'
 import http from '../api'
 import { fmtQty, fmtTime } from '../utils/format'
 

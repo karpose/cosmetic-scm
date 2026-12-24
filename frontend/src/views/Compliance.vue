@@ -3,10 +3,11 @@
     <div class="page-head">
       <div>
         <h2>合规资料</h2>
-        <p>产品的安全评估、功效宣称依据和标签，都对应配方版本，配方变了要重新评估。法规目录决定配方、下单和询价能不能过校验。</p>
+        <p>产品的安全评估、检验报告、功效依据和标签，都对应配方版本，配方变了要重新评估。法规目录决定配方、下单和询价能不能过校验。</p>
       </div>
       <div class="toolbar">
         <ExportButton v-if="tab === 'products'" report="compliance-status" label="导出合规台账" />
+        <ExportButton v-else-if="tab === 'evidence'" report="product-evidence" label="导出检验和功效台账" />
         <ExportButton v-else-if="tab === 'regulatory' && auth.canSeeFormula()" report="regulatory-violations" label="导出冲突清单" />
         <el-button :loading="loader.loading.value" @click="refresh">刷新</el-button>
         <el-button v-if="tab === 'products' && canRegister" type="primary" @click="openCreate()">登记资料</el-button>
@@ -35,6 +36,7 @@
 
     <el-tabs v-model="tab" class="seg">
       <el-tab-pane :label="`产品档案（${incomplete} 个不全）`" name="products" />
+      <el-tab-pane :label="`检验和功效（${evidenceOpen} 个没齐）`" name="evidence" />
       <el-tab-pane :label="`法规目录（${activeRules} 条）`" name="regulatory" />
       <el-tab-pane v-if="auth.canSeeFormula()" label="原料资料" name="materials" />
     </el-tabs>
@@ -42,14 +44,14 @@
     <RawMaterialPane v-if="tab === 'materials'" ref="materials" @changed="load" />
     <LoadError v-else-if="loader.error.value" :message="loader.error.value" :loading="loader.loading.value" @retry="load" />
 
-    <template v-else-if="tab === 'products'">
-      <el-card shadow="never" body-style="padding:0 0 8px">
+    <template v-else-if="tab === 'products' || tab === 'evidence'">
+      <EvidencePane v-if="tab === 'evidence'" :rows="evidence" :docs="docs" :versions="versions" @changed="load" @created="created" />
+      <el-card v-else shadow="never" body-style="padding:0 0 8px">
         <template #header><div class="filters"><el-input v-model="pt.keyword.value" placeholder="搜索编码、成品名称" clearable /></div></template>
         <el-table :data="pt.paged.value" v-loading="loader.loading.value" empty-text="还没有成品">
           <el-table-column label="成品" min-width="190"><template #default="{ row }">{{ row.fgName }}<div class="muted small mono">{{ row.fgCode }}</div></template></el-table-column>
           <el-table-column label="生效配方" width="90"><template #default="{ row }"><span class="mono">{{ row.versionNo ? `V${row.versionNo}` : '—' }}</span></template></el-table-column>
           <el-table-column label="安全评估" width="130"><template #default="{ row }"><el-tag :type="STATE[row.safety].tag" size="small" disable-transitions>{{ STATE[row.safety].label }}</el-tag></template></el-table-column>
-          <el-table-column label="功效宣称依据" width="130"><template #default="{ row }"><el-tag :type="STATE[row.efficacy].tag === 'danger' ? 'warning' : STATE[row.efficacy].tag" size="small" disable-transitions>{{ STATE[row.efficacy].label }}</el-tag></template></el-table-column>
           <el-table-column label="标签" width="130"><template #default="{ row }"><el-tag :type="STATE[row.label].tag" size="small" disable-transitions>{{ STATE[row.label].label }}</el-tag></template></el-table-column>
           <el-table-column label="" width="190" :fixed="narrow ? false : 'right'">
             <template #default="{ row }">
@@ -66,12 +68,13 @@
         <el-table :data="dt.paged.value" empty-text="还没有登记资料">
           <el-table-column label="编号" width="150"><template #default="{ row }"><a href="#" class="mono" @click.prevent="openFiles(row)">{{ row.docNo }}</a><div class="muted small mono">{{ row.docDate }}</div></template></el-table-column>
           <el-table-column label="成品和版本" min-width="170"><template #default="{ row }">{{ row.fgName }} <span class="mono muted small">V{{ row.versionNo }}</span></template></el-table-column>
-          <el-table-column label="资料" min-width="220"><template #default="{ row }"><b>{{ row.docTypeLabel }}</b> {{ row.title }}<div v-if="row.claim" class="small">宣称：{{ row.claim }}</div><div class="muted small">{{ row.evaluator }}</div></template></el-table-column>
+          <el-table-column label="资料" min-width="220"><template #default="{ row }"><b>{{ row.docTypeLabel }}</b> {{ row.title }}<div v-if="row.claim && !row.evals?.length" class="small">宣称：{{ row.claim }}</div><div class="muted small">{{ row.evaluator }}</div><EvidenceDetail :doc="row" /></template></el-table-column>
           <el-table-column label="状态" width="130"><template #default="{ row }"><StatusTag :status="row.status" :label="row.statusLabel" /><div v-if="row.signedBy" class="muted small">{{ row.signedBy }}</div><div v-if="row.rejectNote || row.voidReason" class="muted small">{{ row.rejectNote || row.voidReason }}</div></template></el-table-column>
-          <el-table-column label="" width="170" :fixed="narrow ? false : 'right'">
+          <el-table-column label="" width="190" :fixed="narrow ? false : 'right'">
             <template #default="{ row }">
               <el-button v-if="row.status === 'PENDING' && isQso" size="small" type="primary" @click="openApprove(row)">签批</el-button>
               <el-button v-if="row.status === 'PENDING' && isQso" size="small" text @click="note(row, 'reject', '退回', '写明退回原因。')">退回</el-button>
+              <el-button v-if="row.status === 'APPROVED' && row.evals?.length && !row.summaryDate && canRegister" size="small" text type="primary" @click="openSummary(row)">登记摘要公布</el-button>
               <el-button v-if="row.status === 'APPROVED' && isQso" size="small" text @click="note(row, 'void', '作废', '作废后要重新登记。记录会保留。')">作废</el-button>
             </template>
           </el-table-column>
@@ -124,7 +127,6 @@
           <el-form-item label="资料类型">
             <el-select id="cd-type" v-model="cr.docType" style="width:100%">
               <el-option value="SAFETY" label="安全评估" />
-              <el-option value="EFFICACY" label="功效宣称依据" />
               <el-option value="LABEL" label="标签" />
             </el-select>
           </el-form-item>
@@ -135,13 +137,12 @@
           </el-select>
         </el-form-item>
         <el-form-item label="标题"><el-input id="cd-title" v-model="cr.title" maxlength="120" placeholder="如：安全评估报告 2026-01" /></el-form-item>
-        <el-form-item v-if="cr.docType === 'EFFICACY'" label="宣称内容"><el-input id="cd-claim" v-model="cr.claim" maxlength="300" placeholder="如：保湿" /></el-form-item>
         <div class="form-grid">
           <el-form-item label="评估人或出具机构"><el-input id="cd-evaluator" v-model="cr.evaluator" maxlength="100" /></el-form-item>
           <el-form-item label="日期"><el-date-picker id="cd-date" v-model="cr.docDate" type="date" value-format="YYYY-MM-DD" style="width:100%" :disabled-date="(d) => d > startOfToday" /></el-form-item>
         </div>
         <el-form-item label="备注（选填）"><el-input id="cd-note" v-model="cr.note" type="textarea" :rows="2" maxlength="500" /></el-form-item>
-        <p class="muted small">保存后点编号上传报告文件，再由质量安全负责人签批。</p>
+        <p class="muted small">保存后点编号上传报告文件，再由质量安全负责人签批。检验报告和功效依据在“检验和功效”页签登记。</p>
       </el-form>
       <template #footer>
         <el-button @click="cr.visible = false">取消</el-button>
@@ -152,6 +153,7 @@
     <el-dialog v-model="ap.visible" :title="`签批：${ap.row?.docNo || ''}`" width="480px" :close-on-click-modal="false">
       <el-form label-position="top" @submit.prevent>
         <p style="margin-top:0">{{ ap.row?.fgName }} V{{ ap.row?.versionNo }}：{{ ap.row?.docTypeLabel }} {{ ap.row?.title }}</p>
+        <EvidenceDetail v-if="ap.row" :doc="ap.row" />
         <AttachmentList v-if="ap.row" owner-type="COMPLIANCE_DOC" :owner-id="ap.row.id" title="报告文件" empty-text="还没有上传文件，上传后才能签批" />
         <p v-if="ap.row?.createdBy === auth.user?.username" class="late small">这份资料是您登记的，要由另一位质量安全负责人签批。</p>
         <el-form-item label="签批密码"><el-input id="cd-password" v-model="ap.password" type="password" show-password autocomplete="current-password" /></el-form-item>
@@ -159,6 +161,18 @@
       <template #footer>
         <el-button @click="ap.visible = false">取消</el-button>
         <el-button type="primary" :loading="ap.saving" @click="submitApprove">签批</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="sm.visible" :title="`登记摘要公布：${sm.row?.docNo || ''}`" width="480px" :close-on-click-modal="false">
+      <el-form label-position="top" @submit.prevent>
+        <p class="muted small" style="margin-top:0">注册人、备案人要在国家药监局指定的专门网站公布功效宣称依据的摘要。登记后不能改，请核对后再保存。</p>
+        <el-form-item label="公布日期"><el-date-picker v-model="sm.publishedOn" type="date" value-format="YYYY-MM-DD" style="width:100%" :disabled-date="(d) => d > startOfToday" /></el-form-item>
+        <el-form-item label="公布在哪里"><el-input id="cd-summary-ref" v-model="sm.ref" maxlength="200" placeholder="如：备案平台的产品页" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="sm.visible = false">取消</el-button>
+        <el-button type="primary" :loading="sm.saving" @click="submitSummary">登记摘要公布</el-button>
       </template>
     </el-dialog>
 
@@ -191,6 +205,8 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
 import AttachmentList from '../components/AttachmentList.vue'
+import EvidenceDetail from '../components/EvidenceDetail.vue'
+import EvidencePane from '../components/EvidencePane.vue'
 import ExportButton from '../components/ExportButton.vue'
 import ImportDialog from '../components/ImportDialog.vue'
 import ListCapHint from '../components/ListCapHint.vue'
@@ -211,26 +227,28 @@ const STATE = {
 }
 const route = useRoute()
 const auth = useAuth()
-const tab = ref(route.query.tab === 'regulatory' || (route.query.tab === 'materials' && auth.canSeeFormula()) ? route.query.tab : 'products')
+const tab = ref(['regulatory', 'evidence'].includes(route.query.tab) || (route.query.tab === 'materials' && auth.canSeeFormula()) ? route.query.tab : 'products')
 const materials = ref(null)
 const canRegister = computed(() => auth.hasAny('MASTER_DATA', 'QA', 'QSO'))
 const canEditCatalog = computed(() => auth.hasAny('QA', 'QSO'))
 const isQso = computed(() => auth.hasAny('QSO'))
 const products = ref([])
 const docs = ref([])
+const evidence = ref([])
 const rules = ref([])
 const compare = ref(null)
 const summary = ref(null)
 const versions = ref([])
 const importOpen = ref(false)
 const loader = useLoader(async () => {
-  const [p, d, r, c, v, s] = await Promise.all([
+  const [p, d, r, c, v, s, e] = await Promise.all([
     http.get('/compliance/products'),
     http.get('/compliance/docs'),
     http.get('/regulatory'),
     http.get('/regulatory/comparison'),
     http.get('/plm/formulas'),
-    http.get('/compliance/summary')
+    http.get('/compliance/summary'),
+    http.get('/compliance/evidence')
   ])
   products.value = p
   docs.value = d
@@ -238,6 +256,7 @@ const loader = useLoader(async () => {
   compare.value = c
   versions.value = v
   summary.value = s
+  evidence.value = e
 })
 const load = () => loader.run()
 function refresh() {
@@ -245,9 +264,11 @@ function refresh() {
   materials.value?.load()
 }
 const pt = usePaged(products, { match: textMatch('fgCode', 'fgName') })
-const dt = usePaged(docs, { pageSize: 10 })
+const EVIDENCE_TYPES = ['TEST_REPORT', 'EFFICACY']
+const dt = usePaged(computed(() => docs.value.filter((d) => EVIDENCE_TYPES.includes(d.docType) === (tab.value === 'evidence'))), { pageSize: 10 })
 const rt = usePaged(rules, { match: textMatch('inciName', 'cnName', 'casNo', 'source', 'aliases') })
 const incomplete = computed(() => products.value.filter((p) => p.versionId && !(p.safety === 'OK' && p.label === 'OK')).length)
+const evidenceOpen = computed(() => evidence.value.filter((e) => e.needs.some((n) => n.state === 'MISSING' || n.state === 'PENDING')).length)
 const activeRules = computed(() => rules.value.filter((r) => r.active).length)
 const withFormula = computed(() => products.value.filter((p) => p.versionId))
 const startOfToday = startOfBusinessDay()
@@ -256,24 +277,44 @@ const onResize = () => { narrow.value = window.innerWidth <= 768 }
 onMounted(() => { load(); window.addEventListener('resize', onResize) })
 onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 
-const cr = reactive({ visible: false, saving: false, fgItemId: null, docType: 'SAFETY', formulaVersionId: null, title: '', claim: '', evaluator: '', docDate: null, note: '' })
+const cr = reactive({ visible: false, saving: false, fgItemId: null, docType: 'SAFETY', formulaVersionId: null, title: '', evaluator: '', docDate: null, note: '' })
 const versionOptions = computed(() => versions.value.filter((v) => v.fgItemId === cr.fgItemId && ['DRAFT', 'PENDING', 'EFFECTIVE'].includes(v.status)))
 function openCreate(row) {
-  Object.assign(cr, { visible: true, saving: false, fgItemId: row?.fgItemId || null, docType: 'SAFETY', formulaVersionId: null, title: '', claim: '', evaluator: '', docDate: today(), note: '' })
+  Object.assign(cr, { visible: true, saving: false, fgItemId: row?.fgItemId || null, docType: 'SAFETY', formulaVersionId: null, title: '', evaluator: '', docDate: today(), note: '' })
 }
 async function submitCreate() {
   if (!cr.fgItemId) return ElMessage.warning('请选择成品')
   if (!cr.title.trim() || !cr.evaluator.trim() || !cr.docDate) return ElMessage.warning('请填写标题、评估人和日期')
-  if (cr.docType === 'EFFICACY' && !cr.claim.trim()) return ElMessage.warning('请写明宣称内容')
   cr.saving = true
   try {
-    const d = await http.post('/compliance/docs', { fgItemId: cr.fgItemId, docType: cr.docType, formulaVersionId: cr.formulaVersionId, title: cr.title, claim: cr.claim, evaluator: cr.evaluator, docDate: cr.docDate, note: cr.note })
+    const d = await http.post('/compliance/docs', { fgItemId: cr.fgItemId, docType: cr.docType, formulaVersionId: cr.formulaVersionId, title: cr.title, evaluator: cr.evaluator, docDate: cr.docDate, note: cr.note })
     ElMessage.success(`资料 ${d.docNo} 已登记，请上传报告文件`)
     cr.visible = false
-    await load()
-    openFiles(d)
+    await created(d)
   } finally {
     cr.saving = false
+  }
+}
+
+async function created(d) {
+  await load()
+  openFiles(d)
+}
+
+const sm = reactive({ visible: false, saving: false, row: null, publishedOn: null, ref: '' })
+function openSummary(row) {
+  Object.assign(sm, { visible: true, saving: false, row, publishedOn: today(), ref: '' })
+}
+async function submitSummary() {
+  if (!sm.publishedOn || !sm.ref.trim()) return ElMessage.warning('请填写公布日期和公布在哪里')
+  sm.saving = true
+  try {
+    await http.post(`/compliance/docs/${sm.row.id}/summary`, { publishedOn: sm.publishedOn, ref: sm.ref })
+    ElMessage.success('摘要公布已登记')
+    sm.visible = false
+    load()
+  } finally {
+    sm.saving = false
   }
 }
 

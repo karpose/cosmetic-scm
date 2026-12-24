@@ -55,6 +55,7 @@ public class NpdService {
     private final FormulaVersionRepository versions;
     private final ProductFilingRepository filings;
     private final ComplianceService compliance;
+    private final ProductEvidence evidence;
     private final StabilityService stability;
     private final QualitySpecService specs;
     private final LabelArtworkRepository artworks;
@@ -342,6 +343,9 @@ public class NpdService {
         ComplianceService.ProductStatus cs = compliance.statuses().stream().filter(s -> s.fgItemId().equals(fgId)).findFirst().orElse(null);
         boolean docsOk = cs != null && cs.complete();
         out.add(new Check("安全评估和标签", docsOk, docsOk ? "当前配方版本已签批" : "当前配方版本的安全评估或标签还没签批", "/compliance"));
+        ProductEvidence.Row ev = evidence.of(fg);
+        out.add(evidenceCheck("检验报告", ev, true, "当前配方版本的检验报告或免于提交的依据都已签批"));
+        out.add(evidenceCheck("功效宣称评价", ev, false, "宣称的功效都有已签批的依据，摘要已公布，或者免于评价"));
         out.add(artworkCheck(eff.orElse(null)));
         StabilityService.ProductCoverage sc = stability.coverage().stream().filter(c -> c.fgItemId().equals(fgId)).findFirst().orElse(null);
         boolean stabOk = sc != null && "OK".equals(sc.state());
@@ -354,6 +358,11 @@ public class NpdService {
                 .anyMatch(t -> t.getKind() == TrialKind.PILOT && t.getResult() == TrialResult.PASS && effId.equals(t.getFormulaVersionId()));
         out.add(new Check("中试通过", pilot, pilot ? "当前配方版本已有中试通过" : "要有一次按当前生效配方版本做的中试，结论为通过", null));
         return out;
+    }
+
+    private static Check evidenceCheck(String title, ProductEvidence.Row ev, boolean test, String good) {
+        String problem = ev == null ? "先要有生效配方" : ev.problem(test);
+        return new Check(title, problem == null, problem == null ? good : problem, "/compliance?tab=evidence");
     }
 
     /**

@@ -73,16 +73,38 @@
 
 | 规则 | 现在的做法 | 要改时看 |
 | --- | --- | --- |
-| 资料类型 | 安全评估、功效宣称依据、标签 | `ComplianceDocType` |
+| 资料类型 | 安全评估、标签；检验报告和功效依据逐项登记，见下一节 | `ComplianceDocType` |
 | 对应什么 | 配方版本。默认当前生效版本，可以先为草稿或待签批版本做评估 | `ComplianceService.create` |
 | 配方变了 | 旧版本的资料显示“要重新评估”，总览提醒 | `ComplianceService.state` |
 | 谁能登记 | 主数据、QA、QSO | `ComplianceController` |
 | 要有文件 | 没有上传报告文件的不能签批，没有开关。以前已签批的不追溯 | `ComplianceService.approve` |
 | 谁能签批 | 只有 QSO，不能是登记人，要输入密码 | `ComplianceService.approve` |
-| 必须有的 | 安全评估和标签。功效依据不是每个产品都要，缺了只显示未登记 | `ComplianceService.missingFor` |
+| 必须有的 | 安全评估和标签。检验报告和功效依据是否齐另外判断，见下一节 | `ComplianceService.missingFor` |
 | 报告内容 | 系统不判断对不对，只管有没有、谁签批、对应哪个版本 | — |
 | 上市放行 | **默认不拦**，开关 `SCM_COMPLIANCE_REQUIRE_DOCS=true` 后才拦。一上线就拦的话，所有现存产品都放不了行，资料补齐后再打开 | `QualityService.marketRelease` |
 | 放行看哪个版本 | 生产单发料时锁定的配方版本；期初批次看当前生效版本 | `QualityService.marketRelease` |
+
+## 检验报告和功效宣称评价
+
+依据《化妆品注册备案资料管理规定》第三十三条、《化妆品功效宣称评价规范》和国家药监局 2026 年第 70 号公告第二、四、六、七条。页面在“合规资料 → 检验和功效”，V82 迁移。系统不核实检验机构资质，不判断报告内容对不对，由登记人和签批人核对。
+
+| 规则 | 现在的做法 | 要改时看 |
+| --- | --- | --- |
+| 登记宣称 | 每个成品选宣称的功效（按评价规范的功效类别，加上敏感皮肤、无泪配方、原料功效、温和、量化指标几种宣称）。选祛斑美白、防晒、防脱发、染发、烫发、新功效的按特殊化妆品判断，现行的却是普通备案会提示类别不对 | `EfficacyClaim`、`ComplianceService.saveClaims` |
+| 检验报告 | 分微生物与理化、毒理学、人体安全性三类，逐类记合格、不合格或免于提交；写明样品批号、生产企业、检验机构、报告编号和日期 | `ComplianceTestLine` |
+| 每家生产企业 | 现行注册备案填报了几家，每家的样品都要有微生物与理化检验报告；毒理学和人体安全性有一家的就行 | `ProductEvidence.row` |
+| 免于提交 | 微生物与理化不能免。毒理学可以选普通化妆品的免交条件，或第 70 号公告第二条放宽的几种特殊化妆品；儿童化妆品不能按这两条免。条件是否满足由登记人写明、质量安全负责人签批 | `EvidenceRule.testProblem`、`WaiverBasis` |
+| 自检报告 | 特殊化妆品、儿童化妆品和部分功效宣称不能用自检报告。**普通化妆品可以自检的条件出自 2023 年第 13 号公告，写这条规则时只查到转述，没有核对到公告原文，要质量部对照原文确认** | `EvidenceRule.testProblem` |
+| 人体安全性 | 普通化妆品不强制，页面显示“自行判断”并提示要按检验工作规范判断（如 pH ≤ 3.5 的驻留类）。**系统不知道产品 pH，漏做不会提醒** | `ProductEvidence.test` |
+| 功效依据 | 每项宣称写评价方式、谁评价、方法来源、结果和结论，按评价规范附表核对够不够：有的必须做人体试验，有的四种方式任选。清洁、卸妆等能直接识别的不要求 | `EvidenceRule.claimProblem` |
+| 共用报告 | 可以共用配方体系近似的代表产品的资料，要写明理由；只能共用对方自己做的、已签批的，不能一层层共用。代表产品的资料作废后，共用的也不再算 | `EvidenceLines.requireSource` |
+| 对应什么 | 配方版本，和安全评估一样，配方换版后要重新登记。**只换包材的版本也要重新登记，是否放宽要质量部确认** | `ProductEvidence` |
+| 签批 | 同产品合规资料：先有文件，QSO 签批，不能是登记人。不合格的报告可以登记留档，不能签批 | `EvidenceLines.requireApprovable` |
+| 摘要公布 | 已完成注册备案的，功效依据摘要要登记公布日期和位置；登记后不能改，录错的作废后重新登记 | `ComplianceService.publishSummary` |
+| 拦什么 | **新品提交和批准上市时必须齐，没有开关**。不拦下单、发料和批次放行；已上市的产品只在总览（`PRODUCT_EVIDENCE`）和上线检查里提醒 | `NpdService.checks`、`PlmReviewTodoProvider` |
+| 以前登记的 | V82 以前的功效依据没有逐项内容，不能当作某项宣称的依据，要重新登记 | `ProductEvidence` |
+| 导出 | `product-evidence` | `EvidenceReports` |
+| 没做的 | 摘要正文的生成；和药监平台对接；检验机构资质名录 | — |
 
 ## 全成分表
 
@@ -164,8 +186,8 @@
 | 关联成品 | 成品先在主数据建好。一个成品只能属于一个进行中或已上市的项目，取消的项目会释放成品 | `NpdService.link` |
 | 试制记录 | 小试、中试；中试必须选配方版本，配方版本要属于关联的成品。记录后不能改 | `NpdService.addTrial` |
 | 谁能记录试制 | 主数据、QA、QSO、生产 | `NpdController` |
-| 上市检查 | 8 项，都从已有模块实时查，不另存：关联成品、生效配方、备案或注册（类型要和立项一致，注册证没过期）、当前配方版本的安全评估和标签已签批、**包材设计稿**（生效配方里至少一个包材有已批准的设计稿，已批准的都不能是配方变了要重新评审的；系统不知道哪些包材要印刷，没有设计稿的瓶盖、泵头之类不管）、稳定性依据够、成品质量标准生效、当前生效配方版本有一次中试通过 | `NpdService.checks` |
-| 提交上市 | 8 项都通过才能提交 | `NpdService.submitLaunch` |
+| 上市检查 | 10 项，都从已有模块实时查，不另存：关联成品、生效配方、备案或注册（类型要和立项一致，注册证没过期）、当前配方版本的安全评估和标签已签批、检验报告齐、每项功效宣称都有够用的依据、**包材设计稿**（生效配方里至少一个包材有已批准的设计稿，已批准的都不能是配方变了要重新评审的；系统不知道哪些包材要印刷，没有设计稿的瓶盖、泵头之类不管）、稳定性依据够、成品质量标准生效、当前生效配方版本有一次中试通过 | `NpdService.checks` |
+| 提交上市 | 10 项都通过才能提交 | `NpdService.submitLaunch` |
 | 批准上市 | 只有 QSO，不能是提交人，要输入密码；**批准时重新检查一遍**，提交后资料被作废之类的会被拦住 | `NpdService.approveLaunch` |
 | 批准上市的作用 | 只是记录，不改成品、配方和库存。成品能不能卖仍由批次放行决定 | — |
 | 取消 | 管理员、主数据，上市以前都能取消，记录保留 | `NpdService.cancel` |
@@ -328,7 +350,7 @@
 | 自查 | 第 2 项列出期间内委托生产、生产方不在现行注册备案里的 | `GmpEvidenceService` |
 | 谁能看 | 变更事项的具体内容可能写到配方，不给销售和只读账号看 | `FormulaAccess` |
 | 导出 | 备案台账加现行、变更事项、生产企业、延续申请期、注销日期和原因 | `ReportService.filingsReport` |
-| 没做的 | 按法定节假日算工作日；检验报告、功效评价的结构化登记；停产多久要注销的提醒；境内责任人变更（只有进口产品才有） | — |
+| 没做的 | 按法定节假日算工作日；停产多久要注销的提醒；境内责任人变更（只有进口产品才有） | — |
 
 ## 生产一致性审核（主体责任规定第十七条）
 
@@ -722,7 +744,7 @@ GMP 第五十五条第一款，委托生产版检查要点第 13 项（关键项
 | 配方任意双版本对比 | `GET /api/plm/formulas/compare?fromVersionId=&toVersionId=` 输出增删改明细、浓度变化与是否触发重新备案；单件物料成本差异严格按价格权限隔离（仅管理员、采购、财务返回成本字段） | `PlmInsightsService.compareVersions`、`Formulas.vue` |
 | 产品信息档案（PIF） | `GET /api/plm/pif/{fgItemId}` 聚合单品生效配方、全成分表草稿、备案记录、安全评估/标签资料、现行包材设计稿、稳定性与配方版本历史；`/pif-report?fg=...` 提供 A4 正式打印与另存 PDF | `PlmInsightsService.pif`、`PifReportPrint.vue` |
 | 原料/包材反查（Where-Used） | `GET /api/plm/where-used/{itemId}` 与 `where-used` Excel 导出反向列出所有生效/在研配方中使用该原料的成品、单耗、浓度占比与合规校验结果 | `PlmInsightsService.whereUsed`、`Formulas.vue` |
-| 合规与新品就绪度矩阵 | `GET /api/plm/readiness`（`plm-readiness` 导出）汇总全线在售成品的合规放行就绪状态；`GET /api/npd/readiness`（`npd-readiness` 导出）汇总各新品项目 8 项上市门禁进度与距目标上市天数 | `PlmInsightsService.productReadiness`、`npdReadiness`、`Npd.vue` |
+| 合规与新品就绪度矩阵 | `GET /api/plm/readiness`（`plm-readiness` 导出）汇总全线在售成品的合规放行就绪状态；`GET /api/npd/readiness`（`npd-readiness` 导出）汇总各新品项目 10 项上市门禁进度与距目标上市天数 | `PlmInsightsService.productReadiness`、`npdReadiness`、`Npd.vue` |
 
 ## 年度质量回顾、受控文件治理、QMS 健康度与库存 ABC（V47 新增）
 
