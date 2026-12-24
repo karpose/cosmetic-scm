@@ -1,0 +1,49 @@
+package com.cosmetic.scm.purchase;
+
+import java.util.List;
+
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/purchase-rules")
+@RequiredArgsConstructor
+public class PurchaseRuleController {
+
+    private static final String VIEW = "hasAnyRole('ADMIN','PURCHASE','FINANCE','QA','QSO')";
+
+    private final PurchaseRuleService rules;
+
+    @GetMapping
+    @PreAuthorize(VIEW)
+    public PurchaseRuleService.RulesView view() {
+        return rules.view();
+    }
+
+    /** 改之前看看哪些单位会列入或移出合格名录。 */
+    @GetMapping("/conditional-affected")
+    @PreAuthorize(VIEW)
+    public List<PurchaseRuleService.AffectedView> affected(@RequestParam boolean qualifies) {
+        return rules.affected(qualifies);
+    }
+
+    @PostMapping("/conditional")
+    @PreAuthorize("hasRole('QSO')")
+    public List<PurchaseRuleService.AffectedView> setConditional(@Valid @RequestBody PurchaseRuleService.ConditionalReq req) {
+        return rules.setConditional(req);
+    }
+
+    @PostMapping("/raise-free")
+    @PreAuthorize("hasAnyRole('ADMIN','FINANCE')")
+    public PurchaseRuleService.RulesView setRaiseFree(@Valid @RequestBody PurchaseRuleService.RaiseFreeReq req) {
+        return rules.setRaiseFree(req);
+    }
+}

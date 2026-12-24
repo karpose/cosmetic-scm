@@ -94,6 +94,8 @@ class ConcurrencyIntegrationTest {
     @Autowired com.cosmetic.scm.qms.DeviationRepository deviationRepo;
     @Autowired com.cosmetic.scm.qms.CapaRepository capaRepo;
     @Autowired com.cosmetic.scm.quality.QualityService quality;
+    @Autowired com.cosmetic.scm.purchase.PurchaseRuleService purchaseRules;
+    @Autowired SupplierSteps supplierSteps;
 
     /** 同时跑 THREADS 次，返回成功次数；业务拒绝和并发冲突都算失败，其它异常直接让测试失败。 */
     private int race(String user, java.util.function.IntFunction<Object> action) throws Exception {
@@ -670,6 +672,30 @@ class ConcurrencyIntegrationTest {
         assertThat(rolledBack).isEmpty();
         assertThat(filings.listByItem(fgId[0])).singleElement()
                 .satisfies(x -> assertThat(x.status()).isEqualTo(com.cosmetic.scm.domain.FilingStatus.CANCELLED));
+    }
+
+    /** 改“有条件合格能否下单”的同时登记审核：不管谁先谁后，登记的单位最后都按新规则列入名录。 */
+    @Test
+    void conditionalAuditsRegisteredWhileTheRuleChangesFollowTheNewRule() throws Exception {
+        List<Long> ids = new ArrayList<>();
+        as("admin", () -> {
+            for (int i = 0; i < THREADS; i++) {
+                Partner p = new Partner();
+                p.setCode("SUP-RULE-" + i);
+                p.setName("并发审核" + i);
+                p.setKind(PartnerKind.SUPPLIER);
+                ids.add(partners.save(p).getId());
+            }
+        });
+        assertThat(race("qso1", i -> {
+            if (i == 0) {
+                return purchaseRules.setConditional(new com.cosmetic.scm.purchase.PurchaseRuleService.ConditionalReq(true, "并发测试",
+                        com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD));
+            }
+            supplierSteps.audit(ids.get(i), LocalDate.now().minusDays(1), com.cosmetic.scm.domain.AuditResult.CONDITIONAL);
+            return true;
+        })).isEqualTo(THREADS);
+        assertThat(partners.findAllById(ids.subList(1, THREADS))).allMatch(Partner::isQualified);
     }
 
     /** 同时送审只成一份；同时审核只成一次，不一致的只生成一份偏差。 */

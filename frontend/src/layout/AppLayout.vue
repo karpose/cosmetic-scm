@@ -80,7 +80,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   ArrowDown, Bell, Box, Coin, Connection, Finished, DataAnalysis, DataBoard, Document, Expand, Fold, Goods, Guide, Iphone, Memo, Notebook, OfficeBuilding,
-  Operation, Postcard, RefreshLeft, ShoppingCart, Shop, Stamp, Tickets, Files, MagicStick, Picture, Switch, Timer, TrendCharts, User, Van, WarningFilled, Checked, Avatar, DocumentChecked, View, Odometer
+  Operation, Postcard, RefreshLeft, ShoppingCart, Shop, Stamp, Tickets, Files, MagicStick, Picture, Switch, Timer, TrendCharts, User, Van, WarningFilled, Checked, Avatar, DocumentChecked, View, Odometer, Setting
 } from '@element-plus/icons-vue'
 import { useAuth, PASSWORD_RULE, ROLE_LABELS } from '../stores/auth'
 
@@ -162,6 +162,7 @@ const groups = computed(() => {
   if (auth.hasAny('ADMIN', 'QA', 'QSO')) list[2].items.push({ path: '/audit', title: '审计日志', icon: Document })
   // 从业人员档案含个人健康信息，只给管理员和质量部门
   if (auth.hasAny('ADMIN', 'QA', 'QSO')) list[2].items.splice(list[2].items.findIndex((i) => i.path === '/org') + 1, 0, { path: '/staff', title: '人员健康和培训', icon: User })
+  if (auth.hasAny('ADMIN', 'PURCHASE', 'FINANCE', 'QA', 'QSO')) list[3].items.push({ path: '/purchase-rules', title: '采购规则', icon: Setting })
   if (auth.hasAny('ADMIN', 'MASTER_DATA', 'QA', 'QSO')) list[3].items.push({ path: '/golive', title: '上线检查', icon: Finished })
   if (auth.hasAny('ADMIN')) {
     list[3].items.push({ path: '/users', title: '账号与权限', icon: User })

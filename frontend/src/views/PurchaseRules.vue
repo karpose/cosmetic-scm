@@ -1,0 +1,150 @@
+<template>
+  <div class="page">
+    <div class="page-head">
+      <div>
+        <h2>采购规则</h2>
+        <p>采购和供应商审核按这里的设置判断。改了马上生效，不用重启；每次修改要写原因、输入签批密码，并留下记录。</p>
+      </div>
+    </div>
+
+    <LoadError v-if="loader.error.value" :message="loader.error.value" :loading="loader.loading.value" @retry="loader.run" />
+    <template v-else-if="data">
+      <el-card shadow="never">
+        <template #header>
+          <div class="head">
+            <b>“有条件合格”的供应商能不能下单</b>
+            <el-button v-if="canConditional" size="small" @click="openConditional">{{ data.conditionalQualifies ? '改为不能下单' : '改为可以下单' }}</el-button>
+          </div>
+        </template>
+        <p class="now">现在：<b>{{ data.conditionalQualifies ? '可以下单' : '不能下单' }}</b></p>
+        <p class="muted small">{{ data.conditionalQualifies
+          ? '审核结论是“有条件合格”的供应商和受托厂也列入合格名录，和“合格”一样可以下单。'
+          : '审核结论是“有条件合格”的不改变合格名录：原来在名录内的可以继续下单，新供应商要等审核合格。' }}{{ canConditional ? '' : '由质量安全负责人修改。' }}</p>
+        <PurchaseRuleHistory :rows="data.conditionalChanges" />
+      </el-card>
+
+      <el-card v-if="data.raiseFreeMode" shadow="never">
+        <template #header>
+          <div class="head">
+            <b>采购改价的免签额度</b>
+            <el-button v-if="canRaiseFree" size="small" @click="openRaiseFree">修改免签额度</el-button>
+          </div>
+        </template>
+        <p class="now">现在：<b>{{ data.raiseFreeText }}</b></p>
+        <p class="muted small">改后单价高于定标价或协议价时，另一位同事签批后才生效；整张采购单累计多付的金额没超过免签额度的，写明原因后直接生效。按整张单累计算，分几次小额抬价也会累加。{{ canRaiseFree ? '' : '由财务或管理员修改。' }}</p>
+        <PurchaseRuleHistory :rows="data.raiseFreeChanges" />
+      </el-card>
+    </template>
+
+    <el-dialog v-model="cd.visible" :title="cd.qualifies ? '改为：有条件合格可以下单' : '改为：有条件合格不能下单'" width="560px">
+      <el-alert v-if="cd.error" type="error" :closable="false" show-icon :title="cd.error" style="margin-bottom:12px" />
+      <template v-else-if="cd.affected">
+        <el-alert v-if="cd.affected.length" type="warning" :closable="false" show-icon
+                  :title="`签批后有 ${cd.affected.length} 家单位会${cd.qualifies ? '列入合格名录，可以下单' : '移出合格名录，不能再下单'}`" style="margin-bottom:12px">
+          <div v-for="p in cd.affected" :key="p.partnerId"><span class="mono">{{ p.code }}</span> {{ p.name }}</div>
+        </el-alert>
+        <el-alert v-else type="info" :closable="false" show-icon title="现有供应商和受托厂的名录状态不会变，以后登记的审核按新规则判断" style="margin-bottom:12px" />
+      </template>
+      <p v-else class="muted small">正在核对哪些单位会受影响……</p>
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="修改原因"><el-input id="cd-reason" v-model="cd.reason" type="textarea" :rows="2" maxlength="300" /></el-form-item>
+        <el-form-item label="签批密码"><el-input id="cd-password" v-model="cd.password" type="password" show-password autocomplete="current-password" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="cd.visible = false">取消</el-button>
+        <el-button type="primary" :loading="cd.saving" :disabled="!cd.affected" @click="submitConditional">签批修改</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="rf.visible" title="修改免签额度" width="560px">
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="免签方式">
+          <el-radio-group v-model="rf.mode" @change="rf.value = undefined">
+            <el-radio value="NONE">不免签</el-radio>
+            <el-radio value="AMOUNT">按金额</el-radio>
+            <el-radio value="PCT">按比例</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="rf.mode === 'AMOUNT'" label="每张采购单累计多付不超过（元，含税）"><el-input-number id="rf-amount" v-model="rf.value" :min="0" :precision="2" :controls="false" style="width:100%" /></el-form-item>
+        <el-form-item v-if="rf.mode === 'PCT'" label="每张采购单累计多付不超过基准金额的（%）"><el-input-number id="rf-pct" v-model="rf.value" :min="0" :max="100" :precision="2" :controls="false" style="width:100%" /></el-form-item>
+        <p v-if="rf.mode === 'PCT'" class="muted small" style="margin-top:0">基准金额是这张单按定标价或协议价算的总金额，没有定标价和协议价的行不算。</p>
+        <el-form-item label="修改原因"><el-input id="rf-reason" v-model="rf.reason" type="textarea" :rows="2" maxlength="300" /></el-form-item>
+        <el-form-item label="签批密码"><el-input id="rf-password" v-model="rf.password" type="password" show-password autocomplete="current-password" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="rf.visible = false">取消</el-button>
+        <el-button type="primary" :loading="rf.saving" @click="submitRaiseFree">签批修改</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup>
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import http from '../api'
+import LoadError from '../components/LoadError.vue'
+import PurchaseRuleHistory from '../components/PurchaseRuleHistory.vue'
+import { useAuth } from '../stores/auth'
+import { latestOnly } from '../utils/latest'
+import { useLoader } from '../utils/loader'
+
+const auth = useAuth()
+const canConditional = computed(() => auth.hasAny('QSO'))
+const canRaiseFree = computed(() => auth.hasAny('ADMIN', 'FINANCE'))
+
+const data = ref(null)
+const loader = useLoader(async () => { data.value = await http.get('/purchase-rules') })
+onMounted(loader.run)
+
+const cd = reactive({ visible: false, saving: false, qualifies: true, affected: null, error: '', reason: '', password: '' })
+const latestAffected = latestOnly()
+// 名单带出来之前不能签批：签批人要先看到哪些单位会变
+async function openConditional() {
+  const current = latestAffected()
+  Object.assign(cd, { visible: true, saving: false, qualifies: !data.value.conditionalQualifies, affected: null, error: '', reason: '', password: '' })
+  try {
+    const rows = await http.get('/purchase-rules/conditional-affected', { params: { qualifies: cd.qualifies }, silent: true })
+    if (current()) cd.affected = rows
+  } catch {
+    if (current()) cd.error = '没能查到受影响的单位，请关闭后重新打开'
+  }
+}
+async function submitConditional() {
+  if (!cd.reason.trim() || !cd.password) return ElMessage.warning('请填写修改原因和签批密码')
+  cd.saving = true
+  try {
+    const { qualifies, reason, password } = cd
+    const changed = await http.post('/purchase-rules/conditional', { qualifies, reason, password })
+    ElMessage.success(changed.length ? `规则已修改，${changed.length} 家单位已${qualifies ? '列入' : '移出'}合格名录` : '规则已修改')
+    cd.visible = false
+    loader.run()
+  } finally {
+    cd.saving = false
+  }
+}
+
+const rf = reactive({ visible: false, saving: false, mode: 'NONE', value: undefined, reason: '', password: '' })
+function openRaiseFree() {
+  const { raiseFreeMode: mode, raiseFreeValue } = data.value
+  Object.assign(rf, { visible: true, saving: false, mode, value: mode === 'NONE' ? undefined : raiseFreeValue, reason: '', password: '' })
+}
+async function submitRaiseFree() {
+  if (rf.mode !== 'NONE' && !(rf.value > 0)) return ElMessage.warning('请填写大于 0 的免签额度')
+  if (!rf.reason.trim() || !rf.password) return ElMessage.warning('请填写修改原因和签批密码')
+  rf.saving = true
+  try {
+    const { mode, value, reason, password } = rf
+    data.value = await http.post('/purchase-rules/raise-free', { mode, value: mode === 'NONE' ? null : value, reason, password })
+    ElMessage.success('免签额度已修改')
+    rf.visible = false
+  } finally {
+    rf.saving = false
+  }
+}
+</script>
+
+<style scoped>
+.head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.now { margin: 0 0 6px; }
+</style>

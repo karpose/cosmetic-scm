@@ -1,0 +1,200 @@
+package com.cosmetic.scm.purchase;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import lombok.RequiredArgsConstructor;
+
+import com.cosmetic.scm.audit.AuditService;
+import com.cosmetic.scm.common.BizException;
+import com.cosmetic.scm.common.LocksFirst;
+import com.cosmetic.scm.common.TimeProvider;
+import com.cosmetic.scm.domain.AuditResult;
+import com.cosmetic.scm.domain.RaiseFreeMode;
+import com.cosmetic.scm.domain.rules.ApprovedListRule;
+import com.cosmetic.scm.master.Partner;
+import com.cosmetic.scm.master.PartnerRepository;
+import com.cosmetic.scm.qms.SupplierAudit;
+import com.cosmetic.scm.qms.SupplierAuditRepository;
+import com.cosmetic.scm.security.AppUser;
+import com.cosmetic.scm.security.PriceAccess;
+import com.cosmetic.scm.security.SignatureService;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 页面上能改的两条采购规则：“有条件合格”的供应商能不能下单（质量安全负责人改）、采购改价的免签额度（财务或管理员改）。
+ * 修改都要输入签批密码、写原因，留下改前改后的值。
+ */
+@Service
+@RequiredArgsConstructor
+public class PurchaseRuleService {
+
+    private static final BigDecimal HUNDRED = new BigDecimal("100");
+
+    private final PurchaseRuleRepository rules;
+    private final PurchaseRuleChangeRepository changes;
+    private final SupplierAuditRepository audits;
+    private final PartnerRepository partners;
+    private final SignatureService signature;
+    private final AuditService audit;
+    private final TimeProvider time;
+
+    public record ConditionalReq(@NotNull(message = "请选择能不能下单") Boolean qualifies,
+                                 @NotBlank(message = "请填写修改原因") @Size(max = 300) String reason,
+                                 @NotBlank(message = "请输入签批密码") String password) {
+    }
+
+    public record RaiseFreeReq(@NotNull(message = "请选择免签方式") RaiseFreeMode mode,
+                               @DecimalMin(value = "0", message = "免签额度不能为负") @Digits(integer = 12, fraction = 2, message = "免签额度最多 2 位小数") BigDecimal value,
+                               @NotBlank(message = "请填写修改原因") @Size(max = 300) String reason,
+                               @NotBlank(message = "请输入签批密码") String password) {
+    }
+
+    public record ChangeView(String before, String after, String reason, String changedBy, LocalDateTime changedAt) {
+    }
+
+    /** 免签额度和它的修改记录是采购金额，没有权限的为 null。 */
+    public record RulesView(boolean conditionalQualifies, List<ChangeView> conditionalChanges,
+                            RaiseFreeMode raiseFreeMode, BigDecimal raiseFreeValue, String raiseFreeText, List<ChangeView> raiseFreeChanges) {
+    }
+
+    /** 改规则以后名录状态会变的单位。 */
+    public record AffectedView(Long partnerId, String code, String name, boolean qualified) {
+    }
+
+    @Transactional(readOnly = true)
+    public RulesView view() {
+        PurchaseRule r = rules.current();
+        boolean price = PriceAccess.allowed();
+        return new RulesView(r.isConditionalQualifies(), history(PurchaseRuleChange.CONDITIONAL),
+                price ? r.getRaiseFreeMode() : null, price ? r.getRaiseFreeValue() : null, price ? text(r) : null,
+                price ? history(PurchaseRuleChange.RAISE_FREE) : null);
+    }
+
+    /** 预览：改成 qualifies 以后哪些单位会列入或移出名录。 */
+    @Transactional(readOnly = true)
+    public List<AffectedView> affected(boolean qualifies) {
+        Map<Long, Boolean> target = targets(qualifies);
+        return partners.findAllById(target.keySet()).stream()
+                .filter(p -> p.getKind().audited() && p.isQualified() != target.get(p.getId()))
+                .map(p -> new AffectedView(p.getId(), p.getCode(), p.getName(), target.get(p.getId())))
+                .sorted(java.util.Comparator.comparing(AffectedView::code)).toList();
+    }
+
+    /** 名录马上按新规则重算，返回变了的单位。锁顺序：规则 → 单位（按 id），和登记供应商审核一致。 */
+    @Transactional
+    @LocksFirst
+    public List<AffectedView> setConditional(ConditionalReq req) {
+        PurchaseRule r = rules.lockCurrent();
+        AppUser signer = signature.verify(req.password());
+        if (r.isConditionalQualifies() == req.qualifies()) {
+            throw new BizException("现在已经是“" + conditionalText(req.qualifies()) + "”，没有变化");
+        }
+        r.setConditionalQualifies(req.qualifies());
+        rules.save(r);
+        String after = conditionalText(req.qualifies());
+        String reason = req.reason().trim();
+        record(PurchaseRuleChange.CONDITIONAL, conditionalText(!req.qualifies()), after, reason, signer);
+
+        List<AffectedView> out = new ArrayList<>();
+        Map<Long, Boolean> target = targets(req.qualifies());
+        for (Long id : target.keySet().stream().sorted().toList()) {
+            Partner p = partners.lockById(id).orElseThrow();
+            boolean qualified = target.get(id);
+            if (!p.getKind().audited() || p.isQualified() == qualified) {
+                continue;
+            }
+            p.setQualified(qualified);
+            partners.save(p);
+            out.add(new AffectedView(id, p.getCode(), p.getName(), qualified));
+        }
+        audit.log("修改采购规则", "有条件合格能否下单", conditionalText(!req.qualifies()) + " → " + after + "，"
+                + (out.isEmpty() ? "合格名录没有变化" : (req.qualifies() ? "列入" : "移出") + "合格名录 " + out.size() + " 家")
+                + "，签批人 " + signer.getDisplayName(), reason);
+        for (AffectedView v : out) {
+            audit.log("合格名录变更", v.code(), v.name() + (v.qualified() ? " 列入合格名录" : " 移出合格名录并停止下单")
+                    + "，最近一次审核是有条件合格，规则改成“" + after + "”", reason);
+        }
+        return out;
+    }
+
+    @Transactional
+    @LocksFirst
+    public RulesView setRaiseFree(RaiseFreeReq req) {
+        PurchaseRule r = rules.lockCurrent();
+        AppUser signer = signature.verify(req.password());
+        BigDecimal value = req.mode() == RaiseFreeMode.NONE ? BigDecimal.ZERO : req.value();
+        if (req.mode() != RaiseFreeMode.NONE && (value == null || value.signum() <= 0)) {
+            throw new BizException("请填写大于 0 的免签额度；都要签批的请选“不免签”");
+        }
+        if (req.mode() == RaiseFreeMode.PCT && value.compareTo(HUNDRED) > 0) {
+            throw new BizException("免签比例不能超过 100%");
+        }
+        if (r.getRaiseFreeMode() == req.mode() && r.getRaiseFreeValue().compareTo(value) == 0) {
+            throw new BizException("免签额度没有变化");
+        }
+        String before = text(r);
+        r.setRaiseFreeMode(req.mode());
+        r.setRaiseFreeValue(value);
+        rules.save(r);
+        String reason = req.reason().trim();
+        record(PurchaseRuleChange.RAISE_FREE, before, text(r), reason, signer);
+        audit.logMoney("修改采购规则", "采购改价免签额度", before + " → " + text(r) + "，签批人 " + signer.getDisplayName(), reason);
+        return view();
+    }
+
+    /** 最近一次审核是“有条件合格”的单位，按规则该不该在名录内。其他单位不受这条规则影响。 */
+    private Map<Long, Boolean> targets(boolean qualifies) {
+        List<Long> ids = audits.findLatestPerPartner().stream().filter(a -> a.getResult() == AuditResult.CONDITIONAL)
+                .map(SupplierAudit::getPartnerId).toList();
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, List<SupplierAudit>> history = audits.findByPartnerIdIn(ids).stream()
+                .sorted(java.util.Comparator.comparing(SupplierAudit::getAuditDate).thenComparing(SupplierAudit::getId).reversed())
+                .collect(Collectors.groupingBy(SupplierAudit::getPartnerId));
+        return history.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey,
+                e -> ApprovedListRule.deciding(e.getValue(), SupplierAudit::getResult, qualifies)
+                        .map(a -> a.getResult() != AuditResult.FAIL).orElse(false)));
+    }
+
+    private void record(String code, String before, String after, String reason, AppUser signer) {
+        PurchaseRuleChange c = new PurchaseRuleChange();
+        c.setRuleCode(code);
+        c.setBeforeText(before);
+        c.setAfterText(after);
+        c.setReason(reason);
+        c.setChangedBy(signer.getDisplayName());
+        c.setChangedAt(time.now());
+        changes.save(c);
+    }
+
+    private List<ChangeView> history(String code) {
+        return changes.findTop50ByRuleCodeOrderByIdDesc(code).stream()
+                .map(c -> new ChangeView(c.getBeforeText(), c.getAfterText(), c.getReason(), c.getChangedBy(), c.getChangedAt())).toList();
+    }
+
+    private static String conditionalText(boolean qualifies) {
+        return qualifies ? "可以下单" : "不能下单";
+    }
+
+    static String text(PurchaseRule r) {
+        String value = r.getRaiseFreeValue().signum() == 0 ? "0" : r.getRaiseFreeValue().stripTrailingZeros().toPlainString();
+        return switch (r.getRaiseFreeMode()) {
+            case NONE -> "不免签";
+            case AMOUNT -> "每张单累计多付不超过 " + value + " 元";
+            case PCT -> "每张单累计多付不超过基准金额的 " + value + "%";
+        };
+    }
+}

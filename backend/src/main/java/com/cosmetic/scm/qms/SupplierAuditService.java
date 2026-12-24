@@ -24,6 +24,7 @@ import com.cosmetic.scm.domain.AuditType;
 import com.cosmetic.scm.domain.BatchStatus;
 import com.cosmetic.scm.domain.PartnerKind;
 import com.cosmetic.scm.domain.PoStatus;
+import com.cosmetic.scm.domain.rules.ApprovedListRule;
 import com.cosmetic.scm.domain.rules.SupplierScore;
 import com.cosmetic.scm.inventory.BatchRepository;
 import com.cosmetic.scm.master.MasterLookup;
@@ -36,7 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 供应商和受托厂审核。结论直接决定能不能继续下单：不合格移出合格名录，合格恢复；
- * 有条件合格不改变名录状态。到期提醒按下次审核日期计算。
+ * 有条件合格默认不改变名录状态，采购规则（PurchaseRule）设成可以下单后和合格一样列入。到期提醒按下次审核日期计算。
  */
 @Service
 @RequiredArgsConstructor
@@ -55,6 +56,7 @@ public class SupplierAuditService {
     private final AuditService audit;
     private final TimeProvider time;
     private final com.cosmetic.scm.purchase.PurchaseOrderRepository purchaseOrders;
+    private final com.cosmetic.scm.purchase.PurchaseRuleRepository purchaseRules;
 
     public record AuditReq(@NotNull(message = "请选择被审核单位") Long partnerId,
                            @NotNull(message = "请选择审核日期") LocalDate auditDate,
@@ -175,11 +177,12 @@ public class SupplierAuditService {
 
     /**
      * 登记审核结论。合格名录以审核日期最近的一次“合格”或“不合格”为准，补录以前的审核不会盖掉后来的结论；
-     * “有条件合格”不改变名录。先锁单位：同一家的两次审核、主数据修改要排队。
+     * “有条件合格”算不算看采购规则。先锁规则再锁单位：改规则、同一家的两次审核、主数据修改要排队。
      */
     @Transactional
     @com.cosmetic.scm.common.LocksFirst
     public AuditView create(AuditReq req, AppUser signer) {
+        boolean conditionalQualifies = purchaseRules.lockCurrent().isConditionalQualifies();
         Partner p = partners.lockById(req.partnerId()).orElseThrow(() -> BizException.notFound("往来单位"));
         if (!p.getKind().audited()) {
             throw new BizException(p.getName() + " 不是供应商或受托厂，不需要审核");
@@ -212,16 +215,17 @@ public class SupplierAuditService {
         audits.save(a);
 
         boolean before = p.isQualified();
-        SupplierAudit deciding = audits.findByPartnerIdOrderByAuditDateDescIdDesc(p.getId()).stream()
-                .filter(x -> x.getResult() != AuditResult.CONDITIONAL).findFirst().orElse(null);
+        SupplierAudit deciding = ApprovedListRule.deciding(audits.findByPartnerIdOrderByAuditDateDescIdDesc(p.getId()),
+                SupplierAudit::getResult, conditionalQualifies).orElse(null);
         if (deciding != null) {
-            p.setQualified(deciding.getResult() == AuditResult.PASS);
+            p.setQualified(deciding.getResult() != AuditResult.FAIL);
         }
         partners.save(p);
         String nameList;
         if (before != p.isQualified()) {
             nameList = p.isQualified() ? "，列入合格名录" : "，移出合格名录并停止下单";
-        } else if (deciding != null && !deciding.getId().equals(a.getId()) && req.result() != AuditResult.CONDITIONAL) {
+        } else if (deciding != null && !deciding.getId().equals(a.getId())
+                && (conditionalQualifies || req.result() != AuditResult.CONDITIONAL)) {
             nameList = "，补录的审核早于 " + deciding.getAuditNo() + "（" + deciding.getAuditDate() + "，"
                     + deciding.getResult().getLabel() + "），合格名录不变";
         } else {
