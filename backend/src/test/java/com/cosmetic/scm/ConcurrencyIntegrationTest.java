@@ -201,6 +201,35 @@ class ConcurrencyIntegrationTest {
         assertThat(race("qso1", i -> rawMaterials.retire(itemId, id[0], new com.cosmetic.scm.plm.RawMaterialService.RetireReq("停用" + i, "Demo@12345")))).isEqualTo(1);
     }
 
+    @Autowired com.cosmetic.scm.plm.ProductSpecService productSpecs;
+    @Autowired com.cosmetic.scm.plm.ProductStandardService productStandards;
+
+    /** 登记执行的标准先锁成品再查重；关联规格锁两个成品：同时点都只成功一次。 */
+    @Test
+    void productStandardAndSpecLinkHappenOnlyOnce() throws Exception {
+        Long[] id = new Long[5];
+        as("admin", () -> {
+            id[0] = master.createItem(new com.cosmetic.scm.master.MasterDtos.ItemReq("RACE-PS-RM", "并发原料", com.cosmetic.scm.domain.ItemType.RM, "g", null, null, false, 36, null, null, true, null, null)).getId();
+            id[1] = master.createItem(new com.cosmetic.scm.master.MasterDtos.ItemReq("RACE-PS-30", "并发成品", com.cosmetic.scm.domain.ItemType.FG, "瓶", null, null, false, 36, "备案RACE-PS", new BigDecimal("30"), true, null, null)).getId();
+            id[2] = master.createItem(new com.cosmetic.scm.master.MasterDtos.ItemReq("RACE-PS-60", "并发成品大", com.cosmetic.scm.domain.ItemType.FG, "瓶", null, null, false, 36, null, new BigDecimal("60"), true, null, null)).getId();
+            master.saveBom(id[1], new com.cosmetic.scm.master.MasterDtos.BomReq(List.of(new com.cosmetic.scm.master.MasterDtos.BomLineReq(id[0], BigDecimal.ONE, SupplyMode.BRAND))));
+        });
+        plm.approveFirst();
+        Long v = formulaVersions.findByFgItemIdOrderByVersionNoDesc(id[1]).get(0).getId();
+        var sensory = new com.cosmetic.scm.plm.ProductStandardService.LineReq(com.cosmetic.scm.domain.StandardSection.SENSORY, "颜色", null, null, null, "无色", List.of(), null);
+        var micro = new com.cosmetic.scm.plm.ProductStandardService.LineReq(com.cosmetic.scm.domain.StandardSection.MICRO_CHEM, "微生物", null, null, null, "符合",
+                List.of(com.cosmetic.scm.domain.ControlMeasure.BATCH_TEST), null);
+        assertThat(race("qa1", i -> id[3] = productStandards.create(new com.cosmetic.scm.plm.ProductStandardService.CreateReq(id[1], v,
+                List.of(new com.cosmetic.scm.plm.ProductStandardService.IngredientReq(id[0], "保湿")), "混合", List.of(sensory, micro), "涂抹", null, "阴凉", 36, null, "首版")).id())).isEqualTo(1);
+        assertThat(race("qso1", i -> productStandards.approve(id[3], new com.cosmetic.scm.plm.ProductStandardService.ApproveReq("Demo@12345")))).isEqualTo(1);
+        assertThat(race("qso1", i -> {
+            productSpecs.link(id[1], new com.cosmetic.scm.plm.ProductSpecService.LinkReq(id[2], "同一备案", "Demo@12345"));
+            return true;
+        })).isEqualTo(1);
+        // 主规格登记备案完成时，编号要同步到刚关联的规格
+        assertThat(items.findById(id[2]).orElseThrow().getFilingNo()).isEqualTo("备案RACE-PS");
+    }
+
     @Autowired com.cosmetic.scm.staff.StaffService staffService;
     @Autowired com.cosmetic.scm.staff.TrainingService trainingService;
 

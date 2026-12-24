@@ -28,7 +28,7 @@
       <el-form label-position="top" @submit.prevent>
         <el-form-item label="成品">
           <el-select v-model="cr.fgItemId" filterable style="width:100%" @change="loadFact">
-            <el-option v-for="f in rd.finished.value" :key="f.id" :value="f.id" :label="`${f.code} ${f.name}`" />
+            <el-option v-for="f in rd.products.value" :key="f.id" :value="f.id" :label="`${f.code} ${f.name}`" />
           </el-select>
         </el-form-item>
         <el-form-item label="提交年度"><el-input-number id="ar-year" v-model="cr.reportYear" :min="ledger.year - 5" :max="ledger.year + 1" :precision="0" style="width:100%" @change="loadFact" /></el-form-item>

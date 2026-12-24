@@ -13,6 +13,7 @@ const routes = [
   { path: '/self-check-report', name: 'self-check-report', component: () => import('./views/SelfCheckReportPrint.vue'), meta: { title: 'GMP 自查报告' } },
   { path: '/stability-report', name: 'stability-report', component: () => import('./views/StabilityReportPrint.vue'), meta: { title: '稳定性试验报告' } },
   { path: '/statement-print', name: 'statement-print', component: () => import('./views/StatementPrint.vue'), meta: { title: '对账单打印' } },
+  { path: '/standard-print', name: 'standard-print', component: () => import('./views/StandardPrint.vue'), meta: { title: '产品执行的标准' } },
   { path: '/pif-report', name: 'pif-report', component: () => import('./views/PifReportPrint.vue'), meta: { title: '产品信息档案 (PIF)' } },
   { path: '/pqr-print', name: 'pqr-print', component: () => import('./views/PqrReportPrint.vue'), meta: { title: '年度质量回顾报告 (PQR)' } },
   { path: '/golive-print', name: 'golive-print', component: () => import('./views/GoLivePrint.vue'), meta: { title: '上线检查签字确认表', roles: ['ADMIN', 'MASTER_DATA', 'QA', 'QSO'] } },

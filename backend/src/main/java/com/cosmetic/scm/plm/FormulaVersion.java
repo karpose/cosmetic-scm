@@ -50,4 +50,12 @@ public class FormulaVersion {
 
     /** 关联的变更（变更控制）。旧版本和没要求关联时为空。 */
     private Long changeId;
+
+    /** 其他规格的版本：生效时主规格是哪一版。安全评估、检验报告按主规格那一版登记。 */
+    private Long mainVersionId;
+
+    /** 合规资料、备案按哪个配方版本看。 */
+    public Long productVersionId() {
+        return mainVersionId == null ? id : mainVersionId;
+    }
 }

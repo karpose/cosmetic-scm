@@ -123,6 +123,9 @@ public class AnnualReportService {
     @Transactional
     public ReportView create(CreateReq req) {
         Item fg = items.lockById(req.fgItemId()).orElseThrow(() -> BizException.notFound("成品"));
+        if (fg.getMainItemId() != null) {
+            throw new BizException(fg.getName() + " 是其他规格，年度报告按备案登记在主规格 " + lookup.item(fg.getMainItemId()).getName() + " 上");
+        }
         int thisYear = time.today().getYear();
         if (req.reportYear() < thisYear - 5 || req.reportYear() > thisYear + 1) {
             throw new BizException("提交年度只能填 " + (thisYear - 5) + " 到 " + (thisYear + 1));

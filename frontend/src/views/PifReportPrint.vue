@@ -57,7 +57,14 @@
         </tbody>
       </table>
 
-      <h2>四、安全评估、检验报告、功效与标签合规资料</h2>
+      <h2>四、产品执行的标准</h2>
+      <template v-if="pif.standard">
+        <p>第 {{ pif.standard.versionNo }} 版，{{ pif.standard.current ? '现行' : '已签批，还没有随注册备案填报' }}；标准编号 {{ pif.standard.standardNo || '取得注册证或备案编号后填写' }}；{{ pif.standard.signedBy }} 签批</p>
+        <StandardSheet :s="pif.standard" />
+      </template>
+      <p v-else>暂无已签批的产品执行的标准</p>
+
+      <h2>五、安全评估、检验报告、功效与标签合规资料</h2>
       <table>
         <thead><tr><th>单号</th><th>类型</th><th>配方版本</th><th>标题</th><th>评估人 / 机构</th><th>日期</th><th>状态 / 签批人</th></tr></thead>
         <tbody>
@@ -74,7 +81,7 @@
         </tbody>
       </table>
 
-      <h2>五、现行已批准包材设计稿</h2>
+      <h2>六、现行已批准包材设计稿</h2>
       <table>
         <thead><tr><th>设计稿编号</th><th>包材</th><th>版本</th><th>批准人</th><th>批准时间</th></tr></thead>
         <tbody>
@@ -89,7 +96,7 @@
         </tbody>
       </table>
 
-      <h2>六、配方版本变更历史</h2>
+      <h2>七、配方版本变更历史</h2>
       <table>
         <thead><tr><th>版本</th><th>状态</th><th>变更说明</th><th>制单人 / 时间</th><th>批准人 / 时间</th></tr></thead>
         <tbody>
@@ -113,6 +120,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { Printer } from '@element-plus/icons-vue'
 import EvidenceDetail from '../components/EvidenceDetail.vue'
+import StandardSheet from '../components/StandardSheet.vue'
 import http from '../api'
 import { fmtQty, fmtTime } from '../utils/format'
 

@@ -132,6 +132,8 @@
         </el-card>
       </el-tab-pane>
 
+      <el-tab-pane label="产品执行的标准" name="standards" lazy><ProductStandardPane :rd="rd" :versions="versions" /></el-tab-pane>
+      <el-tab-pane label="产品和规格" name="products" lazy><ProductSpecPane @changed="reloadProducts" /></el-tab-pane>
       <el-tab-pane label="年度报告" name="annual" lazy><AnnualReportPane /></el-tab-pane>
       <el-tab-pane label="生产一致性审核" name="consistency" lazy><ConsistencyPane /></el-tab-pane>
 
@@ -215,6 +217,8 @@
           <p v-if="dr.changeRequired && dr.options && !dr.options.length" class="small bad" style="margin:4px 0 0">要先到“变更控制”提出配方变更并批准。</p>
         </el-form-item>
         <el-form-item v-if="!dr.first" label="变更内容和原因"><el-input id="dr-note" v-model="dr.changeNote" type="textarea" :rows="2" maxlength="500" show-word-limit /></el-form-item>
+        <p v-if="drSpec" class="muted small">这是其他规格，原料要和主规格的生效配方一致（按净含量折算），这里只改包材。
+          <el-button v-if="!dr.locked" size="small" :loading="dr.scaling" @click="scaleRaw">按主规格重算原料</el-button></p>
         <p v-if="dr.locked" class="muted small">这个版本的备案已提交或完成，配方行不能改。</p>
         <div v-for="(l, i) in dr.lines" :key="i" class="bom-row">
           <el-select aria-label="物料" :disabled="dr.locked" v-model="l.itemId" placeholder="选择物料" filterable @change="check">
@@ -332,6 +336,8 @@ import FormulaTrialPane from '../components/FormulaTrialPane.vue'
 import FilingReviewDialog from '../components/FilingReviewDialog.vue'
 import ListPager from '../components/ListPager.vue'
 import LoadError from '../components/LoadError.vue'
+import ProductSpecPane from '../components/ProductSpecPane.vue'
+import ProductStandardPane from '../components/ProductStandardPane.vue'
 import { useAuth } from '../stores/auth'
 import { REVIEW_TAG } from '../utils/filing'
 import { fmtQty, fmtTime, today } from '../utils/format'
@@ -347,7 +353,7 @@ const NEXT = { REVIEWING: '审核', REJECTED: '整改', APPROVED: '登记提交'
 const auth = useAuth()
 const route = useRoute()
 const rd = useRefData()
-const tab = ref(['filings', 'annual', 'consistency', 'routing', ...(auth.canSeeFormula() ? ['cost'] : [])].includes(route.query.tab) ? route.query.tab : 'versions')
+const tab = ref(['filings', 'standards', 'products', 'annual', 'consistency', 'routing', ...(auth.canSeeFormula() ? ['cost'] : [])].includes(route.query.tab) ? route.query.tab : 'versions')
 const canEdit = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA'))
 const canFile = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA', 'QA', 'QSO'))
 const canRoute = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA', 'PRODUCTION'))
@@ -390,9 +396,10 @@ const loader = useLoader(async () => {
   summary.value = s
 })
 const load = () => loader.run()
+const reloadProducts = () => { load(); rd.load() }
 
 // ---------- 配方草稿 ----------
-const dr = reactive({ visible: false, saving: false, id: null, first: false, locked: false, fgItemId: null, fgName: '', changeNote: '', lines: [], problems: [], changeId: null, options: null, changeRequired: false })
+const dr = reactive({ visible: false, saving: false, scaling: false, id: null, first: false, locked: false, fgItemId: null, fgName: '', changeNote: '', lines: [], problems: [], changeId: null, options: null, changeRequired: false })
 const optionsReq = latestOnly()
 // 成本试算里的配方：已有生效配方的发起变更，没有的录入首版
 const openFromTrial = ({ fg, first, lines }) => openDraft({ fgItemId: fg.id, fgName: fg.name, versions: [] }, null, { first, lines })
@@ -412,6 +419,21 @@ async function loadChangeOptions() {
   if (!current()) return
   dr.options = o.changes
   dr.changeRequired = o.required
+}
+const drSpec = computed(() => !!rd.item(dr.fgItemId)?.mainItemId)
+// 原料换成主规格折算过来的，包材保留正在填的
+async function scaleRaw() {
+  const fg = dr.fgItemId
+  dr.scaling = true
+  try {
+    const list = await http.get(`/plm/products/${fg}/formula-lines`)
+    if (dr.fgItemId !== fg) return
+    const isRaw = (l) => rd.item(l.itemId)?.itemType === 'RM'
+    dr.lines = [...list.filter(isRaw).map((l) => ({ ...l, qtyPer: Number(l.qtyPer) })), ...dr.lines.filter((l) => !isRaw(l))]
+    check()
+  } finally {
+    dr.scaling = false
+  }
 }
 const draftLines = () => dr.lines.filter((l) => l.itemId && l.qtyPer > 0)
 let seq = 0

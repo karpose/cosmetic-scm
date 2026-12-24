@@ -374,7 +374,7 @@ public class QualityService {
             requireNoOpenDeviation(b);
             requireMaterialsUsable(b);
             // 只看现行的那条：注册证续期后，旧证的到期日不再有效
-            var filed = filings.findByFgItemIdInAndStatusIn(List.of(item.getId()), List.of(FilingStatus.FILED, FilingStatus.CANCELLED));
+            var filed = filings.findByFgItemIdInAndStatusIn(List.of(item.productItemId()), List.of(FilingStatus.FILED, FilingStatus.CANCELLED));
             if (!filed.isEmpty() && filed.stream().allMatch(f -> f.getStatus() == FilingStatus.CANCELLED)) {
                 throw new BizException(item.getName() + " 的注册备案已经注销，不能上市放行");
             }

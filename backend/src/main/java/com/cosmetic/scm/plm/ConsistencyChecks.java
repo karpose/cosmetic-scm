@@ -73,12 +73,14 @@ public class ConsistencyChecks {
     private Map<Long, Basis> bases(Collection<Long> fgItemIds) {
         Map<Long, Long> formula = versions.findByFgItemIdInAndStatus(fgItemIds, FormulaStatus.EFFECTIVE).stream()
                 .collect(Collectors.toMap(FormulaVersion::getFgItemId, FormulaVersion::getId, Math::max));
-        Map<Long, Long> filing = filings.findByFgItemIdInAndStatus(fgItemIds, FilingStatus.FILED).stream()
+        Map<Long, Long> mains = ProductRegistrations.mains(filings, fgItemIds);
+        Set<Long> products = fgItemIds.stream().map(id -> mains.getOrDefault(id, id)).collect(Collectors.toSet());
+        Map<Long, Long> filing = filings.findByFgItemIdInAndStatus(products, FilingStatus.FILED).stream()
                 .collect(Collectors.groupingBy(ProductFiling::getFgItemId, Collectors.collectingAndThen(Collectors.toList(), x -> ProductRegistrations.current(x).orElseThrow().getId())));
         Map<Long, Set<Long>> artwork = artworks.findByFgItemIdInAndStatus(fgItemIds, ArtworkStatus.APPROVED).stream()
                 .collect(Collectors.groupingBy(LabelArtwork::getFgItemId, Collectors.mapping(LabelArtwork::getId, Collectors.toSet())));
         Map<Long, Basis> out = new HashMap<>();
-        fgItemIds.forEach(id -> out.put(id, new Basis(formula.get(id), filing.get(id), artwork.getOrDefault(id, Set.of()))));
+        fgItemIds.forEach(id -> out.put(id, new Basis(formula.get(id), filing.get(mains.getOrDefault(id, id)), artwork.getOrDefault(id, Set.of()))));
         return out;
     }
 

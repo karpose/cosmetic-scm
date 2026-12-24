@@ -238,22 +238,27 @@ public class StabilityService {
             return List.of();
         }
         Map<Long, FormulaVersion> effective = versions.findByStatus(FormulaStatus.EFFECTIVE).stream().collect(Collectors.toMap(FormulaVersion::getFgItemId, v -> v, (a, b) -> a));
-        Map<Long, List<StabilityStudy>> byItem = studies.findByFgItemIdInAndStatusIn(fg.stream().map(Item::getId).toList(),
+        Map<Long, List<StabilityStudy>> byItem = studies.findByFgItemIdInAndStatusIn(fg.stream().flatMap(i -> java.util.stream.Stream.of(i.getId(), i.productItemId())).distinct().toList(),
                 List.of(StabilityStudyStatus.ACTIVE, StabilityStudyStatus.REVIEW, StabilityStudyStatus.APPROVED)).stream().collect(Collectors.groupingBy(StabilityStudy::getFgItemId));
         return fg.stream().filter(i -> effective.containsKey(i.getId())).map(i -> {
             FormulaVersion v = effective.get(i.getId());
-            List<StabilityStudy> mine = byItem.getOrDefault(i.getId(), List.of());
-            Integer supported = mine.stream().filter(s -> s.getStatus() == StabilityStudyStatus.APPROVED && s.getFormulaVersionId().equals(v.getId()))
+            // 其他规格：自己做过的和主规格同一配方的都算
+            List<StabilityStudy> mine = new ArrayList<>(byItem.getOrDefault(i.getId(), List.of()));
+            if (i.getMainItemId() != null) {
+                mine.addAll(byItem.getOrDefault(i.getMainItemId(), List.of()));
+            }
+            java.util.Set<Long> same = java.util.Set.copyOf(List.of(v.getId(), v.productVersionId()));
+            Integer supported = mine.stream().filter(s -> s.getStatus() == StabilityStudyStatus.APPROVED && same.contains(s.getFormulaVersionId()))
                     .map(StabilityStudy::getSupportedMonths).max(Comparator.naturalOrder()).orElse(null);
-            return new ProductCoverage(i.getId(), i.getCode(), i.getName(), v.getId(), v.getVersionNo(), i.getShelfMonths(), coverageState(mine, v.getId(), supported, i.getShelfMonths()), supported);
+            return new ProductCoverage(i.getId(), i.getCode(), i.getName(), v.getId(), v.getVersionNo(), i.getShelfMonths(), coverageState(mine, same, supported, i.getShelfMonths()), supported);
         }).toList();
     }
 
-    private static String coverageState(List<StabilityStudy> mine, Long versionId, Integer supported, Integer shelfMonths) {
+    private static String coverageState(List<StabilityStudy> mine, java.util.Set<Long> versionIds, Integer supported, Integer shelfMonths) {
         if (supported != null) {
             return shelfMonths != null && supported < shelfMonths ? "SHORT" : "OK";
         }
-        if (mine.stream().anyMatch(s -> s.getStatus() != StabilityStudyStatus.APPROVED && s.getFormulaVersionId().equals(versionId))) {
+        if (mine.stream().anyMatch(s -> s.getStatus() != StabilityStudyStatus.APPROVED && versionIds.contains(s.getFormulaVersionId()))) {
             return "RUNNING";
         }
         return mine.stream().anyMatch(s -> s.getStatus() == StabilityStudyStatus.APPROVED) ? "STALE" : "NONE";

@@ -5,7 +5,7 @@
         <p class="muted small" style="margin-top:0">质量安全负责人审核通过后才能向药监部门提交。送审后在详情里上传备案资料。</p>
         <el-form-item label="成品">
           <el-select v-model="f.fgItemId" filterable style="width:100%" :disabled="f.locked" @change="pickProduct">
-            <el-option v-for="x in rd.finished.value" :key="x.id" :value="x.id" :label="`${x.code} ${x.name}`" />
+            <el-option v-for="x in rd.products.value" :key="x.id" :value="x.id" :label="`${x.code} ${x.name}`" />
           </el-select>
         </el-form-item>
         <p v-if="f.fgItemId && !loading" class="small now">{{ current ? `现行：${current.filingTypeLabel} ${current.filingNo}，填报的生产企业：${names(current)}` : '现在没有已完成的注册备案' }}</p>

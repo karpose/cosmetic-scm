@@ -46,15 +46,18 @@ public final class ProductRegistrations {
                 .thenComparing(ProductFiling::getId));
     }
 
+    /** 其他规格返回主规格的情况。 */
     public static Map<Long, Status> of(ProductFilingRepository filings, Collection<Long> fgItemIds, LocalDate today) {
         if (fgItemIds.isEmpty()) {
             return Map.of();
         }
-        Map<Long, List<ProductFiling>> byFg = filings.findByFgItemIdInAndStatusIn(fgItemIds, RELEVANT).stream()
+        Map<Long, Long> mains = mains(filings, fgItemIds);
+        Set<Long> products = fgItemIds.stream().map(id -> mains.getOrDefault(id, id)).collect(Collectors.toSet());
+        Map<Long, List<ProductFiling>> byFg = filings.findByFgItemIdInAndStatusIn(products, RELEVANT).stream()
                 .collect(Collectors.groupingBy(ProductFiling::getFgItemId));
         Map<Long, Status> out = new HashMap<>();
         for (Long id : fgItemIds) {
-            List<ProductFiling> mine = byFg.getOrDefault(id, List.of());
+            List<ProductFiling> mine = byFg.getOrDefault(mains.getOrDefault(id, id), List.of());
             // 和上市放行一样只看现行的那条：注册证延续后，旧证的到期日不再有效
             ProductFiling now = current(mine).orElse(null);
             Filed filed = now == null ? null : new Filed(isSpecial(now), now.getFilingNo(), now.getExpiryDate());
@@ -63,6 +66,12 @@ public final class ProductRegistrations {
                     now == null ? null : now.getId()));
         }
         return out;
+    }
+
+    /** 其他规格 → 主规格；不在结果里的就是自己。 */
+    static Map<Long, Long> mains(ProductFilingRepository filings, Collection<Long> fgItemIds) {
+        return fgItemIds.isEmpty() ? Map.of() : filings.findSpecs(fgItemIds).stream()
+                .collect(Collectors.toMap(ProductFilingRepository.SpecOf::getId, ProductFilingRepository.SpecOf::getMainId));
     }
 
     private static boolean open(List<ProductFiling> mine, FilingType type) {

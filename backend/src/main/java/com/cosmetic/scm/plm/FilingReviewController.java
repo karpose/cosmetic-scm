@@ -86,6 +86,12 @@ public class FilingReviewController {
         return filings.declareFactories(id, req);
     }
 
+    @PostMapping("/filings/{id}/standard")
+    @PreAuthorize("hasRole('QSO')")
+    public FilingView declareStandard(@PathVariable Long id, @Valid @RequestBody FilingService.StandardReq req) {
+        return filings.declareStandard(id, req);
+    }
+
     @PostMapping("/products/{fgItemId}/cancel-filing")
     @PreAuthorize("hasRole('QSO')")
     public FilingView cancel(@PathVariable Long fgItemId, @Valid @RequestBody FilingService.CancelReq req) {
