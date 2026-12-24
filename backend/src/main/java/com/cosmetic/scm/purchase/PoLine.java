@@ -38,6 +38,9 @@ public class PoLine {
     /** 税率（%）。 */
     private BigDecimal taxRate;
 
+    /** 要哪家企业生产的。没指定的以名录内的为准，V88 以前的为空。 */
+    private String makerName;
+
     public BigDecimal remaining() {
         return qty.subtract(receivedQty).max(BigDecimal.ZERO);
     }

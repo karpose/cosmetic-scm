@@ -32,4 +32,7 @@ public class PurchaseRule {
 
     /** 元或百分比，看 raiseFreeMode；NONE 时是 0。 */
     private BigDecimal raiseFreeValue;
+
+    /** 没有列入合格物料供应商名录的来源不能下单、不能检验放行；关着时只提醒。 */
+    private boolean requireListedSource;
 }

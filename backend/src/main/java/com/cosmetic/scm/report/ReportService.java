@@ -606,15 +606,15 @@ public class ReportService {
     private Table batches() {
         List<List<Object>> rows = new ArrayList<>();
         inventory.listAllBatches().forEach(b -> rows.add(row(b.batchNo(), b.itemCode(), b.itemName(), b.statusLabel(),
-                b.mfgDate(), b.expDate(), b.qtyIn(), b.onHand(), b.unit(), b.partnerName(), b.extBatchNo(), b.sourceNo(), b.freezeReason())));
-        return new Table("批次台账", List.of("批号", "物料编码", "物料名称", "状态", "生产日期", "有效期", "入库数量", "结存", "单位", "来源单位", "外部批号", "来源单号", "冻结原因"), rows);
+                b.mfgDate(), b.expDate(), b.qtyIn(), b.onHand(), b.unit(), b.partnerName(), b.extBatchNo(), b.sourceNo(), b.freezeReason(), b.makerName())));
+        return new Table("批次台账", List.of("批号", "物料编码", "物料名称", "状态", "生产日期", "有效期", "入库数量", "结存", "单位", "来源单位", "外部批号", "来源单号", "冻结原因", "生产企业"), rows);
     }
 
     private Table purchases() {
         List<List<Object>> rows = new ArrayList<>();
         purchases.listAll().forEach(p -> p.lines().forEach(l -> rows.add(row(p.poNo(), p.orderDate(), p.supplierName(), p.statusLabel(),
-                l.itemCode(), l.itemName(), l.qty(), l.receivedQty(), l.unit(), p.expectedDate(), p.promisedDate(), p.lastReceivedOn(), p.closeReason()))));
-        return new Table("采购明细", List.of("采购单", "日期", "供应商", "状态", "物料编码", "物料名称", "订购数量", "已收数量", "单位", "期望到货", "供应商交期", "最后收货", "取消 / 关闭原因"), rows);
+                l.itemCode(), l.itemName(), l.qty(), l.receivedQty(), l.unit(), p.expectedDate(), p.promisedDate(), p.lastReceivedOn(), p.closeReason(), l.makerName()))));
+        return new Table("采购明细", List.of("采购单", "日期", "供应商", "状态", "物料编码", "物料名称", "订购数量", "已收数量", "单位", "期望到货", "供应商交期", "最后收货", "取消 / 关闭原因", "生产企业"), rows);
     }
 
     private Table purchaseExpediteReport() {

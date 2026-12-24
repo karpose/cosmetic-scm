@@ -216,6 +216,18 @@ const SPECS = {
       { header: '含量上限', key: 'maxPct', conv: num('含量上限'), example: '12' }
     ]
   },
+  approvedMaterials: {
+    title: '合格名录', url: '/approved-materials/import', file: '合格名录导入模板.csv', codeKey: 'itemCode', required: ['supplierCode', 'itemCode', 'makerName', 'qualityReq', 'basis'], unit: '条名录',
+    hint: '每行一条：哪家供应商供哪种物料、由哪家企业生产。供应商自己生产的，生产企业就填供应商名称。导入后都是待签批，由质量安全负责人批量签批。有一行不对就整份不导入。',
+    columns: [
+      { header: '供应商编码', key: 'supplierCode', conv: text, example: 'SUP-EXAMPLE' },
+      { header: '物料编码', key: 'itemCode', conv: text, example: 'RM-EXAMPLE' },
+      { header: '生产企业', key: 'makerName', conv: text, example: '示例精细化工' },
+      { header: '生产企业地址', key: 'makerAddress', conv: text, example: '' },
+      { header: '质量要求', key: 'qualityReq', conv: text, example: '符合内控标准，每批附检验报告' },
+      { header: '评价依据', key: 'basis', conv: text, example: '现场审核合格，样品检验合格' }
+    ]
+  },
   regulated: {
     title: '法规目录', url: '/regulatory/import', file: '法规目录导入模板.csv', codeKey: 'inciName', required: ['catalog', 'inciName', 'source'], unit: '条法规目录',
     hint: '请按官方发布的版本填写，来源必填。全成或全不成；INCI 已存在的按修改处理。类别、上限和别名会影响校验，别名用分号分隔，不能和别的条目重复。施行日期填将来的，会另存一版：现行的照旧校验，到那天自动换成新的；已经施行的可以留空。下面的示例不是法规内容。',

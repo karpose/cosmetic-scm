@@ -68,12 +68,19 @@ public class PurchaseService {
     private final com.cosmetic.scm.settlement.SupplierStatementLineRepository statementLines;
     private final com.cosmetic.scm.master.RegulatoryService regulatory;
     private final com.cosmetic.scm.sourcing.SupplierPriceService supplierPrices;
+    private final com.cosmetic.scm.approvedlist.ApprovedSources approvedSources;
 
+    /** makerName：要哪家企业生产的，选填；没填、名录里只有一家时用那一家。 */
     public record PoLineReq(@NotNull Long itemId, @NotNull @Positive @Qty BigDecimal qty,
                             @Positive(message = "单价要大于 0") @jakarta.validation.constraints.Digits(integer = 14, fraction = 4, message = "单价最多 14 位整数、4 位小数") BigDecimal unitPrice,
-                            @jakarta.validation.constraints.DecimalMin(value = "0", message = "税率不能为负") @jakarta.validation.constraints.DecimalMax(value = "100", message = "税率不能超过 100") @jakarta.validation.constraints.Digits(integer = 3, fraction = 2, message = "税率最多 2 位小数") BigDecimal taxRate) {
+                            @jakarta.validation.constraints.DecimalMin(value = "0", message = "税率不能为负") @jakarta.validation.constraints.DecimalMax(value = "100", message = "税率不能超过 100") @jakarta.validation.constraints.Digits(integer = 3, fraction = 2, message = "税率最多 2 位小数") BigDecimal taxRate,
+                            @Size(max = 100, message = "生产企业名称最多 100 字") String makerName) {
         public PoLineReq(Long itemId, BigDecimal qty) {
-            this(itemId, qty, null, null);
+            this(itemId, qty, null, null, null);
+        }
+
+        public PoLineReq(Long itemId, BigDecimal qty, BigDecimal unitPrice, BigDecimal taxRate) {
+            this(itemId, qty, unitPrice, taxRate, null);
         }
     }
 
@@ -93,12 +100,17 @@ public class PurchaseService {
         }
     }
 
+    /** makerName：包装标签上的生产企业。没填的收进待检，放行前由质量部门补登。 */
     public record ReceiveLineReq(@NotNull Long poLineId,
                                  @NotNull @Positive @Qty BigDecimal qty,
                                  @NotBlank(message = "请填写供应商批号") @Size(max = 60) String extBatchNo,
                                  LocalDate mfgDate,
                                  LocalDate expDate,
-                                 @NotNull Long warehouseId) {
+                                 @NotNull Long warehouseId,
+                                 @Size(max = 100, message = "生产企业名称最多 100 字") String makerName) {
+        public ReceiveLineReq(Long poLineId, BigDecimal qty, String extBatchNo, LocalDate mfgDate, LocalDate expDate, Long warehouseId) {
+            this(poLineId, qty, extBatchNo, mfgDate, expDate, warehouseId, null);
+        }
     }
 
     /** shipmentId：按哪张送货通知收的货，选填。 */
@@ -113,7 +125,7 @@ public class PurchaseService {
 
     public record PoLineView(Long id, int lineNo, Long itemId, String itemCode, String itemName, String itemType,
                              String unit, Integer shelfMonths, BigDecimal qty, BigDecimal receivedQty,
-                             BigDecimal remaining, BigDecimal unitPrice, BigDecimal taxRate) {
+                             BigDecimal remaining, BigDecimal unitPrice, BigDecimal taxRate, String makerName) {
     }
 
     public record PoView(Long id, String poNo, Long supplierId, String supplierName, LocalDate orderDate,
@@ -317,6 +329,8 @@ public class PurchaseService {
                 throw new BizException(item.getName() + " 在同一采购单中重复，请合并为一行");
             }
         }
+        var listed = approvedSources.ofSuppliers(List.of(supplier.getId()));
+        List<String> notListed = requireOrderable(supplier, req.lines(), listed);
 
         PurchaseOrder po = new PurchaseOrder();
         po.setPoNo(docNo.next("PO", today));
@@ -336,6 +350,7 @@ public class PurchaseService {
             line.setItemId(l.itemId());
             line.setQty(l.qty());
             line.setReceivedQty(BigDecimal.ZERO);
+            line.setMakerName(listed.makerFor(supplier.getId(), l.itemId(), l.makerName()));
             var contract = supplierPrices.effectivePrice(supplier.getId(), l.itemId(), today).orElse(null);
             BigDecimal resolvedPrice = l.unitPrice() != null ? l.unitPrice() : (contract == null ? null : contract.getUnitPrice());
             BigDecimal resolvedRate = l.taxRate() != null ? l.taxRate()
@@ -348,11 +363,29 @@ public class PurchaseService {
                 deviations.add(item.getName() + " 协议价 " + plain(contract.getUnitPrice()) + "，下单价 " + plain(l.unitPrice()));
             }
         }
-        audit.log("新建采购单", po.getPoNo(), supplier.getName() + "，" + req.lines().size() + " 行");
+        audit.log("新建采购单", po.getPoNo(), supplier.getName() + "，" + req.lines().size() + " 行"
+                + (notListed.isEmpty() ? "" : "。下单时提醒：" + String.join("；", notListed)));
         if (!deviations.isEmpty()) {
             audit.logMoney("采购单偏离协议价", po.getPoNo(), supplier.getName() + "：" + String.join("；", deviations));
         }
         return get(po.getId());
+    }
+
+    /** 核对合格物料供应商名录，返回只提醒的说明。移出名录的一律不能下单，其他没列入的看采购规则。 */
+    private List<String> requireOrderable(Partner supplier, List<PoLineReq> reqLines, com.cosmetic.scm.approvedlist.ApprovedSources.Checker listed) {
+        boolean required = approvedSources.required();
+        List<String> out = new ArrayList<>();
+        for (PoLineReq l : reqLines) {
+            var state = listed.order(supplier.getId(), l.itemId(), l.makerName());
+            String text = listed.text(state, supplier.getName(), lookup.item(l.itemId()).getName(), supplier.getId(), l.itemId(), l.makerName());
+            if (com.cosmetic.scm.domain.rules.ApprovedSourceRule.blocksOrder(state, required)) {
+                throw new BizException(text + "，不能下单。请在“质量体系 → 合格名录”登记并由质量安全负责人签批");
+            }
+            if (text != null) {
+                out.add(text);
+            }
+        }
+        return out;
     }
 
     /** 结束采购单：没收过货的取消，收过一部分的关闭（余量不再收，也不再算在途）。 */
@@ -395,6 +428,8 @@ public class PurchaseService {
         Map<Long, PoLine> lineMap = lines.findByPoIdOrderByLineNo(poId).stream()
                 .collect(Collectors.toMap(PoLine::getId, l -> l));
         List<String> made = new ArrayList<>();
+        List<Received> received = new ArrayList<>();
+        var listed = approvedSources.ofSuppliers(List.of(po.getSupplierId()));
         for (ReceiveLineReq r : req.lines()) {
             PoLine line = lineMap.get(r.poLineId());
             if (line == null) {
@@ -427,6 +462,10 @@ public class PurchaseService {
             if (shipment != null) {
                 b.setPoShipmentId(shipment.getId());
             }
+            // 没填的留空，不能拿采购单上的顶替：要登记的是包装标签上实际的生产企业
+            b.setMakerName(r.makerName() == null || r.makerName().isBlank() ? null
+                    : listed.makerFor(po.getSupplierId(), item.getId(), r.makerName()));
+            received.add(new Received(item, b.getMakerName(), line.getMakerName()));
             inventory.change(b, wh.getId(), r.qty(), TxnType.RECEIPT, po.getPoNo());
             // COA 只适用于通知上申报的批号，批号有差异时仍按实物收货。
             PoShipmentLine sl = shipmentLineMap.get(r.poLineId());
@@ -452,7 +491,8 @@ public class PurchaseService {
         if (allDone) {
             settleShipments(poId, ShipmentStatus.CLOSED);
         }
-        List<String> warnings = receiptWarnings(po, req.lines().stream().map(r -> lookup.item(lineMap.get(r.poLineId()).getItemId())).distinct().toList());
+        List<String> warnings = receiptWarnings(po, received.stream().map(Received::item).distinct().toList());
+        warnings.addAll(sourceWarnings(po, received, listed));
         audit.log("采购收货", po.getPoNo(), "生成待检批次 " + String.join("、", made)
                 + (warnings.isEmpty() ? "" : "。收货时提醒：" + String.join("；", warnings)));
         return made;
@@ -463,8 +503,40 @@ public class PurchaseService {
     public List<String> receiptWarnings(Long poId) {
         PurchaseOrder po = orders.findById(poId).orElseThrow(() -> BizException.notFound("采购单"));
         Map<Long, Item> im = lookup.itemMap();
-        return receiptWarnings(po, lines.findByPoIdOrderByLineNo(poId).stream().filter(l -> l.remaining().signum() > 0)
-                .map(l -> im.get(l.getItemId())).toList());
+        List<PoLine> left = lines.findByPoIdOrderByLineNo(poId).stream().filter(l -> l.remaining().signum() > 0).toList();
+        List<String> out = receiptWarnings(po, left.stream().map(l -> im.get(l.getItemId())).toList());
+        // 还没收货，按采购单写的生产企业核对
+        var listed = approvedSources.ofSuppliers(List.of(po.getSupplierId()));
+        String supplier = lookup.partner(po.getSupplierId()).getName();
+        for (PoLine l : left) {
+            var state = listed.order(po.getSupplierId(), l.getItemId(), l.getMakerName());
+            String text = listed.text(state, supplier, im.get(l.getItemId()).getName(), po.getSupplierId(), l.getItemId(), l.getMakerName());
+            if (text != null) {
+                out.add(text);
+            }
+        }
+        return out;
+    }
+
+    /** 一行到货：登记的生产企业和采购单上写的。 */
+    private record Received(Item item, String maker, String ordered) {
+    }
+
+    private List<String> sourceWarnings(PurchaseOrder po, List<Received> received, com.cosmetic.scm.approvedlist.ApprovedSources.Checker listed) {
+        String supplier = lookup.partner(po.getSupplierId()).getName();
+        List<String> out = new ArrayList<>();
+        for (Received r : received) {
+            var state = listed.batch(po.getSupplierId(), r.item().getId(), r.maker());
+            String text = listed.text(state, supplier, r.item().getName(), po.getSupplierId(), r.item().getId(), r.maker());
+            if (text != null) {
+                out.add(text);
+            }
+            if (r.maker() != null && r.ordered() != null && !com.cosmetic.scm.domain.rules.ApprovedSourceRule.makerKey(r.maker())
+                    .equals(com.cosmetic.scm.domain.rules.ApprovedSourceRule.makerKey(r.ordered()))) {
+                out.add(r.item().getName() + " 实际由 " + r.maker() + " 生产，采购单写的是 " + r.ordered());
+            }
+        }
+        return out.stream().distinct().toList();
     }
 
     private List<String> receiptWarnings(PurchaseOrder po, List<Item> received) {
@@ -548,7 +620,7 @@ public class PurchaseService {
                     Item i = im.get(l.getItemId());
                     return new PoLineView(l.getId(), l.getLineNo(), i.getId(), i.getCode(), i.getName(),
                             i.getItemType().name(), i.getUnit(), i.getShelfMonths(), l.getQty(), l.getReceivedQty(),
-                            l.remaining(), showPrice ? l.getUnitPrice() : null, showPrice ? l.getTaxRate() : null);
+                            l.remaining(), showPrice ? l.getUnitPrice() : null, showPrice ? l.getTaxRate() : null, l.getMakerName());
                 }).toList();
         return new PoView(po.getId(), po.getPoNo(), po.getSupplierId(), s == null ? null : s.getName(),
                 po.getOrderDate(), po.getStatus(), po.getStatus().getLabel(), po.getCreatedBy(), po.getCreatedAt(), lv, po.getCloseReason(), po.getClosedBy(), po.getClosedAt(),

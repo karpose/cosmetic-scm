@@ -308,6 +308,8 @@ class SrmControlGapsTest {
         long s = suppliers.qualify(supplier());
         String code = "GAP-BAN" + ++seq;
         long m = ok(send("admin", post("/api/items"), item(code, false))).get("id").asLong();
+        long entry = ok(send("purchase1", post("/api/approved-materials/suppliers/" + s), Map.of("itemId", m, "makerName", "甲厂", "qualityReq", "符合内控标准", "basis", "审核合格"))).get("id").asLong();
+        ok(send("qso1", post("/api/approved-materials/approve"), Map.of("entries", List.of(Map.of("supplierId", s, "id", entry)), "password", PWD)));
         JsonNode po = ok(order(s, m, "10", "10"));
         String warnings = "/api/purchase-orders/" + po.get("id").asLong() + "/receipt-warnings";
         assertThat(ok(send("purchase1", get(warnings), null))).isEmpty();

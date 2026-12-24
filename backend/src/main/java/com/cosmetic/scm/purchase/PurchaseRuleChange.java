@@ -23,6 +23,8 @@ public class PurchaseRuleChange {
     public static final String CONDITIONAL = "CONDITIONAL";
     /** 采购改价免签额度，含金额。 */
     public static final String RAISE_FREE = "RAISE_FREE";
+    /** 没列入名录的来源能不能下单和放行。 */
+    public static final String LISTED_SOURCE = "LISTED_SOURCE";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

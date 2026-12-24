@@ -75,4 +75,7 @@ public class Batch {
 
     /** 收货时从送货通知带入的供方 COA 报告编号。 */
     private String coaNo;
+
+    /** 实际生产这批物料的企业，收货时按包装标签登记。成品批次看 partnerId，V88 以前收的为空。 */
+    private String makerName;
 }

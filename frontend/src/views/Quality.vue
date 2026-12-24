@@ -93,6 +93,16 @@
         <el-table-column label="批号" width="150"><template #default="{ row }"><BatchNo :no="row.batchNo" /></template></el-table-column>
         <el-table-column prop="itemName" label="物料" min-width="130" />
         <el-table-column label="供应商 / 来料批号" min-width="190"><template #default="{ row }">{{ row.partnerName }} <span class="mono muted small">{{ row.extBatchNo }}</span></template></el-table-column>
+        <el-table-column label="生产企业" min-width="170">
+          <template #default="{ row }">
+            <template v-if="sources[row.id]">
+              {{ row.makerName || '—' }}
+              <el-button v-if="canMaker" text size="small" type="primary" :aria-label="`${row.makerName ? '更正' : '登记'} ${row.batchNo} 的生产企业`" @click="openMaker(row)">{{ row.makerName ? '更正' : '登记' }}</el-button>
+              <div v-if="sources[row.id].text" class="small" :class="sources[row.id].blocked ? 'late' : 'warn-text'">{{ sources[row.id].stateLabel }}</div>
+            </template>
+            <span v-else class="muted">—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="数量" width="110" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.qtyIn) }} {{ row.unit }}</span></template></el-table-column>
         <el-table-column label="生产 → 有效期" width="200"><template #default="{ row }"><span class="mono small">{{ fmtDate(row.mfgDate) }} → {{ fmtDate(row.expDate) }}</span></template></el-table-column>
         <el-table-column label="" width="110" fixed="right">
@@ -163,6 +173,8 @@
       <el-descriptions v-if="qc.batch" :column="1" size="small" border>
         <el-descriptions-item label="物料">{{ qc.batch.itemName }}（{{ qc.batch.itemCode }}）</el-descriptions-item>
         <el-descriptions-item label="供应商">{{ qc.batch.partnerName }} · 来料批号 {{ qc.batch.extBatchNo || '—' }}</el-descriptions-item>
+        <el-descriptions-item v-if="qcSource" label="生产企业">{{ qcSource.makerName || '没有登记' }}
+          <el-button v-if="canMaker" text size="small" type="primary" @click="openMaker(qc.batch)">{{ qcSource.makerName ? '更正生产企业' : '登记生产企业' }}</el-button></el-descriptions-item>
         <el-descriptions-item label="数量">{{ fmtQty(qc.batch.qtyIn) }} {{ qc.batch.unit }}</el-descriptions-item>
       </el-descriptions>
       <InspectionPanel v-if="qc.batch" :batch-id="qc.batch.id" :batch-no="qc.batch.batchNo" :can-record="canQc" :can-void="canRelease" @loaded="onQcPanel" @saved="qc.attKey++" />
@@ -180,6 +192,7 @@
                       title="供应商 COA / 检验报告" empty-text="还没有上传 COA 或检验报告" />
       <el-form label-position="top" style="margin-top:12px" @submit.prevent>
         <el-alert v-if="qc.batch?.itemType !== 'FG' && supplierNote && qc.decision === 'RELEASED'" type="warning" :closable="false" show-icon :title="supplierNote" style="margin-bottom:12px" />
+        <el-alert v-if="qcSource?.text && qc.decision === 'RELEASED'" :type="qcSource.blocked ? 'error' : 'warning'" :closable="false" show-icon :title="qcSource.text + (qcSource.blocked ? '，不能放行（可以拒收）' : '，请核对后再放行')" style="margin-bottom:12px" />
         <el-form-item label="结论">
           <el-radio-group id="qc-decision" v-model="qc.decision">
             <el-radio v-if="!qc.frozen" value="RELEASED">合格，放行</el-radio>
@@ -192,7 +205,21 @@
       </el-form>
       <template #footer>
         <el-button @click="qc.visible = false">取消</el-button>
-        <el-button type="primary" :loading="qc.saving" :disabled="!qc.panel || qc.artwork === undefined || (qc.decision === 'RELEASED' && (!!qc.panel.blocker || artworkBlocks))" @click="submitQc">签批</el-button>
+        <el-button type="primary" :loading="qc.saving" :disabled="!qc.panel || qc.artwork === undefined || (qc.decision === 'RELEASED' && (!!qc.panel.blocker || artworkBlocks || qcSource?.blocked))" @click="submitQc">签批</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 登记物料的生产企业 -->
+    <el-dialog v-model="mk.visible" :title="`登记生产企业：${mk.batch?.batchNo || ''}`" width="460px">
+      <p class="muted small" style="margin-top:0">{{ mk.batch?.itemName }}，{{ mk.batch?.partnerName }} 供货。按包装标签上的生产企业填写，放行后不能再改。</p>
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="生产企业"><el-input id="mk-maker" v-model="mk.makerName" maxlength="100" list="mk-makers" @keydown.enter.prevent="submitMaker" /></el-form-item>
+      </el-form>
+      <datalist id="mk-makers"><option v-for="m in mk.makers" :key="m" :value="m" /></datalist>
+      <p v-if="mk.makers.length" class="muted small">名录内的是 {{ mk.makers.join('、') }}</p>
+      <template #footer>
+        <el-button @click="mk.visible = false">取消</el-button>
+        <el-button type="primary" :loading="mk.saving" @click="submitMaker">保存生产企业</el-button>
       </template>
     </el-dialog>
 
@@ -326,6 +353,30 @@ const supplierNote = computed(() => {
   if (!p || p.usable || p.kind !== 'SUPPLIER') return ''
   return p.qualified ? `${p.name} 的资质已过期，请核对后再放行` : `${p.name} 已不在合格供应商名录内，请核对后再放行`
 })
+// 待检批次的来源和合格物料供应商名录的核对结果，按批次 id
+const sources = ref({})
+const qcSource = computed(() => sources.value[qc.batch?.id])
+const canMaker = computed(() => auth.hasAny('WAREHOUSE', 'QA', 'QSO'))
+const mk = reactive({ visible: false, saving: false, batch: null, makerName: '', makers: [] })
+function openMaker(batch) {
+  const s = sources.value[batch.id]
+  Object.assign(mk, { visible: true, saving: false, batch, makerName: s.makerName || '', makers: s.makers })
+}
+async function submitMaker() {
+  if (mk.saving) return
+  if (!mk.makerName.trim()) return ElMessage.warning('请填写生产企业名称')
+  mk.saving = true
+  try {
+    const v = await http.post(`/approved-materials/batches/${mk.batch.id}/maker`, { makerName: mk.makerName })
+    sources.value = { ...sources.value, [v.batchId]: v }
+    const row = q.quarantine.find((b) => b.id === v.batchId)
+    if (row) row.makerName = v.makerName
+    ElMessage.success(v.text ? `已登记。${v.text}` : '已登记，来源在合格名录内')
+    mk.visible = false
+  } finally {
+    mk.saving = false
+  }
+}
 // 包材有已批准的设计稿时要确认印刷内容，供应商收货的还要有这家供应商的签样；设计稿读完之前不能签批
 const artworkBlocks = computed(() => !!qc.artwork && (qc.artwork.stale || !qc.artworkConfirmed || (qc.proofRequired && !qc.proof)))
 const artworkReq = latestOnly()
@@ -373,11 +424,13 @@ async function refreshReview(dialog) {
 async function load() {
   loading.value = true
   try {
-    const [queueData, sum, ncrData] = await Promise.all([
+    const [queueData, sum, ncrData, sourceData] = await Promise.all([
       http.get('/quality/queue'),
       http.get('/quality/summary'),
-      http.get('/quality/ncr-dispositions')
+      http.get('/quality/ncr-dispositions'),
+      http.get('/approved-materials/quarantine')
     ])
+    sources.value = Object.fromEntries(sourceData.map((s) => [s.batchId, s]))
     Object.assign(q, queueData)
     summary.value = sum
     ncr.value = ncrData
@@ -470,5 +523,6 @@ onMounted(load)
 .proof-line { flex-basis: 100%; }
 .proof-line .late { color: var(--el-color-danger); }
 .warn-text { color: var(--el-color-warning); }
+.late { color: var(--el-color-danger); }
 .artwork-check { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 12px; padding: 8px 12px; border-radius: 12px; background: var(--lg-tint); }
 </style>
