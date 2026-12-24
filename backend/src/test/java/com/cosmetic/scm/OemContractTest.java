@@ -93,6 +93,7 @@ class OemContractTest {
         m.put("rmSupply", rm);
         m.put("pkSupply", pk);
         m.put("productIds", products);
+        m.put("recordKeeper", "BRAND");
         return m;
     }
 

@@ -51,6 +51,13 @@ public class RecallController {
         return recalls.addReport(id, req);
     }
 
+    /** 受托厂没在门户确认停产的，登记线下通知。 */
+    @PostMapping("/{id}/stop-orders/{moId}/notice")
+    @PreAuthorize("hasAnyRole('QA','QSO')")
+    public RecallView registerStopNotice(@PathVariable Long id, @PathVariable Long moId, @Valid @RequestBody RecallService.StopNoticeReq req) {
+        return recalls.registerStopNotice(id, moId, req);
+    }
+
     @PostMapping("/{id}/lift-stop")
     @PreAuthorize("hasRole('QSO')")
     public RecallView liftStop(@PathVariable Long id, @Valid @RequestBody RecallService.LiftReq req) {

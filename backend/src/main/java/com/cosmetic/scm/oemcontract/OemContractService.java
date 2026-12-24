@@ -72,8 +72,9 @@ public class OemContractService {
     public static final int ORDER_LOOKBACK_DAYS = 90;
 
     /**
-     * 签批时要逐项确认合同里写了的约定事项。按检查要点第 8 项（委托事项、期限、质量安全责任、物料采购、检验、放行）、
-     * 第 9 项（监督）、第 18 项（受托方保存的记录和调阅）、第 24 项（召回时停止生产）整理，是默认清单，要质量部确认。
+     * 签批时要逐项确认合同里写了的约定事项。按检查要点第 8 项（委托事项、期限、质量安全责任、按法规和注册备案资料的技术要求生产、
+     * 物料采购、进货查验、检验、贮存与运输、放行）、第 9 项（监督）、第 18 项（受托方保存的记录和调阅）、第 24 项（召回时停止生产）整理，
+     * 是默认清单，要质量部确认。STANDARDS、INCOMING、LOGISTICS 是 V91 加的，以前签批的合同由质量安全负责人补充确认。
      */
     public static final Map<String, String> CLAUSES = new LinkedHashMap<>();
 
@@ -81,8 +82,11 @@ public class OemContractService {
         CLAUSES.put("SCOPE", "委托生产的产品和委托事项");
         CLAUSES.put("TERM", "委托期限");
         CLAUSES.put("QUALITY", "双方的质量安全责任");
+        CLAUSES.put("STANDARDS", "受托方按法律法规、强制性国家标准、技术规范和注册备案资料载明的技术要求组织生产");
         CLAUSES.put("PROCUREMENT", "物料采购分工和物料验收标准");
+        CLAUSES.put("INCOMING", "物料进货查验和查验记录的保存");
         CLAUSES.put("INSPECTION", "物料检验和产品出厂检验");
+        CLAUSES.put("LOGISTICS", "物料和产品的贮存与运输");
         CLAUSES.put("RELEASE", "受托方出厂放行、委托方上市放行");
         CLAUSES.put("SUPERVISION", "委托方对生产活动的监督和审核");
         CLAUSES.put("RECORDS", "生产质量记录的保存和委托方调阅");
@@ -120,7 +124,14 @@ public class OemContractService {
                           @NotNull(message = "请选择原料由谁采购") ContractSupply rmSupply,
                           @NotNull(message = "请选择包材由谁采购") ContractSupply pkSupply,
                           @NotEmpty(message = "请至少选一个委托生产的成品") @Size(max = 300, message = "一份合同最多 300 个成品") List<Long> productIds,
-                          @Size(max = 500, message = "其他约定最多 500 个字") String otherTerms) {
+                          @Size(max = 500, message = "其他约定最多 500 个字") String otherTerms,
+                          com.cosmetic.scm.domain.RecordKeeper recordKeeper) {
+    }
+
+    /** 签批以后补充确认：原合同里其实写了的，或另签了补充协议的。note 写明依据在哪里。 */
+    public record SupplementReq(List<String> checked, com.cosmetic.scm.domain.RecordKeeper recordKeeper,
+                                @NotBlank(message = "请写明依据，如补充协议编号或原合同第几条") @Size(max = 300, message = "说明最多 300 个字") String note,
+                                @NotBlank(message = "请输入签批密码") String password) {
     }
 
     public record ApproveReq(List<String> checked, @NotBlank(message = "请输入签批密码") String password) {
@@ -136,6 +147,7 @@ public class OemContractService {
      * state：DRAFT 草稿、PENDING 待签批、NOT_STARTED 未开始、IN_EFFECT 执行中、EXPIRED 已到期、TERMINATED 已终止、VOID 已作废。
      * expiringSoon：执行中、30 天内到期且没有续签（同一受托厂另有到期更晚的生效合同覆盖全部成品算续签）。
      * mismatches：合同约定的物料采购分工和成品现行 BOM 的供料方式不一致的地方。hasFile：有没有上传合同扫描件。
+     * missingClauses、keeperMissing：已签批、还没结束的合同里没确认的约定事项，和没登记的进货查验记录保存方，由质量安全负责人补充确认。
      * licenseGaps：合同里的眼部护肤类、儿童护肤类成品，受托厂许可项目没有标注相应生产条件的（每个成品一句）。
      */
     public record ContractView(Long id, String contractNo, String extNo, Long factoryId, String factoryCode, String factoryName, String title,
@@ -144,14 +156,15 @@ public class OemContractService {
                                List<String> checked, ContractStatus status, String statusLabel, String state, String stateLabel, Long daysLeft,
                                boolean expiringSoon, List<String> mismatches, List<String> licenseGaps, boolean hasFile, String rejectNote, String createdBy, LocalDateTime createdAt,
                                String submittedBy, LocalDateTime submittedAt, String approvedBy, LocalDateTime approvedAt, String terminatedBy,
-                               LocalDateTime terminatedAt, String endReason) {
+                               LocalDateTime terminatedAt, String endReason, com.cosmetic.scm.domain.RecordKeeper recordKeeper, String recordKeeperLabel,
+                               List<Option> missingClauses, boolean keeperMissing, String supplementNote, String supplementBy, LocalDateTime supplementAt) {
     }
 
     public record Option(String code, String label) {
     }
 
     /** requireForOrder：是否已打开“没有合同不能下委托单”。 */
-    public record Overview(List<ContractView> contracts, List<Option> clauses, List<Option> supplies, boolean requireForOrder) {
+    public record Overview(List<ContractView> contracts, List<Option> clauses, List<Option> supplies, List<Option> recordKeepers, boolean requireForOrder) {
     }
 
     /** 一张委托单下单时有没有合同依据。 */
@@ -182,7 +195,8 @@ public class OemContractService {
     public Overview overview() {
         return new Overview(views(contracts.findTop300ByOrderByIdDesc()),
                 CLAUSES.entrySet().stream().map(e -> new Option(e.getKey(), e.getValue())).toList(),
-                Arrays.stream(ContractSupply.values()).map(s -> new Option(s.name(), s.getLabel())).toList(), requireForOrder);
+                Arrays.stream(ContractSupply.values()).map(s -> new Option(s.name(), s.getLabel())).toList(),
+                Arrays.stream(com.cosmetic.scm.domain.RecordKeeper.values()).map(k -> new Option(k.name(), k.getLabel())).toList(), requireForOrder);
     }
 
     /** 全部合同，导出用。 */
@@ -200,6 +214,13 @@ public class OemContractService {
     @Transactional(readOnly = true)
     public List<ContractView> expiringSoon() {
         return views(contracts.findByStatusInOrderById(List.of(ContractStatus.ACTIVE))).stream().filter(ContractView::expiringSoon).toList();
+    }
+
+    /** 执行中和未开始的合同里，约定事项还没确认全的（总览待办）。 */
+    @Transactional(readOnly = true)
+    public List<ContractView> incompleteTerms() {
+        return views(contracts.findByStatusInOrderById(List.of(ContractStatus.ACTIVE))).stream()
+                .filter(c -> !c.missingClauses().isEmpty() || c.keeperMissing()).toList();
     }
 
     /** 还没完成的委托单和最近 90 天下的委托单，下单时有没有合同依据。 */
@@ -312,6 +333,7 @@ public class OemContractService {
         OemContract c = lock(id);
         require(c, ContractStatus.DRAFT, "提交签批");
         com.cosmetic.scm.oemsupervision.OemStops.requireNone(oemChanges, lookup.partner(c.getFactoryId()), "提交委托生产合同");
+        requireKeeper(c, "请先在合同里选好再提交");
         c.setStatus(ContractStatus.PENDING);
         c.setSubmittedBy(currentUser.usernameOrSystem());
         c.setSubmittedAt(time.now());
@@ -339,6 +361,7 @@ public class OemContractService {
         if (!missing.isEmpty()) {
             throw new BizException("合同里的约定事项没有全部确认：" + String.join("、", missing) + "。合同没有写明的，请退回补签补充协议");
         }
+        requireKeeper(c, "请退回补上");
         if (!attachments.existsByOwnerTypeAndOwnerId(OwnerType.OEM_CONTRACT, c.getId())) {
             throw new BizException("还没有上传合同扫描件，不能签批");
         }
@@ -356,6 +379,43 @@ public class OemContractService {
         c.setApprovedAt(time.now());
         contracts.save(c);
         audit.log("签批委托生产合同", c.getContractNo(), f.getName() + "，" + c.getValidFrom() + " 至 " + c.getValidTo() + "，约定事项全部确认");
+        return views(List.of(c)).get(0);
+    }
+
+    /**
+     * 已签批的合同补充确认约定事项和记录保存方。V91 以前签批的合同没有新增的几项，由质量安全负责人对照原合同或补充协议确认；
+     * 只能加，不能去掉已确认的。和签批一样不能是登记人或提交人。
+     */
+    @LocksFirst
+    @Transactional
+    public ContractView supplement(Long id, SupplementReq req) {
+        OemContract c = lock(id);
+        require(c, ContractStatus.ACTIVE, "补充确认");
+        AppUser signer = signature.verify(req.password());
+        if (signer.getUsername().equals(c.getCreatedBy()) || signer.getUsername().equals(c.getSubmittedBy())) {
+            throw new BizException("补充确认的人不能是合同的登记人或提交人");
+        }
+        Set<String> checked = req.checked() == null ? Set.of() : new HashSet<>(req.checked());
+        List<String> missing = OemContractTerms.missingClauses(c);
+        List<String> added = missing.stream().filter(checked::contains).toList();
+        boolean keeper = req.recordKeeper() != null && req.recordKeeper() != c.getRecordKeeper() && OemContractTerms.brandSupplies(c);
+        if (added.isEmpty() && !keeper) {
+            throw new BizException("没有新确认的约定事项，请勾选补充协议或原合同里写明的事项");
+        }
+        List<String> detail = new ArrayList<>();
+        if (!added.isEmpty()) {
+            detail.add("补充确认：" + added.stream().map(CLAUSES::get).collect(Collectors.joining("、")));
+            c.setClauses(CLAUSES.keySet().stream().filter(k -> !missing.contains(k) || added.contains(k)).collect(Collectors.joining(",")));
+        }
+        if (keeper) {
+            detail.add("物料进货查验记录：" + (c.getRecordKeeper() == null ? "未登记" : c.getRecordKeeper().getLabel()) + " → " + req.recordKeeper().getLabel());
+            c.setRecordKeeper(req.recordKeeper());
+        }
+        c.setSupplementNote(req.note().trim());
+        c.setSupplementBy(signer.getUsername());
+        c.setSupplementAt(time.now());
+        contracts.save(c);
+        audit.log("补充确认委托生产合同约定", c.getContractNo(), lookup.partner(c.getFactoryId()).getName() + "，" + String.join("；", detail), c.getSupplementNote());
         return views(List.of(c)).get(0);
     }
 
@@ -435,6 +495,13 @@ public class OemContractService {
         }
     }
 
+    /** 委托方提供物料的，要约定进货查验等记录由谁保存（检查要点第 18 项）。 */
+    private static void requireKeeper(OemContract c, String advice) {
+        if (OemContractTerms.keeperMissing(c)) {
+            throw new BizException("合同 " + c.getContractNo() + " 有委托方提供的物料，还没有登记物料进货查验记录由谁保存，" + advice);
+        }
+    }
+
     private static void apply(OemContract c, SaveReq req) {
         c.setFactoryId(req.factoryId());
         c.setTitle(req.title().trim());
@@ -445,13 +512,16 @@ public class OemContractService {
         c.setRmSupply(req.rmSupply());
         c.setPkSupply(req.pkSupply());
         c.setOtherTerms(blankToNull(req.otherTerms()));
+        // 物料全部由受托方采购的，不涉及这一项
+        c.setRecordKeeper(OemContractTerms.brandSupplies(c) ? req.recordKeeper() : null);
     }
 
     private String describe(OemContract c, Partner f, List<Long> ids) {
         Map<Long, Item> im = lookup.itemMap();
         return f.getName() + "，" + c.getTitle() + (c.getExtNo() == null ? "" : "（" + c.getExtNo() + "）") + "，" + c.getSignedOn() + " 签订，"
                 + c.getValidFrom() + " 至 " + c.getValidTo() + "，成品：" + ids.stream().map(im::get).filter(Objects::nonNull).map(Item::getCode)
-                .collect(Collectors.joining("、")) + "，原料" + c.getRmSupply().getLabel() + "，包材" + c.getPkSupply().getLabel();
+                .collect(Collectors.joining("、")) + "，原料" + c.getRmSupply().getLabel() + "，包材" + c.getPkSupply().getLabel()
+                + (c.getRecordKeeper() == null ? "" : "，物料进货查验记录" + c.getRecordKeeper().getLabel());
     }
 
     /** 每个缺标注的成品一句：“眼霜（眼部护肤类）”。 */
@@ -539,13 +609,16 @@ public class OemContractService {
             List<String> checked = c.getClauses() == null || c.getClauses().isBlank() ? List.of() : List.of(c.getClauses().split(","));
             Partner f = pm.get(c.getFactoryId());
             boolean live = c.getStatus() != ContractStatus.VOID && c.getStatus() != ContractStatus.TERMINATED && !"EXPIRED".equals(state);
+            boolean signedLive = live && c.getStatus() == ContractStatus.ACTIVE;
             List<String> gaps = live && f != null ? licenseGaps(f, refs.stream().map(ProductRef::id).toList(), im) : List.of();
             return new ContractView(c.getId(), c.getContractNo(), c.getExtNo(), c.getFactoryId(), f == null ? null : f.getCode(), f == null ? null : f.getName(),
                     c.getTitle(), c.getSignedOn(), c.getValidFrom(), c.getValidTo(), c.getRmSupply(), c.getRmSupply().getLabel(), c.getPkSupply(),
                     c.getPkSupply().getLabel(), refs, refs.stream().map(ProductRef::name).collect(Collectors.joining("、")), c.getOtherTerms(), checked,
                     c.getStatus(), c.getStatus().getLabel(), state, stateLabel(state), daysLeft, expiring, mismatches, gaps, withFile.contains(c.getId()),
                     c.getRejectNote(), c.getCreatedBy(), c.getCreatedAt(), c.getSubmittedBy(), c.getSubmittedAt(), c.getApprovedBy(), c.getApprovedAt(),
-                    c.getTerminatedBy(), c.getTerminatedAt(), c.getEndReason());
+                    c.getTerminatedBy(), c.getTerminatedAt(), c.getEndReason(), c.getRecordKeeper(), c.getRecordKeeper() == null ? null : c.getRecordKeeper().getLabel(),
+                    signedLive ? OemContractTerms.missingClauses(c).stream().map(k -> new Option(k, CLAUSES.get(k))).toList() : List.of(),
+                    signedLive && OemContractTerms.keeperMissing(c), c.getSupplementNote(), c.getSupplementBy(), c.getSupplementAt());
         }).toList();
     }
 

@@ -23,6 +23,7 @@ public class OemContractTodoProvider implements TodoProvider {
     private static final Map<String, Set<Role>> ROUTES = Map.ofEntries(
             Map.entry("OEM_CONTRACT_APPROVE", Set.of(Role.QSO)),
             Map.entry("OEM_CONTRACT_EXPIRING", Set.of(Role.PURCHASE, Role.PRODUCTION, Role.QSO)),
+            Map.entry("OEM_CONTRACT_TERMS", Set.of(Role.QSO)),
             Map.entry("OEM_CONTRACT_MISSING", Set.of(Role.PRODUCTION, Role.PURCHASE, Role.QSO)),
             Map.entry("OEM_LICENSE_SCOPE", Set.of(Role.PRODUCTION, Role.PURCHASE, Role.QSO)));
 
@@ -39,6 +40,15 @@ public class OemContractTodoProvider implements TodoProvider {
         for (com.cosmetic.scm.oemcontract.OemContractService.ContractView c : oemContracts.expiringSoon()) {
             todos.add(new Todo("OEM_CONTRACT_EXPIRING", "委托生产合同快到期", "warn", c.factoryName(), c.contractNo(),
                     c.validTo() + " 到期，覆盖 " + c.productNames() + "，请续签", "/oem-contracts"));
+        }
+        // V91 以前签批的合同缺新增的几项约定，由质量安全负责人对照原合同或补充协议确认
+        for (com.cosmetic.scm.oemcontract.OemContractService.ContractView c : oemContracts.incompleteTerms()) {
+            List<String> gaps = new ArrayList<>(c.missingClauses().stream().map(OemContractService.Option::label).toList());
+            if (c.keeperMissing()) {
+                gaps.add("物料进货查验记录由谁保存");
+            }
+            todos.add(new Todo("OEM_CONTRACT_TERMS", "委托生产合同约定事项没确认全", "warn", c.factoryName(), c.contractNo(),
+                    "还没确认：" + String.join("、", gaps) + "。请对照原合同或补充协议补充确认", "/oem-contracts"));
         }
         for (com.cosmetic.scm.oemcontract.OemContractService.OrderCheck o : oemContracts.uncoveredOpenOrders()) {
             todos.add(new Todo("OEM_CONTRACT_MISSING", "委托单没有委托生产合同", "warn", o.fgName(), o.moNo(),

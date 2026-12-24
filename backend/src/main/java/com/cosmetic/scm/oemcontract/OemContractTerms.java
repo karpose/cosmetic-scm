@@ -55,6 +55,21 @@ public final class OemContractTerms {
         return ids.isEmpty() ? List.of() : contracts.lockSharedByIdIn(ids);
     }
 
+    /** 已签批的合同还没确认的约定事项（V91 以前签批的缺新增的几项）。返回清单里的代码。 */
+    public static List<String> missingClauses(OemContract c) {
+        List<String> has = c.getClauses() == null || c.getClauses().isBlank() ? List.of() : List.of(c.getClauses().split(","));
+        return OemContractService.CLAUSES.keySet().stream().filter(k -> !has.contains(k)).toList();
+    }
+
+    /** 委托方提供物料、合同却没登记进货查验记录由谁保存。 */
+    public static boolean keeperMissing(OemContract c) {
+        return brandSupplies(c) && c.getRecordKeeper() == null;
+    }
+
+    static boolean brandSupplies(OemContract c) {
+        return c.getRmSupply() != com.cosmetic.scm.domain.ContractSupply.OEM || c.getPkSupply() != com.cosmetic.scm.domain.ContractSupply.OEM;
+    }
+
     /** 在 at 这一刻覆盖“受托厂 + 成品”的合同。只查期限内的几行。 */
     public static Optional<Term> covering(OemContractRepository contracts, OemContractProductRepository products, Long factoryId, Long fgItemId,
                                           LocalDateTime at) {

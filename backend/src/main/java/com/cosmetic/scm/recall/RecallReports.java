@@ -37,7 +37,9 @@ public class RecallReports {
             String stop = !r.stopProduction() ? "否" : r.stopActive() ? "停产中"
                     : r.stopLiftedAt() != null ? "已解除（" + r.stopLiftedAt().toLocalDate() + " " + r.stopLiftedBy() + "：" + r.stopLiftReason() + "）" : "召回关闭后结束";
             String acks = r.stopOrders().stream().filter(RecallService.StopOrderView::oem)
-                    .map(o -> o.moNo() + " " + o.factoryName() + (o.ackedAt() == null ? " 未确认" : " " + o.ackedAt().toLocalDate() + " 确认"))
+                    .map(o -> o.moNo() + " " + o.factoryName() + (o.ackedAt() == null ? " 未确认"
+                            : o.notifiedAt() != null ? " " + o.notifiedAt().toLocalDate() + " " + o.methodLabel() + "通知 " + o.receiver()
+                            : " " + o.ackedAt().toLocalDate() + " 门户确认"))
                     .collect(Collectors.joining("；"));
             String reported = r.reports().stream().map(x -> x.kindLabel() + " " + x.reportDate() + " " + x.authority()
                     + (x.reportRef() == null ? "" : "（" + x.reportRef() + "）")).collect(Collectors.joining("；"));

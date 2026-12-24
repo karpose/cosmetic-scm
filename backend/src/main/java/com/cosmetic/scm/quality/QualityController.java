@@ -60,6 +60,12 @@ public class QualityController {
         return quality.factoryProblems(id);
     }
 
+    /** 放行弹窗里可以选作出厂检验报告的文件。 */
+    @GetMapping("/batches/{id}/report-files")
+    public QualityService.ReportFiles reportFiles(@PathVariable Long id) {
+        return quality.reportFiles(id);
+    }
+
     @PostMapping("/batches/{id}/material-decision")
     @PreAuthorize("hasAnyRole('QA','QSO')")
     public BatchView materialDecision(@PathVariable Long id, @Valid @RequestBody MaterialDecisionReq req) {

@@ -9,6 +9,9 @@ spring:
       ddl-auto: validate   # 测试时校验实体与 Flyway 表结构一致
 
 scm:
+  oem:
+    # 多数用例不测出厂检验报告文件，由 ReleaseEvidenceTest 打开单独测
+    require-report-file-for-release: false
   cache:
     ttl-seconds: 0
   demo-data: true

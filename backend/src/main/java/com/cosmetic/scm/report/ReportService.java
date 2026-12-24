@@ -681,8 +681,10 @@ public class ReportService {
     private Table supplierAudits() {
         List<List<Object>> rows = new ArrayList<>();
         audits.listAll().forEach(a -> rows.add(row(a.auditNo(), a.partnerName(), a.auditDate(), a.auditTypeLabel(), a.score(), a.resultLabel(), a.findings(),
-                a.auditor(), a.nextAuditDate(), a.signedBy())));
-        return new Table("供应商审核", List.of("编号", "单位", "审核日期", "类型", "得分", "结论", "发现的问题", "审核员", "下次审核", "签批人"), rows);
+                a.auditor(), a.nextAuditDate(), a.signedBy(), a.systemResultLabel(), a.systemNote(), a.capacityResultLabel(), a.capacityNote(),
+                a.licenseNo(), a.licenseExpiry())));
+        return new Table("供应商审核", List.of("编号", "单位", "审核日期", "类型", "得分", "结论", "发现的问题", "审核员", "下次审核", "签批人",
+                "质量管理体系运行", "体系评估情况", "实际生产能力", "产能评估情况", "审核时的生产许可证", "许可证有效期至"), rows);
     }
 
     private Table partnerComplianceReport() {
@@ -898,9 +900,9 @@ public class ReportService {
         List<List<Object>> rows = new ArrayList<>();
         quality.listAllDecisions().forEach(d -> rows.add(row(
                 d.batchNo(), d.itemName(), d.stageLabel(), d.decisionLabel(), d.reportNo(),
-                d.signedByName(), d.signedAt(), d.retainQty(), d.retainLocation(), d.retainUntil(), d.note())));
+                d.signedByName(), d.signedAt(), d.retainQty(), d.retainLocation(), d.retainUntil(), d.note(), String.join("、", d.reportFiles()))));
         return new Table("质量检验与上市放行签批台账", List.of("批号", "物料/成品", "放行环节", "签批结论", "检验报告号",
-                "签批人", "签批时间", "留样数量", "留样地点", "留样保存至", "签批说明"), rows);
+                "签批人", "签批时间", "留样数量", "留样地点", "留样保存至", "签批说明", "出厂检验报告文件"), rows);
     }
 
     private Table ncrDispositionReport() {

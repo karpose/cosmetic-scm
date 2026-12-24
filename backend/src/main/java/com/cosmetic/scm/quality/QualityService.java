@@ -100,6 +100,10 @@ public class QualityService {
     private final AuditService audit;
     private final TimeProvider time;
     private final com.cosmetic.scm.oemsupervision.OemChangeRepository oemChanges;
+    private final com.cosmetic.scm.attachment.AttachmentRepository attachments;
+    private final ReleaseFileRepository releaseFiles;
+    @org.springframework.beans.factory.annotation.Value("${scm.oem.require-report-file-for-release:true}")
+    private boolean requireReportFile;
 
     /** artworkConfirmed：包材有已批准的设计稿时，确认印刷内容与它一致。 */
     public record MaterialDecisionReq(@NotNull Decision decision,
@@ -121,12 +125,13 @@ public class QualityService {
                              @Min(0) Integer retainQty,
                              @Size(max = 100) String retainLocation,
                              @NotBlank(message = "请输入签批密码") String password,
-                             Long retainSiteId, Long retainWarehouseId, @Size(max = 300) String labelNote) {
+                             Long retainSiteId, Long retainWarehouseId, @Size(max = 300) String labelNote,
+                             @Size(max = 20, message = "出厂检验报告最多选 20 个文件") List<Long> reportFileIds) {
 
         /** 不选留样地点：只登记了一个在用地点时用它，没有登记地点时留空。 */
         public ReleaseReq(Decision decision, String reportNo, String note, boolean oemReleaseReviewed, boolean inspectionPassed,
                           boolean recordsComplete, boolean consistentWithFiling, Integer retainQty, String retainLocation, String password) {
-            this(decision, reportNo, note, oemReleaseReviewed, inspectionPassed, recordsComplete, consistentWithFiling, retainQty, retainLocation, password, null, null, null);
+            this(decision, reportNo, note, oemReleaseReviewed, inspectionPassed, recordsComplete, consistentWithFiling, retainQty, retainLocation, password, null, null, null, null);
         }
     }
 
@@ -142,7 +147,15 @@ public class QualityService {
     public record DecisionView(Long id, Long batchId, String batchNo, String itemName, QcStage stage, String stageLabel,
                                Decision decision, String decisionLabel, String reportNo, String note, String checklist,
                                Integer retainQty, Long retainWarehouseId, String retainLocation, LocalDate retainUntil,
-                               String signedByName, LocalDateTime signedAt, String factoryNote) {
+                               String signedByName, LocalDateTime signedAt, String factoryNote, List<String> reportFiles) {
+    }
+
+    /** 放行弹窗里可以选作出厂检验报告的文件。source：传到成品批次还是委托单上的。 */
+    public record ReportFile(Long id, String fileName, String source, String note, String uploadedBy, LocalDateTime uploadedAt) {
+    }
+
+    /** required：委托生产的批次不选文件不能放行。 */
+    public record ReportFiles(boolean oem, boolean required, List<ReportFile> files) {
     }
 
     public record QueueView(List<BatchView> quarantine, List<BatchView> pendingRelease, List<BatchView> frozen,
@@ -375,6 +388,11 @@ public class QualityService {
             factory = factoryTests.forBatches(List.of(b)).get(b.getId());
             d.setFactoryTestStatus(factory.status().name());
         }
+        // 出厂检验报告文件（检查要点第 13 项）：记下质量安全负责人看的是哪几份，附件只增不删
+        List<com.cosmetic.scm.attachment.Attachment> files = req.decision() == Decision.RELEASED ? chosenReports(b, req.reportFileIds()) : List.of();
+        if (oem && req.decision() == Decision.RELEASED) {
+            d.setReportFileCount(files.size());
+        }
         // 生产方现在的问题只提醒不拦：货已经做出来了，由质量安全负责人判断，结果留在放行记录里
         List<String> factoryProblems = req.decision() == Decision.RELEASED ? factoryProblems(b) : List.of();
         if (!factoryProblems.isEmpty()) {
@@ -431,6 +449,9 @@ public class QualityService {
             if (req.reportNo() == null || req.reportNo().isBlank()) {
                 throw new BizException("请填写出厂检验报告编号");
             }
+            if (oem && requireReportFile && files.isEmpty()) {
+                throw new BizException("委托生产的批次要先看出厂检验报告文件才能上市放行。请在放行弹窗里选受托厂上传的报告，还没有的先上传扫描件");
+            }
             if (req.retainQty() == null || req.retainQty() <= 0 || req.retainLocation() == null || req.retainLocation().isBlank()) {
                 throw new BizException("请登记留样数量和留样地点（每批出厂产品均应留样）");
             }
@@ -474,10 +495,23 @@ public class QualityService {
         }
         batches.save(b);
         decisions.save(d);
+        for (var a : files) {
+            ReleaseFile f = new ReleaseFile();
+            f.setDecisionId(d.getId());
+            f.setAttachmentId(a.getId());
+            f.setFileName(a.getFileName());
+            f.setSha256(a.getSha256());
+            releaseFiles.save(f);
+        }
         String detail = item.getName() + (d.getReportNo() == null ? "" : "，报告 " + d.getReportNo())
                 + (d.getRetainQty() == null ? "" : "，留样 " + d.getRetainQty() + " 件存于 " + (site == null ? "" : site.getName() + " ") + d.getRetainLocation()
                 + "，扣减仓库 " + retainWarehouse.getName() + "，保存至 " + d.getRetainUntil());
         if (oem) detail += "，受托厂质量安全负责人审核 " + review.status() + "（" + review.description() + "）";
+        if (!files.isEmpty()) {
+            detail += "，出厂检验报告文件：" + files.stream().map(com.cosmetic.scm.attachment.Attachment::getFileName).collect(Collectors.joining("、"));
+        } else if (oem && req.decision() == Decision.RELEASED) {
+            detail += "，没有选出厂检验报告文件";
+        }
         if (label != null) {
             detail += "，标签生产企业核对 " + label.status() + (d.getLabelNote() == null ? "" : "（人工核对：" + d.getLabelNote() + "）");
         }
@@ -502,6 +536,41 @@ public class QualityService {
         if (requireLabelCheck && label.status() != LabelMakerRule.Status.OK && (note == null || note.isBlank())) {
             throw new BizException(label.description() + "，请对照实物核对标签上的生产企业，写明人工核对说明后再放行");
         }
+    }
+
+    /** 可以选作出厂检验报告的文件：成品批次上的和它的生产单上的，新的在前。 */
+    @Transactional(readOnly = true)
+    public ReportFiles reportFiles(Long batchId) {
+        Batch b = batches.findById(batchId).orElseThrow(() -> BizException.notFound("批次"));
+        var mo = orderOf(b);
+        boolean oem = mo.filter(m -> m.getMoType() == com.cosmetic.scm.domain.MoType.OEM).isPresent();
+        return new ReportFiles(oem, oem && requireReportFile, candidateReports(b).stream().map(a -> new ReportFile(a.getId(), a.getFileName(),
+                a.getOwnerType() == com.cosmetic.scm.domain.OwnerType.BATCH ? "成品批次" : (oem ? "委托单 " : "生产单 ") + b.getSourceNo(),
+                a.getNote(), a.getUploadedBy(), a.getUploadedAt())).toList());
+    }
+
+    private java.util.Optional<com.cosmetic.scm.production.MfgOrder> orderOf(Batch b) {
+        return b.getSourceType() == SourceType.MO ? mfgOrders.findByMoNo(b.getSourceNo()) : java.util.Optional.empty();
+    }
+
+    private List<com.cosmetic.scm.attachment.Attachment> candidateReports(Batch b) {
+        List<com.cosmetic.scm.attachment.Attachment> list = new ArrayList<>(
+                attachments.findByOwnerTypeAndOwnerIdOrderByIdDesc(com.cosmetic.scm.domain.OwnerType.BATCH, b.getId()));
+        orderOf(b).ifPresent(m -> list.addAll(attachments.findByOwnerTypeAndOwnerIdOrderByIdDesc(com.cosmetic.scm.domain.OwnerType.MFG_ORDER, m.getId())));
+        list.sort(java.util.Comparator.comparing(com.cosmetic.scm.attachment.Attachment::getId).reversed());
+        return list;
+    }
+
+    private List<com.cosmetic.scm.attachment.Attachment> chosenReports(Batch b, List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        var chosen = new java.util.HashSet<>(ids);
+        List<com.cosmetic.scm.attachment.Attachment> files = candidateReports(b).stream().filter(a -> chosen.contains(a.getId())).toList();
+        if (files.size() != chosen.size()) {
+            throw new BizException("选的出厂检验报告不在批次 " + b.getBatchNo() + " 或它的生产单上，请刷新后重新选择");
+        }
+        return files;
     }
 
     /** 做这批成品的生产方现在有什么问题，放行弹窗用。期初导入的批次没有。 */
@@ -617,13 +686,15 @@ public class QualityService {
         Map<Long, Batch> bm = batches.findAllById(list.stream().map(QualityDecision::getBatchId).distinct().toList())
                 .stream().collect(Collectors.toMap(Batch::getId, Function.identity()));
         Map<Long, Item> im = lookup.itemMap();
+        Map<Long, List<String>> files = releaseFiles.findByDecisionIdInOrderById(list.stream().map(QualityDecision::getId).toList()).stream()
+                .collect(Collectors.groupingBy(ReleaseFile::getDecisionId, Collectors.mapping(ReleaseFile::getFileName, Collectors.toList())));
         return list.stream().map(d -> {
             Batch b = bm.get(d.getBatchId());
             Item i = im.get(b.getItemId());
             return new DecisionView(d.getId(), b.getId(), b.getBatchNo(), i.getName(), d.getStage(), d.getStage().getLabel(),
                     d.getDecision(), d.getDecision().getLabel(), d.getReportNo(), d.getNote(), d.getChecklist(),
                     d.getRetainQty(), d.getRetainWarehouseId(), d.getRetainLocation(), d.getRetainUntil(), d.getSignedByName(), d.getSignedAt(),
-                    d.getFactoryNote());
+                    d.getFactoryNote(), files.getOrDefault(d.getId(), List.of()));
         }).toList();
     }
 }

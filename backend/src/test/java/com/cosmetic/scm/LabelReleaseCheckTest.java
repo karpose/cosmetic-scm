@@ -101,7 +101,7 @@ abstract class LabelReleaseFixture {
 
     BatchView release(String labelNote) {
         BatchView b = pending();
-        return quality.marketRelease(b.id(), new QualityService.ReleaseReq(Decision.RELEASED, "QC-TEST", "已核对", true, true, true, true, 6, "A-1", PWD, null, null, labelNote),
+        return quality.marketRelease(b.id(), new QualityService.ReleaseReq(Decision.RELEASED, "QC-TEST", "已核对", true, true, true, true, 6, "A-1", PWD, null, null, labelNote, null),
                 users.findByUsername("qso1").orElseThrow());
     }
 
