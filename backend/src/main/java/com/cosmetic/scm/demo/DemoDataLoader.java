@@ -395,6 +395,27 @@ public class DemoDataLoader implements ApplicationRunner {
             sampleFile("qa1", com.cosmetic.scm.domain.OwnerType.COMPLIANCE_DOC, doc.id(), "精华液" + type.getLabel() + "（示例）.txt");
             as("qso1", () -> complianceService.approve(doc.id(), new com.cosmetic.scm.plm.ComplianceService.ApproveReq(DEMO_PASSWORD)));
         }
+        // 检验报告和功效依据：精华液宣称保湿，都已签批、摘要已公布；面霜登记了保湿和修护，还缺报告。机构和编号是示例，不是真实报告
+        as("qa1", () -> { complianceService.saveClaims(serum.getId(), new com.cosmetic.scm.plm.ComplianceService.ClaimsReq(List.of(
+                new com.cosmetic.scm.plm.ComplianceService.ClaimReq(com.cosmetic.scm.domain.EfficacyClaim.MOISTURIZING, null, false, false)))); return null; });
+        as("qa1", () -> { complianceService.saveClaims(cream.getId(), new com.cosmetic.scm.plm.ComplianceService.ClaimsReq(List.of(
+                new com.cosmetic.scm.plm.ComplianceService.ClaimReq(com.cosmetic.scm.domain.EfficacyClaim.MOISTURIZING, null, false, false),
+                new com.cosmetic.scm.plm.ComplianceService.ClaimReq(com.cosmetic.scm.domain.EfficacyClaim.REPAIRING, null, false, false)))); return null; });
+        var testReport = as("qa1", () -> complianceService.create(new com.cosmetic.scm.plm.ComplianceService.CreateReq(serum.getId(), com.cosmetic.scm.domain.ComplianceDocType.TEST_REPORT, null,
+                "精华液备案检验（示例）", null, "示例检验机构", t.minusDays(40), null, new com.cosmetic.scm.plm.EvidenceLines.EvidenceReq(a3.id(), "SAMPLE-01（示例）", List.of(
+                new com.cosmetic.scm.plm.EvidenceLines.TestReq(com.cosmetic.scm.domain.TestCategory.MICRO_CHEM, com.cosmetic.scm.domain.TestOutcome.PASS, com.cosmetic.scm.domain.LabKind.REGISTERED,
+                        "示例检验机构", "WL-示例-001", t.minusDays(40), null, "菌落总数、汞、铅、砷、镉等（示例）"),
+                new com.cosmetic.scm.plm.EvidenceLines.TestReq(com.cosmetic.scm.domain.TestCategory.TOXICOLOGY, com.cosmetic.scm.domain.TestOutcome.WAIVED, null,
+                        null, null, null, com.cosmetic.scm.domain.WaiverBasis.GENERAL_ASSESSED, "受托厂有生产许可证，安全评估结论为安全（示例）")), null, null, null))));
+        var efficacy = as("qa1", () -> complianceService.create(new com.cosmetic.scm.plm.ComplianceService.CreateReq(serum.getId(), com.cosmetic.scm.domain.ComplianceDocType.EFFICACY, null,
+                "精华液保湿功效评价（示例）", null, "示例评价机构", t.minusDays(35), null, new com.cosmetic.scm.plm.EvidenceLines.EvidenceReq(null, null, null, List.of(
+                new com.cosmetic.scm.plm.EvidenceLines.EvalReq(com.cosmetic.scm.domain.EfficacyClaim.MOISTURIZING, List.of(com.cosmetic.scm.domain.EvalMethod.HUMAN), com.cosmetic.scm.domain.LabKind.OTHER,
+                        "示例评价机构", com.cosmetic.scm.domain.MethodSource.OTHER_CN, "GX-示例-001", "使用后皮肤水分含量提高（示例）")), null, null))));
+        for (var doc : List.of(testReport, efficacy)) {
+            sampleFile("qa1", com.cosmetic.scm.domain.OwnerType.COMPLIANCE_DOC, doc.id(), doc.title() + ".txt");
+            as("qso1", () -> complianceService.approve(doc.id(), new com.cosmetic.scm.plm.ComplianceService.ApproveReq(DEMO_PASSWORD)));
+        }
+        as("qa1", () -> complianceService.publishSummary(efficacy.id(), new com.cosmetic.scm.plm.ComplianceService.SummaryReq(t.minusDays(30), "备案平台产品页（示例）")));
         // 稳定性：精华液长期试验进行到 3 个月，6 个月的还没到；面霜加速试验 1 个月的快到期了。样品是示例，不是真实结果
         var stabilityTests = List.of(new com.cosmetic.scm.plm.StabilityService.TestReq("外观", null, null, null, "无分层、无变色（示例）"),
                 new com.cosmetic.scm.plm.StabilityService.TestReq("pH", null, new BigDecimal("5"), new BigDecimal("7"), "（示例）"));

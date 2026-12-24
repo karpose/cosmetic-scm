@@ -1843,6 +1843,90 @@ test('合规资料：登记、上传、QSO 签批；全成分表；导入和停�
   await expect(rule).toContainText('已停用')
 })
 
+test('检验报告和功效依据：登记宣称、检验报告、功效依据，QSO 签批，登记摘要公布', async ({ page }) => {
+  test.setTimeout(240_000)
+  const pick = async (scope, label, option) => {
+    const box = page.getByRole('combobox', { name: label, exact: true })
+    await scope.locator('.el-select').filter({ has: box }).click()
+    await page.getByRole('option', { name: option, exact: true }).filter({ visible: true }).click()
+  }
+  await login(page, 'qa1')
+  await page.goto('/compliance?tab=evidence')
+  // 示例：精华液都齐，面霜宣称保湿、修护但没有资料
+  const products = page.locator('.el-table').first()
+  await expect(products.locator('.el-table__row').filter({ hasText: 'FG-SER-001' })).not.toContainText('缺')
+  const row = products.locator('.el-table__row').filter({ hasText: 'FG-CRM-002' })
+  await expect(row).toContainText('没有登记报告')
+
+  await row.getByRole('button', { name: '登记宣称 FG-CRM-002' }).click()
+  const cl = dialog(page, '登记宣称的功效：')
+  await expect(cl.getByText('必须做人体功效评价试验')).toBeVisible()
+  await cl.locator('.el-tag').filter({ hasText: '修护' }).getByRole('button', { name: '关闭此标签' }).click()
+  await cl.getByRole('button', { name: '保存宣称' }).click()
+  await toast(page, '宣称已保存')
+  await expect(row).not.toContainText('必须做人体功效评价试验')
+
+  // 检验报告：微生物与理化有报告，毒理学免于提交
+  await row.getByRole('button', { name: '登记检验报告 FG-CRM-002' }).click()
+  const tr = dialog(page, '登记检验报告：')
+  await pick(tr, '微生物与理化检验的结果', '合格')
+  await pick(tr, '微生物与理化检验由谁做的', '化妆品注册和备案检验机构')
+  await tr.getByRole('textbox', { name: '微生物与理化检验的检验机构' }).fill('示例检测中心')
+  await tr.getByRole('textbox', { name: '微生物与理化检验的报告编号' }).fill('E2E-MC-1')
+  await tr.getByRole('combobox', { name: '微生物与理化检验的报告日期' }).fill(new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' }))
+  await page.keyboard.press('Enter')
+  await pick(tr, '毒理学试验的结果', '免于提交')
+  await pick(tr, '毒理学试验免于提交的依据', '普通化妆品：生产企业都有质量管理体系资质，安全评估能充分确认安全')
+  await tr.getByRole('textbox', { name: '毒理学试验为什么符合条件' }).fill('生产企业有质量管理体系资质证书')
+  await tr.locator('.el-select').filter({ has: page.getByRole('combobox', { name: '受检样品的生产企业' }) }).click()
+  await page.getByRole('option').filter({ hasText: '禾川', visible: true }).click()
+  await tr.locator('#ev-lot').fill('E2E-LOT')
+  await tr.getByRole('button', { name: '保存资料' }).click()
+  await toast(page, '请上传报告文件')
+  const files = page.getByRole('dialog', { name: /报告文件：/ })
+  await files.locator('input[type=file]').setInputFiles(pdfFile('检验报告-E2E.pdf'))
+  await toast(page, '已上传 检验报告-E2E.pdf')
+  await files.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(row).toContainText('待签批')
+
+  // 功效依据
+  await row.getByRole('button', { name: '登记功效依据 FG-CRM-002' }).click()
+  const ef = dialog(page, '登记功效依据：')
+  await pick(ef, '保湿的评价方式', '实验室试验')
+  await page.keyboard.press('Escape')
+  await pick(ef, '保湿的方法来源', '其他国家标准、行业标准')
+  await pick(ef, '保湿由谁评价', '其他评价机构')
+  await ef.getByRole('textbox', { name: '保湿的评价机构' }).fill('示例功效实验室')
+  await ef.getByRole('textbox', { name: '保湿的结果和结论' }).fill('皮肤含水量提高，支持保湿宣称')
+  await ef.getByRole('button', { name: '保存资料' }).click()
+  await toast(page, '请上传报告文件')
+  await files.locator('input[type=file]').setInputFiles(pdfFile('功效报告-E2E.pdf'))
+  await toast(page, '已上传 功效报告-E2E.pdf')
+  await files.getByRole('button', { name: '关闭', exact: true }).click()
+
+  await login(page, 'qso1')
+  await page.goto('/compliance?tab=evidence')
+  const records = page.locator('.el-table').nth(1)
+  for (const text of ['E2E-MC-1', '示例功效实验室']) {
+    const doc = records.locator('.el-table__row').filter({ hasText: text })
+    await doc.getByRole('button', { name: '签批' }).click()
+    const ap = dialog(page, '签批：')
+    await expect(ap).toContainText(text)
+    await ap.locator('#cd-password').fill(DEMO)
+    await ap.getByRole('button', { name: '签批', exact: true }).click()
+    await toast(page, '已签批')
+    await expect(doc.getByRole('button', { name: '签批' })).toHaveCount(0)
+  }
+  await expect(row).toContainText('报告 E2E-MC-1')
+  const eff = records.locator('.el-table__row').filter({ hasText: '示例功效实验室' })
+  await eff.getByRole('button', { name: '登记摘要公布' }).click()
+  const sm = dialog(page, '登记摘要公布：')
+  await sm.locator('#cd-summary-ref').fill('备案平台产品页')
+  await sm.getByRole('button', { name: '登记摘要公布' }).click()
+  await toast(page, '摘要公布已登记')
+  await expect(eff).toContainText('备案平台产品页')
+})
+
 test('原料资料：复配原料登记组分、上传文件、QSO 签批，组分进全成分表；只读账号看不到', async ({ page }) => {
   test.setTimeout(180_000)
   await login(page, 'purchase1')
@@ -2276,8 +2360,8 @@ test('新品立项：申请、管理员批准、关联成品、记录试制；�
   await page.locator('.el-select-dropdown__item:visible').filter({ hasText: 'FG-SER-001' }).click()
   await dt.getByRole('button', { name: '关联成品' }).click()
   await toast(page, '已关联成品')
-  // 7 项检查逐项显示；精华液有生效配方，稳定性试验还没结论
-  await expect(dt.locator('.check-row')).toHaveCount(8)
+  // 检查逐项显示；精华液有生效配方，稳定性试验还没结论
+  await expect(dt.locator('.check-row')).toHaveCount(10)
   await expect(dt.locator('.check-row').filter({ hasText: '包材设计稿' }).getByText('未通过')).toBeVisible()
   await expect(dt.locator('.check-row').filter({ hasText: '生效配方' }).getByText('通过', { exact: true })).toBeVisible()
   await expect(dt.locator('.check-row').filter({ hasText: '稳定性依据' }).getByText('未通过')).toBeVisible()
@@ -3993,7 +4077,7 @@ test('无障碍：所有页面 axe 无违规，侧栏可以用键盘走', async 
   await page.evaluate(() => localStorage.clear())
   await audit('/login')
   await login(page, 'admin', 'Admin@123456')
-  const pages = ['/', '/analytics', '/planning', '/purchase', '/compliance', '/compliance?tab=materials', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
+  const pages = ['/', '/analytics', '/planning', '/purchase', '/compliance', '/compliance?tab=evidence', '/compliance?tab=materials', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
     '/dealer-orders', '/integration', '/trace', '/quality-events', '/quality-events?tab=staff', '/quality-events?tab=causeChecks', '/quality-events?tab=drills', '/qms', '/qms?tab=retainSites', '/serials', '/audit', '/master', '/formulas', '/golive', '/users', '/notifications']
   for (const p of pages) await audit(p)
   // 深色单独算一遍对比度，抽业务最常用的几页

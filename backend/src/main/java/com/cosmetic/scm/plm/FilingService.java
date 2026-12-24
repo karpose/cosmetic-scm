@@ -77,6 +77,7 @@ public class FilingService {
     private final TimeProvider time;
     private final CurrentUser currentUser;
     private final FilingContents contents;
+    private final ProductEvidence evidence;
     private final MfgOrderRepository orders;
 
     private static final Set<FilingStatus> OPEN = Arrays.stream(FilingStatus.values()).filter(FilingStatus::isOpen).collect(Collectors.toUnmodifiableSet());
@@ -436,7 +437,7 @@ public class FilingService {
         return views(filings.findByStatusOrderById(status));
     }
 
-    /** 审核参考：配方、合规资料、质量标准在系统里的状态。检验报告系统里没有结构化数据，看附件。 */
+    /** 审核参考：配方、合规资料、质量标准在系统里的状态。检验报告和功效依据按这条备案的配方版本、填报的生产企业判断。 */
     @Transactional(readOnly = true)
     public List<ReviewFact> facts(Long id) {
         ProductFiling f = filings.findById(id).orElseThrow(() -> BizException.notFound("备案记录"));
@@ -451,9 +452,10 @@ public class FilingService {
         var spec = specs.findFirstByItemIdAndStatus(fg.getId(), SpecStatus.EFFECTIVE);
         out.add(fact(FilingReviewItem.STANDARD, spec.isPresent(), spec.map(x -> "质量标准第 " + x.getVersionNo() + " 版生效").orElse("没有生效的质量标准")));
         out.add(doc(FilingReviewItem.LABEL, fg, v, ComplianceDocType.LABEL));
-        out.add(fact(FilingReviewItem.TEST_REPORT, false, "请看附件里的检验报告"));
+        ProductEvidence.Row ev = v == null ? null : evidence.forFiling(fg, v, f);
+        out.add(evidenceFact(FilingReviewItem.TEST_REPORT, ev, true, "检验报告都已签批"));
         out.add(doc(FilingReviewItem.SAFETY, fg, v, ComplianceDocType.SAFETY));
-        out.add(doc(FilingReviewItem.EFFICACY, fg, v, ComplianceDocType.EFFICACY));
+        out.add(evidenceFact(FilingReviewItem.EFFICACY, ev, false, "宣称的功效都有已签批的依据，或者免于评价"));
         return out;
     }
 
@@ -465,6 +467,11 @@ public class FilingService {
             case "STALE" -> "只有旧配方版本的";
             default -> "没有登记";
         });
+    }
+
+    private static ReviewFact evidenceFact(FilingReviewItem item, ProductEvidence.Row ev, boolean test, String good) {
+        String problem = ev == null ? "还没有配方" : ev.problem(test);
+        return fact(item, problem == null, problem == null ? good : problem);
     }
 
     private static ReviewFact fact(FilingReviewItem item, boolean ok, String detail) {

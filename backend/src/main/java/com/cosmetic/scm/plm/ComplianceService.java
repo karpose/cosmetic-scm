@@ -15,12 +15,15 @@ import com.cosmetic.scm.attachment.AttachmentRepository;
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.DocNoService;
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.ComplianceDocStatus;
 import com.cosmetic.scm.domain.ComplianceDocType;
+import com.cosmetic.scm.domain.EfficacyClaim;
 import com.cosmetic.scm.domain.FormulaStatus;
 import com.cosmetic.scm.domain.ItemType;
 import com.cosmetic.scm.domain.OwnerType;
+import com.cosmetic.scm.domain.rules.EvidenceRule;
 import com.cosmetic.scm.domain.rules.FormulaCompliance;
 import com.cosmetic.scm.master.BomLine;
 import com.cosmetic.scm.master.Item;
@@ -30,6 +33,7 @@ import com.cosmetic.scm.security.AppUser;
 import com.cosmetic.scm.security.CurrentUser;
 import com.cosmetic.scm.security.SignatureService;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -40,7 +44,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 产品合规资料：安全评估、功效宣称依据、标签，都对应配方版本。配方变了，旧版本的资料就要重新评估。
+ * 产品合规资料：安全评估、检验报告、功效宣称依据、标签，都对应配方版本。配方变了，旧版本的资料就要重新评估。
  * 登记后由质量安全负责人签批，不能是登记人。报告文件作为附件，系统不判断报告内容对不对。
  */
 @Service
@@ -54,6 +58,9 @@ public class ComplianceService {
     private final MasterService master;
     private final MasterLookup lookup;
     private final AttachmentRepository attachments;
+    private final EvidenceLines evidenceLines;
+    private final ProductClaimRepository claims;
+    private final com.cosmetic.scm.master.ItemRepository items;
     private final com.cosmetic.scm.master.RawMaterialCompositions compositions;
     private final SignatureService signature;
     private final DocNoService docNo;
@@ -64,7 +71,22 @@ public class ComplianceService {
     public record CreateReq(@NotNull(message = "请选择成品") Long fgItemId, @NotNull(message = "请选择资料类型") ComplianceDocType docType,
                             Long formulaVersionId, @NotBlank(message = "请填写标题") @Size(max = 120) String title,
                             @Size(max = 300) String claim, @NotBlank(message = "请填写评估人或出具机构") @Size(max = 100) String evaluator,
-                            @NotNull(message = "请选择日期") LocalDate docDate, @Size(max = 500) String note) {
+                            @NotNull(message = "请选择日期") LocalDate docDate, @Size(max = 500) String note,
+                            @Valid EvidenceLines.EvidenceReq evidence) {
+        /** 安全评估和标签没有逐项内容。 */
+        public CreateReq(Long fgItemId, ComplianceDocType docType, Long formulaVersionId, String title, String claim, String evaluator, LocalDate docDate, String note) {
+            this(fgItemId, docType, formulaVersionId, title, claim, evaluator, docDate, note, null);
+        }
+    }
+
+    /** physicalOnly：标签上写明仅具物理作用；hairOnly：作用部位只有头发。 */
+    public record ClaimReq(@NotNull(message = "请选择宣称的功效") EfficacyClaim claim, @Size(max = 200) String detail, boolean physicalOnly, boolean hairOnly) {
+    }
+
+    public record ClaimsReq(@Valid @NotNull(message = "请选择宣称的功效") @Size(min = 1, max = 40, message = "请选择宣称的功效") List<@NotNull ClaimReq> claims) {
+    }
+
+    public record SummaryReq(@NotNull(message = "请选择公布日期") LocalDate publishedOn, @NotBlank(message = "请写明公布在哪里，如备案平台的产品页") @Size(max = 200) String ref) {
     }
 
     public record ApproveReq(@NotBlank(message = "请输入签批密码") String password) {
@@ -75,7 +97,9 @@ public class ComplianceService {
 
     public record DocView(Long id, String docNo, Long fgItemId, String fgCode, String fgName, Long formulaVersionId, Integer versionNo, ComplianceDocType docType,
                           String docTypeLabel, String title, String claim, String evaluator, LocalDate docDate, String note, ComplianceDocStatus status, String statusLabel,
-                          String rejectNote, String voidReason, String signedBy, LocalDateTime signedAt, String createdBy, LocalDateTime createdAt) {
+                          String rejectNote, String voidReason, String signedBy, LocalDateTime signedAt, String createdBy, LocalDateTime createdAt,
+                          String factoryName, String sampleLot, List<EvidenceLines.TestView> tests, List<EvidenceLines.EvalView> evals,
+                          Long sharedFromId, String shareNote, LocalDate summaryDate, String summaryRef) {
     }
 
     /** 状态：OK 当前版本已签批；STALE 有旧版本的，配方变了要重新评估；PENDING 待签批；MISSING 没有。 */
@@ -170,27 +194,29 @@ public class ComplianceService {
         if (req.docDate().isAfter(time.today())) {
             throw new BizException("日期不能晚于今天");
         }
-        if (req.docType() == ComplianceDocType.EFFICACY && (req.claim() == null || req.claim().isBlank())) {
-            throw new BizException("功效宣称依据要写明宣称内容");
-        }
         // 默认对应当前生效版本；配方变更时可以先为草稿或待签批版本做评估
         FormulaVersion v = req.formulaVersionId() != null ? versions.findById(req.formulaVersionId()).filter(x -> x.getFgItemId().equals(fg.getId())).orElseThrow(() -> new BizException("配方版本不属于 " + fg.getName()))
                 : versions.findFirstByFgItemIdAndStatus(fg.getId(), FormulaStatus.EFFECTIVE).orElseThrow(() -> new BizException(fg.getName() + " 还没有生效配方，请先录入配方"));
         ComplianceDoc d = new ComplianceDoc();
-        d.setDocNo(docNo.next("CD", time.today()));
         d.setFgItemId(fg.getId());
         d.setFormulaVersionId(v.getId());
         d.setDocType(req.docType());
         d.setTitle(req.title().trim());
-        d.setClaim(req.claim() == null || req.claim().isBlank() ? null : req.claim().trim());
+        EvidenceLines.Lines lines = evidenceLines.prepare(d, fg, req.evidence());
+        // 逐项登记的宣称就是宣称内容，另写了的照写的
+        d.setClaim(req.claim() != null && !req.claim().isBlank() ? req.claim().trim() : lines.evals().isEmpty() ? null : cut(lines.describe()));
         d.setEvaluator(req.evaluator().trim());
         d.setDocDate(req.docDate());
         d.setNote(req.note() == null || req.note().isBlank() ? null : req.note().trim());
+        d.setDocNo(docNo.next("CD", time.today()));
         d.setStatus(ComplianceDocStatus.PENDING);
         d.setCreatedBy(currentUser.usernameOrSystem());
         d.setCreatedAt(time.now());
         docs.save(d);
-        audit.log("登记合规资料", d.getDocNo(), fg.getName() + " V" + v.getVersionNo() + "，" + req.docType().getLabel() + "：" + d.getTitle());
+        evidenceLines.save(d.getId(), lines);
+        String content = lines.describe();
+        audit.log("登记合规资料", d.getDocNo(), fg.getName() + " V" + v.getVersionNo() + "，" + req.docType().getLabel() + "：" + d.getTitle()
+                + (content.isEmpty() ? "" : "（" + content + "）") + (d.getSharedFromId() == null ? "" : "，共用 " + docs.findById(d.getSharedFromId()).orElseThrow().getDocNo()));
         return views(List.of(d)).get(0);
     }
 
@@ -205,6 +231,7 @@ public class ComplianceService {
         if (!attachments.existsByOwnerTypeAndOwnerId(OwnerType.COMPLIANCE_DOC, id)) {
             throw new BizException("还没有上传" + d.getDocType().getLabel() + "的文件，不能签批。请先在这份资料的附件里上传");
         }
+        evidenceLines.requireApprovable(d, lookup.item(d.getFgItemId()));
         d.setStatus(ComplianceDocStatus.APPROVED);
         d.setSignedBy(signer.getUsername());
         d.setSignedAt(time.now());
@@ -235,6 +262,80 @@ public class ComplianceService {
         d.setVoidReason(req.note().trim());
         docs.save(d);
         audit.log("作废合规资料", d.getDocNo(), d.getDocType().getLabel() + "：" + d.getTitle(), req.note().trim());
+        return views(List.of(d)).get(0);
+    }
+
+    /** 登记产品宣称哪些功效，整批换掉。先锁成品行，两个人同时改不会混在一起。 */
+    @LocksFirst
+    @Transactional
+    public void saveClaims(Long fgItemId, ClaimsReq req) {
+        Item fg = items.lockById(fgItemId).orElseThrow(() -> BizException.notFound("成品"));
+        if (fg.getItemType() != ItemType.FG) {
+            throw new BizException(fg.getName() + " 不是成品");
+        }
+        if (req.claims().stream().map(ClaimReq::claim).distinct().count() != req.claims().size()) {
+            throw new BizException("同一项功效只选一次");
+        }
+        String before = describe(claims.findByFgItemIdInOrderById(List.of(fgItemId)));
+        List<ProductClaim> rows = new ArrayList<>();
+        for (ClaimReq r : req.claims()) {
+            String name = r.claim().getLabel();
+            if (r.physicalOnly() && !EvidenceRule.PHYSICAL.contains(r.claim())) {
+                throw new BizException(name + "不适用“仅具物理作用”");
+            }
+            if (r.hairOnly() && !EvidenceRule.HAIR.contains(r.claim())) {
+                throw new BizException(name + "不适用“作用部位只有头发”");
+            }
+            if (EvidenceRule.NEEDS_DETAIL.contains(r.claim()) && (r.detail() == null || r.detail().isBlank())) {
+                throw new BizException("请写明" + name + "的具体内容");
+            }
+            ProductClaim c = new ProductClaim();
+            c.setFgItemId(fgItemId);
+            c.setClaim(r.claim());
+            c.setDetail(r.detail() == null || r.detail().isBlank() ? null : r.detail().trim());
+            c.setPhysicalOnly(r.physicalOnly());
+            c.setHairOnly(r.hairOnly());
+            c.setCreatedBy(currentUser.usernameOrSystem());
+            c.setCreatedAt(time.now());
+            rows.add(c);
+        }
+        String after = describe(rows);
+        if (after.equals(before)) {
+            return;
+        }
+        claims.deleteByFgItemId(fgItemId);
+        claims.saveAll(rows);
+        audit.log("登记产品宣称", fg.getCode(), (before.isEmpty() ? "" : before + " → ") + after);
+    }
+
+    /** 宣称内容那一列最长 300 字。 */
+    private static String cut(String s) {
+        return s.length() <= 300 ? s : s.substring(0, 299) + "…";
+    }
+
+    private static String describe(List<ProductClaim> list) {
+        return list.stream().map(c -> c.getClaim().getLabel() + (c.getDetail() == null ? "" : "（" + c.getDetail() + "）") + (c.isPhysicalOnly() ? "（仅物理作用）" : "")
+                + (c.isHairOnly() ? "（仅头发）" : "")).collect(Collectors.joining("、"));
+    }
+
+    /** 功效宣称依据的摘要在指定网站公布了，登记一下。录错的可以重新登记，审计里有以前的。 */
+    @LocksFirst
+    @Transactional
+    public DocView publishSummary(Long id, SummaryReq req) {
+        ComplianceDoc d = docs.lockById(id).orElseThrow(() -> BizException.notFound("合规资料"));
+        if (d.getDocType() != ComplianceDocType.EFFICACY) {
+            throw new BizException("只有功效宣称依据要公布摘要");
+        }
+        requireStatus(d, ComplianceDocStatus.APPROVED, "登记摘要公布");
+        if (req.publishedOn().isAfter(time.today())) {
+            throw new BizException("公布日期不能晚于今天");
+        }
+        String before = d.getSummaryDate() == null ? "" : d.getSummaryDate() + " " + d.getSummaryRef() + " → ";
+        d.setSummaryDate(req.publishedOn());
+        d.setSummaryRef(req.ref().trim());
+        d.setSummaryBy(currentUser.usernameOrSystem());
+        docs.save(d);
+        audit.log("登记功效依据摘要公布", d.getDocNo(), before + d.getSummaryDate() + " " + d.getSummaryRef());
         return views(List.of(d)).get(0);
     }
 
@@ -328,10 +429,17 @@ public class ComplianceService {
         Map<Long, Item> items = lookup.itemMap();
         Map<Long, Integer> versionNos = new HashMap<>();
         versions.findAllById(list.stream().map(ComplianceDoc::getFormulaVersionId).distinct().toList()).forEach(v -> versionNos.put(v.getId(), v.getVersionNo()));
+        List<Long> ids = list.stream().map(ComplianceDoc::getId).toList();
+        Map<Long, List<EvidenceLines.TestView>> tests = evidenceLines.testsOf(ids);
+        Map<Long, List<EvidenceLines.EvalView>> evals = evidenceLines.evalsOf(ids);
+        Map<Long, String> factories = evidenceLines.factoryNames(list);
+        boolean hidden = com.cosmetic.scm.security.FormulaAccess.hidden();
         return list.stream().map(d -> {
             Item i = items.get(d.getFgItemId());
             return new DocView(d.getId(), d.getDocNo(), d.getFgItemId(), i.getCode(), i.getName(), d.getFormulaVersionId(), versionNos.get(d.getFormulaVersionId()), d.getDocType(), d.getDocType().getLabel(),
-                    d.getTitle(), d.getClaim(), d.getEvaluator(), d.getDocDate(), d.getNote(), d.getStatus(), d.getStatus().getLabel(), d.getRejectNote(), d.getVoidReason(), d.getSignedBy(), d.getSignedAt(), d.getCreatedBy(), d.getCreatedAt());
+                    d.getTitle(), d.getClaim(), d.getEvaluator(), d.getDocDate(), d.getNote(), d.getStatus(), d.getStatus().getLabel(), d.getRejectNote(), d.getVoidReason(), d.getSignedBy(), d.getSignedAt(), d.getCreatedBy(), d.getCreatedAt(),
+                    factories.get(d.getFactoryId()), d.getSampleLot(), tests.getOrDefault(d.getId(), List.of()), evals.getOrDefault(d.getId(), List.of()),
+                    d.getSharedFromId(), hidden ? null : d.getShareNote(), d.getSummaryDate(), d.getSummaryRef());
         }).toList();
     }
 }

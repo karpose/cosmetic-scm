@@ -59,6 +59,7 @@ public class GoLiveService {
     private final com.cosmetic.scm.master.RegulatedSubstanceRepository regulated;
     private final com.cosmetic.scm.master.RegulatoryService regulatory;
     private final com.cosmetic.scm.plm.RawMaterialUsage rawMaterialUsage;
+    private final com.cosmetic.scm.plm.ProductEvidence productEvidence;
     private final ComplianceService complianceDocs;
     private final com.cosmetic.scm.plm.StabilityService stability;
     private final com.cosmetic.scm.quality.QualitySpecService qualitySpecs;
@@ -204,6 +205,9 @@ public class GoLiveService {
         long incomplete = products.stream().filter(p -> !p.complete()).count();
         c.add(incomplete == 0 ? new Check(g, "产品合规资料", "OK", products.isEmpty() ? "还没有配方，导入后再检查" : "安全评估和标签都已签批", "/compliance")
                 : new Check(g, "产品合规资料", "WARN", incomplete + " 个成品缺已签批的安全评估或标签", "/compliance"));
+        long noEvidence = productEvidence.all().stream().filter(r -> r.gaps() > 0).count();
+        c.add(noEvidence == 0 ? new Check(g, "检验报告和功效依据", "OK", products.isEmpty() ? "还没有配方，导入后再检查" : "都已登记并签批", "/compliance?tab=evidence")
+                : new Check(g, "检验报告和功效依据", "WARN", noEvidence + " 个成品缺已签批的检验报告、功效宣称评价，或还没登记宣称", "/compliance?tab=evidence"));
         java.util.Set<Long> withSpec = qualitySpecs.itemsWithSpec();
         c.add(withSpec.isEmpty() ? new Check(g, "质量标准", "WARN", "还没有生效的质量标准，现在放行只看检验报告编号。录入标准后，有标准的物料放行前要逐项录检验结果", "/specs")
                 : new Check(g, "质量标准", "OK", withSpec.size() + " 个物料有生效标准，放行前要逐项录检验结果；其余按检验报告编号放行", "/specs"));

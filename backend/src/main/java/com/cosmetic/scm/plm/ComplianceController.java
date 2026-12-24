@@ -18,6 +18,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -30,6 +31,7 @@ public class ComplianceController {
 
     private final ComplianceService compliance;
     private final com.cosmetic.scm.master.RegulatoryService regulatory;
+    private final ProductEvidence evidence;
 
     public record ComplianceSummary(long totalWithFormula, long completeCount, long incompleteCount, long staleCount,
                                     long pendingDocCount, long activeRuleCount, long violationCount, long gapCount,
@@ -58,6 +60,29 @@ public class ComplianceController {
     @GetMapping("/docs")
     public List<DocView> docs() {
         return compliance.list();
+    }
+
+    /** 每个成品的检验报告和功效依据齐不齐。 */
+    @GetMapping("/evidence")
+    public List<ProductEvidence.Row> evidence() {
+        return evidence.all();
+    }
+
+    @GetMapping("/evidence/options")
+    public EvidenceOptions evidenceOptions() {
+        return EvidenceOptions.ALL;
+    }
+
+    @PutMapping("/products/{fgItemId}/claims")
+    @PreAuthorize("hasAnyRole('MASTER_DATA','QA','QSO')")
+    public void saveClaims(@PathVariable Long fgItemId, @Valid @RequestBody ComplianceService.ClaimsReq req) {
+        compliance.saveClaims(fgItemId, req);
+    }
+
+    @PostMapping("/docs/{id}/summary")
+    @PreAuthorize("hasAnyRole('MASTER_DATA','QA','QSO')")
+    public DocView publishSummary(@PathVariable Long id, @Valid @RequestBody ComplianceService.SummaryReq req) {
+        return compliance.publishSummary(id, req);
     }
 
     @GetMapping("/products/{fgItemId}/ingredients")

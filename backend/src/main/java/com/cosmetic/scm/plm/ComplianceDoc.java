@@ -18,7 +18,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-/** 产品的一份合规资料（安全评估、功效宣称依据、标签），对应某个配方版本。报告文件作为附件。 */
+/** 产品的一份合规资料（安全评估、检验报告、功效宣称依据、标签），对应某个配方版本。报告文件作为附件。 */
 @Entity
 @Table(name = "compliance_doc")
 @Getter
@@ -50,6 +50,23 @@ public class ComplianceDoc {
     private LocalDate docDate;
 
     private String note;
+
+    /** 检验报告：受检样品的生产企业和批号。 */
+    private Long factoryId;
+
+    private String sampleLot;
+
+    /** 共用配方体系近似产品的报告：代表产品的那份资料，和近似、等效的说明。 */
+    private Long sharedFromId;
+
+    private String shareNote;
+
+    /** 功效宣称依据的摘要什么时候公布、在哪里。 */
+    private LocalDate summaryDate;
+
+    private String summaryRef;
+
+    private String summaryBy;
 
     @Enumerated(EnumType.STRING)
     private ComplianceDocStatus status;
