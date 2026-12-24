@@ -17,6 +17,15 @@ final class FilingSteps {
         return review(subject, password, List.of());
     }
 
+    /** 申请变更必须写明事项，配方变更的测试都用这一条。 */
+    static List<Map<String, Object>> formulaChange() {
+        return List.of(Map.of("item", "FORMULA", "detail", "调整原料用量"));
+    }
+
+    static List<com.cosmetic.scm.plm.FilingContents.ChangeReq> formulaChangeReq() {
+        return List.of(new com.cosmetic.scm.plm.FilingContents.ChangeReq(com.cosmetic.scm.domain.FilingChangeItem.FORMULA, "调整原料用量"));
+    }
+
     /** 指定的项目要整改，其余符合。 */
     static Map<String, Object> review(FilingReviewSubject subject, String password, List<FilingReviewItem> fix) {
         List<Map<String, Object>> items = Arrays.stream(FilingReviewItem.values()).filter(i -> i.getSubject() == subject)

@@ -96,7 +96,7 @@ class FilingReviewTest {
         long draft = ok(call(admin, "/api/plm/formulas/" + fg + "/draft", draftBody)).get("id").asLong();
 
         call(qa, "/api/plm/filings", Map.of("fgItemId", fg, "filingType", "GENERAL", "formulaVersionId", draft)).andExpect(status().isBadRequest());
-        JsonNode f = ok(call(qa, "/api/plm/filings", Map.of("fgItemId", fg, "filingType", "GENERAL", "formulaVersionId", draft, "applyKind", "CHANGE")));
+        JsonNode f = ok(call(qa, "/api/plm/filings", Map.of("fgItemId", fg, "filingType", "GENERAL", "formulaVersionId", draft, "applyKind", "CHANGE", "changes", FilingSteps.formulaChange())));
         assertThat(f.get("status").asText()).isEqualTo("REVIEWING");
         String url = "/api/plm/filings/" + f.get("id").asLong();
         assertThat(todos(qso)).contains("备案资料待审核");
@@ -141,7 +141,7 @@ class FilingReviewTest {
         ok(call(qa, url + "/complete", Map.of("filingNo", "备案FR-1", "filedDate", today)));
 
         // 自己送审的不能自己审
-        long mine = ok(call(qso, "/api/plm/filings", Map.of("fgItemId", fg, "filingType", "GENERAL", "applyKind", "CHANGE"))).get("id").asLong();
+        long mine = ok(call(qso, "/api/plm/filings", Map.of("fgItemId", fg, "filingType", "GENERAL", "applyKind", "CHANGE", "changes", FilingSteps.formulaChange()))).get("id").asLong();
         rejected(call(qso, "/api/plm/filings/" + mine + "/review", FilingSteps.allPass(FilingReviewSubject.FILING, PWD)), "审核人不能是");
         ok(call(qa, "/api/plm/filings/" + mine + "/withdraw", Map.of("reason", "测试撤回")));
 

@@ -358,7 +358,7 @@ class StabilityStudyFlowTest {
         }
         long draft = body(call(admin, "/api/plm/formulas/" + f + "/draft", Map.of("changeNote", "调整用量", "lines", List.of(line(m, "0.02")))).andExpect(status().isOk())).get("id").asLong();
         call(admin, "/api/plm/versions/" + draft + "/submit", Map.of()).andExpect(status().isOk());
-        long filing = body(call(qa, "/api/plm/filings", Map.of("fgItemId", f, "filingType", "GENERAL", "formulaVersionId", draft, "applyKind", "CHANGE")).andExpect(status().isOk())).get("id").asLong();
+        long filing = body(call(qa, "/api/plm/filings", Map.of("fgItemId", f, "filingType", "GENERAL", "formulaVersionId", draft, "applyKind", "CHANGE", "changes", FilingSteps.formulaChange())).andExpect(status().isOk())).get("id").asLong();
         plm.attach(com.cosmetic.scm.domain.OwnerType.PRODUCT_FILING, filing);
         call(qso, "/api/plm/filings/" + filing + "/review", FilingSteps.allPass(com.cosmetic.scm.domain.FilingReviewSubject.FILING, PWD)).andExpect(status().isOk());
         call(qa, "/api/plm/filings/" + filing + "/submit", Map.of("submittedDate", today.toString())).andExpect(status().isOk());

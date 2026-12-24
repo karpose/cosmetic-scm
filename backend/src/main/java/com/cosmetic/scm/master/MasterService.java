@@ -160,6 +160,10 @@ public class MasterService {
         if (filingChanged && !filings.findByFgItemIdAndStatusOrderByIdDesc(id, FilingStatus.FILED).isEmpty()) {
             throw new BizException(item.getName() + " 的备案编号由备案记录决定，修改请到“配方与备案 → 备案登记”登记新的备案");
         }
+        // 注销以后不能靠改编号恢复，要重新办理
+        if (filingChanged && !filings.findByFgItemIdAndStatusOrderByIdDesc(id, FilingStatus.CANCELLED).isEmpty()) {
+            throw new BizException(item.getName() + " 的注册备案已经注销，重新办理请到“配方与备案 → 备案登记”");
+        }
         Map<String, Object> before = itemFields(item);
         applyItem(item, req);
         if (filingChanged) {

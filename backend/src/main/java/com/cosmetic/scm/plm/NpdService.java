@@ -333,7 +333,7 @@ public class NpdService {
         out.add(new Check("关联成品", true, fg.getCode() + " " + fg.getName(), "/master"));
         Optional<FormulaVersion> eff = versions.findFirstByFgItemIdAndStatus(fgId, FormulaStatus.EFFECTIVE);
         out.add(new Check("生效配方", eff.isPresent(), eff.map(v -> "V" + v.getVersionNo()).orElse("还没有生效的配方"), "/formulas"));
-        Optional<ProductFiling> filing = filings.findByFgItemIdAndStatusOrderByIdDesc(fgId, FilingStatus.FILED).stream().findFirst();
+        Optional<ProductFiling> filing = ProductRegistrations.current(filings.findByFgItemIdAndStatusOrderByIdDesc(fgId, FilingStatus.FILED));
         String filingProblem = filing.isEmpty() ? "还没有完成" + p.getFilingType().getLabel()
                 : filing.get().getFilingType() != p.getFilingType() ? "立项是" + p.getFilingType().getLabel() + "，完成的是" + filing.get().getFilingType().getLabel()
                 : filing.get().getExpiryDate() != null && filing.get().getExpiryDate().isBefore(time.today()) ? "注册证 " + filing.get().getFilingNo() + " 已过期"

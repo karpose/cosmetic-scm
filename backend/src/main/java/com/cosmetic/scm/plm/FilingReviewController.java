@@ -68,6 +68,30 @@ public class FilingReviewController {
         return filings.submit(id, req);
     }
 
+    /** 变更事项的依据和要准备的资料。 */
+    @GetMapping("/filings/change-items")
+    public List<FilingContents.ItemOption> changeItems() {
+        return FilingContents.options();
+    }
+
+    @PostMapping("/filings/{id}/content")
+    @PreAuthorize(FILERS)
+    public FilingView updateContent(@PathVariable Long id, @Valid @RequestBody FilingService.ContentReq req) {
+        return filings.updateContent(id, req);
+    }
+
+    @PostMapping("/filings/{id}/factories")
+    @PreAuthorize("hasRole('QSO')")
+    public FilingView declareFactories(@PathVariable Long id, @Valid @RequestBody FilingService.FactoriesReq req) {
+        return filings.declareFactories(id, req);
+    }
+
+    @PostMapping("/products/{fgItemId}/cancel-filing")
+    @PreAuthorize("hasRole('QSO')")
+    public FilingView cancel(@PathVariable Long fgItemId, @Valid @RequestBody FilingService.CancelReq req) {
+        return filings.cancel(fgItemId, req);
+    }
+
     @PostMapping("/filings/{id}/dates")
     @PreAuthorize(FILERS)
     public FilingView fillDates(@PathVariable Long id, @Valid @RequestBody FilingService.DatesReq req) {

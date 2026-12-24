@@ -7,7 +7,9 @@ public enum FilingStatus {
     APPROVED("审核通过，待提交"),
     SUBMITTED("已提交"),
     FILED("已备案 / 注册"),
-    WITHDRAWN("已撤回");
+    WITHDRAWN("已撤回"),
+    /** 完成以后又注销、被撤销或取消，这个成品不能再生产和上市。 */
+    CANCELLED("已注销");
 
     private final String label;
 
@@ -17,5 +19,10 @@ public enum FilingStatus {
 
     public String getLabel() {
         return label;
+    }
+
+    /** 还在办理，没有完成也没有撤回。 */
+    public boolean isOpen() {
+        return this == REVIEWING || this == REJECTED || this == APPROVED || this == SUBMITTED;
     }
 }

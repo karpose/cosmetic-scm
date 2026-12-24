@@ -438,8 +438,12 @@ public class DashboardService {
         }
         for (FilingService.FilingView f : filings.expiring()) {
             boolean expired = f.expiryDaysLeft() < 0;
-            todos.add(new Todo("FILING", expired ? "注册证已到期" : "注册证将到期", expired ? "bad" : "warn", f.fgName(), f.filingNo(),
-                    (expired ? "已于 " : "有效期至 ") + f.expiryDate() + (expired ? " 到期，不能上市放行" : ""), "/formulas?tab=filings"));
+            var renewal = f.renewal();
+            boolean bad = expired || renewal != null && (renewal.state() == com.cosmetic.scm.domain.rules.RenewalRule.State.URGENT
+                    || renewal.state() == com.cosmetic.scm.domain.rules.RenewalRule.State.MISSED);
+            todos.add(new Todo("FILING", expired ? "注册证已到期" : "注册证将到期", bad ? "bad" : "warn", f.fgName(), f.filingNo(),
+                    renewal == null ? (expired ? "已于 " : "有效期至 ") + f.expiryDate() + (expired ? " 到期，不能上市放行" : "")
+                            : expired ? renewal.text() : "有效期至 " + f.expiryDate() + "，" + renewal.text(), "/formulas?tab=filings"));
         }
     }
 

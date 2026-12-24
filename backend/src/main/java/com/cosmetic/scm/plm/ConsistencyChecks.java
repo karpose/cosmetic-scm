@@ -74,7 +74,7 @@ public class ConsistencyChecks {
         Map<Long, Long> formula = versions.findByFgItemIdInAndStatus(fgItemIds, FormulaStatus.EFFECTIVE).stream()
                 .collect(Collectors.toMap(FormulaVersion::getFgItemId, FormulaVersion::getId, Math::max));
         Map<Long, Long> filing = filings.findByFgItemIdInAndStatus(fgItemIds, FilingStatus.FILED).stream()
-                .collect(Collectors.toMap(ProductFiling::getFgItemId, ProductFiling::getId, Math::max));
+                .collect(Collectors.groupingBy(ProductFiling::getFgItemId, Collectors.collectingAndThen(Collectors.toList(), x -> ProductRegistrations.current(x).orElseThrow().getId())));
         Map<Long, Set<Long>> artwork = artworks.findByFgItemIdInAndStatus(fgItemIds, ArtworkStatus.APPROVED).stream()
                 .collect(Collectors.groupingBy(LabelArtwork::getFgItemId, Collectors.mapping(LabelArtwork::getId, Collectors.toSet())));
         Map<Long, Basis> out = new HashMap<>();

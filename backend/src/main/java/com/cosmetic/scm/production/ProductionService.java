@@ -100,6 +100,7 @@ public class ProductionService {
     private final com.cosmetic.scm.oemsupervision.OemChangeRepository oemChanges;
     private final com.cosmetic.scm.plm.ConsistencyChecks consistency;
     private final com.cosmetic.scm.plm.ProductFilingRepository filings;
+    private final com.cosmetic.scm.plm.FilingFactoryRepository filingFactories;
 
     /** 打开后，委托单必须有覆盖这个成品的有效委托生产合同（默认只提醒）。 */
     @org.springframework.beans.factory.annotation.Value("${scm.oem.require-contract-for-order:false}")
@@ -468,6 +469,8 @@ public class ProductionService {
         }
         // 特殊化妆品注册后方可生产（化妆品监督管理条例第十七条），没有开关；普通化妆品没备案只在投产准备里提醒
         com.cosmetic.scm.plm.ProductRegistrations.requireProducible(filings, fg, today, "下生产单");
+        // 生产方要在注册备案填报的生产企业里（注册备案资料管理规定第三十八条）：特殊化妆品拦住，普通化妆品上市放行才拦
+        String filingNote = com.cosmetic.scm.plm.FilingFactories.requireProducible(filings, filingFactories, fg, factory, today, "下生产单");
         // 召回停止生产（检查要点第 24 项）
         com.cosmetic.scm.recall.RecallStops.requireNone(recalls, fg.getId(), fg.getName(), "下生产单");
         // 评估后停止委托的受托厂（检查要点第 10 项）
@@ -511,7 +514,7 @@ public class ProductionService {
         mo.setCreatedAt(now);
         orders.save(mo);
         audit.log(mo.getMoType() == MoType.OWN ? "新建自产工单" : "新建委托单", mo.getMoNo(),
-                fg.getName() + " × " + plain(req.plannedQty()) + "，" + factory.getName() + contractNote);
+                fg.getName() + " × " + plain(req.plannedQty()) + "，" + factory.getName() + contractNote + filingNote);
         return toView(mo, lookup.itemMap(), lookup.partnerMap(), Map.of());
     }
 
@@ -553,6 +556,7 @@ public class ProductionService {
         // 下单以后许可证过期、被移出名录、注册证过期的，同样不能开始生产
         requireUsable(lookup.partner(mo.getFactoryId()), time.today(), "发料");
         com.cosmetic.scm.plm.ProductRegistrations.requireProducible(filings, lookup.item(mo.getFgItemId()), time.today(), "发料");
+        String filingNote = com.cosmetic.scm.plm.FilingFactories.requireProducible(filings, filingFactories, lookup.item(mo.getFgItemId()), lookup.partner(mo.getFactoryId()), time.today(), "发料");
         // 首次生产前的一致性审核（主体责任规定第十七条）：不一致的不能发料，没有有效审核的默认只写进审计和总览
         String consistencyNote = consistency.requireForIssue(lookup.item(mo.getFgItemId()), lookup.partner(mo.getFactoryId()), mo.getMoNo());
         List<Requirement> reqs = requirements(mo);
@@ -608,7 +612,7 @@ public class ProductionService {
         orders.save(mo);
         mes.createRecord(mo);
         String oemNote = (oemWh != null && !detail.isEmpty()) ? "（入 " + oemWh.getName() + "）" : "";
-        audit.log("生产发料", mo.getMoNo(), (detail.isEmpty() ? "无品牌供料物料" : String.join("，", detail)) + oemNote + consistencyNote);
+        audit.log("生产发料", mo.getMoNo(), (detail.isEmpty() ? "无品牌供料物料" : String.join("，", detail)) + oemNote + consistencyNote + filingNote);
         return toView(mo, lookup.itemMap(), lookup.partnerMap(), Map.of());
     }
 

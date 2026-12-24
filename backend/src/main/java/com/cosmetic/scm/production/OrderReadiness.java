@@ -57,6 +57,8 @@ import com.cosmetic.scm.plm.FormulaVersion;
 import com.cosmetic.scm.plm.FormulaVersionRepository;
 import com.cosmetic.scm.plm.LabelChecks;
 import com.cosmetic.scm.plm.ProductFilingRepository;
+import com.cosmetic.scm.plm.FilingFactories;
+import com.cosmetic.scm.plm.FilingFactoryRepository;
 import com.cosmetic.scm.plm.ProductRegistrations;
 import com.cosmetic.scm.quality.FactoryTests;
 import com.cosmetic.scm.quality.QualitySpecRepository;
@@ -80,6 +82,7 @@ public class OrderReadiness {
     private final MfgOrderRepository orders;
     private final MasterLookup lookup;
     private final ProductFilingRepository filings;
+    private final FilingFactoryRepository filingFactories;
     private final RecallRepository recalls;
     private final OemChangeRepository oemChanges;
     private final OemContractRepository contracts;
@@ -179,7 +182,7 @@ public class OrderReadiness {
 
     /** 一次查好的数据，逐单判断时不再查库。 */
     private record Facts(LocalDate today, LocalDateTime now, Map<Long, Item> items, Map<Long, Partner> partners,
-                         Map<Long, ProductRegistrations.Status> registrations, Map<Long, String> recallStops, Map<Long, String> oemStops,
+                         Map<Long, ProductRegistrations.Status> registrations, Map<Long, Set<Long>> filingFactories, Map<Long, String> recallStops, Map<Long, String> oemStops,
                          List<ContractCoverage.Term> terms, Map<Long, OemContract> contracts, Map<Long, List<ContractCoverage.Line>> bom,
                          Map<ConsistencyChecks.Pair, ConsistencyChecks.Status> consistency, Map<Long, Map<Long, SupplySpecRule.State>> unconfirmed,
                          Map<MfgOrder, List<Long>> materials, LabelChecks.CurrentArtworks artworks, Map<Long, FactoryTests.ProductRow> factoryTests, Map<Long, List<ComplianceDoc>> docs,
@@ -210,7 +213,9 @@ public class OrderReadiness {
         if (!oemIds.isEmpty()) {
             supervisions.lastDateByFactory(OemSupervisionService.EFFECTIVE).forEach(r -> supervised.put((Long) r[0], (LocalDate) r[1]));
         }
-        return new Facts(today, OemContractTerms.stamp(time.now()), items, lookup.partnerMap(), ProductRegistrations.of(filings, fgIds, today), recallStops, oemStops,
+        Map<Long, ProductRegistrations.Status> registrations = ProductRegistrations.of(filings, fgIds, today);
+        return new Facts(today, OemContractTerms.stamp(time.now()), items, lookup.partnerMap(), registrations,
+                FilingFactories.load(filingFactories, registrations.values().stream().map(ProductRegistrations.Status::filingId).toList()), recallStops, oemStops,
                 OemContractTerms.terms(signed, contractProducts), signed.stream().collect(Collectors.toMap(OemContract::getId, Function.identity())),
                 OemContractTerms.bomLines(boms, bomLines, fgIds, items),
                 consistency.statuses(list.stream().map(m -> new ConsistencyChecks.Pair(m.getFgItemId(), m.getFactoryId())).collect(Collectors.toSet())),
@@ -227,6 +232,7 @@ public class OrderReadiness {
         Collector c = new Collector(m.getStatus());
         factory(c, m, fg, f, x);
         product(c, fg, x);
+        filingFactory(c, fg, f, x);
         if (m.getMoType() == MoType.OEM) {
             contract(c, m, fg, f, x);
         }
@@ -280,7 +286,26 @@ public class OrderReadiness {
                 }
             }
             case NOT_FILED -> c.bad("FILING", title, "还没有完成备案，做出来也不能上市；属于特殊化妆品的，注册后才能生产", owner, route, Gate.RELEASE);
+            case CANCELLED -> c.bad("FILING", title, "注册备案已经注销，要重新办理", owner, route, Gate.ORDER, Gate.ISSUE, Gate.RELEASE);
             default -> c.bad("FILING", title, ProductRegistrations.problem(fg, s) + "，特殊化妆品注册后才能生产", owner, route, Gate.ORDER, Gate.ISSUE, Gate.RELEASE);
+        }
+    }
+
+    /** 没有现行注册备案的已经在上一项说明，这里不再列。 */
+    private void filingFactory(Collector c, Item fg, Partner f, Facts x) {
+        var s = x.registrations().get(fg.getId());
+        var coverage = FilingFactories.coverage(s, x.filingFactories(), f.getId());
+        if (coverage == null) {
+            return;
+        }
+        String title = "备案的生产企业";
+        String route = "/formulas?tab=filings";
+        switch (coverage) {
+            case COVERED -> c.ok("FILING_FACTORY", title, f.getName() + " 在 " + s.filed().filingNo() + " 填报的生产企业里");
+            case UNKNOWN -> c.bad("FILING_FACTORY", title, "现行的注册备案还没有登记生产企业，请照备案凭证补登", "质量安全负责人", route);
+            case NOT_COVERED -> c.bad("FILING_FACTORY", title, f.getName() + " 不在 " + s.filed().filingNo() + " 填报的生产企业里，要先办理生产企业变更"
+                    + (s.filed().special() ? "，完成后才能生产" : "，完成后才能上市"), "主数据、质量", route,
+                    s.filed().special() ? new Gate[] {Gate.ORDER, Gate.ISSUE, Gate.RELEASE} : new Gate[] {Gate.RELEASE});
         }
     }
 

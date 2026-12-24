@@ -4,6 +4,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 import com.cosmetic.scm.domain.FilingApplyKind;
+import com.cosmetic.scm.domain.FilingCancelKind;
 import com.cosmetic.scm.domain.FilingStatus;
 import com.cosmetic.scm.domain.FilingType;
 
@@ -68,4 +69,16 @@ public class ProductFiling {
 
     /** 审核通过时配方内容的 SHA-256。 */
     private String reviewedFormula;
+
+    /** 登记完成的时间，同一天完成多条时用来判断哪条是现行的；V81 以前的为空。 */
+    private LocalDateTime completedAt;
+
+    private LocalDate cancelledOn;
+
+    @Enumerated(EnumType.STRING)
+    private FilingCancelKind cancelKind;
+
+    private String cancelReason;
+
+    private String cancelledBy;
 }

@@ -142,7 +142,7 @@ class ArtworkFlowTest {
         long draft = ok(call(admin, "/api/plm/formulas/" + fg + "/draft", Map.of("changeNote", "调整用量", "lines", List.of(
                 Map.of("itemId", rm, "qtyPer", new BigDecimal("0.02"), "supplyMode", "BRAND"), Map.of("itemId", pk, "qtyPer", BigDecimal.ONE, "supplyMode", "BRAND"))))).get("id").asLong();
         ok(call(admin, "/api/plm/versions/" + draft + "/submit", Map.of()));
-        long filing = ok(call(qa, "/api/plm/filings", Map.of("fgItemId", fg, "filingType", "GENERAL", "formulaVersionId", draft, "applyKind", "CHANGE"))).get("id").asLong();
+        long filing = ok(call(qa, "/api/plm/filings", Map.of("fgItemId", fg, "filingType", "GENERAL", "formulaVersionId", draft, "applyKind", "CHANGE", "changes", FilingSteps.formulaChange()))).get("id").asLong();
         plm.attach(com.cosmetic.scm.domain.OwnerType.PRODUCT_FILING, filing);
         ok(call(qso, "/api/plm/filings/" + filing + "/review", FilingSteps.allPass(com.cosmetic.scm.domain.FilingReviewSubject.FILING, PWD)));
         ok(call(qa, "/api/plm/filings/" + filing + "/submit", Map.of("submittedDate", time.today().toString())));
@@ -204,7 +204,7 @@ class ArtworkFlowTest {
         long draft = ok(call(admin, "/api/plm/formulas/" + fg + "/draft", Map.of("changeNote", "调整用量", "lines", List.of(
                 Map.of("itemId", rm, "qtyPer", new BigDecimal("0.02"), "supplyMode", "BRAND"), Map.of("itemId", pk, "qtyPer", BigDecimal.ONE, "supplyMode", "BRAND"))))).get("id").asLong();
         ok(call(admin, "/api/plm/versions/" + draft + "/submit", Map.of()));
-        long filing = ok(call(qa, "/api/plm/filings", Map.of("fgItemId", fg, "filingType", "GENERAL", "formulaVersionId", draft, "applyKind", "CHANGE"))).get("id").asLong();
+        long filing = ok(call(qa, "/api/plm/filings", Map.of("fgItemId", fg, "filingType", "GENERAL", "formulaVersionId", draft, "applyKind", "CHANGE", "changes", FilingSteps.formulaChange()))).get("id").asLong();
         plm.attach(com.cosmetic.scm.domain.OwnerType.PRODUCT_FILING, filing);
         ok(call(qso, "/api/plm/filings/" + filing + "/review", FilingSteps.allPass(com.cosmetic.scm.domain.FilingReviewSubject.FILING, PWD)));
         ok(call(qa, "/api/plm/filings/" + filing + "/submit", Map.of("submittedDate", time.today().toString())));
