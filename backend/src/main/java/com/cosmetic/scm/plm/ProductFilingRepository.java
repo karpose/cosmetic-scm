@@ -41,6 +41,10 @@ public interface ProductFilingRepository extends JpaRepository<ProductFiling, Lo
 
     List<ProductFiling> findByFormulaVersionIdAndStatus(Long formulaVersionId, FilingStatus status);
 
+    /** 先锁成品再锁备案时用：只查这一列，不把备案读进持久化上下文。成品登记后不变。 */
+    @Query("select x.fgItemId from ProductFiling x where x.id = :id")
+    Optional<Long> findFgItemIdById(@Param("id") Long id);
+
     /** 状态流转前先锁行：并发时第二个请求排队，读到新状态后按业务规则拒绝。只在写事务里用。 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select x from ProductFiling x where x.id = :id")
