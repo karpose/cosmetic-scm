@@ -644,6 +644,34 @@ class ConcurrencyIntegrationTest {
                 .filter(x -> x == com.cosmetic.scm.domain.FilingStatus.FILED || x == com.cosmetic.scm.domain.FilingStatus.CANCELLED).distinct()).hasSize(1);
     }
 
+    /** 注销的同时有人又点了“登记完成”：两边加锁顺序一致（先成品后备案），后者按业务规则拒绝，不能是数据库死锁回滚。 */
+    @Test
+    void cancellingAndCompletingAFilingDoNotDeadlock() throws Exception {
+        var fgId = new Long[1];
+        as("admin", () -> fgId[0] = master.createItem(new com.cosmetic.scm.master.MasterDtos.ItemReq("FG-LCK-" + System.nanoTime() % 100000, "并发注销",
+                com.cosmetic.scm.domain.ItemType.FG, "瓶", null, null, false, 36, "备案-锁", new BigDecimal("30"), true, null, null)).getId());
+        Long filed = filings.listByItem(fgId[0]).get(0).id();
+        var rolledBack = new java.util.concurrent.ConcurrentLinkedQueue<String>();
+        assertThat(race("qso1", i -> {
+            try {
+                if (i == 0) {
+                    return filings.cancel(fgId[0], new com.cosmetic.scm.plm.FilingService.CancelReq(com.cosmetic.scm.domain.FilingCancelKind.REFILE,
+                            LocalDate.now(), "重新备案", com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD));
+                }
+                Thread.sleep(15L * i);  // 错开一点，落在注销锁住成品、还在核对密码的时候
+                return filings.complete(filed, new com.cosmetic.scm.plm.FilingService.CompleteReq("备案-又点", LocalDate.now(), null));
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            } catch (org.springframework.dao.ConcurrencyFailureException e) {
+                rolledBack.add((i == 0 ? "注销：" : "登记完成：") + e.getMessage());
+                throw e;
+            }
+        })).isEqualTo(1);
+        assertThat(rolledBack).isEmpty();
+        assertThat(filings.listByItem(fgId[0])).singleElement()
+                .satisfies(x -> assertThat(x.status()).isEqualTo(com.cosmetic.scm.domain.FilingStatus.CANCELLED));
+    }
+
     /** 同时送审只成一份；同时审核只成一次，不一致的只生成一份偏差。 */
     @Test
     void consistencyReviewIsSubmittedAndConcludedOnce() throws Exception {

@@ -557,12 +557,14 @@ public class FilingService {
         }
     }
 
-    @LocksFirst
+    /**
+     * 先锁成品再锁备案，和注销的顺序一致，反过来会互相等锁。成品 id 只能查那一列，不能先把备案读进来。
+     * 锁住成品以后，和注销、同一成品另一条的登记完成互斥，再看现行的是哪一条。
+     */
     @Transactional
     public FilingView complete(Long id, CompleteReq req) {
+        List<Long> specIds = items.lockProduct(filings.findFgItemIdById(id).orElseThrow(() -> BizException.notFound("备案记录")));
         ProductFiling f = require(id);
-        // 再锁成品：和注销、同一成品另一条的登记完成互斥，锁到以后再看现行的是哪一条
-        List<Long> specIds = items.lockProduct(f.getFgItemId());
         Item fg = lookup.item(f.getFgItemId());
         if (f.getStatus() != FilingStatus.SUBMITTED) {
             throw new BizException("这条备案当前为" + f.getStatus().getLabel() + "，不能登记完成");
