@@ -1852,9 +1852,8 @@ test('检验报告和功效依据：登记宣称、检验报告、功效依据�
   }
   await login(page, 'qa1')
   await page.goto('/compliance?tab=evidence')
-  // 示例：精华液都齐，面霜宣称保湿、修护但没有资料
+  // 示例：面霜宣称保湿、修护但没有资料。精华液齐全的情况在后端测试里核对：前面的用例会让它的新配方生效，旧版本的资料就不算了
   const products = page.locator('.el-table').first()
-  await expect(products.locator('.el-table__row').filter({ hasText: 'FG-SER-001' })).not.toContainText('缺')
   const row = products.locator('.el-table__row').filter({ hasText: 'FG-CRM-002' })
   await expect(row).toContainText('没有登记报告')
 
@@ -1879,7 +1878,7 @@ test('检验报告和功效依据：登记宣称、检验报告、功效依据�
   await pick(tr, '毒理学试验免于提交的依据', '普通化妆品：生产企业都有质量管理体系资质，安全评估能充分确认安全')
   await tr.getByRole('textbox', { name: '毒理学试验为什么符合条件' }).fill('生产企业有质量管理体系资质证书')
   await tr.locator('.el-select').filter({ has: page.getByRole('combobox', { name: '受检样品的生产企业' }) }).click()
-  await page.getByRole('option').filter({ hasText: '禾川', visible: true }).click()
+  await page.getByRole('option').filter({ hasText: '自有工厂', visible: true }).click()
   await tr.locator('#ev-lot').fill('E2E-LOT')
   await tr.getByRole('button', { name: '保存资料' }).click()
   await toast(page, '请上传报告文件')
