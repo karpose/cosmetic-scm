@@ -12,7 +12,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-/** 生产发料明细：记录首次发料（INITIAL）、超耗补料（SUPPLEMENT）及余料退库（RETURN，qty 为负）。 */
+/** 生产发料明细：记录首次发料（INITIAL）、超耗补料（SUPPLEMENT）、余料退库（RETURN，qty 为负）和寄存仓损耗（LOSS，qty 为负）。 */
 @Entity
 @Table(name = "mfg_issue")
 @Getter

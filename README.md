@@ -12,7 +12,7 @@
 
 | 领域 | 功能 |
 | --- | --- |
-| 批次主线 | 主数据（物料、往来单位、仓库、BOM，CSV 批量导入）；采购收货；物料检验放行；自产和委托生产（发料、补料、余料退库、完工、物料平衡）；成品上市放行（只有质量安全负责人能放行）；按先到期先出和客户效期标准出库；批次正反向追溯，可打印存档 |
+| 批次主线 | 主数据（物料、往来单位、仓库、BOM，CSV 批量导入）；采购收货；物料检验放行；自产和委托生产（发料、补料、余料退库、寄存仓损耗、完工、整批报废、物料平衡）；成品上市放行（只有质量安全负责人能放行）；按先到期先出和客户效期标准出库；批次正反向追溯，可打印存档 |
 | 库存 | 调拨、盘点、报废；期初库存导入；退货隔离区；受托厂寄存仓料账；批次标签打印和扫码核对 |
 | 质量体系 | 质量标准和批次检验（可采用供方报告）；偏差与 CAPA；供应商审核；留样台账；设备校准；投诉处理（指定处理人、调查、质量评价）、不良反应监测人员、监测记录和上报时限、有因启动自查，召回（向药监部门报告的登记、停止生产和受托厂确认停产通知）；召回演练（模拟召回，按出库列出要联系的对象，算用时和定位率，没达标转 CAPA）；销售退货质量处置；GMP 自查（检查要点委托生产版 24 项）；组织机构（法定代表人、授权委托书、部门和质量安全职责）；质量安全负责人任职和协助履职授权（法定代表人书面同意）、向法定代表人的书面报告、考核评估和每年 40 学时培训；从业人员健康检查、年度培训计划和培训档案；委托生产合同（质量协议）签批，委托单的合同依据；受托生产监督（驻厂、现场检查、调阅记录，问题转 CAPA，QSO 审核）；仓库和留样室的温湿度范围和记录（导入记录仪数据，超限转偏差）；留样地点和向药监部门的报告（按首次留样算 20 个工作日截止日）；留样定期观察（使用期限内异常转偏差） |
 | 研发和合规 | 配方版本和备案（签批生效、版本对比、原料反查）；产品和规格（几个净含量共用一个备案）；产品执行的标准；原料法规目录（只能导入，不内置）；原料资料（生产商、复配组分、安全信息文件）；产品合规资料；检验报告和功效宣称评价；稳定性试验；新品立项和上市检查；受控文件（已读确认、培训考核、纸质副本、制度覆盖）；变更控制；标签设计稿和印刷打样签样；PIF 产品信息档案 |
@@ -244,20 +244,20 @@ docker compose start backend
 
 | 要求 | 依据 | 代码位置 / 做法 |
 | --- | --- | --- |
-| 原料、内包材、成品按批号管理，全程可追溯 | GMP 第 14 条 | `batch`、`batch_genealogy`、`mfg_issue`、`so_allocation` 四张表串起来；`TraceService` 正反向追溯；供应商和受托厂的批号也能查（`TraceService.search`），结果可打印存档；答案已知的回归在 `TraceRecallDrillTest` |
+| 原料、内包材、成品按批号管理，全程可追溯 | GMP 第 14 条 | `batch`、`batch_genealogy`、`mfg_issue`、`so_allocation` 四张表串起来；`TraceService` 正反向追溯；供应商和受托厂的批号也能查（`TraceService.search`），工厂代采的一种物料用了几个批号就记几条（`domain/rules/ExtLots`），结果可打印存档；答案已知的回归在 `TraceRecallDrillTest` |
 | 禁用原料不得使用，限用原料不得超限 | GMP 第 29 条 | `FormulaCompliance`：BOM 保存时校验；采购单拒绝禁用原料；复配原料按签批过的组分折算（`RegulatoryService.materialRules`） |
 | 列明原料组成和生产商，原料安全信息由企业存档备查；生产商、质量规格变化的更新维护或申请变更 | 《化妆品注册备案资料管理规定》第 29、42 条；国家药监局 2026 年第 70 号公告第三条 | V80 迁移。`RawMaterialService`：按原料、生产商和规格登记组成，附文件后由质量安全负责人签批；变化时列出已备案的成品，等质量部门登记处理情况；缺资料的进总览和上线检查，只提醒不拦 |
 | 合格供应商名录，资质过期不能下单 | GMP 第 28、48、51 条 | `Partner.usable()`；采购单、生产单下单前检查；下单后才不合格的，收货和检验时提示；到期前 60 天在总览提醒 |
 | 物料放行后才能用于生产 | GMP 第 32 条 | 收货批次为“待检”；FEFO 分配只取“已放行”批次 |
-| 委托方在受托厂出厂放行基础上上市放行 | GMP 第 45、55 条 | 成品完工为“待上市放行”；委托生产必须勾选受托厂已放行；上市放行接口只授予 `QSO` 角色；用到的物料批次被冻结或判定不合格时不能放行 |
+| 委托方在受托厂出厂放行基础上上市放行 | GMP 第 45、55 条 | 成品完工为“待上市放行”；委托生产必须勾选受托厂已放行；上市放行接口只授予 `QSO` 角色；用到的物料批次被冻结或判定不合格时不能放行；受托厂现在不在合格名录、许可证过期或已停止委托的提示并记进放行记录（V89 迁移，`OemStops.problems`）；冻结的成品可以直接判不合格 |
 | 双方质量安全负责人审核批准生产和质量记录 | GMP 第 55 条第一款，委托生产版检查要点第 13 项（关键项） | V59 迁移。受托厂按任命文件登记负责人，门户完工申报声明审核人和日期。申报没有声明的（不用门户、旧申报），QA / QSO 按受托厂的审核记录做线下登记（V60 迁移，`OemQsoService.registerOffline`）。委托方 QSO 签批时，`QualityService.marketRelease` 按审核日核对已采纳申报或线下登记，结果记审计和放行签批。`scm.oem.require-qso-review-for-release` 默认关闭，打开后核对一致才能放行。自查第 13 项按放行时记下的结果列出异常。系统不核实资质。 |
 | 质量安全负责人具备资质，协助履职有书面授权 | GMP 第 7 条；检查要点附 2 第 4、5 项 | `QsoService`：任职档案记专业、学历和不少于 5 年的经验，上传任命文件和资质证明后由管理员签批生效；同一时间只有一位现任，新任生效或离任时原授权一并撤销；现任签发协助履职授权，只限第七条第三至五项职责，一次最长 12 个月，超过 6 个月没有监督记录会标出；授权要登记在任法定代表人书面同意的日期和被授权人的资质（主体责任规定第十四条，V66 迁移），以前的授权由现任补登，没登记的总览提醒（`QSO_DELEGATION_CONSENT`）、自查第 5 项标出；现任定期向法定代表人提交质量管理体系运行书面报告，法定代表人签收（`QsoReportService`，V68 迁移），逾期或没签收的总览提醒、自查第 4 项标出；有 QSO 角色却没有任职或授权的账号只提醒、不拦签批。**学历和经验照证明材料填写，系统不核实** |
 | 每批留样，保存至有效期满后 6 个月 | GMP 第 18 条 | 受托厂申报本厂留样，品牌方上市放行必须登记留样数量和地点，放行时从库存扣品牌方留样，系统自动计算保存期限 |
 | 留样地点在住所、主要经营场所或所在地的其他经营场所；其他经营场所首次留样之日起 20 个工作日内报告药品监督管理部门 | GMP 第 56 条；检查要点附 2 第 15 项 | `RetainSiteService`（V58 迁移）：质量部门登记留样地点和地址，上市放行选地点（不选用默认地点），已登记上线前使用日期、已有留样或已报告的地点不能改地址和类型；`RetainSiteRule` 按首次留样日起第 20 个工作日（周一至周五估算，不扣法定节假日）算截止日，登记报告日期、受理部门和回执；待报告、逾期、在库留样没有地点的在总览提醒（`RETAIN_SITE_REPORT`、`RETAIN_SITE_UNASSIGNED`）；GMP 自查第 15 项按期间核对。**不拦放行；所在地由使用者确认，系统不判断行政区划** |
-| 物料平衡超限需查明原因 | GMP 第 41 条 | 实际产量超出计划的 95%–102% 时必须填写说明 |
+| 物料平衡超限需查明原因 | GMP 第 41 条 | 实际产量超出计划的 95%–102%、或品牌供料净发料少于理论用量 95% 时必须填写说明，发过的料全部退库的不能完工；寄存仓里报废、丢失的料由 QA / QSO 登记到生产单上，整批没做成的签批“整批报废”并生成重大偏差（V89 迁移，`OrderExceptionService`） |
 | 电子记录更正可追溯、独立签批 | GMP 附 1 | `BatchCorrectionService` 保存外部批号和日期的原值、拟改值、原因及双方账号和时间，另一位 QSO 验密签批后生效，`FieldDiff` 记入审计，追溯页可查，支持全量导出 |
 | 记录管理（检查要点委托生产版第 17 项）：权限、留痕与恢复 | GMP 第五十七条第一款、附 1 | 账号 + 角色；关键签批要求再次输入密码（`SignatureService`）；`audit_log` 只增不改，查询和导出只给管理员、质量检验和质量安全负责人，其中金额明细再按采购与销售价格权限遮盖；连续输错锁定、密码复杂度与有效期（`LoginService`、`PasswordPolicy`）；外部门户账号按所属单位隔离数据；“质量体系 → 记录管理”登记账号权限复核（内部账号及角色快照）和备份恢复演练（执行与复核分离、附件），作废留痕。总览和自查第 17 项核对周期及演练失败情况，自查另列有业务单据却没有业务审计日志的日期（`RecordManagementService`、`RecordChecks`、`GmpEvidenceService`） |
-| 委托生产：受托方出厂放行记录可追溯 | GMP 第 45、55 条 | 代工厂门户的完工申报记录出厂检验报告编号、放行人和代采原料批号；品牌方入库时采纳并写入批次谱系 |
+| 委托生产：受托方出厂放行记录可追溯 | GMP 第 45、55 条 | 代工厂门户的完工申报记录出厂检验报告编号、放行人和代采原料批号；品牌方入库时采纳并写入批次谱系，和申报不一致的要写原因，差异留在申报记录里（`domain/rules/ReportDiff`）；申报退回后，有门户账号的受托厂要重新申报才能完工 |
 | 受托方持有有效生产许可证，眼部护肤类、儿童护肤类产品的许可项目标注了相应生产条件 | GMP 第 48 条；检查要点附 2 第 2 项 | 成品主数据标“眼部护肤类”“儿童护肤类”，受托厂和自有工厂登记许可项目是否标注了这两类生产条件（V54 迁移，`domain/rules/LicenseScope`）；`ProductionService.create` 下生产 / 委托单、`OemContractService.approve` 签批委托生产合同时拦截缺标注的；之后改了类别或标注的，未完成的委托单和执行中的合同在总览提醒（`OEM_LICENSE_SCOPE`）；GMP 自查第 2 项按标注核对期间内的委托单，第 7 项列出各受托厂的标注。**成品属于哪类、许可证上标注了什么由使用者照证照登记，系统不判断** |
 | 建立受托生产企业名录和管理档案 | GMP 第 51 条第二款；检查要点附 2 第 7 项 | `OemRoster` 按成品和受托厂合并已签批合同及未取消的委托单，可导出 Excel（`oem-roster`）。`GmpEvidenceService.oemList` 对期间内有业务的受托厂核对许可证编号、地址、联系方式，以及资质附件、已签批合同扫描件和供应商审核记录，列出缺项 |
 | 与受托方签订委托生产合同，约定质量安全责任和物料采购、检验、放行分工 | GMP 第 52 条；检查要点附 2 第 8 项 | `OemContractService`：合同登记成品范围、期限和原料 / 包材供料约定，上传扫描件、QSO 逐项确认约定事项后签批（不能是登记人或提交人）；`ContractCoverage` 判断委托单下单时有没有覆盖该成品的有效合同（`ProductionService.create` 写进审计，开关 `scm.oem.require-contract-for-order` 打开后拦截），供料约定和 BOM 不一致、合同快到期、委托单没有合同都在总览提醒；GMP 自查第 7、8 项自动核对 |
@@ -415,11 +415,12 @@ scripts/               依赖漏洞扫描（dep-scan.py）、业务流程架构�
 | 登记受托生产监督、登记问题、转 CAPA、提交、作废 | ADMIN、PRODUCTION、QA、QSO；**审核、退回仅 QSO**（需签批，不能是登记人或提交人） |
 | 贮存区域和温湿度范围 `/api/storage-env/areas` | 新增、修改 ADMIN、QA、QSO；录入、导入温湿度记录 ADMIN、WAREHOUSE、QA、QSO；**作废记录仅 QA、QSO**（写原因） |
 | 生产补料、余料退库 | ADMIN、PRODUCTION、WAREHOUSE（要写原因） |
-| 委外加工费 | ADMIN、PURCHASE、FINANCE |
+| 登记寄存仓损耗、整批报废 | QA、QSO（需签批） |
+| 委外加工费 | ADMIN、PURCHASE、FINANCE；往上改、超过免签额度的由另一位 ADMIN、PURCHASE、FINANCE 签批后生效 |
 | 改采购单价 | ADMIN、PURCHASE；高于定标价或协议价、超过免签额度的由另一位 ADMIN、PURCHASE、FINANCE 签批后生效 |
 | 采购规则 `/api/purchase-rules` | 查看 ADMIN、PURCHASE、FINANCE、QA、QSO（免签额度仅 ADMIN、PURCHASE、FINANCE）；“有条件合格”能否下单、没列入合格名录的来源拦不拦仅 QSO 改，改价免签额度 ADMIN、FINANCE 改（都需签批） |
 | 合格物料供应商名录 `/api/approved-materials` | 内部岗位可查；登记和导入 ADMIN、MASTER_DATA、PURCHASE、QA、QSO；签批、退回、移出仅 QSO（签批、移出需签批密码，签批人不能是登记人）；补登待检批次的生产企业 WAREHOUSE、QA、QSO |
-| 凭回签单代供应商确认对账 | ADMIN、PURCHASE（需签批，供应商没有启用的门户账号时） |
+| 凭回签单代供应商、受托厂确认对账 | ADMIN、PURCHASE（需签批，对方没有启用的门户账号时） |
 | 撤回对账单审批 | ADMIN、FINANCE（需签批，付款前） |
 | 供应商协议价 `/api/supplier-prices` | 查看 ADMIN、PURCHASE、FINANCE；维护 ADMIN、PURCHASE |
 | 客户协议价 `/api/customer-prices`、销售单价、缺单价和补单价（`/api/sales-orders/unpriced-lines`、`/api/sales-orders/customers/{id}/line-prices`） | 仅 ADMIN、SALES、FINANCE |
@@ -464,7 +465,7 @@ mvn test -Dgroups=mysql -Dscm.test.mysql=true   # 并发用例换到 MySQL 8 上
 - 回归和边界：`TraceRecallDrillTest`（追溯和召回的标准答案）、`NumbersGroundTruthTest`（看板和补货的手算结果，关掉示例数据）、`InputBoundaryTest`、`AuditTrailTest`、`DeploymentSecretsCheckTest`。
 - 供应商协同和财务：`SrmControlGapsTest`、`SupplierPortalTest`、`SupplierNotifyTest`、`SourcingSettlementTest`、`SupplierReturnTest`、`SupplierPriceTest`、`OutsourcingSettlementTest`、`ArSettlementTest`、`CustomerPriceCreditAndPlanningTest`、`AgingAndDealerPortalTest`、`FinanceIntegrationTest`、`SupplierPerformanceTest`。其中 `SourcingSettlementTest.pricesAndAmountsDoNotLeakToOtherInternalRoles` 扫一遍所有不带路径参数的 GET 接口，确认只读、质量、生产、销售账号看不到采购价格和金额。
 - 研发和质量体系：`ComplianceRegulatoryTest`、`ComplianceReleaseGateTest`、`StabilityStudyFlowTest`、`QualitySpecInspectionTest`、`NpdFlowTest`、`DocChangeControlTest`、`ChangeFormulaLinkTest`、`ChangeArtworkLinkTest`、`ArtworkFlowTest`、`GmpSelfCheckTest`、`PlmInsightsTest`；纯规则 `CasNumberTest`、`SpecLimitTest`、`SettlementRuleTest`、`SupplierScoreTest`、`GmpJudgementTest`。
-- 委托生产和 GMP 自查：`OemContractTest`、`ContractCoverageTest`（合同依据）、`LicenseScopeTest`（眼部、儿童护肤类许可标注）、`OemSupervisionTest`、`SupervisionRuleTest`、`OemSupplySpecTest`、`SupplySpecRuleTest`（委托方提供物料的验收标准）、`OemQsoIntegrationTest`（含开关打开后的 `OemQsoStrictTest`）、`OemQsoRuleTest`（受托方质量安全负责人审核和线下登记）、`QsoAppointmentTest`、`GmpEvidenceTest`（自查各项的系统核对）。
+- 委托生产和 GMP 自查：`OemOrderIntegrityTest`（几个代采批号都能追溯、寄存仓损耗、整批报废、和申报不一致、加工费改价签批、准时率、冻结成品判不合格）、`OemCompletionRulesTest`、`OemContractTest`、`ContractCoverageTest`（合同依据）、`LicenseScopeTest`（眼部、儿童护肤类许可标注）、`OemSupervisionTest`、`SupervisionRuleTest`、`OemSupplySpecTest`、`SupplySpecRuleTest`（委托方提供物料的验收标准）、`OemQsoIntegrationTest`（含开关打开后的 `OemQsoStrictTest`）、`OemQsoRuleTest`（受托方质量安全负责人审核和线下登记）、`QsoAppointmentTest`、`GmpEvidenceTest`（自查各项的系统核对）。
 - 贮存、运输、留样和召回演练：`StorageMonitorTest`、`StorageConditionTest`、`TransportRecordTest`、`TransportRuleTest`、`RetainSiteTest`、`RetainSiteRuleTest`、`RetainObservationTest`、`RetainObservationRuleTest`、`RecallDrillTest`、`RecallDrillRuleTest`；销售记录和补单价：`SalesRecordTest`、`SoLinePriceFillTest`。
 - `V44…Test` 到 `V77…Test` 以开发时的迭代编号命名（和迁移版本不一一对应），各覆盖一组看板、导出和闭环功能，比如 `V57OemConsignmentIssueOpsTest`（寄存仓补料和退库）、`V66BatchCostAnomalyTest`（成本异常和价格权限）、`V77IntegrationExceptionBoardTest`（电商异常重试）。
 - 一共 114 个测试类、405 个用例（按 CI 里 surefire 的统计），共用一个内存库；断言示例数据初始状态、或会留下影响全局检查的数据的类，用 `@TestPropertySource` 换单独的库。改测试后按逆序和随机顺序各跑一遍：`mvn test -Dsurefire.runOrder=reversealphabetical`、`mvn test -Dsurefire.runOrder=random`。

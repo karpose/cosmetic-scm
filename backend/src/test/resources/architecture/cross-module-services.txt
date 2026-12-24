@@ -70,6 +70,7 @@ plm.PlmInsightsService -> quality.QualitySpecService
 plm.ProductSpecService -> master.MasterService
 plm.StabilityChangeService -> qms.DeviationService
 plm.StabilityService -> qms.DeviationService
+production.OrderExceptionService -> qms.DeviationService
 production.ProductionService -> master.MasterService
 production.ProductionService -> mes.MesService
 purchase.PurchaseService -> master.RegulatoryService

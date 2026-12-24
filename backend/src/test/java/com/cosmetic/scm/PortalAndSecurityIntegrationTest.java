@@ -182,16 +182,16 @@ class PortalAndSecurityIntegrationTest {
         assertThat(mo.stageLabel()).isEqualTo("已排产");
 
         // 缺少代采原料批号：和品牌方入库同样的口径，提交不了
-        OemPortalService.ReportReq missing = new OemPortalService.ReportReq(new BigDecimal("2990"), time.today().minusDays(1),
-                "HC-A-04", "QC-HC-04", "禾川 QA 张三", null, true, "林清（示例）", time.today().minusDays(1), List.of(), 2);
-        assertThatThrownBy(() -> oemPortal.submitReport(mo.id(), missing)).hasMessageContaining("代采原料");
+        OemPortalService.ReportReq missing = new OemPortalService.ReportReq(new BigDecimal("2990"), time.today(),
+                "HC-A-04", "QC-HC-04", "禾川 QA 张三", null, true, "林清（示例）", time.today(), List.of(), 2);
+        assertThatThrownBy(() -> oemPortal.submitReport(mo.id(), missing)).hasMessageContaining("代采物料");
 
         List<OemPortalService.MaterialReq> mats = mo.requirements().stream()
                 .filter(r -> r.supplyMode() == SupplyMode.OEM)
                 .map(r -> new OemPortalService.MaterialReq(r.itemId(), "EXT-" + r.itemCode(), r.requiredQty())).toList();
-        OemPortalService.ReportReq ok = new OemPortalService.ReportReq(new BigDecimal("2990"), time.today().minusDays(1),
-                "HC-A-04", "QC-HC-04", "禾川 QA 张三", null, true, "林清（示例）", time.today().minusDays(1), mats, 2);
-        for (var date : List.of(time.today().minusDays(2), time.today().plusDays(1))) {
+        OemPortalService.ReportReq ok = new OemPortalService.ReportReq(new BigDecimal("2990"), time.today(),
+                "HC-A-04", "QC-HC-04", "禾川 QA 张三", null, true, "林清（示例）", time.today(), mats, 2);
+        for (var date : List.of(time.today().minusDays(1), time.today().plusDays(1))) {
             var invalid = new OemPortalService.ReportReq(ok.actualQty(), ok.mfgDate(), ok.extBatchNo(), ok.releaseReportNo(),
                     ok.releasedBy(), null, true, ok.qsoReviewer(), date, mats, 2);
             assertThatThrownBy(() -> oemPortal.submitReport(mo.id(), invalid)).hasMessageContaining("审核日期");
@@ -200,7 +200,7 @@ class PortalAndSecurityIntegrationTest {
         assertThatThrownBy(() -> oemPortal.submitReport(mo.id(), ok)).hasMessageContaining("重复");
 
         assertThat(oemPortal.trail(mo.id()).reports().get(0).oemRetainQty()).isEqualTo(2);
-        var completed = production.complete(mo.id(), new ProductionService.CompleteReq(new BigDecimal("2990"), time.today().minusDays(1),
+        var completed = production.complete(mo.id(), new ProductionService.CompleteReq(new BigDecimal("2990"), time.today(),
                 "HC-A-04", mainWarehouseId(), true, null, mats.stream()
                 .map(m -> new ProductionService.ExtMaterialReq(m.itemId(), m.extBatchNo(), m.qty())).toList()));
         assertThat(completed.receivedQty()).isEqualByComparingTo("2990");

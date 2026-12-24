@@ -75,6 +75,9 @@
           </el-form-item>
         </div>
 
+        <el-alert v-if="fromOem" type="info" :closable="false" show-icon style="margin-bottom:12px"
+                  title="这是受托厂寄存仓：已发给未完工委托单的料，报废、丢失或盘亏由质量部门在生产单明细“登记寄存仓损耗”，没用完的走“余料退库”，这里只处理多出来的。" />
+
         <!-- 盘点：把该仓账面库存列成盘点表，直接填实盘数 -->
         <template v-if="d.mode === 'ADJUST'">
           <div class="count-head">
@@ -161,6 +164,7 @@ const rd = useRefData()
 const docs = ref([])
 const type = ref('')
 const narrow = window.innerWidth < 640
+const fromOem = computed(() => rd.s.warehouses.find((w) => w.id === d.fromId)?.kind === 'OEM')
 const canMove = computed(() => auth.hasAny('ADMIN', 'WAREHOUSE'))
 const canScrap = computed(() => auth.hasAny('QA', 'QSO'))
 const isQso = computed(() => auth.hasAny('QSO'))

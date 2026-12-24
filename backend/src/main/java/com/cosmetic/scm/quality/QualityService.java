@@ -99,6 +99,7 @@ public class QualityService {
     private final MasterLookup lookup;
     private final AuditService audit;
     private final TimeProvider time;
+    private final com.cosmetic.scm.oemsupervision.OemChangeRepository oemChanges;
 
     /** artworkConfirmed：包材有已批准的设计稿时，确认印刷内容与它一致。 */
     public record MaterialDecisionReq(@NotNull Decision decision,
@@ -141,7 +142,7 @@ public class QualityService {
     public record DecisionView(Long id, Long batchId, String batchNo, String itemName, QcStage stage, String stageLabel,
                                Decision decision, String decisionLabel, String reportNo, String note, String checklist,
                                Integer retainQty, Long retainWarehouseId, String retainLocation, LocalDate retainUntil,
-                               String signedByName, LocalDateTime signedAt) {
+                               String signedByName, LocalDateTime signedAt, String factoryNote) {
     }
 
     public record QueueView(List<BatchView> quarantine, List<BatchView> pendingRelease, List<BatchView> frozen,
@@ -340,7 +341,12 @@ public class QualityService {
         if (item.getItemType() != ItemType.FG) {
             throw new BizException("只有成品批次需要上市放行");
         }
-        if (b.getStatus() != BatchStatus.PENDING_RELEASE) {
+        // 放行后（或放行前）发现问题冻结的，调查清楚可以直接判不合格，不用先解冻
+        boolean frozen = b.getStatus() == BatchStatus.FROZEN;
+        if (frozen && req.decision() == Decision.RELEASED) {
+            throw new BizException("批次 " + b.getBatchNo() + " 已冻结，要继续使用请由质量安全负责人解冻");
+        }
+        if (!frozen && b.getStatus() != BatchStatus.PENDING_RELEASE) {
             throw new BizException("批次 " + b.getBatchNo() + " 当前为" + b.getStatus().getLabel() + "，不是待上市放行状态");
         }
         var review = OemQsoTerms.forBatches(List.of(b), mfgOrders, oemReports, oemQsos, oemQsoOfflines).get(b.getId());
@@ -368,6 +374,12 @@ public class QualityService {
             // 只提醒不拦：记下放行当时的结果，之后修订标准不改变已放行批次的结论（自查第 13 项按它核对）
             factory = factoryTests.forBatches(List.of(b)).get(b.getId());
             d.setFactoryTestStatus(factory.status().name());
+        }
+        // 生产方现在的问题只提醒不拦：货已经做出来了，由质量安全负责人判断，结果留在放行记录里
+        List<String> factoryProblems = req.decision() == Decision.RELEASED ? factoryProblems(b) : List.of();
+        if (!factoryProblems.isEmpty()) {
+            String text = String.join("；", factoryProblems);
+            d.setFactoryNote(text.length() > 300 ? text.substring(0, 300) : text);
         }
         Warehouse retainWarehouse = null;
         String filingNote = "";
@@ -475,7 +487,10 @@ public class QualityService {
         if (!filingNote.isEmpty()) {
             detail += "，" + filingNote;
         }
-        audit.log(req.decision() == Decision.RELEASED ? "成品上市放行" : "成品不予放行", b.getBatchNo(), detail, req.note().trim());
+        if (d.getFactoryNote() != null) {
+            detail += "，生产方提醒：" + d.getFactoryNote();
+        }
+        audit.log(req.decision() == Decision.RELEASED ? "成品上市放行" : frozen ? "冻结成品判不合格" : "成品不予放行", b.getBatchNo(), detail, req.note().trim());
         return single(b);
     }
 
@@ -487,6 +502,17 @@ public class QualityService {
         if (requireLabelCheck && label.status() != LabelMakerRule.Status.OK && (note == null || note.isBlank())) {
             throw new BizException(label.description() + "，请对照实物核对标签上的生产企业，写明人工核对说明后再放行");
         }
+    }
+
+    /** 做这批成品的生产方现在有什么问题，放行弹窗用。期初导入的批次没有。 */
+    @Transactional(readOnly = true)
+    public List<String> factoryProblems(Long batchId) {
+        return factoryProblems(batches.findById(batchId).orElseThrow(() -> BizException.notFound("批次")));
+    }
+
+    private List<String> factoryProblems(Batch b) {
+        return b.getSourceType() != SourceType.MO || b.getPartnerId() == null ? List.of()
+                : com.cosmetic.scm.oemsupervision.OemStops.problems(oemChanges, lookup.partner(b.getPartnerId()), time.today());
     }
 
     /** 成品批次标签标注的生产企业核对，放行弹窗用。期初导入的批次没有。 */
@@ -596,7 +622,8 @@ public class QualityService {
             Item i = im.get(b.getItemId());
             return new DecisionView(d.getId(), b.getId(), b.getBatchNo(), i.getName(), d.getStage(), d.getStage().getLabel(),
                     d.getDecision(), d.getDecision().getLabel(), d.getReportNo(), d.getNote(), d.getChecklist(),
-                    d.getRetainQty(), d.getRetainWarehouseId(), d.getRetainLocation(), d.getRetainUntil(), d.getSignedByName(), d.getSignedAt());
+                    d.getRetainQty(), d.getRetainWarehouseId(), d.getRetainLocation(), d.getRetainUntil(), d.getSignedByName(), d.getSignedAt(),
+                    d.getFactoryNote());
         }).toList();
     }
 }

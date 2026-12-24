@@ -32,6 +32,7 @@ import com.cosmetic.scm.domain.ItemType;
 import com.cosmetic.scm.domain.MoStatus;
 import com.cosmetic.scm.domain.QcStage;
 import com.cosmetic.scm.domain.WarehouseKind;
+import com.cosmetic.scm.domain.rules.DeliveryRule;
 import com.cosmetic.scm.domain.rules.ShelfLife;
 import com.cosmetic.scm.inventory.Batch;
 import com.cosmetic.scm.inventory.BatchRepository;
@@ -62,8 +63,6 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class AnalyticsService {
 
-    /** 完工晚于计划日期不超过这么多天算准时。 */
-    public static final int ON_TIME_GRACE_DAYS = 3;
     /** 超过这么多天没有任何出库类流水、且已生产超过这么多天的在库批次算呆滞。 */
     public static final int SLOW_MOVING_DAYS = 60;
     /** 一期验收门槛：任一批号 2 小时内出具完整正反向追溯链。 */
@@ -106,8 +105,9 @@ public class AnalyticsService {
                           Double shelfRatio, BigDecimal value) {
     }
 
+    /** overdueOpen：已经超期（计划日 + 3 天）还没完工的单数，准时率里按不准时算。 */
     public record FactoryRow(String factoryName, String kindLabel, int completed, int onTime, Double onTimeRate,
-                             Double avgYieldPct, Double avgLeadDays) {
+                             Double avgYieldPct, Double avgLeadDays, int overdueOpen) {
     }
 
     public record QualityCycle(int materialDecisions, Double avgMaterialQcDays, int releaseDecisions,
@@ -225,26 +225,31 @@ public class AnalyticsService {
         // 页面只列最老的 10 个，金额要按全部算
         List<SlowRow> slow = allSlow.stream().limit(10).toList();
 
-        // ---------- 受托厂 / 自有工厂交付与收率（近 180 天完工） ----------
+        // ---------- 受托厂 / 自有工厂交付与收率（近 180 天完工，加上现在已经超期还没完工的） ----------
+        // 按入库那天算，不按生产日期：做完了没送到，对品牌方来说就是没交货
         LocalDateTime from = today.minusDays(LOOKBACK_DAYS).atStartOfDay();
         List<MfgOrder> done = mfgOrders.findByStatusIn(List.of(MoStatus.COMPLETED)).stream()
                 .filter(m -> m.getCompletedAt() != null && !m.getCompletedAt().isBefore(from)).toList();
-        Map<Long, LocalDate> outMfg = batches.findAllById(done.stream().map(MfgOrder::getOutBatchId).filter(Objects::nonNull).toList())
-                .stream().filter(b -> b.getMfgDate() != null).collect(Collectors.toMap(Batch::getId, Batch::getMfgDate));
+        Map<Long, Long> overdueOrders = mfgOrders.findByStatusIn(List.of(MoStatus.PLANNED, MoStatus.ISSUED)).stream()
+                .filter(m -> !DeliveryRule.onTime(m.getPlannedDate(), today))
+                .collect(Collectors.groupingBy(MfgOrder::getFactoryId, Collectors.counting()));
         Map<Long, Partner> pm = lookup.partnerMap();
         List<FactoryRow> factories = new ArrayList<>();
         int allDone = 0;
         int allOnTime = 0;
-        for (Map.Entry<Long, List<MfgOrder>> e : done.stream().collect(Collectors.groupingBy(MfgOrder::getFactoryId)).entrySet()) {
+        Map<Long, List<MfgOrder>> byFactory = done.stream().collect(Collectors.groupingBy(MfgOrder::getFactoryId));
+        overdueOrders.keySet().forEach(id -> byFactory.putIfAbsent(id, List.of()));
+        for (Map.Entry<Long, List<MfgOrder>> e : byFactory.entrySet()) {
             int onTime = 0;
-            int judged = 0;
+            int late = overdueOrders.getOrDefault(e.getKey(), 0L).intValue();
+            int judged = late;
             double yieldSum = 0;
             double leadSum = 0;
             for (MfgOrder m : e.getValue()) {
-                LocalDate actual = outMfg.getOrDefault(m.getOutBatchId(), m.getCompletedAt().toLocalDate());
+                LocalDate actual = m.getCompletedAt().toLocalDate();
                 if (m.getPlannedDate() != null) {
                     judged++;
-                    if (!actual.isAfter(m.getPlannedDate().plusDays(ON_TIME_GRACE_DAYS))) {
+                    if (DeliveryRule.onTime(m.getPlannedDate(), actual)) {
                         onTime++;
                     }
                 }
@@ -254,7 +259,7 @@ public class AnalyticsService {
             int n = e.getValue().size();
             Partner f = pm.get(e.getKey());
             factories.add(new FactoryRow(f.getName(), f.getKind().getLabel(), n, onTime,
-                    judged == 0 ? null : round1(onTime * 100.0 / judged), round1(yieldSum / n), round1(leadSum / n)));
+                    judged == 0 ? null : round1(onTime * 100.0 / judged), n == 0 ? null : round1(yieldSum / n), n == 0 ? null : round1(leadSum / n), late));
             allDone += judged;
             allOnTime += onTime;
         }

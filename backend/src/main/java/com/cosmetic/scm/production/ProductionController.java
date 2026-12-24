@@ -27,6 +27,9 @@ public class ProductionController {
     private final ProductionService production;
     private final com.cosmetic.scm.common.ShortCache cache;
     private final OrderReadiness readiness;
+    private final OrderExceptionService exceptions;
+    private final ProcessingFeeService fees;
+    private final com.cosmetic.scm.security.SignatureService signature;
 
     @GetMapping
     public List<MoView> list() {
@@ -111,7 +114,37 @@ public class ProductionController {
 
     @PostMapping("/{id}/processing-fee")
     @PreAuthorize("hasAnyRole('ADMIN','PURCHASE','FINANCE')")
-    public MoView setProcessingFee(@PathVariable Long id, @Valid @RequestBody ProductionService.SetFeeReq req) {
-        return production.setProcessingFee(id, req);
+    public ProcessingFeeService.SetFeeResult setProcessingFee(@PathVariable Long id, @Valid @RequestBody ProcessingFeeService.SetFeeReq req) {
+        return fees.setFee(id, req);
+    }
+
+    /** 等签批的加工费改价申请，含金额，只给有采购价格权限的岗位。 */
+    @GetMapping("/fee-changes")
+    @PreAuthorize("hasAnyRole('ADMIN','PURCHASE','FINANCE')")
+    public List<ProcessingFeeService.FeeChangeView> feeChanges() {
+        return fees.pending();
+    }
+
+    @PostMapping("/fee-changes/{changeId}/decide")
+    @PreAuthorize("hasAnyRole('ADMIN','PURCHASE','FINANCE')")
+    public MoView decideFeeChange(@PathVariable Long changeId, @Valid @RequestBody ProcessingFeeService.DecideReq req) {
+        return fees.decide(changeId, req);
+    }
+
+    /** 寄存仓里的料报废、丢失，记到这张单上。 */
+    @PostMapping("/{id}/material-loss")
+    @PreAuthorize("hasAnyRole('QA','QSO')")
+    public MoDetail materialLoss(@PathVariable Long id, @Valid @RequestBody OrderExceptionService.LossReq req) {
+        exceptions.registerLoss(id, req, signature.verify(req.password()));
+        return detail(id);
+    }
+
+    /** 整批没有做成，没有成品入库。 */
+    @PostMapping("/{id}/scrap")
+    @PreAuthorize("hasAnyRole('QA','QSO')")
+    public MoDetail scrap(@PathVariable Long id, @Valid @RequestBody OrderExceptionService.ScrapOrderReq req) {
+        exceptions.scrapOrder(id, req, signature.verify(req.password()));
+        cache.evictPrefix("planning:");
+        return detail(id);
     }
 }

@@ -10,6 +10,7 @@ import java.util.function.Predicate;
 
 import lombok.RequiredArgsConstructor;
 
+import com.cosmetic.scm.domain.rules.DeliveryRule;
 import com.cosmetic.scm.domain.rules.OemQsoRule;
 import com.cosmetic.scm.oemqso.OemQsoRepository;
 import com.cosmetic.scm.oemqso.OemQsoTerms;
@@ -336,9 +337,11 @@ public class DashboardService {
         Map<Long, Item> im = lookup.itemMap();
         for (MfgOrder m : wip) {
             boolean planned = m.getStatus() == MoStatus.PLANNED;
-            todos.add(new Todo(planned ? "MO_ISSUE" : "MO_COMPLETE", planned ? "待发料" : "待完工", "muted",
+            long late = DeliveryRule.daysLate(m.getPlannedDate(), today);
+            todos.add(new Todo(planned ? "MO_ISSUE" : "MO_COMPLETE", planned ? "待发料" : "待完工",
+                    late > DeliveryRule.GRACE_DAYS ? "bad" : late > 0 ? "warn" : "muted",
                     im.get(m.getFgItemId()).getName() + " × " + plain(m.getPlannedQty()), m.getMoNo(),
-                    "计划 " + m.getPlannedDate(), "/production"));
+                    "计划 " + m.getPlannedDate() + (late > 0 ? "，已超期 " + late + " 天" : ""), "/production"));
         }
         var factoryIds = wip.stream().filter(m -> m.getMoType() == com.cosmetic.scm.domain.MoType.OEM)
                 .map(MfgOrder::getFactoryId).collect(java.util.stream.Collectors.toSet());

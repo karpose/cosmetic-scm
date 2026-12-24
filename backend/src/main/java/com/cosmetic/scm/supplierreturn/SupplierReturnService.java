@@ -302,6 +302,7 @@ public class SupplierReturnService {
         if (req.qty().compareTo(left) > 0) {
             throw new BizException("批次 " + b.getBatchNo() + " 还能退 " + plain(left.max(BigDecimal.ZERO)) + " (在库 " + plain(s.getQty()) + ", 待签批 " + plain(pending) + ") ");
         }
+        inventory.requireConsignmentKept(b, req.warehouseId(), left.subtract(req.qty()));
         SupplierReturn r = new SupplierReturn();
         r.setReturnNo(docNo.next("RS", time.today()));
         r.setSupplierId(b.getPartnerId());
@@ -328,6 +329,7 @@ public class SupplierReturnService {
         }
         Batch b = batches.findById(r.getBatchId()).orElseThrow(() -> BizException.notFound("批次"));
         inventory.change(b, r.getWarehouseId(), r.getQty().negate(), TxnType.RETURN_OUT, r.getReturnNo());
+        inventory.requireConsignmentKept(b, r.getWarehouseId());
         r.setStatus(SupplierReturnStatus.DONE);
         r.setSignedBy(signer.getUsername());
         r.setSignedAt(time.now());

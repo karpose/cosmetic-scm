@@ -51,6 +51,9 @@ public class OemReport {
 
     private String balanceNote;
 
+    /** 生产日期早于发料日期时的说明。 */
+    private String mfgDateNote;
+
     private String submittedBy;
 
     private LocalDateTime submittedAt;
@@ -60,4 +63,9 @@ public class OemReport {
     private LocalDateTime reviewedAt;
 
     private String reviewNote;
+
+    /** 品牌方完工登记和这份申报不一致的地方，以及原因。 */
+    private String acceptDiff;
+
+    private String acceptNote;
 }
