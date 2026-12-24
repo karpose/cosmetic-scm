@@ -25,6 +25,9 @@ public class PurchaseController {
 
     private final PurchaseService purchase;
     private final PoPriceService prices;
+    private final PoApprovalService approvals;
+    private final PoChangeService changes;
+    private final PoPrintService prints;
     private final ReceiptDisputeService receiptDisputes;
 
     @GetMapping("/summary")
@@ -70,6 +73,50 @@ public class PurchaseController {
     @PreAuthorize("hasAnyRole('ADMIN','PURCHASE','FINANCE')")
     public PoView decidePriceChange(@PathVariable Long changeId, @Valid @RequestBody PoPriceService.DecideReq req) {
         return prices.decide(changeId, req);
+    }
+
+    /** 等审批的采购单，带金额，只给有采购价格权限的岗位。 */
+    @GetMapping("/pending-approvals")
+    @PreAuthorize("hasAnyRole('ADMIN','PURCHASE','FINANCE')")
+    public List<PoApprovalService.PendingView> pendingApprovals() {
+        return approvals.pending();
+    }
+
+    @PostMapping("/{id}/approval")
+    @PreAuthorize("hasAnyRole('ADMIN','PURCHASE','FINANCE')")
+    public PoView decideApproval(@PathVariable Long id, @Valid @RequestBody PoPriceService.DecideReq req) {
+        return approvals.decide(id, req);
+    }
+
+    /** 等审批的变更，带金额。 */
+    @GetMapping("/pending-changes")
+    @PreAuthorize("hasAnyRole('ADMIN','PURCHASE','FINANCE')")
+    public List<PoChangeService.PendingView> pendingChanges() {
+        return changes.pending();
+    }
+
+    @GetMapping("/{id}/changes")
+    public List<PoChangeService.ChangeView> changes(@PathVariable Long id) {
+        return changes.history(id);
+    }
+
+    @PostMapping("/{id}/changes")
+    @PreAuthorize("hasAnyRole('ADMIN','PURCHASE')")
+    public PoChangeService.ChangeResult change(@PathVariable Long id, @Valid @RequestBody PoChangeService.ChangeReq req) {
+        return changes.change(id, req);
+    }
+
+    @PostMapping("/changes/{changeId}/decide")
+    @PreAuthorize("hasAnyRole('ADMIN','PURCHASE','FINANCE')")
+    public PoView decideChange(@PathVariable Long changeId, @Valid @RequestBody PoPriceService.DecideReq req) {
+        return changes.decide(changeId, req);
+    }
+
+    /** 打印稿带单价，只给有采购价格权限的岗位。 */
+    @GetMapping("/{id}/print")
+    @PreAuthorize("hasAnyRole('ADMIN','PURCHASE','FINANCE')")
+    public PoPrintService.PrintView print(@PathVariable Long id) {
+        return prints.print(id);
     }
 
     /** 收货前要看到的提醒：供应商已移出名录、资质过期，物料已禁用。 */

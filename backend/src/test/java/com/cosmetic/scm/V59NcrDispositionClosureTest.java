@@ -23,6 +23,7 @@ import com.cosmetic.scm.master.MasterDtos;
 import com.cosmetic.scm.master.MasterService;
 import com.cosmetic.scm.quality.QualityService;
 import com.cosmetic.scm.security.UserRepository;
+import com.cosmetic.scm.support.BusinessTime;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -71,7 +72,7 @@ class V59NcrDispositionClosureTest {
 
     @Test
     void rejectedBatchTracksDispositionClosureAndExportsReport() throws Exception {
-        LocalDate today = LocalDate.now();
+        LocalDate today = BusinessTime.today();
         as("admin", () -> {
             master.createPartner(new MasterDtos.PartnerReq(
                     "SUP-V59", "V59 原料供应商", PartnerKind.SUPPLIER, null, null, null, null, null, 0, null, null, true, false));

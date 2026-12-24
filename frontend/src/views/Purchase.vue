@@ -17,7 +17,7 @@
       <div class="kpi-card">
         <div class="kpi-label">进行中采购单</div>
         <div class="kpi-val mono">{{ summary.openCount + summary.partialCount }} <span class="kpi-unit">/ {{ summary.totalCount }}</span></div>
-        <div class="kpi-sub">待收 {{ summary.openCount }} · 部分收货 {{ summary.partialCount }} · 已收齐 {{ summary.receivedCount }}</div>
+        <div class="kpi-sub">待收 {{ summary.openCount }} · 部分收货 {{ summary.partialCount }} · 已收齐 {{ summary.receivedCount }}<template v-if="summary.pendingApprovalCount"> · 待审批 {{ summary.pendingApprovalCount }}</template></div>
       </div>
       <div class="kpi-card" :class="{ danger: summary.overdueCount > 0 }">
         <div class="kpi-label">逾期未交</div>
@@ -36,8 +36,11 @@
       </div>
     </div>
 
+    <PurchaseApprovals v-if="canSeePrice" ref="approvals" @decided="load(false)" />
+    <PurchaseChangeDialog ref="changing" @saved="load()" />
+
     <el-card v-if="priceChanges.length" shadow="never" body-style="padding:0" style="margin-bottom:12px">
-      <template #header><b>待签批的改价（{{ priceChanges.length }}）</b><span class="muted small">　改后单价高于定标价或协议价，签批前采购单仍按原价</span></template>
+      <template #header><b>待签批的改价（{{ priceChanges.length }}）</b><span class="muted small">　改后单价高于定标价或协议价，或者金额达到审批线，签批前采购单仍按原价</span></template>
       <el-table :data="priceChanges" size="small" scrollbar-tabindex="0">
         <el-table-column label="采购单 / 供应商" min-width="160"><template #default="{ row }"><span class="mono">{{ row.poNo }}</span><div class="muted small">{{ row.supplierName }}</div></template></el-table-column>
         <el-table-column label="改价内容" min-width="260">
@@ -49,7 +52,8 @@
         <el-table-column label="原因 / 申请人" min-width="180"><template #default="{ row }">{{ row.reason }}<div class="muted small">{{ row.requestedBy }} · {{ fmtTime(row.requestedAt) }}</div></template></el-table-column>
         <el-table-column label="" width="150">
           <template #default="{ row }">
-            <el-button v-if="row.requestedBy !== auth.user?.username" size="small" type="primary" @click="openDecide(row, true)">同意</el-button>
+            <span v-if="row.seniorOnly && !auth.hasAny('ADMIN', 'FINANCE')" class="muted small">由财务或管理员签批 </span>
+            <el-button v-else-if="row.requestedBy !== auth.user?.username" size="small" type="primary" @click="openDecide(row, true)">同意</el-button>
             <el-button size="small" text @click="openDecide(row, false)">{{ row.requestedBy === auth.user?.username ? '撤回' : '退回' }}</el-button>
           </template>
         </el-table-column>
@@ -82,6 +86,7 @@
             <el-radio-button value="DUE_SOON">7天内到期</el-radio-button>
             <el-radio-button value="IN_TRANSIT">已发货待收</el-radio-button>
             <el-radio-button value="ON_TRACK">正常在途</el-radio-button>
+            <el-radio-button v-if="expedite.some((r) => r.riskLevel === 'APPROVAL')" value="APPROVAL">待审批</el-radio-button>
           </el-radio-group>
         </div>
       </template>
@@ -110,7 +115,7 @@
           <template #default="{ row }"><div class="small">{{ row.expediteAction }}</div></template>
         </el-table-column>
         <el-table-column v-if="canReceive" label="" width="90" fixed="right">
-          <template #default="{ row }"><el-button size="small" @click="openReceiveById(row.poId)">收货</el-button></template>
+          <template #default="{ row }"><el-button v-if="row.riskLevel !== 'APPROVAL'" size="small" @click="openReceiveById(row.poId)">收货</el-button></template>
         </el-table-column>
       </el-table>
       <ListPager v-model:page="et.page.value" v-model:size="et.size.value" :total="et.total.value" />
@@ -125,14 +130,14 @@
           </el-select>
         </div>
       </template>
-      <LoadError v-if="loadError" :message="loadError" :loading="loading" @retry="load" />
+      <LoadError v-if="loadError" :message="loadError" :loading="loading" @retry="load()" />
       <el-table v-else :data="t.paged.value" v-loading="loading" empty-text="还没有采购单">
-        <el-table-column label="单号" width="150"><template #default="{ row }"><span class="mono">{{ row.poNo }}</span></template></el-table-column>
+        <el-table-column label="单号" width="150"><template #default="{ row }"><span class="mono">{{ row.poNo }}</span><div v-if="row.revisionNo > 1" class="muted small">第 {{ row.revisionNo }} 版</div></template></el-table-column>
         <el-table-column prop="supplierName" label="供应商" min-width="140" />
         <el-table-column label="日期" width="110"><template #default="{ row }"><span class="mono">{{ row.orderDate }}</span></template></el-table-column>
         <el-table-column label="物料（已收 / 订购）" min-width="220">
           <template #default="{ row }">
-            <div v-for="l in row.lines" :key="l.id">
+            <div v-for="l in row.lines.filter((x) => Number(x.qty) > 0)" :key="l.id">
               {{ l.itemName }} <span class="mono muted small">{{ fmtQty(l.receivedQty) }} / {{ fmtQty(l.qty) }} {{ l.unit }}</span>
               <span v-if="l.unitPrice != null" class="mono muted small"> · ¥{{ fmtQty(l.unitPrice) }}</span>
               <div v-if="l.makerName" class="muted small">{{ l.makerName }} 生产</div>
@@ -143,7 +148,7 @@
           <template #default="{ row }">
             <div v-if="dueOf(row)" class="mono" :class="{ late: isLate(row) }">{{ dueOf(row) }}</div>
             <div v-if="dueOf(row)" class="muted small">{{ row.promisedDate ? '供应商回复' : '采购期望' }}</div>
-            <div v-if="isOpen(row) && row.supplierHasPortal && !row.supplierConfirmedAt" class="muted small">供应商未确认</div>
+            <div v-if="isOpen(row) && !waiting(row) && row.supplierHasPortal && !row.supplierConfirmedAt" class="muted small">供应商未确认</div>
             <el-tag v-if="openShipments(row).length" size="small" type="primary" disable-transitions>已发货待收 {{ openShipments(row).length }}</el-tag>
             <el-dropdown v-if="canCreate && receiptDisputesOf(row).length" trigger="click" @command="openReceiptDispute">
               <el-button size="small" text>收货异议（{{ receiptDisputesOf(row).length }}）</el-button>
@@ -155,12 +160,25 @@
             </el-dropdown>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="130"><template #default="{ row }"><StatusTag :status="row.status" :label="row.statusLabel" /><div v-if="row.closeReason" class="muted small" :title="row.closedBy">{{ row.closeReason }}</div></template></el-table-column>
-        <el-table-column label="" width="190" :fixed="narrow ? false : 'right'">
+        <el-table-column label="状态" width="150"><template #default="{ row }"><StatusTag v-if="waiting(row)" status="PENDING" label="待审批" /><StatusTag v-else :status="row.status" :label="row.statusLabel" />
+          <div v-if="waiting(row)" class="muted small">{{ row.approvalReason }}</div>
+          <div v-if="row.approvalStatus === 'APPROVED'" class="muted small" :title="row.approvalNote || ''">{{ row.approvedBy }} 已审批</div>
+          <div v-if="row.changePending" class="small warn">有变更待审批</div><div v-if="row.closeReason" class="muted small" :title="row.closedBy">{{ row.closeReason }}</div></template></el-table-column>
+        <el-table-column label="" width="230" :fixed="narrow ? false : 'right'">
           <template #default="{ row }">
-            <el-button v-if="isOpen(row) && canReceive" size="small" @click="openReceive(row)">收货</el-button>
+            <el-button v-if="isOpen(row) && !waiting(row) && canReceive" size="small" @click="openReceive(row)">收货</el-button>
             <el-button v-if="row.status !== 'CANCELLED' && canCreate" size="small" text @click="openPrice(row)">单价</el-button>
             <el-button v-if="isOpen(row) && canCreate" size="small" text @click="closeOrder(row)">{{ row.status === 'PARTIAL' ? '关闭' : '取消' }}</el-button>
+            <el-dropdown trigger="click" @command="(c) => more(c, row)">
+              <el-button size="small" text :aria-label="`${row.poNo} 更多操作`">更多</el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item v-if="isOpen(row) && canCreate" command="change" :disabled="row.changePending">改数量、加物料</el-dropdown-item>
+                  <el-dropdown-item command="history">变更记录</el-dropdown-item>
+                  <el-dropdown-item v-if="canSeePrice && !waiting(row) && row.status !== 'CANCELLED'" command="print">打印采购单</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </template>
         </el-table-column>
       </el-table>
@@ -218,7 +236,7 @@
 
     <!-- 单价 -->
     <el-dialog v-model="price.visible" :title="`单价：${price.po?.poNo || ''}`" width="620px">
-      <p class="muted small" style="margin-top:0">含税单价，对账按它算。修改已有单价要写原因；改后高于定标价或协议价的，要另一位同事签批后才生效{{ price.free ? `（免签额度：${price.free}）` : '' }}；进了对账单的不能改。</p>
+      <p class="muted small" style="margin-top:0">含税单价，对账按它算。修改已有单价要写原因；改后高于定标价或协议价的，或者采购金额因此达到审批线的，要另一位同事签批后才生效{{ price.free ? `（免签额度：${price.free}）` : '' }}；进了对账单的不能改。</p>
       <el-form label-position="top" @submit.prevent>
         <div v-for="l in price.lines" :key="l.poLineId" class="form-grid">
           <el-form-item :label="`${l.itemName} 含税单价（元 / ${l.unit}）`"><el-input-number :id="`pr-price-${l.poLineId}`" v-model="l.unitPrice" :min="0" :precision="4" :controls="false" style="width:100%" /></el-form-item>
@@ -363,6 +381,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
 import AttachmentList from '../components/AttachmentList.vue'
+import PurchaseApprovals from '../components/PurchaseApprovals.vue'
+import PurchaseChangeDialog from '../components/PurchaseChangeDialog.vue'
 import ExportButton from '../components/ExportButton.vue'
 import ListCapHint from '../components/ListCapHint.vue'
 import ListPager from '../components/ListPager.vue'
@@ -410,12 +430,22 @@ async function openReceiveById(poId) {
     await load()
     return
   }
+  if (waiting(po)) return ElMessage.warning(`${po.poNo} 还没审批，批准后才能收货`)
   await openReceive(po)
 }
 const canCreate = computed(() => auth.hasAny('ADMIN', 'PURCHASE'))
 const canSeePrice = computed(() => auth.hasAny('ADMIN', 'PURCHASE', 'FINANCE'))
 const canReceive = computed(() => auth.hasAny('ADMIN', 'PURCHASE', 'WAREHOUSE'))
 const isOpen = (row) => row.status === 'OPEN' || row.status === 'PARTIAL'
+// 待审批：批准前不能收货，供应商也看不到
+const waiting = (row) => row.approvalStatus === 'PENDING'
+const approvals = ref(null)
+const changing = ref(null)
+function more(command, row) {
+  if (command === 'change') changing.value.open(row)
+  else if (command === 'history') changing.value.openHistory(row)
+  else window.open(`/purchase-order-print?id=${row.id}`, '_blank')
+}
 
 async function closeOrder(row) {
   const partial = row.status === 'PARTIAL'
@@ -478,7 +508,7 @@ async function submitPrice() {
   price.saving = true
   try {
     const res = await http.post(`/purchase-orders/${price.po.id}/prices`, { lines, reason: price.reason })
-    if (res.change) ElMessage.warning('改后单价高于定标价或协议价，已提交，等另一位同事签批后生效')
+    if (res.change) ElMessage.warning('改价已提交，等另一位同事签批后生效')
     else ElMessage.success('单价已保存')
     price.visible = false
     load()
@@ -546,7 +576,9 @@ function clearReceiptDisputeLink() {
   if (route.query.receiptDispute) router.replace({ query: { ...route.query, receiptDispute: undefined } })
 }
 
-async function load() {
+// withApprovals=false：审批卡片自己刚刷新过
+async function load(withApprovals = true) {
+  if (withApprovals) approvals.value?.load()
   loading.value = true
   loadError.value = ''
   try {
@@ -581,7 +613,8 @@ async function submitCreate() {
   create.saving = true
   try {
     const po = await http.post('/purchase-orders', { supplierId: create.supplierId, expectedDate: create.expectedDate, lines })
-    ElMessage.success(`采购单 ${po.poNo} 已保存`)
+    if (waiting(po)) ElMessage.warning(`采购单 ${po.poNo} 已保存，等另一位同事审批：${po.approvalReason}`)
+    else ElMessage.success(`采购单 ${po.poNo} 已保存`)
     create.visible = false
     load()
   } finally {
@@ -650,7 +683,7 @@ async function submitReceive() {
   }
 }
 
-onMounted(() => Promise.all([load(), rd.load()]))
+onMounted(() => Promise.all([load(false), rd.load()]))
 async function fetchContractPrice(line) {
   line.contractPrice = null
   line.contractTaxRate = null

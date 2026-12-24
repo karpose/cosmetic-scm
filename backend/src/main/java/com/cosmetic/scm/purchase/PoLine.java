@@ -1,6 +1,7 @@
 package com.cosmetic.scm.purchase;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -40,6 +41,9 @@ public class PoLine {
 
     /** 要哪家企业生产的。没指定的以名录内的为准，V88 以前的为空。 */
     private String makerName;
+
+    /** 变更时加的行：加的那天，协议价按这天看。下单时的行为空。 */
+    private LocalDate addedOn;
 
     public BigDecimal remaining() {
         return qty.subtract(receivedQty).max(BigDecimal.ZERO);

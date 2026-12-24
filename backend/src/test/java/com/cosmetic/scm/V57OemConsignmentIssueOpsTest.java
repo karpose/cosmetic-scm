@@ -30,6 +30,7 @@ import com.cosmetic.scm.master.MasterImportService;
 import com.cosmetic.scm.master.MasterService;
 import com.cosmetic.scm.production.ProductionService;
 import com.cosmetic.scm.security.UserRepository;
+import com.cosmetic.scm.support.BusinessTime;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -83,7 +84,7 @@ class V57OemConsignmentIssueOpsTest {
 
     @Test
     void oemConsignmentTransferSupplementReturnAndWriteOffLifecycle() throws Exception {
-        LocalDate today = LocalDate.now();
+        LocalDate today = BusinessTime.today();
         Long ownWh = master.listWarehouses().stream().filter(w -> "WH-MAIN".equals(w.code())).findFirst().orElseThrow().id();
 
         var ctx = as("admin", () -> {
@@ -226,7 +227,7 @@ class V57OemConsignmentIssueOpsTest {
 
     @Test
     void supplementKeepsTheInventoryPathOfAnAlreadyIssuedOrder() {
-        LocalDate today = LocalDate.now();
+        LocalDate today = BusinessTime.today();
         Long factoryId = as("admin", () -> suppliers.qualify(master.createPartner(new MasterDtos.PartnerReq(
                 "OEM-V57-OLD", "V57 历史受托厂", PartnerKind.OEM, "LIC-V57-OLD", today.plusYears(2),
                 "护肤类", "V57OLD", null, 0, null, null, true, false)).id()));

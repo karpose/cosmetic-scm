@@ -26,6 +26,9 @@ public class PurchaseRuleChange {
     /** 没列入名录的来源能不能下单和放行。 */
     public static final String LISTED_SOURCE = "LISTED_SOURCE";
 
+    /** 采购单审批线，含金额。 */
+    public static final String PO_APPROVAL = "PO_APPROVAL";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;

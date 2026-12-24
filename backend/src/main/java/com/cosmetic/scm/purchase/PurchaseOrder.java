@@ -3,6 +3,7 @@ package com.cosmetic.scm.purchase;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
+import com.cosmetic.scm.domain.PoApproval;
 import com.cosmetic.scm.domain.PoStatus;
 
 import jakarta.persistence.Entity;
@@ -60,4 +61,35 @@ public class PurchaseOrder {
     private String supplierConfirmedBy;
 
     private LocalDate lastReceivedOn;
+
+    /** 待审批的不能收货，供应商看不到。 */
+    @Enumerated(EnumType.STRING)
+    private PoApproval approvalStatus = PoApproval.NONE;
+
+    /** 为什么要审批，不写金额。 */
+    private String approvalReason;
+
+    private String approvedBy;
+
+    private LocalDateTime approvedAt;
+
+    private String approvalNote;
+
+    /** 待审批期间最后改单价或数量的人，不能审批这张单。 */
+    private String editedBy;
+
+    /** 第几版，生效的变更和改价各加 1。 */
+    private int revisionNo = 1;
+
+    private LocalDateTime revisedAt;
+
+    /** 供应商能看到的：不用审批的和已经批准的。 */
+    public boolean visibleToSupplier() {
+        return approvalStatus == PoApproval.NONE || approvalStatus == PoApproval.APPROVED;
+    }
+
+    void revise(LocalDateTime at) {
+        revisionNo++;
+        revisedAt = at;
+    }
 }

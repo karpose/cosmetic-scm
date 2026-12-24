@@ -504,7 +504,7 @@ public class RfqService {
                 RfqLine l = lineMap.get(q.getRfqLineId());
                 return new PoLineReq(l.getItemId(), l.getQty(), q.getUnitPrice(), q.getTaxRate());
             }).toList();
-            PurchaseService.PoView po = purchase.create(new CreatePoReq(e.getKey(), poLineReqs, today.plusDays(lead)));
+            PurchaseService.PoView po = purchase.createAwarded(new CreatePoReq(e.getKey(), poLineReqs, today.plusDays(lead)));
             poNos.add(po.poNo());
             for (RfqQuote q : e.getValue()) {
                 q.setAwarded(true);

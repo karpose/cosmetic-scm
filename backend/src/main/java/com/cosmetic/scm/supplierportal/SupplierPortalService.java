@@ -64,6 +64,9 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class SupplierPortalService {
 
+    /** 没批准的采购单供应商看不到。 */
+    private static final List<com.cosmetic.scm.domain.PoApproval> VISIBLE = List.of(com.cosmetic.scm.domain.PoApproval.NONE, com.cosmetic.scm.domain.PoApproval.APPROVED);
+
     private final PurchaseOrderRepository orders;
     private final PoLineRepository lines;
     private final PoPromiseLogRepository promises;
@@ -71,6 +74,7 @@ public class SupplierPortalService {
     private final PoShipmentLineRepository shipmentLines;
     private final BatchRepository batches;
     private final PurchaseService purchase;
+    private final com.cosmetic.scm.purchase.PoRevisions poRevisions;
     private final SupplierAuditService supplierAudits;
     private final MasterLookup lookup;
     private final DocNoService docNo;
@@ -110,7 +114,8 @@ public class SupplierPortalService {
     public record SupplierOrderView(Long id, String poNo, LocalDate orderDate, LocalDate expectedDate, PoStatus status,
                                     String statusLabel, LocalDate promisedDate, LocalDateTime confirmedAt,
                                     List<OrderLineView> lines, List<ShipmentView> shipments, List<PromiseView> promises,
-                                    List<ReceiptBatchView> receipts, Map<Long, List<ReceiptDifference>> receiptDifferences) {
+                                    List<ReceiptBatchView> receipts, Map<Long, List<ReceiptDifference>> receiptDifferences,
+                                    int revisionNo, List<String> revisions) {
     }
 
     /** 门户看到的本单位情况。评分是品牌方内部的，不给供应商看。 */
@@ -122,7 +127,7 @@ public class SupplierPortalService {
 
     @Transactional(readOnly = true)
     public List<SupplierOrderView> myOrders() {
-        return views(orders.findTop300BySupplierIdOrderByIdDesc(currentUser.portalPartnerId()));
+        return views(orders.findTop300BySupplierIdAndApprovalStatusInOrderByIdDesc(currentUser.portalPartnerId(), VISIBLE));
     }
 
     @Transactional(readOnly = true)
@@ -160,7 +165,10 @@ public class SupplierPortalService {
         if (first) {
             po.setSupplierConfirmedAt(time.now());
             po.setSupplierConfirmedBy(user);
-            po.setFirstPromisedDate(req.promisedDate());
+            // 品牌方变更后重新确认的，第一次承诺的交期不变
+            if (po.getFirstPromisedDate() == null) {
+                po.setFirstPromisedDate(req.promisedDate());
+            }
         }
         po.setPromisedDate(req.promisedDate());
         orders.save(po);
@@ -262,7 +270,7 @@ public class SupplierPortalService {
     /** 先锁再判断归属：锁必须是事务第一句，否则 MySQL 可重复读下读不到别人刚提交的收货和通知。 */
     private PurchaseOrder mineLocked(Long poId) {
         PurchaseOrder po = orders.lockById(poId).orElseThrow(() -> BizException.notFound("采购单"));
-        if (!currentUser.portalPartnerId().equals(po.getSupplierId())) {
+        if (!currentUser.portalPartnerId().equals(po.getSupplierId()) || !po.visibleToSupplier()) {
             throw BizException.notFound("采购单");
         }
         return po;
@@ -297,6 +305,7 @@ public class SupplierPortalService {
         Map<Long, Item> im = lookup.itemMap();
         Map<Long, List<ShipmentView>> sm = purchase.shipmentViews(ids, lineMap, im, true);
         Map<Long, BigDecimal> notified = notifiedByLine(ids);
+        Map<Long, List<String>> revisions = poRevisions.texts(ids);
         Map<Long, List<PromiseView>> pm = promises.findByPoIdInOrderById(ids).stream().collect(Collectors.groupingBy(PoPromiseLog::getPoId,
                 Collectors.mapping(p -> new PromiseView(p.getPromisedDate(), p.getNote(), p.getCreatedBy(), p.getCreatedAt()), Collectors.toList())));
         Map<String, List<Batch>> received = batches.findByPartnerIdAndSourceTypeAndSourceNoInOrderByIdDesc(
@@ -320,7 +329,8 @@ public class SupplierPortalService {
                                 return new OrderLineView(l.getId(), i.getCode(), i.getName(), i.getUnit(), i.getShelfMonths(), l.getQty(),
                                         l.getReceivedQty(), l.remaining(), notified.getOrDefault(l.getId(), BigDecimal.ZERO), l.getUnitPrice(), l.getTaxRate(), l.getMakerName());
                             }).toList(),
-                    notices, pm.getOrDefault(po.getId(), List.of()), receipts, receiptDifferences(notices, receiptBatches, lineMap));
+                    notices, pm.getOrDefault(po.getId(), List.of()), receipts, receiptDifferences(notices, receiptBatches, lineMap),
+                    po.getRevisionNo(), revisions.getOrDefault(po.getId(), List.of()));
         }).toList();
     }
 
