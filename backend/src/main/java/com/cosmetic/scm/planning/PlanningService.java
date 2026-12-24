@@ -87,6 +87,7 @@ public class PlanningService {
     private final com.cosmetic.scm.salesreturn.SalesReturnLineRepository returnLines;
     private final MasterLookup lookup;
     private final com.cosmetic.scm.approvedlist.ApprovedSources approvedSources;
+    private final com.cosmetic.scm.production.ConsignmentStock consignment;
     private final TimeProvider time;
 
     /** useForecast：按未来 3 个月的预测算日均，而不是观察期的历史平均。 */
@@ -423,6 +424,10 @@ public class PlanningService {
                 quarantinePool.merge(s.getItemId(), s.getQty(), BigDecimal::add);
             }
         }
+        // 受托厂手里能直接用的余料：发料时先用它，只给这家受托厂的单子
+        Map<String, BigDecimal> leftoverPool = new HashMap<>();
+        consignment.all().stream().filter(com.cosmetic.scm.production.ConsignmentStock.Line::reusable)
+                .forEach(l -> leftoverPool.merge(l.factoryId() + "/" + l.item().getId(), l.free(), BigDecimal::add));
         List<PurchaseOrder> openPos = purchaseOrders.findByStatusIn(List.of(PoStatus.OPEN, PoStatus.PARTIAL));
         Map<Long, BigDecimal> onOrderPool = new HashMap<>();
         if (!openPos.isEmpty()) {
@@ -450,8 +455,12 @@ public class PlanningService {
                 totalBrand++;
                 BigDecimal reqQty = l.getQtyPer().multiply(mo.getPlannedQty()).setScale(4, RoundingMode.UP);
                 BigDecimal avail = availPool.getOrDefault(l.getItemId(), BigDecimal.ZERO);
-                BigDecimal alloc = avail.min(reqQty);
-                availPool.put(l.getItemId(), avail.subtract(alloc));
+                String leftoverKey = mo.getMoType() == MoType.OWN ? "" : mo.getFactoryId() + "/" + l.getItemId();
+                BigDecimal leftover = leftoverPool.getOrDefault(leftoverKey, BigDecimal.ZERO).min(reqQty);
+                leftoverPool.computeIfPresent(leftoverKey, (k, v) -> v.subtract(leftover));
+                BigDecimal fromOwn = avail.min(reqQty.subtract(leftover));
+                availPool.put(l.getItemId(), avail.subtract(fromOwn));
+                BigDecimal alloc = leftover.add(fromOwn);
                 if (alloc.compareTo(reqQty) >= 0) {
                     ready++;
                 } else {

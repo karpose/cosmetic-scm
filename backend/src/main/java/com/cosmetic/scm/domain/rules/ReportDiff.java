@@ -8,13 +8,16 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 
-/** 受托厂申报和品牌方完工登记的差异：产量、生产日期、成品批号、代采物料批号和用量。 */
+/** 受托厂申报和品牌方完工登记的差异：产量、生产日期、成品批号、代采物料批号和用量、留厂余料。 */
 public final class ReportDiff {
 
     private ReportDiff() {
     }
 
-    public record Facts(BigDecimal actualQty, LocalDate mfgDate, String extBatchNo, List<ExtLots.Lot> lots) {
+    public record Facts(BigDecimal actualQty, LocalDate mfgDate, String extBatchNo, List<ExtLots.Lot> lots, Map<String, BigDecimal> leftovers) {
+        public Facts(BigDecimal actualQty, LocalDate mfgDate, String extBatchNo, List<ExtLots.Lot> lots) {
+            this(actualQty, mfgDate, extBatchNo, lots, Map.of());
+        }
     }
 
     /** 每处不一致写一句，先写申报的再写登记的；完全一致时为空。 */
@@ -41,6 +44,18 @@ public final class ReportDiff {
                 out.add(name + " 批号申报 " + lots(a) + "，登记 " + lots(b));
             }
         });
+        // 余料按系统批号比
+        Map<String, BigDecimal> kept = plainQty(reported.leftovers());
+        Map<String, BigDecimal> entry = plainQty(entered.leftovers());
+        if (!kept.equals(entry)) {
+            out.add("留厂余料申报 " + lots(kept) + "，登记 " + lots(entry));
+        }
+        return out;
+    }
+
+    private static Map<String, BigDecimal> plainQty(Map<String, BigDecimal> m) {
+        Map<String, BigDecimal> out = new TreeMap<>();
+        m.forEach((k, v) -> out.put(k, v.stripTrailingZeros()));
         return out;
     }
 

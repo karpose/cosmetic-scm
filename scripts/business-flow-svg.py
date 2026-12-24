@@ -343,7 +343,7 @@ def draw(theme):
     cv.node(col[1], W2, CW, "退货处置", "转可售 / 报废", "gate", "wh")
     cv.node(col[2], W2, CW, "库存作业", "调拨 · 盘点 · 报废", key="wh")
     cv.node(col[3], W2, CW, "期初导入", "QSO 签批", key="wh")
-    cv.node(col[4], W2, CW, "受托厂寄存仓", "补料 · 余料退库", key="wh")
+    cv.node(col[4], W2, CW, "受托厂寄存仓", "签收 · 对账 · 余料", key="wh")
 
     hb = HUB_Y + HUB_H
     # 批次库存 → 发料；上市放行 → 批次库存

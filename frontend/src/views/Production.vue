@@ -3,13 +3,12 @@
     <div class="page-head">
       <div>
         <h2>生产与委托</h2>
-        <p>委托代工和自有工厂走同一张单：品牌供料部分按“先到期先出”从自有仓发料（受托厂配置寄存仓时同步记入寄售料账，完工自动核销），已发料工单支持超耗补料与余料退库；寄存仓里的料报废、整批没有做成的，由质量部门在明细里登记。完工批次一律进入“待上市放行”。</p>
+        <p>委托代工和自有工厂走同一张单：品牌供料部分按“先到期先出”从自有仓发料（受托厂配置寄存仓时同步记入寄售料账，完工自动核销，厂里有上一张单的余料先用余料），已发料工单支持超耗补料与余料退库；寄存仓里的料报废、整批没有做成的，由质量部门在明细里登记。完工批次一律进入“待上市放行”。</p>
       </div>
       <div class="toolbar">
         <ExportButton v-if="tab === 'efficiency'" report="production-efficiency" label="导出效率对比" />
-        <ExportButton v-else-if="tab === 'consignment'" report="oem-consignment" label="导出委外寄售料账" />
         <ExportButton v-else-if="tab === 'variance'" report="material-variance" label="导出超耗台账" />
-        <ExportButton v-else report="production" />
+        <ExportButton v-else-if="tab !== 'consignment'" report="production" />
         <el-button v-if="canCreate" type="primary" @click="openCreate">新建生产 / 委托单</el-button>
       </div>
     </div>
@@ -38,7 +37,7 @@
     <el-tabs v-model="tab" class="seg">
       <el-tab-pane label="生产与委托单" name="orders" />
       <el-tab-pane label="投产准备" name="readiness" />
-      <el-tab-pane v-if="auth.canSeeFormula()" :label="`委外寄售料账（${consignment.length}）`" name="consignment" />
+      <el-tab-pane v-if="auth.canSeeFormula()" :label="`受托厂物料（${consignment.length}）`" name="consignment" />
       <el-tab-pane v-if="auth.canSeeFormula()" :label="`物料超耗与平衡（${overuseCount}）`" name="variance" />
       <el-tab-pane label="工厂收率对比" name="efficiency" />
     </el-tabs>
@@ -77,34 +76,7 @@
       <ListPager v-model:page="rt.page.value" v-model:size="rt.size.value" :total="rt.total.value" />
     </el-card>
 
-    <el-card v-else-if="tab === 'consignment'" shadow="never" body-style="padding:0 0 8px">
-      <template #header>
-        <div class="filters">
-          <el-input v-model="ct.keyword.value" placeholder="搜索受托厂、寄存仓、物料、批号" clearable />
-        </div>
-      </template>
-      <el-table :data="ct.paged.value" v-loading="loading" size="small" empty-text="各受托厂寄存仓当前无在厂余料">
-        <el-table-column prop="factoryName" label="受托厂" min-width="140" />
-        <el-table-column label="寄存仓" min-width="140">
-          <template #default="{ row }">{{ row.warehouseName }} <span class="muted small mono">{{ row.warehouseCode }}</span></template>
-        </el-table-column>
-        <el-table-column label="批号" width="160"><template #default="{ row }"><BatchNo :no="row.batchNo" /></template></el-table-column>
-        <el-table-column label="物料" min-width="170">
-          <template #default="{ row }">{{ row.itemName }} <div class="muted small mono">{{ row.itemCode }} · {{ row.itemType }}</div></template>
-        </el-table-column>
-        <el-table-column label="在厂余料" width="120" align="right">
-          <template #default="{ row }"><span class="mono">{{ fmtQty(row.qty) }} {{ row.unit }}</span></template>
-        </el-table-column>
-        <el-table-column label="批次状态" width="110">
-          <template #default="{ row }"><StatusTag :status="row.status" :label="row.statusLabel" /></template>
-        </el-table-column>
-        <el-table-column label="有效期至" width="115"><template #default="{ row }"><span class="mono">{{ row.expDate || '—' }}</span></template></el-table-column>
-        <el-table-column v-if="consignmentHasPrice" label="余料货值" width="120" align="right">
-          <template #default="{ row }"><span class="mono">{{ row.value != null ? `¥${fmtQty(row.value)}` : '—' }}</span></template>
-        </el-table-column>
-      </el-table>
-      <ListPager v-model:page="ct.page.value" v-model:size="ct.size.value" :total="ct.total.value" />
-    </el-card>
+    <OemMaterialPane v-else-if="tab === 'consignment'" :rows="consignment" @changed="load" />
 
     <el-card v-else-if="tab === 'variance'" shadow="never" body-style="padding:0 0 8px">
       <template #header>
@@ -311,11 +283,11 @@
         </el-table>
 
         <template v-if="detail.data.issueLogs && detail.data.issueLogs.length">
-          <h4 class="sec">发料 / 补料 / 退库 / 损耗流水</h4>
+          <h4 class="sec">发料 / 补料 / 退库 / 留厂 / 损耗流水</h4>
           <el-table :data="detail.data.issueLogs" size="small">
             <el-table-column label="类型" width="105">
               <template #default="{ row }">
-                <el-tag size="small" :type="{ SUPPLEMENT: 'warning', RETURN: 'success', LOSS: 'danger' }[row.issueType] || 'info'" disable-transitions>{{ row.issueTypeLabel }}</el-tag>
+                <el-tag size="small" :type="{ SUPPLEMENT: 'warning', RETURN: 'success', KEEP: 'success', LOSS: 'danger' }[row.issueType] || 'info'" disable-transitions>{{ row.issueTypeLabel }}</el-tag>
               </template>
             </el-table-column>
             <el-table-column label="物料 / 批号" min-width="180">
@@ -358,6 +330,7 @@
             <OemQsoReview :review="r.qsoReview" />
             <div v-if="r.mfgDateNote" class="small">生产日期早于发料日期：{{ r.mfgDateNote }}</div>
             <div v-for="m in r.materials" :key="`${m.itemId}-${m.extBatchNo}`" class="small muted">代采 {{ m.itemName }}：批号 <span class="mono">{{ m.extBatchNo }}</span> · {{ fmtQty(m.qty) }} {{ m.unit }}</div>
+            <div v-for="l in r.leftovers" :key="`l${l.batchId}`" class="small muted">余料留厂 {{ l.itemName }}：批号 <span class="mono">{{ l.batchNo }}</span> · {{ fmtQty(l.qty) }} {{ l.unit }}</div>
             <div v-if="r.balanceNote" class="small">物料平衡说明：{{ r.balanceNote }}</div>
             <div v-if="r.acceptDiff" class="small">完工登记和申报不一致：{{ r.acceptDiff }}。原因：{{ r.acceptNote }}（{{ r.reviewedBy }}）</div>
             <div v-if="r.reviewNote" class="small" style="color: var(--el-color-danger)">退回原因：{{ r.reviewNote }}（{{ r.reviewedBy }}）</div>
@@ -378,7 +351,7 @@
     <!-- 生产补料（超耗领料） -->
     <el-dialog v-model="sup.visible" :title="`生产补料：${sup.moNo}`" width="480px" :close-on-click-modal="false">
       <el-form label-position="top" @submit.prevent>
-        <p class="muted small" style="margin-top:0">按“先到期先出”从自有仓已放行库存追加发料；若委托单已绑定受托厂寄存仓，将同步记入寄售料账。</p>
+        <p class="muted small" style="margin-top:0">按“先到期先出”从自有仓已放行库存追加发料；委托单绑定了受托厂寄存仓的，先用厂里的余料，不够再从自有仓发，同时记入寄售料账。</p>
         <el-form-item label="品牌供料物料">
           <el-select v-model="sup.itemId" placeholder="选择需补料的物料" style="width:100%">
             <el-option v-for="r in sup.items" :key="r.itemId" :value="r.itemId"
@@ -401,7 +374,7 @@
     <!-- 生产余料退库 -->
     <el-dialog v-model="ret.visible" :title="`生产余料退库：${ret.moNo}`" width="500px" :close-on-click-modal="false">
       <el-form label-position="top" @submit.prevent>
-        <p class="muted small" style="margin-top:0">退回原发料自有仓，委外单同步核减受托厂寄存仓余料，并在完工时按净用量计入批次谱系与成本。</p>
+        <p class="muted small" style="margin-top:0">这张单不再用的料。退回的从受托厂寄存仓减掉、回到原发料仓；留在受托厂的变成余料，下一张委托单先用。完工时都按净用量计入批次谱系与成本。</p>
         <el-form-item label="已发物料批次">
           <el-select v-model="ret.pickKey" placeholder="选择需退回的批次" style="width:100%" @change="onRetPickChange">
             <el-option v-for="p in ret.picks" :key="p.key" :value="p.key"
@@ -411,13 +384,19 @@
         <el-form-item label="退库数量">
           <el-input-number v-model="ret.qty" :min="0.0001" :max="ret.maxQty || undefined" :precision="4" :controls="false" style="width:100%" />
         </el-form-item>
+        <el-form-item v-if="ret.oemWarehouseName" label="料放在哪里">
+          <el-radio-group v-if="!retAtFactory" v-model="ret.keep" aria-label="料放在哪里">
+            <el-radio :value="false">已退回自有仓</el-radio><el-radio :value="true">留在受托厂给下一张单</el-radio>
+          </el-radio-group>
+          <span v-else class="small">这批用的是受托厂的余料，仍留在 {{ ret.oemWarehouseName }}</span>
+        </el-form-item>
         <el-form-item label="退库原因（必填）">
           <el-input v-model="ret.reason" type="textarea" :rows="2" maxlength="300" placeholder="如：本批实际投料节余、包材未开箱退回" />
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="ret.visible = false">取消</el-button>
-        <el-button type="primary" :loading="ret.saving" @click="submitReturn">确认退库</el-button>
+        <el-button type="primary" :loading="ret.saving" @click="submitReturn">{{ ret.keep || retAtFactory ? '确认留厂' : '确认退库' }}</el-button>
       </template>
     </el-dialog>
 
@@ -453,6 +432,9 @@
         </el-form-item>
         <el-form-item v-if="done.ext.length" label="工厂代采物料：登记受托厂实际使用的原料批号">
           <ExtLotRows :rows="done.ext" id-prefix="cp" placeholder="受托厂原料批号" />
+        </el-form-item>
+        <el-form-item v-if="done.left.length" label="留在受托厂的余料（下一张委托单先用）">
+          <LeftoverRows :rows="done.left" id-prefix="cp" hint="没用完、实物还在厂里的填数量，会从这张单上减掉。已经退回自有仓的先做“余料退库”；报废、丢失的由质量部门登记寄存仓损耗。不填的按全部用完核销。" />
         </el-form-item>
         <el-form-item v-if="reportDiffs.length" :label="`和受托厂申报不一致的原因（${reportDiffs.join('、')}）`">
           <el-input id="cp-diff-note" v-model="done.diffNote" maxlength="300" placeholder="如：到货清点少 2 瓶，以实收为准" />
@@ -499,6 +481,9 @@ import ExportButton from '../components/ExportButton.vue'
 import ExtLotRows from '../components/ExtLotRows.vue'
 import FeeChangePane from '../components/FeeChangePane.vue'
 import OrderExceptions from '../components/OrderExceptions.vue'
+import OemMaterialPane from '../components/OemMaterialPane.vue'
+import LeftoverRows from '../components/LeftoverRows.vue'
+import { leftoverRows, leftovers, sameLeftovers } from '../utils/leftovers'
 import { extMaterials, extProblem, extRows, sameExt } from '../utils/extLots'
 import ListCapHint from '../components/ListCapHint.vue'
 import { useAuth } from '../stores/auth'
@@ -529,14 +514,10 @@ const t = usePaged(orders, {
   match: textMatch('moNo', 'factoryName', 'fgName', 'outBatchNo'),
   extra: (r) => !filterBy.value || r.status === filterBy.value
 })
-const ct = usePaged(consignment, {
-  match: textMatch('factoryName', 'warehouseName', 'warehouseCode', 'batchNo', 'itemCode', 'itemName')
-})
 const vt = usePaged(variances, {
   match: textMatch('moNo', 'factoryName', 'fgCode', 'fgName', 'itemCode', 'itemName'),
   extra: (r) => !varState.value || r.state === varState.value
 })
-const consignmentHasPrice = computed(() => consignment.value.some((r) => r.value != null))
 const varianceHasPrice = computed(() => variances.value.some((r) => r.varianceCost != null))
 const overuseCount = computed(() => varianceMeta.value.overuseCount)
 const varianceCapped = computed(() => varianceMeta.value.orderCount > varianceMeta.value.recentOrderCount)
@@ -573,10 +554,12 @@ const feePane = ref()
 const create = reactive({ visible: false, saving: false, factoryId: null, fgItemId: null, plannedQty: null, plannedDate: today() })
 const detail = reactive({ visible: false, saving: false, mode: 'view', data: null, trail: null, ready: null })
 const sup = reactive({ visible: false, saving: false, moId: null, moNo: '', items: [], itemId: null, qty: null, reason: '' })
-const ret = reactive({ visible: false, saving: false, moId: null, moNo: '', picks: [], pickKey: '', batchId: null, warehouseId: null, maxQty: null, qty: null, reason: '' })
+const ret = reactive({ visible: false, saving: false, moId: null, moNo: '', picks: [], pickKey: '', batchId: null, warehouseId: null, maxQty: null, qty: null, reason: '', oemWarehouseName: '', keep: false })
+// 用的是上一张单留下的余料，本来就在受托厂
+const retAtFactory = computed(() => !!ret.oemWarehouseName && ret.picks.find((p) => p.key === ret.pickKey)?.warehouseName === ret.oemWarehouseName)
 const done = reactive({
   visible: false, saving: false, mo: null, report: null, receivedQty: undefined, receivedNote: '', actualQty: null, mfgDate: today(), extBatchNo: '',
-  warehouseId: null, oemReleased: false, balanceNote: '', ext: [], brand: [], problems: [], returned: false, diffNote: '', mfgDateNote: ''
+  warehouseId: null, oemReleased: false, balanceNote: '', ext: [], left: [], brand: [], problems: [], returned: false, diffNote: '', mfgDateNote: ''
 })
 
 const factory = computed(() => rd.s.partners.find((p) => p.id === create.factoryId))
@@ -620,7 +603,8 @@ const outOfRange = computed(() => {
 const fewIssued = computed(() => {
   if (!done.mo || !done.actualQty) return []
   const ratio = done.actualQty / Number(done.mo.plannedQty)
-  return done.brand.filter((r) => Number(r.issuedQty) < Number(r.requiredQty) * ratio * 0.95).map((r) => r.itemName)
+  const kept = (r) => done.left.filter((l) => l.itemId === r.itemId).reduce((s, l) => s + (l.qty || 0), 0)
+  return done.brand.filter((r) => Number(r.issuedQty) - kept(r) < Number(r.requiredQty) * ratio * 0.95).map((r) => r.itemName)
 })
 const balanceReason = computed(() => [
   outOfRange.value && '实际产量超出计划的 95%–102%',
@@ -635,7 +619,8 @@ const reportDiffs = computed(() => {
     Number(r.actualQty) !== Number(done.actualQty) && '实际产量',
     r.mfgDate !== done.mfgDate && '生产日期',
     (r.extBatchNo || '').trim() !== (done.extBatchNo || '').trim() && '成品批号',
-    !sameExt(r.materials, extMaterials(done.ext)) && '代采批号和用量'
+    !sameExt(r.materials, extMaterials(done.ext)) && '代采批号和用量',
+    !sameLeftovers(r.leftovers, leftovers(done.left)) && '留厂余料'
   ].filter(Boolean)
 })
 
@@ -767,7 +752,7 @@ function openReturn(d) {
   Object.assign(ret, {
     visible: true, saving: false, moId: d.mo.id, moNo: d.mo.moNo, picks,
     pickKey: first.key, batchId: first.batchId, warehouseId: first.warehouseId,
-    maxQty: first.qty, qty: first.qty, reason: ''
+    maxQty: first.qty, qty: first.qty, reason: '', oemWarehouseName: d.oemWarehouseName || '', keep: false
   })
 }
 
@@ -792,9 +777,9 @@ async function submitReturn() {
   ret.saving = true
   try {
     const updated = await http.post(`/mfg-orders/${ret.moId}/return-material`, {
-      batchId: ret.batchId, warehouseId: ret.warehouseId, qty: ret.qty, reason: ret.reason
+      batchId: ret.batchId, warehouseId: ret.warehouseId, qty: ret.qty, reason: ret.reason, keepAtFactory: ret.keep || retAtFactory.value
     })
-    ElMessage.success('余料已退回原仓')
+    ElMessage.success(ret.keep || retAtFactory.value ? '余料已留在受托厂，下一张单先用' : '余料已退回原仓')
     ret.visible = false
     if (detail.visible && detail.data?.mo.id === ret.moId) detail.data = updated
     load()
@@ -848,7 +833,7 @@ async function openComplete(row) {
     receivedNote: rep?.oemRetainQty == null ? '' : `受托厂留样 ${rep.oemRetainQty}`,
     actualQty: Number(rep?.actualQty ?? d.mo.plannedQty), mfgDate: rep?.mfgDate || today(), extBatchNo: rep?.extBatchNo || '',
     warehouseId: own?.id || null, oemReleased: !!rep, balanceNote: rep?.balanceNote || '',
-    ext: extRows(d.requirements, rep?.materials), diffNote: '', mfgDateNote: rep?.mfgDateNote || '',
+    ext: extRows(d.requirements, rep?.materials), left: d.oemWarehouseName ? leftoverRows(d.requirements, rep?.leftovers) : [], diffNote: '', mfgDateNote: rep?.mfgDateNote || '',
     brand: d.requirements.filter((r) => r.supplyMode === 'BRAND' && Number(r.issuedQty) > 0), problems: d.factoryProblems,
     returned: !rep && !!trail?.reports.some((r) => r.status === 'RETURNED')
   })
@@ -867,7 +852,8 @@ async function submitComplete() {
       receivedQty: receivedQty.value, receivedNote: done.receivedNote,
       actualQty: done.actualQty, mfgDate: done.mfgDate, extBatchNo: done.extBatchNo, warehouseId: done.warehouseId,
       oemReleased: done.oemReleased, balanceNote: done.balanceNote,
-      extMaterials: extMaterials(done.ext), diffNote: reportDiffs.value.length ? done.diffNote : null, mfgDateNote: earlyMfg.value ? done.mfgDateNote : null
+      extMaterials: extMaterials(done.ext), diffNote: reportDiffs.value.length ? done.diffNote : null, mfgDateNote: earlyMfg.value ? done.mfgDateNote : null,
+      leftovers: leftovers(done.left)
     })
     ElMessage.success(`成品批次 ${mo.outBatchNo} 已入库，待上市放行`)
     done.visible = false
