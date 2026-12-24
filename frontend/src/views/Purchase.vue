@@ -258,7 +258,7 @@
       <AttachmentList v-if="recv.po" owner-type="PURCHASE_ORDER" :owner-id="recv.po.id" title="这张单的附件（供应商上传的 COA 也在这里）" empty-text="还没有附件" />
       <template #footer>
         <el-button @click="recv.visible = false">取消</el-button>
-        <el-button type="primary" :loading="recv.saving" :disabled="!receiveLines.length" @click="submitReceive">确认收货</el-button>
+        <el-button type="primary" :loading="recv.saving" :disabled="!receiveLines.length || recv.checking" @click="submitReceive">确认收货</el-button>
       </template>
     </el-dialog>
     <el-dialog v-model="receiptDispute.visible" title="收货异议" width="min(calc(100vw - 32px), 680px)" @closed="clearReceiptDisputeLink">
@@ -422,7 +422,7 @@ async function closeOrder(row) {
 }
 
 const create = reactive({ visible: false, saving: false, supplierId: null, expectedDate: null, lines: [] })
-const recv = reactive({ visible: false, saving: false, po: null, lines: [], shipments: [], shipmentId: null, warnings: [] })
+const recv = reactive({ visible: false, saving: false, po: null, lines: [], shipments: [], shipmentId: null, warnings: [], checking: false })
 const selectedShipment = computed(() => recv.shipments.find((s) => s.id === recv.shipmentId))
 const receiveLines = computed(() => {
   const shipment = selectedShipment.value
@@ -559,8 +559,8 @@ async function submitCreate() {
 }
 
 async function openReceive(po) {
-  const [warnings] = await Promise.all([http.get(`/purchase-orders/${po.id}/receipt-warnings`), rd.ready()])
-  recv.warnings = warnings
+  await rd.ready()
+  loadReceiptWarnings(po.id)
   const wh = rd.ownWarehouses.value[0]?.id || null
   recv.po = po
   recv.lines = po.lines.filter((l) => Number(l.remaining) > 0).map((l) => ({
@@ -572,6 +572,18 @@ async function openReceive(po) {
   recv.shipmentId = recv.shipments.length === 1 ? recv.shipments[0].id : null
   applyShipment()
   recv.visible = true
+}
+const latestWarnings = latestOnly()
+// 弹窗先打开，供应商和物料的提示随后带出；提示没到手之前不能确认收货
+async function loadReceiptWarnings(poId) {
+  const current = latestWarnings()
+  recv.warnings = []
+  recv.checking = true
+  const warnings = await http.get(`/purchase-orders/${poId}/receipt-warnings`, { silent: true })
+    .catch(() => ['没能核对供应商名录和禁用物料，请先联系质量部确认再收货'])
+  if (!current()) return
+  recv.warnings = warnings
+  recv.checking = false
 }
 // 选了通知：带入它的批号、日期和数量，它没有的物料这次不收。清空：恢复手工填写
 function applyShipment() {
