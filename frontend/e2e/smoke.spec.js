@@ -4400,6 +4400,8 @@ test('供应商管理页能看到准时交货和综合评分', async ({ page }) 
   const row = page.locator('.el-table__row').filter({ hasText: 'SUP-HC' }).first()
   const score = row.locator('.el-tag').filter({ hasText: /^[ABCD]$/ })
   await expect(score).toBeVisible()
+  // 单位多时这一行在屏幕下面，先上下滚到位；滚第一格，不会带着表格左右滚
+  await row.locator('td').first().scrollIntoViewIfNeeded()
   const covered = await score.evaluate((el) => {
     const r = el.getBoundingClientRect()
     const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
