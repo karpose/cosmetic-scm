@@ -186,6 +186,7 @@
             <el-select aria-label="供应商" v-model="supplier[row.itemId]" size="small" placeholder="选择供应商">
               <el-option v-for="s in rd.suppliers.value" :key="s.id" :value="s.id" :label="s.name" :disabled="!s.usable" />
             </el-select>
+            <div v-if="sources.note(supplier[row.itemId], row.itemId)" class="small warn">{{ sources.of(supplier[row.itemId], row.itemId).stateLabel }}{{ sources.of(supplier[row.itemId], row.itemId).blocked ? '，不能下单' : '' }}</div>
           </template>
         </el-table-column>
       </el-table>
@@ -195,7 +196,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { CircleCheckFilled, WarningFilled } from '@element-plus/icons-vue'
@@ -206,6 +207,7 @@ import { useAuth } from '../stores/auth'
 import { daysFromToday, fmtMoney, fmtQty } from '../utils/format'
 import { useLoader } from '../utils/loader'
 import { useRefData } from '../utils/refdata'
+import { useSourceCheck } from '../utils/sources'
 
 const auth = useAuth()
 const router = useRouter()
@@ -265,6 +267,10 @@ const buyValue = computed(() => toBuy.value.reduce((a, r) => {
 }, 0))
 const fgPlanValue = computed(() => chosen.value.reduce((a, r) => a + (r.unitCost != null ? Number(r.unitCost) * (qty[r.itemId] || 0) : 0), 0))
 const supplierGroups = computed(() => [...new Set(toBuy.value.map((r) => supplier[r.itemId]).filter(Boolean))])
+
+// 换了供应商也要核对合格名录
+const sources = useSourceCheck()
+watch(() => (m.rows || []).map((r) => supplier[r.itemId]).join(), () => sources.check((m.rows || []).map((r) => supplier[r.itemId]), (m.rows || []).map((r) => r.itemId)))
 
 async function calcMaterials() {
   const lines = planLines()

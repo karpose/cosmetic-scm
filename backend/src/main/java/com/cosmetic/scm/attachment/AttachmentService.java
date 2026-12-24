@@ -109,6 +109,7 @@ public class AttachmentService {
     private final com.cosmetic.scm.qms.CauseCheckRepository causeChecks;
     private final com.cosmetic.scm.plm.ConsistencyReviewRepository consistencyReviews;
     private final com.cosmetic.scm.master.RawMaterialProfileRepository rawMaterials;
+    private final com.cosmetic.scm.approvedlist.ApprovedMaterialRepository approvedMaterials;
     private final com.cosmetic.scm.staff.HealthCheckRepository healthChecks;
     private final com.cosmetic.scm.staff.TrainingSessionRepository trainingSessions;
 
@@ -447,6 +448,7 @@ public class AttachmentService {
             case SELF_CHECK -> selfChecks;
             case OEM_CHANGE -> oemChanges;
             case RAW_MATERIAL -> rawMaterials;
+            case APPROVED_MATERIAL -> approvedMaterials;
             case HEALTH_CHECK -> healthChecks;
             case TRAINING_SESSION -> trainingSessions;
         };

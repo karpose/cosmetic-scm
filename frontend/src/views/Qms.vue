@@ -241,6 +241,10 @@
         </el-card>
       </el-tab-pane>
 
+      <el-tab-pane label="合格名录" name="approved" lazy>
+        <ApprovedMaterialPane />
+      </el-tab-pane>
+
       <!-- ================= 留样 ================= -->
       <el-tab-pane label="留样台账" name="retains">
         <el-card shadow="never" body-style="padding:0 0 8px">
@@ -572,6 +576,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
+import ApprovedMaterialPane from '../components/ApprovedMaterialPane.vue'
 import BatchNo from '../components/BatchNo.vue'
 import AttachmentList from '../components/AttachmentList.vue'
 import ExportButton from '../components/ExportButton.vue'
@@ -586,7 +591,7 @@ import { daysFromToday, fmtTime, today } from '../utils/format'
 import { useLoader } from '../utils/loader'
 import { textMatch, usePaged } from '../utils/table'
 
-const EXPORTS = { deviations: 'deviations', capas: 'capas', closure: 'qms-closure', audits: 'supplier-audits', retains: 'retains', retainSites: 'retain-sites', equipment: 'equipment' }
+const EXPORTS = { deviations: 'deviations', capas: 'capas', closure: 'qms-closure', audits: 'supplier-audits', approved: 'approved-materials', retains: 'retains', retainSites: 'retain-sites', equipment: 'equipment' }
 const AREA = { PRODUCTION: '生产', QC: '检验', WAREHOUSE: '仓储', SUPPLIER: '供应商 / 受托厂', TRANSPORT: '运输', OTHER: '其他' }
 const LEVEL = { MINOR: '微小偏差', MAJOR: '重大偏差', CRITICAL: '严重偏差' }
 const LEVEL_TAG = { MINOR: 'info', MAJOR: 'warning', CRITICAL: 'danger' }

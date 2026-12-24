@@ -23,6 +23,18 @@
         <PurchaseRuleHistory :rows="data.conditionalChanges" />
       </el-card>
 
+      <el-card shadow="never">
+        <template #header>
+          <div class="head">
+            <b>没列入合格名录的来源怎么处理</b>
+            <el-button v-if="canConditional" size="small" @click="openListed">{{ data.requireListedSource ? '改为只提醒' : '改为拦住下单和放行' }}</el-button>
+          </div>
+        </template>
+        <p class="now">现在：<b>{{ data.requireListedSource ? '不能下单，不能检验放行' : '只提醒' }}</b></p>
+        <p class="muted small">来源指哪家供应商供的哪种物料、由哪家企业生产，在<router-link to="/qms?tab=approved" class="link">质量体系的合格名录</router-link>里登记和签批。移出名录的来源不看这条设置，一律不能下单。{{ canConditional ? '' : '由质量安全负责人修改。' }}</p>
+        <PurchaseRuleHistory :rows="data.listedSourceChanges" />
+      </el-card>
+
       <el-card v-if="data.raiseFreeMode" shadow="never">
         <template #header>
           <div class="head">
@@ -53,6 +65,26 @@
       <template #footer>
         <el-button @click="cd.visible = false">取消</el-button>
         <el-button type="primary" :loading="cd.saving" :disabled="!cd.affected" @click="submitConditional">签批修改</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="ls.visible" :title="ls.required ? '改为：没列入名录的不能下单和放行' : '改为：没列入名录的只提醒'" width="560px">
+      <template v-if="ls.required">
+        <el-alert v-if="ls.error" type="error" :closable="false" show-icon :title="ls.error" style="margin-bottom:12px" />
+        <el-alert v-else-if="ls.gaps?.length" type="warning" :closable="false" show-icon :title="`近一年买过的来源里，有 ${ls.gaps.length} 种还没列入名录，签批后不能再下单`" style="margin-bottom:12px">
+          <div v-for="g in ls.gaps.slice(0, 8)" :key="`${g.supplierId}-${g.itemId}`">{{ g.supplierName }}：{{ g.itemName }}</div>
+          <div v-if="ls.gaps.length > 8">等 {{ ls.gaps.length }} 种</div>
+        </el-alert>
+        <el-alert v-else-if="ls.gaps" type="info" :closable="false" show-icon title="近一年买过的来源都在名录内" style="margin-bottom:12px" />
+        <p v-else class="muted small">正在核对还有哪些来源没列入名录……</p>
+      </template>
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="修改原因"><el-input id="ls-reason" v-model="ls.reason" type="textarea" :rows="2" maxlength="300" /></el-form-item>
+        <el-form-item label="签批密码"><el-input id="ls-password" v-model="ls.password" type="password" show-password autocomplete="current-password" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="ls.visible = false">取消</el-button>
+        <el-button type="primary" :loading="ls.saving" :disabled="ls.required && !ls.gaps" @click="submitListed">签批修改</el-button>
       </template>
     </el-dialog>
 
@@ -124,6 +156,33 @@ async function submitConditional() {
   }
 }
 
+const ls = reactive({ visible: false, saving: false, required: true, gaps: null, error: '', reason: '', password: '' })
+const latestGaps = latestOnly()
+// 改成拦住之前，先让签批人看到哪些来源会受影响
+async function openListed() {
+  const current = latestGaps()
+  Object.assign(ls, { visible: true, saving: false, required: !data.value.requireListedSource, gaps: null, error: '', reason: '', password: '' })
+  if (!ls.required) return
+  try {
+    const { gaps } = await http.get('/approved-materials', { silent: true })
+    if (current()) ls.gaps = gaps
+  } catch {
+    if (current()) ls.error = '没能查到还没列入名录的来源，请关闭后重新打开'
+  }
+}
+async function submitListed() {
+  if (!ls.reason.trim() || !ls.password) return ElMessage.warning('请填写修改原因和签批密码')
+  ls.saving = true
+  try {
+    const { required, reason, password } = ls
+    data.value = await http.post('/purchase-rules/listed-source', { required, reason, password })
+    ElMessage.success(required ? '已改为不能下单和放行' : '已改为只提醒')
+    ls.visible = false
+  } finally {
+    ls.saving = false
+  }
+}
+
 const rf = reactive({ visible: false, saving: false, mode: 'NONE', value: undefined, reason: '', password: '' })
 function openRaiseFree() {
   const { raiseFreeMode: mode, raiseFreeValue } = data.value
@@ -147,4 +206,5 @@ async function submitRaiseFree() {
 <style scoped>
 .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .now { margin: 0 0 6px; }
+.link { color: var(--el-color-primary); }
 </style>

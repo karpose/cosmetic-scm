@@ -1883,7 +1883,7 @@ test('采购规则：质量安全负责人改有条件合格能否下单，财�
   await toast(page, '审核结论已签批')
   // 质量检验能看，不能改；看不到免签额度
   await page.goto('/purchase-rules')
-  await expect(page.getByText('由质量安全负责人修改')).toBeVisible()
+  await expect(page.getByText('由质量安全负责人修改')).toHaveCount(2)
   await expect(page.getByRole('button', { name: '改为可以下单' })).toHaveCount(0)
   await expect(page.getByText('采购改价的免签额度')).toHaveCount(0)
 
@@ -1929,6 +1929,136 @@ test('采购规则：质量安全负责人改有条件合格能否下单，财�
   await rf.locator('#rf-password').fill(DEMO)
   await rf.getByRole('button', { name: '签批修改' }).click()
   await expect(page.getByText('现在：不免签')).toBeVisible()
+})
+
+test('合格名录：采购登记，质量安全负责人批量签批，下单收货放行时核对生产企业', async ({ page }) => {
+  test.setTimeout(150_000)
+  await login(page, 'admin', 'Admin@123456')
+  const { supplierId } = await page.evaluate(async () => {
+    const h = { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('scm_token')}` }
+    const post = async (url, body) => (await (await fetch(`/api${url}`, { method: 'POST', headers: h, body: JSON.stringify(body) })).json()).id
+    return {
+      supplierId: await post('/partners', { code: 'SUP-AML-E2E', name: '名录供应商', kind: 'SUPPLIER' }),
+      itemId: await post('/items', { code: 'RM-AML-E2E', name: '名录原料', itemType: 'RM', unit: 'kg', shelfMonths: 24, active: true })
+    }
+  })
+  await qualify(page, supplierId)
+  const axe = async (el) => {
+    await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+    return page.evaluate(async (e) => (await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((v) => v.id), el)
+  }
+  const pick = async (locator, name) => {
+    await locator.click()
+    await page.getByRole('option', { name }).click()
+  }
+
+  await login(page, 'purchase1')
+  for (const maker of ['甲原料厂', '乙原料厂']) {
+    await page.goto('/qms?tab=approved')
+    await page.getByRole('button', { name: '登记名录' }).click()
+    const d = dialog(page, '登记合格名录')
+    await pick(d.locator('.el-form-item').filter({ hasText: '供应商' }).first().locator('.el-select'), 'SUP-AML-E2E 名录供应商')
+    await pick(d.locator('.el-form-item').filter({ hasText: '物料' }).first().locator('.el-select'), 'RM-AML-E2E 名录原料')
+    await d.locator('#aml-maker').fill(maker)
+    await d.locator('#aml-quality').fill('符合内控标准，每批附检验报告')
+    await d.locator('#aml-basis').fill('样品检验合格')
+    expect(await axe('.el-dialog')).toEqual([])
+    await d.getByRole('button', { name: '保存名录' }).click()
+    await toast(page, '已登记，待质量安全负责人签批')
+  }
+  // 关掉的弹窗还留在页面里，只看显示出来的行；弹窗正在关的时候也算显示，先等它关完
+  const row = (text) => page.locator('.el-table__row:visible').filter({ hasText: text })
+  // 采购看不到签批入口
+  await expect(page.getByRole('button', { name: /^批量签批/ })).toHaveCount(0)
+
+  await login(page, 'qso1')
+  await page.goto('/qms?tab=approved')
+  await page.getByRole('button', { name: /^批量签批/ }).click()
+  const sg = dialog(page, '批量签批合格名录')
+  await expect(sg.locator('.el-table__row').filter({ hasText: '名录供应商' })).toHaveCount(2)
+  await sg.locator('#aml-sign-password').fill(DEMO)
+  await sg.getByRole('button', { name: /^签批 \d+ 条$/ }).click()
+  await toast(page, '列入合格名录')
+  await expect(sg).toBeHidden()
+  await expect(row('甲原料厂')).toContainText('在名录内')
+  expect(await axe('main')).toEqual([])
+
+  // 下单：名录里有两家，写了别家的要提示
+  await login(page, 'purchase1')
+  await page.goto('/purchase')
+  await page.getByRole('button', { name: '新建采购单' }).click()
+  const po = dialog(page, '新建采购单')
+  await pick(po.locator('.el-select').filter({ has: page.locator('#po-supplier') }), '名录供应商')
+  await pick(po.locator('.el-select').filter({ has: page.locator('#po-item-0') }), 'RM-AML-E2E 名录原料')
+  await po.locator('#po-qty-0').fill('10')
+  await expect(po.locator('#po-maker-0')).toHaveAttribute('placeholder', /名录内有 2 家/)
+  await po.locator('#po-maker-0').fill('丙原料厂')
+  await expect(po.getByText('名录内的是 甲原料厂、乙原料厂')).toBeVisible()
+  await po.locator('#po-maker-0').fill('甲 原料厂')
+  await expect(po.getByText('名录内的是')).toHaveCount(0)
+  expect(await axe('.el-dialog')).toEqual([])
+  await po.getByRole('button', { name: '保存采购单' }).click()
+  await toast(page, '已保存')
+  await expect(row('名录供应商')).toContainText('甲原料厂 生产')
+
+  // 收货：实际是另一家生产的，和采购单对不上要提示；先不填，放行前补登
+  await row('名录供应商').getByRole('button', { name: '收货' }).click()
+  const rv = dialog(page, '收货：')
+  await rv.locator('input[id^=rv-ext]').fill('AML-LOT-1')
+  await rv.locator('input[id^=rv-maker]').fill('乙原料厂')
+  await expect(rv.getByText('采购单写的是 甲原料厂')).toBeVisible()
+  await rv.locator('input[id^=rv-maker]').fill('')
+  await rv.getByRole('button', { name: '确认收货' }).click()
+  await toast(page, '已收货')
+
+  await login(page, 'qa1')
+  await page.goto('/quality')
+  await expect(row('名录原料')).toContainText('没有登记生产企业')
+  await row('名录原料').getByRole('button', { name: '检验放行' }).click()
+  const qc = dialog(page, '物料检验放行')
+  await expect(qc.getByText('没有登记生产企业，名录内的是 甲原料厂、乙原料厂，请核对后再放行')).toBeVisible()
+  await qc.getByRole('button', { name: '登记生产企业' }).click()
+  const mk = dialog(page, '登记生产企业：')
+  await mk.locator('#mk-maker').fill('乙原料厂')
+  await mk.getByRole('button', { name: '保存生产企业' }).click()
+  await toast(page, '来源在合格名录内')
+  await expect(qc.getByText('请核对后再放行')).toHaveCount(0)
+  await qc.locator('#qc-report').fill('COA-AML')
+  await qc.locator('#qc-note').fill('外观、含量合格')
+  await qc.locator('#qc-password').fill(DEMO)
+  await qc.getByRole('button', { name: '签批', exact: true }).click()
+  await toast(page, '已放行')
+
+  // 移出一家以后，这家不能再下单
+  await login(page, 'qso1')
+  await page.goto('/qms?tab=approved')
+  await page.getByPlaceholder('搜索供应商、物料、生产企业').fill('甲原料厂')
+  await row('甲原料厂').getByRole('button', { name: /^查看/ }).click()
+  await dialog(page, '合格名录：').getByRole('button', { name: '移出名录' }).click()
+  const rt = dialog(page, '移出合格名录')
+  await rt.locator('#aml-retire').fill('不再合作')
+  await rt.locator('#aml-retire-password').fill(DEMO)
+  await rt.getByRole('button', { name: '签批移出' }).click()
+  await toast(page, '已移出名录')
+  await expect(rt).toBeHidden()
+  await expect(row('甲原料厂')).toContainText('已移出')
+
+  // 采购规则：打开后没列入名录的不能下单和放行，签批前先看到会影响哪些来源
+  await page.goto('/purchase-rules')
+  await page.getByRole('button', { name: '改为拦住下单和放行' }).click()
+  const ls = dialog(page, '没列入名录的不能下单和放行')
+  await ls.locator('#ls-reason').fill('名录已补齐')
+  await ls.locator('#ls-password').fill(DEMO)
+  expect(await axe('.el-dialog')).toEqual([])
+  await ls.getByRole('button', { name: '签批修改' }).click()
+  await toast(page, '已改为不能下单和放行')
+  await expect(page.getByText('现在：不能下单，不能检验放行')).toBeVisible()
+  await page.getByRole('button', { name: '改为只提醒' }).click()
+  const back = dialog(page, '没列入名录的只提醒')
+  await back.locator('#ls-reason').fill('恢复默认')
+  await back.locator('#ls-password').fill(DEMO)
+  await back.getByRole('button', { name: '签批修改' }).click()
+  await expect(page.getByText('现在：只提醒')).toBeVisible()
 })
 
 test('退供线下签收：采购从待办进入凭回单代录，批次追溯可查看', async ({ page }) => {
@@ -4164,6 +4294,8 @@ test('供应商管理页能看到准时交货和综合评分', async ({ page }) 
   const row = page.locator('.el-table__row').filter({ hasText: 'SUP-HC' }).first()
   const score = row.locator('.el-tag').filter({ hasText: /^[ABCD]$/ })
   await expect(score).toBeVisible()
+  // 单位多时这一行在屏幕下面，先上下滚到位；滚第一格，不会带着表格左右滚
+  await row.locator('td').first().scrollIntoViewIfNeeded()
   const covered = await score.evaluate((el) => {
     const r = el.getBoundingClientRect()
     const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
@@ -4322,7 +4454,7 @@ test('无障碍：所有页面 axe 无违规，侧栏可以用键盘走', async 
   await audit('/login')
   await login(page, 'admin', 'Admin@123456')
   const pages = ['/', '/analytics', '/planning', '/purchase', '/compliance', '/compliance?tab=evidence', '/compliance?tab=regulatory', '/compliance?tab=materials', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
-    '/dealer-orders', '/integration', '/trace', '/quality-events', '/quality-events?tab=staff', '/quality-events?tab=causeChecks', '/quality-events?tab=drills', '/qms', '/qms?tab=retainSites', '/serials', '/audit', '/master', '/formulas', '/formulas?tab=standards', '/formulas?tab=products', '/golive', '/users', '/notifications']
+    '/dealer-orders', '/integration', '/trace', '/quality-events', '/quality-events?tab=staff', '/quality-events?tab=causeChecks', '/quality-events?tab=drills', '/qms', '/qms?tab=approved', '/qms?tab=retainSites', '/purchase-rules', '/serials', '/audit', '/master', '/formulas', '/formulas?tab=standards', '/formulas?tab=products', '/golive', '/users', '/notifications']
   for (const p of pages) await audit(p)
   // 深色单独算一遍对比度，抽业务最常用的几页
   await page.emulateMedia({ colorScheme: 'dark' })

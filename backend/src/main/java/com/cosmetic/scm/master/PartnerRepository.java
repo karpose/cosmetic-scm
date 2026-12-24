@@ -1,5 +1,7 @@
 package com.cosmetic.scm.master;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -22,6 +24,19 @@ public interface PartnerRepository extends JpaRepository<Partner, Long> {
 
     @Query("select x.id from Partner x where x.code = :code")
     Optional<Long> findIdByCode(@Param("code") String code);
+
+    interface CodeId {
+        String getCode();
+        Long getId();
+    }
+
+    @Query("select x.code as code, x.id as id from Partner x where lower(x.code) in :codes")
+    List<CodeId> findCodeIds(@Param("codes") Collection<String> codes);
+
+    /** 按 id 顺序锁多家单位，只在写事务里用。 */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select x from Partner x where x.id in (:ids) order by x.id")
+    List<Partner> lockByIds(@Param("ids") Collection<Long> ids);
 
     /** 只在写事务里用。 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)

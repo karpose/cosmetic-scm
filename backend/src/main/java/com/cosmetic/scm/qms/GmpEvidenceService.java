@@ -149,6 +149,7 @@ public class GmpEvidenceService {
     private final com.cosmetic.scm.oemsupply.OemSpecAckRepository oemSpecAcks;
     private final com.cosmetic.scm.oemsupply.OemResultAckRepository oemResultAcks;
     private final com.cosmetic.scm.production.MfgIssueRepository mfgIssues;
+    private final com.cosmetic.scm.approvedlist.ApprovedMaterialRepository approvedMaterials;
     private final com.cosmetic.scm.transport.TransportReqRepository transportReqs;
     private final com.cosmetic.scm.transport.TransportRecordRepository transportRecords;
     private final com.cosmetic.scm.transport.TransportDocRepository transportDocs;
@@ -840,12 +841,35 @@ public class GmpEvidenceService {
             }
         }
         problems.addAll(0, unsentResults(c));
+        problems.addAll(0, unlistedSources(c, itemIds, material, byId));
         String scope = "期间内委托生产用到品牌供料 " + itemIds.size() + " 种（" + factoryIds.size() + " 家受托厂）";
         if (problems.isEmpty()) {
             return new Evidence(12, "OK", scope + "，都有生效的质量标准，受托厂都确认收到了期间结束时的现行版本和已发料批次的验收结果，原料都登记了 INCI 名称。" + qc
-                    + "供应商遴选、进货查验的执行情况请对照采购和检验放行记录核对。", List.of());
+                    + "这些物料都有签批过的合格供应商和生产企业。供应商审核、进货查验的执行情况请对照审核和检验放行记录核对。", List.of());
         }
         return new Evidence(12, "WARN", scope + "，" + problems.size() + " 处要注意。" + qc, limit(problems));
+    }
+
+    /**
+     * 第 12 项第 1 点（按第二十八条建立合格物料供应商名录）：品牌供料的物料到期间结束时有没有签批过的来源，
+     * 期间内检验放行的批次，放行当时来源在不在名录内（V88 以前的放行没有记录，不判断）。
+     */
+    private List<String> unlistedSources(Ctx c, Set<Long> itemIds, List<QualityDecision> material, Map<Long, Batch> byId) {
+        List<String> out = new ArrayList<>();
+        Set<Long> listed = approvedMaterials.findByItemIdInOrderById(itemIds).stream().filter(a -> a.listedAt(c.end()))
+                .map(com.cosmetic.scm.approvedlist.ApprovedMaterial::getItemId).collect(Collectors.toSet());
+        List<String> missing = itemIds.stream().filter(id -> !listed.contains(id)).map(c.items()::get).filter(Objects::nonNull).map(Item::getName).sorted().toList();
+        if (!missing.isEmpty()) {
+            out.add(missing.size() + " 种品牌供料没有列入合格物料供应商名录（供应商、质量要求、生产企业）："
+                    + String.join("、", missing.stream().limit(5).toList()) + (missing.size() > 5 ? " 等" : ""));
+        }
+        List<String> batches = material.stream().filter(d -> d.getDecision() == Decision.RELEASED && d.getSourceStatus() != null
+                        && !d.getSourceStatus().equals(com.cosmetic.scm.domain.rules.ApprovedSourceRule.State.LISTED.name()))
+                .map(d -> byId.get(d.getBatchId())).filter(Objects::nonNull).map(Batch::getBatchNo).distinct().sorted().toList();
+        if (!batches.isEmpty()) {
+            out.add(batches.size() + " 批物料放行时，供应商或生产企业不在合格名录内：" + String.join("、", batches.stream().limit(5).toList()) + (batches.size() > 5 ? " 等" : ""));
+        }
+        return out;
     }
 
     // ---- 放行、合格证明、留样 ----

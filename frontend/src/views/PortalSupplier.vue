@@ -178,7 +178,7 @@
 
           <div class="lines">
             <div v-for="l in o.lines" :key="l.id" class="mat">
-              <span>{{ l.itemName }} <span class="muted small mono">{{ l.itemCode }}</span></span>
+              <span>{{ l.itemName }} <span class="muted small mono">{{ l.itemCode }}</span><span v-if="l.makerName" class="muted small"> · 生产企业 {{ l.makerName }}</span></span>
               <span class="small mono"><template v-if="l.unitPrice != null">¥{{ fmtQty(l.unitPrice) }} · </template>订购 {{ fmtQty(l.qty) }} · 已收 {{ fmtQty(l.receivedQty) }}<template v-if="Number(l.notifiedQty) > 0"> · 已通知 {{ fmtQty(l.notifiedQty) }}</template> {{ l.unit }}</span>
             </div>
           </div>

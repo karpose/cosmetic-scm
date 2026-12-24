@@ -73,7 +73,7 @@ public class TraceService {
     private final com.cosmetic.scm.common.TimeProvider time;
 
     public record SourceView(String type, String no, String partnerName, String licenseNo, String extBatchNo,
-                             String moTypeLabel) {
+                             String moTypeLabel, String makerName) {
     }
 
     public record UpstreamView(Long batchId, String batchNo, String itemCode, String itemName, String unit,
@@ -155,7 +155,7 @@ public class TraceService {
             moTypeLabel = mfgOrders.findByMoNo(b.getSourceNo()).map(m -> m.getMoType().getLabel()).orElse(null);
         }
         SourceView source = new SourceView(b.getSourceType().getLabel(), b.getSourceNo(),
-                src == null ? null : src.getName(), src == null ? null : src.getLicenseNo(), b.getExtBatchNo(), moTypeLabel);
+                src == null ? null : src.getName(), src == null ? null : src.getLicenseNo(), b.getExtBatchNo(), moTypeLabel, b.getMakerName());
 
         // 向上：成品的物料批次
         List<UpstreamView> upstream = new ArrayList<>();

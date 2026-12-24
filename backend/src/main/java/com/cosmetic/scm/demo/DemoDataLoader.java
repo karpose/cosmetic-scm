@@ -124,6 +124,7 @@ public class DemoDataLoader implements ApplicationRunner {
     private final com.cosmetic.scm.recall.RecallDrillService recallDrills;
     private final com.cosmetic.scm.attachment.AttachmentService attachments;
     private final com.cosmetic.scm.plm.RawMaterialService rawMaterials;
+    private final com.cosmetic.scm.approvedlist.ApprovedMaterialService approvedMaterials;
     private final QualityService quality;
     private final ProductionService production;
     private final SalesService sales;
@@ -281,6 +282,17 @@ public class DemoDataLoader implements ApplicationRunner {
         // 首版配方由质量安全负责人签批后才生效
         as("qso1", () -> formulas.approveFirst(formulas.pendingFirst().stream().map(FormulaService.FirstVersionRow::id).toList(), qso));
 
+        // ---------- 合格物料供应商名录：供应商、物料、质量要求、生产企业；面霜彩盒的待签批 ----------
+        List<com.cosmetic.scm.approvedlist.ApprovedMaterialService.EntryRef> listed = new java.util.ArrayList<>();
+        for (Item i : List.of(nia, gly, ha, phe, squ)) {
+            listed.add(listSource(hc, i, "含量、外观符合内控标准，每批附检验报告（示例）"));
+        }
+        for (Item i : List.of(btl, box2, jar)) {
+            listed.add(listSource(mp, i, "外观、尺寸和印刷内容与签样一致（示例）"));
+        }
+        as("qso1", () -> approvedMaterials.approve(new com.cosmetic.scm.approvedlist.ApprovedMaterialService.ApproveReq(listed, DEMO_PASSWORD)));
+        listSource(mp, box4, "外观、尺寸和印刷内容与签样一致（示例）");
+
         // ---------- 采购收货 ----------
         List<String> received = new java.util.ArrayList<>();
         received.addAll(buyAndReceive(hc.id(), main.id(), t.minusDays(60), null,
@@ -363,7 +375,7 @@ public class DemoDataLoader implements ApplicationRunner {
                 t.minusDays(4), t.minusDays(6), t.minusDays(4), null))));
         as("qso1", () -> complaints.assign(adverse.id(), new ComplaintService.AssignReq("qa1")));
 
-        // ---------- 一张部分收货的采购单，产生待检批次 ----------
+        // ---------- 一张部分收货的采购单，产生待检批次；收货时没登记生产企业，放行前要按包装标签补登 ----------
         PoView po4 = as("purchase1", () -> purchase.create(new CreatePoReq(hc.id(), List.of(line(nia, "20"), line(gly, "50")))));
         PoLineView niaLine = po4.lines().get(0);
         as("purchase1", () -> purchase.receive(po4.id(), new ReceiveReq(List.of(new ReceiveLineReq(niaLine.id(),
@@ -728,12 +740,31 @@ public class DemoDataLoader implements ApplicationRunner {
         return new PoLineReq(item.getId(), new BigDecimal(qty));
     }
 
+    /** 示例物料的生产企业，和包装标签上的一致。 */
+    private static String maker(String itemCode) {
+        return switch (itemCode) {
+            case "RM-NIA-001" -> "示例精细化工";
+            case "RM-HA-003" -> "示例生物科技";
+            case "RM-GLY-002", "RM-SQU-005" -> "示例油脂化工";
+            case "RM-PHE-004" -> "示例防腐剂厂";
+            case "PK-BOX-002", "PK-BOX-004" -> "示例印务";
+            default -> "明瓶包装（示例）";
+        };
+    }
+
+    /** 登记一条合格物料供应商名录。 */
+    private com.cosmetic.scm.approvedlist.ApprovedMaterialService.EntryRef listSource(PartnerView supplier, Item item, String qualityReq) {
+        var e = as("purchase1", () -> approvedMaterials.register(supplier.id(), new com.cosmetic.scm.approvedlist.ApprovedMaterialService.RegisterReq(item.getId(),
+                maker(item.getCode()), "示例地址（上线前改为实际地址）", qualityReq, "供应商现场审核合格，样品检验合格（示例）")));
+        return new com.cosmetic.scm.approvedlist.ApprovedMaterialService.EntryRef(supplier.id(), e.id());
+    }
+
     /** 下采购单并全部收货，返回生成的批号。expDate 为空时按保质期推算。 */
     private List<String> buyAndReceive(Long supplierId, Long whId, LocalDate mfg, LocalDate exp, PoLineReq... lines) {
         PoView po = as("purchase1", () -> purchase.create(new CreatePoReq(supplierId, List.of(lines))));
         List<ReceiveLineReq> recv = po.lines().stream()
                 .map(l -> new ReceiveLineReq(l.id(), l.qty(), "EXT-" + l.itemCode() + "-" + mfg.toString().replace("-", ""),
-                        mfg, exp, whId))
+                        mfg, exp, whId, maker(l.itemCode())))
                 .toList();
         return as("purchase1", () -> purchase.receive(po.id(), new ReceiveReq(recv)));
     }
