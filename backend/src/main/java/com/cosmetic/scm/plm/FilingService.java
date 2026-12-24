@@ -4,11 +4,18 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
@@ -20,17 +27,23 @@ import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.ComplianceDocType;
 import com.cosmetic.scm.domain.FilingApplyKind;
+import com.cosmetic.scm.domain.FilingCancelKind;
+import com.cosmetic.scm.domain.FilingChangeItem;
 import com.cosmetic.scm.domain.FilingReviewItem;
 import com.cosmetic.scm.domain.FilingReviewSubject;
 import com.cosmetic.scm.domain.FilingStatus;
 import com.cosmetic.scm.domain.FilingType;
 import com.cosmetic.scm.domain.FormulaStatus;
 import com.cosmetic.scm.domain.ItemType;
+import com.cosmetic.scm.domain.MoStatus;
 import com.cosmetic.scm.domain.OwnerType;
 import com.cosmetic.scm.domain.SpecStatus;
+import com.cosmetic.scm.domain.rules.RenewalRule;
 import com.cosmetic.scm.master.Item;
 import com.cosmetic.scm.master.ItemRepository;
 import com.cosmetic.scm.master.MasterLookup;
+import com.cosmetic.scm.production.MfgOrder;
+import com.cosmetic.scm.production.MfgOrderRepository;
 import com.cosmetic.scm.quality.QualitySpecRepository;
 import com.cosmetic.scm.security.AppUser;
 import com.cosmetic.scm.security.CurrentUser;
@@ -63,12 +76,38 @@ public class FilingService {
     private final AuditService audit;
     private final TimeProvider time;
     private final CurrentUser currentUser;
+    private final FilingContents contents;
+    private final MfgOrderRepository orders;
+
+    private static final Set<FilingStatus> OPEN = Arrays.stream(FilingStatus.values()).filter(FilingStatus::isOpen).collect(Collectors.toUnmodifiableSet());
 
     public record FilingReq(@NotNull(message = "请选择成品") Long fgItemId,
                             @NotNull FilingType filingType,
                             @NotNull(message = "请选择申请类别") FilingApplyKind applyKind,
                             Long formulaVersionId,
-                            @Size(max = 300) String note) {
+                            @Size(max = 300) String note,
+                            @Valid @Size(max = 10) List<FilingContents.ChangeReq> changes,
+                            @Size(max = 20, message = "生产企业最多选 20 家") List<Long> factoryIds) {
+    }
+
+    /** 退回整改时改内容；留空的不改。 */
+    public record ContentReq(@Valid @Size(max = 10) List<FilingContents.ChangeReq> changes,
+                             @Size(max = 20, message = "生产企业最多选 20 家") List<Long> factoryIds) {
+    }
+
+    public record FactoriesReq(@NotEmpty(message = "请选择注册备案填报的生产企业") @Size(max = 20, message = "生产企业最多选 20 家") List<Long> factoryIds,
+                               @NotBlank(message = "请写明依据，例如按哪份备案凭证核对") @Size(max = 300) String reason,
+                               @NotBlank(message = "请输入签批密码") String password) {
+    }
+
+    public record CancelReq(@NotNull(message = "请选择注销原因") FilingCancelKind kind,
+                            @NotNull(message = "请选择注销日期") LocalDate cancelledOn,
+                            @NotBlank(message = "请写明注销情况") @Size(max = 300) String reason,
+                            @NotBlank(message = "请输入签批密码") String password) {
+    }
+
+    /** 注册证延续的申请期限。renewing：延续已在办；text 是一句话说明。 */
+    public record RenewalView(RenewalRule.State state, LocalDate opensOn, LocalDate closesOn, boolean renewing, String text) {
     }
 
     public record ResubmitReq(@NotBlank(message = "请写明整改情况") @Size(max = 500) String fixNote) {
@@ -99,37 +138,38 @@ public class FilingService {
                              String statusLabel, LocalDate submittedDate, LocalDate filedDate, LocalDate expiryDate,
                              Long expiryDaysLeft, String note, String createdBy, LocalDateTime createdAt,
                              FilingApplyKind applyKind, String applyKindLabel, String preparedBy, String reviewedBy, LocalDateTime reviewedAt,
-                             boolean dateNeeded) {
+                             boolean dateNeeded, List<FilingContents.ChangeView> changes, List<FilingContents.FactoryView> factories, boolean current,
+                             RenewalView renewal, LocalDate cancelledOn, String cancelKindLabel, String cancelReason, String cancelledBy) {
     }
 
     @Transactional(readOnly = true)
     public List<FilingView> list() {
-        return filings.findTop300ByOrderByIdDesc().stream().map(this::toView).toList();
+        return views(filings.findTop300ByOrderByIdDesc());
     }
 
     @Transactional(readOnly = true)
     public List<FilingView> listByItem(Long fgItemId) {
-        return filings.findByFgItemIdOrderByIdDesc(fgItemId).stream().map(this::toView).toList();
+        return views(filings.findByFgItemIdOrderByIdDesc(fgItemId));
     }
 
     @Transactional(readOnly = true)
     public List<FilingView> listAll() {
-        return filings.findAll(org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "id"))
-                .stream().map(this::toView).toList();
+        return views(filings.findAll(org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "id")));
     }
 
-    /** 已完成、有有效期、将在提醒窗口内到期（含已过期）的注册证。 */
+    /** 现行的、有有效期、将在提醒窗口内到期（含已过期）的注册证；延续以后旧的那条不再提醒。 */
     @Transactional(readOnly = true)
     public List<FilingView> expiring() {
         LocalDate limit = time.today().plusDays(EXPIRY_WARN_DAYS);
-        return filings.findByStatus(FilingStatus.FILED).stream()
-                .filter(f -> f.getExpiryDate() != null && !f.getExpiryDate().isAfter(limit))
-                .map(this::toView).toList();
+        return views(filings.findByStatus(FilingStatus.FILED).stream()
+                .filter(f -> f.getExpiryDate() != null && !f.getExpiryDate().isAfter(limit)).toList()).stream().filter(FilingView::current).toList();
     }
 
+    /** 送审。先锁成品行：现行的是哪一条、有没有另一条在改生产企业，都要在锁里判断，和注销、登记完成互斥。 */
+    @LocksFirst
     @Transactional
     public FilingView create(FilingReq req) {
-        Item fg = lookup.item(req.fgItemId());
+        Item fg = items.lockById(req.fgItemId()).orElseThrow(() -> BizException.notFound("成品"));
         if (fg.getItemType() != ItemType.FG) {
             throw new BizException(fg.getName() + " 不是成品，不需要备案");
         }
@@ -138,6 +178,16 @@ public class FilingService {
             if (!v.getFgItemId().equals(fg.getId())) {
                 throw new BizException("V" + v.getVersionNo() + " 不是 " + fg.getName() + " 的配方版本");
             }
+        }
+        ProductFiling base = currentOf(fg.getId());
+        if (req.applyKind() != FilingApplyKind.INITIAL) {
+            requireBase(fg, req, base);
+        }
+        List<FilingContents.ChangeReq> changes = req.changes() == null ? List.of() : req.changes();
+        requireContent(req.applyKind(), changes, req.factoryIds());
+        if (changesFactory(changes) && filings.findByFgItemIdInAndStatusIn(List.of(fg.getId()), OPEN).stream()
+                .anyMatch(o -> contents.changesFactory(o.getId()))) {
+            throw new BizException(fg.getName() + " 还有一条变更生产企业的登记在办，请先办完或撤回，否则后完成的会盖掉先完成的");
         }
         ProductFiling f = new ProductFiling();
         f.setFgItemId(fg.getId());
@@ -150,8 +200,142 @@ public class FilingService {
         f.setPreparedBy(f.getCreatedBy());
         f.setCreatedAt(time.now());
         filings.save(f);
-        audit.log("备案资料送审", fg.getCode(), req.filingType().getLabel() + "（" + req.applyKind().getLabel() + "）", f.getNote());
+        String content = saveContent(f.getId(), changes, req.factoryIds());
+        audit.log("备案资料送审", fg.getCode(), req.filingType().getLabel() + "（" + req.applyKind().getLabel() + "）" + content, f.getNote());
         return toView(f);
+    }
+
+    /** 变更、延续要有现行的注册备案，类型一致；延续只有特殊化妆品注册证才有。 */
+    private static void requireBase(Item fg, FilingReq req, ProductFiling base) {
+        if (base == null) {
+            throw new BizException(fg.getName() + " 没有已完成的注册备案，不能申请" + req.applyKind().getLabel()
+                    + "。没办过的选“首次”；上线前办好的，先在主数据里填上备案编号");
+        }
+        if (req.applyKind() == FilingApplyKind.RENEWAL && req.filingType() != FilingType.SPECIAL) {
+            throw new BizException("只有特殊化妆品注册证要延续，普通化妆品备案按年度报告");
+        }
+        // 主数据带出来的记录类型一律是普通化妆品，补登日期时才核对过
+        boolean special = ProductRegistrations.isSpecial(base);
+        if (base.getFiledDate() != null && special != (req.filingType() == FilingType.SPECIAL)) {
+            throw new BizException(fg.getName() + " 现行的是" + base.getFilingType().getLabel() + " " + base.getFilingNo() + "，类型要一致；改成另一类的请选“首次”");
+        }
+    }
+
+    /** 首次要填生产企业，变更要填事项，改生产企业的要填变更后的全部生产企业。 */
+    private static void requireContent(FilingApplyKind kind, List<FilingContents.ChangeReq> changes, List<Long> factoryIds) {
+        boolean hasFactories = factoryIds != null && !factoryIds.isEmpty();
+        if (kind != FilingApplyKind.CHANGE && !changes.isEmpty()) {
+            throw new BizException("只有申请变更才填变更事项");
+        }
+        if (kind == FilingApplyKind.CHANGE && changes.isEmpty()) {
+            throw new BizException("请选择这次变更哪些事项");
+        }
+        if (!hasFactories && (kind == FilingApplyKind.INITIAL || changesFactory(changes))) {
+            throw new BizException(kind == FilingApplyKind.INITIAL ? "请选择注册备案填报的生产企业" : "请选择变更后的全部生产企业，不只是新增的");
+        }
+        if (hasFactories && kind != FilingApplyKind.INITIAL && !changesFactory(changes)) {
+            throw new BizException("要改生产企业的，请在变更事项里选“" + FilingChangeItem.FACTORY.getLabel() + "”");
+        }
+    }
+
+    private static boolean changesFactory(List<FilingContents.ChangeReq> changes) {
+        return changes.stream().anyMatch(c -> c.item() == FilingChangeItem.FACTORY);
+    }
+
+    private String saveContent(Long id, List<FilingContents.ChangeReq> changes, List<Long> factoryIds) {
+        String out = "";
+        if (!changes.isEmpty()) {
+            contents.saveChanges(id, changes);
+            out = "，变更事项：" + changes.stream().map(c -> c.item().getLabel()).collect(Collectors.joining("、"));
+        }
+        if (factoryIds != null && !factoryIds.isEmpty()) {
+            out += "，生产企业：" + contents.saveFactories(id, factoryIds);
+        }
+        return out;
+    }
+
+    private ProductFiling currentOf(Long fgItemId) {
+        return ProductRegistrations.current(filings.findByFgItemIdAndStatusOrderByIdDesc(fgItemId, FilingStatus.FILED)).orElse(null);
+    }
+
+    /** 退回整改的，改变更事项和生产企业。审核通过后要改的先重新送审再由审核人退回，免得审过的和提交的不一样。 */
+    @LocksFirst
+    @Transactional
+    public FilingView updateContent(Long id, ContentReq req) {
+        ProductFiling f = require(id);
+        requireStatus(f, FilingStatus.REJECTED, "修改内容");
+        if (f.getApplyKind() == null) {
+            throw new BizException("这条登记没有申请类别，请撤回后重新送审");
+        }
+        List<FilingContents.ChangeReq> changes = req.changes() == null ? List.of() : req.changes();
+        requireContent(f.getApplyKind(), changes, req.factoryIds());
+        if (changesFactory(changes) && !contents.changesFactory(id) && filings.findByFgItemIdInAndStatusIn(List.of(f.getFgItemId()), OPEN).stream()
+                .anyMatch(o -> !o.getId().equals(id) && contents.changesFactory(o.getId()))) {
+            throw new BizException("这个成品还有一条变更生产企业的登记在办，请先办完或撤回");
+        }
+        contents.clearFactories(id);
+        String content = saveContent(id, changes, req.factoryIds());
+        audit.log("修改备案内容", lookup.item(f.getFgItemId()).getCode(), f.getFilingType().getLabel() + "（" + f.getApplyKind().getLabel() + "）" + content);
+        return toView(f);
+    }
+
+    /** 照备案凭证补登或更正现行这条填报的生产企业（上线前办好的、登记错的）。真的换了生产企业要走变更。 */
+    @LocksFirst
+    @Transactional
+    public FilingView declareFactories(Long id, FactoriesReq req) {
+        ProductFiling f = require(id);
+        ProductFiling now = currentOf(f.getFgItemId());
+        if (now == null || !now.getId().equals(id)) {
+            throw new BizException("只能登记现行这条注册备案的生产企业");
+        }
+        AppUser signer = signature.verify(req.password());
+        String before = contents.factoryNames(id);
+        String after = contents.saveFactories(id, req.factoryIds());
+        audit.log(before.isEmpty() ? "补登备案生产企业" : "更正备案生产企业", lookup.item(f.getFgItemId()).getCode(),
+                f.getFilingNo() + "，" + (before.isEmpty() ? "" : before + " → ") + after + "，签批人 " + signer.getUsername(), req.reason().trim());
+        return toView(f);
+    }
+
+    /**
+     * 注销：不再生产、要重新办理，或者被监管部门撤销、取消。以前完成的几条一起结束，之后不能下单、发料和上市放行。
+     * 物料上的编号保留，已经上市的批次、销售记录还要用。先锁成品行，和送审、登记完成互斥。
+     */
+    @LocksFirst
+    @Transactional
+    public FilingView cancel(Long fgItemId, CancelReq req) {
+        Item fg = items.lockById(fgItemId).orElseThrow(() -> BizException.notFound("成品"));
+        AppUser signer = signature.verify(req.password());
+        ProductFiling now = currentOf(fgItemId);
+        if (now == null) {
+            throw new BizException(fg.getName() + " 没有现行的注册备案");
+        }
+        if (req.cancelledOn().isAfter(time.today())) {
+            throw new BizException("注销日期不能晚于今天");
+        }
+        if (now.getFiledDate() != null && req.cancelledOn().isBefore(now.getFiledDate())) {
+            throw new BizException("注销日期不能早于这条注册备案的完成日期 " + now.getFiledDate());
+        }
+        if (filings.findByFgItemIdInAndStatusIn(List.of(fgItemId), OPEN).stream().anyMatch(o -> o.getApplyKind() != FilingApplyKind.INITIAL)) {
+            throw new BizException(fg.getName() + " 还有变更或延续在办，请先撤回再注销");
+        }
+        if (req.kind() == FilingCancelKind.VOLUNTARY) {
+            List<String> open = orders.findByFgItemIdInAndStatusInOrderByIdAsc(List.of(fgItemId), List.of(MoStatus.PLANNED, MoStatus.ISSUED)).stream().map(MfgOrder::getMoNo).toList();
+            if (!open.isEmpty()) {
+                throw new BizException("还有没完工的生产单 " + String.join("、", open) + "，不能按不再生产注销。请先完工或取消");
+            }
+        }
+        for (Long id : filings.findByFgItemIdAndStatusOrderByIdDesc(fgItemId, FilingStatus.FILED).stream().map(ProductFiling::getId).sorted().toList()) {
+            ProductFiling f = require(id);
+            f.setStatus(FilingStatus.CANCELLED);
+            f.setCancelledOn(req.cancelledOn());
+            f.setCancelKind(req.kind());
+            f.setCancelReason(req.reason().trim());
+            f.setCancelledBy(signer.getUsername());
+            filings.save(f);
+        }
+        audit.log("注销注册备案", fg.getCode(), now.getFilingType().getLabel() + " " + now.getFilingNo() + "，" + req.kind().getLabel() + "，" + req.cancelledOn()
+                + "，签批人 " + signer.getUsername(), req.reason().trim());
+        return toView(now);
     }
 
     /** 质量安全负责人逐项审核。有一项要整改就退回，整改后重新送审；没审核通过不能登记提交。没上传资料的不能通过，退回不受限制。 */
@@ -249,7 +433,7 @@ public class FilingService {
 
     @Transactional(readOnly = true)
     public List<FilingView> byStatus(FilingStatus status) {
-        return filings.findByStatusOrderById(status).stream().map(this::toView).toList();
+        return views(filings.findByStatusOrderById(status));
     }
 
     /** 审核参考：配方、合规资料、质量标准在系统里的状态。检验报告系统里没有结构化数据，看附件。 */
@@ -297,22 +481,41 @@ public class FilingService {
         }
     }
 
+    @LocksFirst
     @Transactional
     public FilingView complete(Long id, CompleteReq req) {
         ProductFiling f = require(id);
+        // 再锁成品：和注销、同一成品另一条的登记完成互斥，锁到以后再看现行的是哪一条
+        Item fg = items.lockById(f.getFgItemId()).orElseThrow(() -> BizException.notFound("成品"));
         if (f.getStatus() != FilingStatus.SUBMITTED) {
             throw new BizException("这条备案当前为" + f.getStatus().getLabel() + "，不能登记完成");
         }
         if (f.getFormulaVersionId() != null && !FormulaDigest.matches(f, lines.findByVersionIdOrderByLineNo(f.getFormulaVersionId()))) {
             throw new BizException("提交备案后配方又改过，和审核通过的资料不一致。请撤回这条备案，按现在的配方重新送审和提交");
         }
-        checkDates(f.getFilingType(), req.filedDate(), req.expiryDate());
+        LocalDate expiry = req.expiryDate();
+        ProductFiling base = currentOf(fg.getId());
+        if (f.getApplyKind() == FilingApplyKind.CHANGE || f.getApplyKind() == FilingApplyKind.RENEWAL) {
+            if (base == null) {
+                throw new BizException(fg.getName() + " 原来的注册备案已经注销，" + f.getApplyKind().getLabel() + "不能登记完成，请撤回");
+            }
+            if (base.getFiledDate() != null && req.filedDate().isBefore(base.getFiledDate())) {
+                throw new BizException("完成日期不能早于现行这条的完成日期 " + base.getFiledDate());
+            }
+            if (f.getApplyKind() == FilingApplyKind.CHANGE && base.getExpiryDate() != null) {
+                expiry = base.getExpiryDate();  // 变更不改变注册证的有效期
+            } else if (f.getApplyKind() == FilingApplyKind.RENEWAL && base.getExpiryDate() != null && expiry != null && !expiry.isAfter(base.getExpiryDate())) {
+                throw new BizException("延续后的有效期要晚于原来的 " + base.getExpiryDate());
+            }
+            contents.inheritFactories(f.getId(), base.getId());
+        }
+        checkDates(f.getFilingType(), req.filedDate(), expiry);
         f.setFilingNo(req.filingNo().trim());
         f.setFiledDate(req.filedDate());
-        f.setExpiryDate(req.expiryDate());
+        f.setExpiryDate(expiry);
         f.setStatus(FilingStatus.FILED);
+        f.setCompletedAt(time.now());
         filings.save(f);
-        Item fg = lookup.item(f.getFgItemId());
         fg.setFilingNo(f.getFilingNo());
         items.save(fg);
         audit.log("备案完成", fg.getCode(), f.getFilingType().getLabel() + " " + f.getFilingNo()
@@ -355,7 +558,7 @@ public class FilingService {
     @Transactional
     public FilingView withdraw(Long id, WithdrawReq req) {
         ProductFiling f = require(id);
-        if (f.getStatus() == FilingStatus.FILED || f.getStatus() == FilingStatus.WITHDRAWN) {
+        if (!f.getStatus().isOpen()) {
             throw new BizException("只有还没完成的备案可以撤回");
         }
         f.setStatus(FilingStatus.WITHDRAWN);
@@ -370,15 +573,63 @@ public class FilingService {
     }
 
     private FilingView toView(ProductFiling f) {
+        return views(List.of(f)).get(0);
+    }
+
+    private List<FilingView> views(List<ProductFiling> list) {
+        if (list.isEmpty()) {
+            return List.of();
+        }
+        LocalDate today = time.today();
         Map<Long, Item> im = lookup.itemMap();
-        Item fg = im.get(f.getFgItemId());
-        Integer versionNo = f.getFormulaVersionId() == null ? null
-                : versions.findById(f.getFormulaVersionId()).map(FormulaVersion::getVersionNo).orElse(null);
-        Long daysLeft = f.getExpiryDate() == null ? null : ChronoUnit.DAYS.between(time.today(), f.getExpiryDate());
-        return new FilingView(f.getId(), f.getFgItemId(), fg.getCode(), fg.getName(), f.getFormulaVersionId(), versionNo,
-                f.getFilingType(), f.getFilingType().getLabel(), f.getFilingNo(), f.getStatus(), f.getStatus().getLabel(),
-                f.getSubmittedDate(), f.getFiledDate(), f.getExpiryDate(), daysLeft, f.getNote(), f.getCreatedBy(), f.getCreatedAt(),
-                f.getApplyKind(), f.getApplyKind() == null ? null : f.getApplyKind().getLabel(), f.getPreparedBy(), f.getReviewedBy(), f.getReviewedAt(),
-                AnnualReportChecks.needsDate(f, time.today().getYear()));
+        List<Long> ids = list.stream().map(ProductFiling::getId).toList();
+        Map<Long, Integer> versionNos = versions.findAllById(list.stream().map(ProductFiling::getFormulaVersionId).filter(Objects::nonNull).distinct().toList()).stream()
+                .collect(Collectors.toMap(FormulaVersion::getId, FormulaVersion::getVersionNo));
+        Map<Long, List<FilingContents.ChangeView>> changes = contents.changesOf(ids);
+        Map<Long, List<FilingContents.FactoryView>> factories = contents.factoriesOf(ids);
+        Set<Long> fgIds = list.stream().map(ProductFiling::getFgItemId).collect(Collectors.toSet());
+        Map<Long, List<ProductFiling>> done = filings.findByFgItemIdInAndStatus(fgIds, FilingStatus.FILED).stream().collect(Collectors.groupingBy(ProductFiling::getFgItemId));
+        Set<Long> current = new HashSet<>();
+        done.values().forEach(x -> ProductRegistrations.current(x).ifPresent(f -> current.add(f.getId())));
+        Map<Long, ProductFiling> renewing = new HashMap<>();
+        filings.findByFgItemIdInAndStatusIn(fgIds, OPEN).stream().filter(f -> f.getApplyKind() == FilingApplyKind.RENEWAL)
+                .forEach(f -> renewing.merge(f.getFgItemId(), f, (a, b) -> a.getSubmittedDate() != null ? a : b));
+        return list.stream().map(f -> {
+            Item fg = im.get(f.getFgItemId());
+            Long daysLeft = f.getExpiryDate() == null ? null : ChronoUnit.DAYS.between(today, f.getExpiryDate());
+            boolean now = current.contains(f.getId());
+            return new FilingView(f.getId(), f.getFgItemId(), fg.getCode(), fg.getName(), f.getFormulaVersionId(), versionNos.get(f.getFormulaVersionId()),
+                    f.getFilingType(), f.getFilingType().getLabel(), f.getFilingNo(), f.getStatus(), f.getStatus().getLabel(),
+                    f.getSubmittedDate(), f.getFiledDate(), f.getExpiryDate(), daysLeft, f.getNote(), f.getCreatedBy(), f.getCreatedAt(),
+                    f.getApplyKind(), f.getApplyKind() == null ? null : f.getApplyKind().getLabel(), f.getPreparedBy(), f.getReviewedBy(), f.getReviewedAt(),
+                    AnnualReportChecks.needsDate(f, today.getYear()), changes.getOrDefault(f.getId(), List.of()), factories.getOrDefault(f.getId(), List.of()), now,
+                    now ? renewal(f, renewing.get(f.getFgItemId()), today) : null, f.getCancelledOn(), f.getCancelKind() == null ? null : f.getCancelKind().getLabel(),
+                    f.getCancelReason(), f.getCancelledBy());
+        }).toList();
+    }
+
+    private static RenewalView renewal(ProductFiling f, ProductFiling renewing, LocalDate today) {
+        if (f.getExpiryDate() == null || !ProductRegistrations.isSpecial(f)) {
+            return null;
+        }
+        RenewalRule.Window w = RenewalRule.window(f.getExpiryDate());
+        RenewalRule.State state = RenewalRule.state(f.getExpiryDate(), today);
+        String text;
+        if (state == RenewalRule.State.EXPIRED) {
+            text = "已于 " + f.getExpiryDate() + " 到期，不能生产和上市放行";
+        } else if (renewing != null && renewing.getSubmittedDate() != null) {
+            text = "延续申请 " + renewing.getSubmittedDate() + " 已提交，等新的注册证";
+        } else {
+            text = switch (state) {
+                case EARLY -> "延续申请期 " + w.opensOn() + " 至 " + w.closesOn();
+                case OPEN -> "可以申请延续，" + w.closesOn() + " 前提出";
+                case URGENT -> "延续申请快截止，最晚 " + w.closesOn() + " 提出";
+                default -> "已过延续申请期（" + w.closesOn() + " 截止），到期后要重新申请注册";
+            };
+            if (state != RenewalRule.State.MISSED) {
+                text += "（按周一至周五推算，遇法定节假日会更早）" + (renewing == null ? "" : "，延续资料" + renewing.getStatus().getLabel());
+            }
+        }
+        return new RenewalView(state, w.opensOn(), w.closesOn(), renewing != null, text);
     }
 }

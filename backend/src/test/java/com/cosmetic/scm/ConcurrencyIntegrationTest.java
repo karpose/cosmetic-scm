@@ -569,7 +569,7 @@ class ConcurrencyIntegrationTest {
         var fgId = new Long[1];
         as("admin", () -> {
             fgId[0] = master.createItem(new com.cosmetic.scm.master.MasterDtos.ItemReq(code, "并发配方", com.cosmetic.scm.domain.ItemType.FG, "瓶", null, null,
-                    false, 36, null, new BigDecimal("30"), true, null, null)).getId();
+                    false, 36, "备案-旧", new BigDecimal("30"), true, null, null)).getId();
             imports.importBoms(new com.cosmetic.scm.master.MasterImportService.BomImportReq(List.of(
                     new com.cosmetic.scm.master.MasterImportService.BomImportRow(code, "RM-GLY-002", new BigDecimal("0.001"), SupplyMode.BRAND)), false));
             plm.approveFirst();
@@ -585,7 +585,7 @@ class ConcurrencyIntegrationTest {
 
         var filing = new com.cosmetic.scm.plm.FilingService.FilingView[1];
         as("qa1", () -> filing[0] = filings.create(new com.cosmetic.scm.plm.FilingService.FilingReq(fgId[0], com.cosmetic.scm.domain.FilingType.GENERAL,
-                com.cosmetic.scm.domain.FilingApplyKind.CHANGE, v, null)));
+                com.cosmetic.scm.domain.FilingApplyKind.CHANGE, v, null, FilingSteps.formulaChangeReq(), null)));
         plm.attach(com.cosmetic.scm.domain.OwnerType.PRODUCT_FILING, filing[0].id());
         // 同时审核、同时登记提交都只成一次
         assertThat(race("qso1", i -> filings.review(filing[0].id(), com.cosmetic.scm.plm.FilingReviews.allPass(
@@ -597,6 +597,22 @@ class ConcurrencyIntegrationTest {
         assertThat(master.bomLines(fgId[0])).hasSize(1);
         assertThat(formulaVersions.findByFgItemIdOrderByVersionNoDesc(fgId[0]).stream()
                 .filter(x -> x.getStatus() == com.cosmetic.scm.domain.FormulaStatus.EFFECTIVE)).hasSize(1);
+
+        // 同时申请改生产企业只留一条在办；登记完成和注销同时来，不会出现注销了又冒出一条现行的
+        Long factory = partners.findAll().stream().filter(p -> p.getKind() == com.cosmetic.scm.domain.PartnerKind.OEM).findFirst().orElseThrow().getId();
+        var move = new com.cosmetic.scm.plm.FilingService.FilingReq(fgId[0], com.cosmetic.scm.domain.FilingType.GENERAL, com.cosmetic.scm.domain.FilingApplyKind.CHANGE, null, null,
+                List.of(new com.cosmetic.scm.plm.FilingContents.ChangeReq(com.cosmetic.scm.domain.FilingChangeItem.FACTORY, "换厂")), List.of(factory));
+        assertThat(race("qa1", i -> filings.create(move))).isEqualTo(1);
+        Long moving = filings.listByItem(fgId[0]).get(0).id();
+        plm.attach(com.cosmetic.scm.domain.OwnerType.PRODUCT_FILING, moving);
+        as("qso1", () -> filings.review(moving, com.cosmetic.scm.plm.FilingReviews.allPass(com.cosmetic.scm.domain.FilingReviewSubject.FILING, null,
+                com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD)));
+        as("qa1", () -> filings.submit(moving, new com.cosmetic.scm.plm.FilingService.SubmitReq(LocalDate.now())));
+        race("qso1", i -> i % 2 == 0 ? filings.complete(moving, new com.cosmetic.scm.plm.FilingService.CompleteReq("备案-换厂", LocalDate.now(), null))
+                : filings.cancel(fgId[0], new com.cosmetic.scm.plm.FilingService.CancelReq(com.cosmetic.scm.domain.FilingCancelKind.REFILE, LocalDate.now(), "重新备案",
+                        com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD)));
+        assertThat(filings.listByItem(fgId[0]).stream().map(com.cosmetic.scm.plm.FilingService.FilingView::status)
+                .filter(x -> x == com.cosmetic.scm.domain.FilingStatus.FILED || x == com.cosmetic.scm.domain.FilingStatus.CANCELLED).distinct()).hasSize(1);
     }
 
     /** 同时送审只成一份；同时审核只成一次，不一致的只生成一份偏差。 */

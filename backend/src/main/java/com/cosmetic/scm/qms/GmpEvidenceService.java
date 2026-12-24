@@ -127,6 +127,7 @@ public class GmpEvidenceService {
     private final com.cosmetic.scm.plm.AnnualReportRepository annualReports;
     private final com.cosmetic.scm.plm.FilingReviewRepository filingReviews;
     private final com.cosmetic.scm.plm.ConsistencyChecks consistency;
+    private final com.cosmetic.scm.plm.FilingFactoryRepository filingFactories;
     private final com.cosmetic.scm.oemcontract.OemContractRepository oemContracts;
     private final com.cosmetic.scm.oemcontract.OemContractProductRepository oemContractProducts;
     private final com.cosmetic.scm.master.BomRepository boms;
@@ -292,6 +293,12 @@ public class GmpEvidenceService {
         c.orders().stream()
                 .map(MfgOrder::getFgItemId).distinct().filter(fg -> !filed.contains(fg))
                 .forEach(fg -> problems.add(name(c, fg) + "：委托生产了，但系统里没有已完成的备案或注册"));
+        // 实际生产方要在现行注册备案填报的生产企业里（注册备案资料管理规定第三十八、四十一条）
+        var registrations = com.cosmetic.scm.plm.ProductRegistrations.of(filings, c.orders().stream().map(MfgOrder::getFgItemId).collect(Collectors.toSet()), c.today());
+        var listed = com.cosmetic.scm.plm.FilingFactories.load(filingFactories, registrations.values().stream().map(com.cosmetic.scm.plm.ProductRegistrations.Status::filingId).toList());
+        c.orders().stream().filter(m -> m.getStatus() != MoStatus.CANCELLED).filter(m -> com.cosmetic.scm.plm.FilingFactories.coverage(registrations.get(m.getFgItemId()), listed, m.getFactoryId())
+                        == com.cosmetic.scm.domain.rules.RegistrationRule.Coverage.NOT_COVERED)
+                .map(m -> name(c, m.getFgItemId()) + "：" + c.partners().get(m.getFactoryId()).getName() + " 不在现行注册备案填报的生产企业里").distinct().sorted().forEach(problems::add);
         // 眼部护肤类、儿童护肤类成品：受托厂许可项目要标注具备相应生产条件（按现在的主数据核对期间内的委托单）
         Set<String> special = new java.util.TreeSet<>();
         Set<String> seen = new java.util.HashSet<>();

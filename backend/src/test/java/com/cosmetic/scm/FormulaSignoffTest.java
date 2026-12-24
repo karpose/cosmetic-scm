@@ -132,7 +132,7 @@ class FormulaSignoffTest {
         master.saveBom(fg.getId(), new BomReq(gly("0.001")));
         plm.approveFirst();
         Long v = formulas.createDraft(fg.getId(), new FormulaService.DraftReq("加量", gly("0.002"))).id();
-        Long f = filings.create(new FilingService.FilingReq(fg.getId(), FilingType.GENERAL, FilingApplyKind.CHANGE, v, null)).id();
+        Long f = filings.create(new FilingService.FilingReq(fg.getId(), FilingType.GENERAL, FilingApplyKind.CHANGE, v, null, FilingSteps.formulaChangeReq(), null)).id();
         plm.attach(OwnerType.PRODUCT_FILING, f);
         var before = SecurityContextHolder.getContext().getAuthentication();
         SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken("qso1", null, "ROLE_QSO"));

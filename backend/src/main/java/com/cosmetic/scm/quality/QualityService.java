@@ -93,6 +93,7 @@ public class QualityService {
     private final RetainSampleRepository retainSamples;
     private final com.cosmetic.scm.qms.RetainSiteRepository retainSites;
     private final ProductFilingRepository filings;
+    private final com.cosmetic.scm.plm.FilingFactoryRepository filingFactories;
     private final MasterLookup lookup;
     private final AuditService audit;
     private final TimeProvider time;
@@ -339,6 +340,7 @@ public class QualityService {
             d.setFactoryTestStatus(factory.status().name());
         }
         Warehouse retainWarehouse = null;
+        String filingNote = "";
         com.cosmetic.scm.qms.RetainSite site = null;
         if (req.decision() == Decision.RELEASED) {
             List<String> missing = new ArrayList<>();
@@ -371,12 +373,19 @@ public class QualityService {
             }
             requireNoOpenDeviation(b);
             requireMaterialsUsable(b);
-            // 只看最新一条已完成的记录：注册证续期后，旧证的到期日不再有效
-            filings.findByFgItemIdAndStatusOrderByIdDesc(item.getId(), FilingStatus.FILED).stream().findFirst()
+            // 只看现行的那条：注册证续期后，旧证的到期日不再有效
+            var filed = filings.findByFgItemIdInAndStatusIn(List.of(item.getId()), List.of(FilingStatus.FILED, FilingStatus.CANCELLED));
+            if (!filed.isEmpty() && filed.stream().allMatch(f -> f.getStatus() == FilingStatus.CANCELLED)) {
+                throw new BizException(item.getName() + " 的注册备案已经注销，不能上市放行");
+            }
+            com.cosmetic.scm.plm.ProductRegistrations.current(filed)
                     .filter(f -> f.getExpiryDate() != null && f.getExpiryDate().isBefore(time.today()))
                     .ifPresent(f -> {
                         throw new BizException(item.getName() + " 的注册证 " + f.getFilingNo() + " 已于 " + f.getExpiryDate() + " 到期，不能上市放行");
                     });
+            if (b.getSourceType() == SourceType.MO && b.getPartnerId() != null) {
+                filingNote = com.cosmetic.scm.plm.FilingFactories.requireReleasable(filings, filingFactories, item, lookup.partner(b.getPartnerId()), b);
+            }
             if (req.reportNo() == null || req.reportNo().isBlank()) {
                 throw new BizException("请填写出厂检验报告编号");
             }
@@ -432,6 +441,9 @@ public class QualityService {
         }
         if (factory != null) {
             detail += "，出厂检验项目核对：" + factory.description();
+        }
+        if (!filingNote.isEmpty()) {
+            detail += "，" + filingNote;
         }
         audit.log(req.decision() == Decision.RELEASED ? "成品上市放行" : "成品不予放行", b.getBatchNo(), detail, req.note().trim());
         return single(b);

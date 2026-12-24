@@ -319,7 +319,8 @@ public class PlmInsightsService {
             var st = stabMap.get(fg.getId());
             boolean hasSpec = qualitySpecs.effective(fg.getId()).isPresent();
             boolean hasFiling = !filingRepo.findByFgItemIdAndStatusOrderByIdDesc(fg.getId(), FilingStatus.FILED).isEmpty()
-                    || (fg.getFilingNo() != null && !fg.getFilingNo().isBlank());
+                    || (fg.getFilingNo() != null && !fg.getFilingNo().isBlank()
+                    && filingRepo.findByFgItemIdAndStatusOrderByIdDesc(fg.getId(), FilingStatus.CANCELLED).isEmpty());
             boolean ready = eff != null && hasFiling && cs != null && cs.complete()
                     && st != null && "OK".equals(st.state()) && hasSpec;
             rows.add(new ProductReadinessRow(fg.getId(), fg.getCode(), fg.getName(),

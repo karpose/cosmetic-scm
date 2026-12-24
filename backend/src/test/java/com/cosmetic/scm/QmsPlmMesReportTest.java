@@ -209,7 +209,7 @@ class QmsPlmMesReportTest {
         assertThatThrownBy(() -> formulas.approve(draft.id(), user("admin"))).hasMessageContaining("发起人");
         assertThatThrownBy(() -> formulas.approve(draft.id(), user("qso1"))).hasMessageContaining("备案");
 
-        var filing = filings.create(new FilingService.FilingReq(cream.getId(), FilingType.GENERAL, FilingApplyKind.CHANGE, draft.id(), null));
+        var filing = filings.create(new FilingService.FilingReq(cream.getId(), FilingType.GENERAL, FilingApplyKind.CHANGE, draft.id(), null, FilingSteps.formulaChangeReq(), null));
         assertThatThrownBy(() -> formulas.approve(draft.id(), user("qso1"))).hasMessageContaining("备案");
         reviewAndSubmit(filing.id());
         filings.complete(filing.id(), new FilingService.CompleteReq("新备案-001", time.today(), null));
@@ -254,7 +254,7 @@ class QmsPlmMesReportTest {
     @WithMockUser(username = "qso1", roles = "QSO")
     void expiredRegistrationBlocksMarketRelease() {
         Batch pending = batches.findByStatusInOrderByIdDesc(List.of(BatchStatus.PENDING_RELEASE)).get(0);
-        var f = filings.create(new FilingService.FilingReq(pending.getItemId(), FilingType.SPECIAL, FilingApplyKind.INITIAL, null, null));
+        var f = filings.create(new FilingService.FilingReq(pending.getItemId(), FilingType.SPECIAL, FilingApplyKind.INITIAL, null, null, null, List.of(pending.getPartnerId())));
         // 送审人不能审核自己的，这里换成别人登记的
         filingRepo.findById(f.id()).ifPresent(x -> { x.setCreatedBy("qa1"); x.setPreparedBy("qa1"); });
         reviewAndSubmit(f.id());

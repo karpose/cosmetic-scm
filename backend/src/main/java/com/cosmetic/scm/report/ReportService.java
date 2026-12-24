@@ -1110,9 +1110,12 @@ public class ReportService {
                 f.fgCode(), f.fgName(), f.versionNo() == null ? null : "V" + f.versionNo(),
                 f.filingTypeLabel(), f.applyKindLabel(), f.filingNo(), f.statusLabel(), f.reviewedBy(), f.reviewedAt(),
                 f.submittedDate(), f.filedDate(), f.expiryDate(), f.expiryDaysLeft(),
-                f.createdBy(), f.note())));
+                f.createdBy(), f.note(), f.current() ? "是" : "",
+                f.changes().stream().map(c -> c.itemLabel() + (c.detail() == null ? "" : "：" + c.detail())).collect(java.util.stream.Collectors.joining("；")),
+                f.factories().stream().map(x -> x.name()).collect(java.util.stream.Collectors.joining("、")),
+                f.renewal() == null ? null : f.renewal().opensOn() + " 至 " + f.renewal().closesOn(), f.cancelledOn(), f.cancelKindLabel(), f.cancelReason())));
         return new Table("产品备案与注册台账", List.of("成品编码", "成品名称", "对应配方", "类型", "申请类别", "备案/注册号", "状态", "资料审核人", "审核通过时间",
-                "提交日期", "完成日期", "有效期至", "剩余天数", "登记人", "备注"), rows);
+                "提交日期", "完成日期", "有效期至", "剩余天数", "登记人", "备注", "现行", "变更事项", "填报的生产企业", "延续申请期（推算）", "注销日期", "注销类别", "注销情况"), rows);
     }
 
     private Table auditLogs(LocalDate from, LocalDate to, String q, String action) {

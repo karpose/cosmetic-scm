@@ -131,11 +131,14 @@ public class FormulaService {
         for (ProductFiling f : allFilings) {
             if (f.getStatus() == FilingStatus.FILED) {
                 filed++;
-                if (f.getExpiryDate() != null && !f.getExpiryDate().isAfter(warnLimit)) {
-                    expiring++;
-                }
             } else if (f.getStatus() == FilingStatus.SUBMITTED) {
                 submitted++;
+            }
+        }
+        // 延续、变更以后，旧的那条到期不算
+        for (List<ProductFiling> mine : allFilings.stream().collect(Collectors.groupingBy(ProductFiling::getFgItemId)).values()) {
+            if (ProductRegistrations.current(mine).filter(f -> f.getExpiryDate() != null && !f.getExpiryDate().isAfter(warnLimit)).isPresent()) {
+                expiring++;
             }
         }
         return new FormulaSummary(activeFg, effFg, pending, draft, filed, submitted, expiring);

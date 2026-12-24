@@ -386,7 +386,7 @@ class ComplianceRegulatoryTest {
         long earlyDoc = body(call(qa, "/api/compliance/docs", early).andExpect(status().isOk())).get("id").asLong();
         assertThat(statusOf(qa, f).get("safety").asText()).isEqualTo("OK");
         // 配方变了要先完成备案
-        long filing = body(call(qa, "/api/plm/filings", Map.of("fgItemId", f, "filingType", "GENERAL", "formulaVersionId", draft, "applyKind", "CHANGE")).andExpect(status().isOk())).get("id").asLong();
+        long filing = body(call(qa, "/api/plm/filings", Map.of("fgItemId", f, "filingType", "GENERAL", "formulaVersionId", draft, "applyKind", "CHANGE", "changes", FilingSteps.formulaChange())).andExpect(status().isOk())).get("id").asLong();
         plm.attach(com.cosmetic.scm.domain.OwnerType.PRODUCT_FILING, filing);
         call(qso, "/api/plm/filings/" + filing + "/review", FilingSteps.allPass(com.cosmetic.scm.domain.FilingReviewSubject.FILING, PWD)).andExpect(status().isOk());
         call(qa, "/api/plm/filings/" + filing + "/submit", Map.of("submittedDate", time.today().toString())).andExpect(status().isOk());

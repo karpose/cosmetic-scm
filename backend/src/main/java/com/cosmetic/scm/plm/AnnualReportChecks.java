@@ -29,9 +29,9 @@ public final class AnnualReportChecks {
     public record Status(List<Due> due, List<Due> unknown) {
     }
 
-    /** 最近一条已完成的记录是普通化妆品备案。传入的按 id 倒序。 */
+    /** 现行的那条是普通化妆品备案。 */
     static boolean isGeneral(List<ProductFiling> filed) {
-        return !filed.isEmpty() && general(filed.get(0));
+        return ProductRegistrations.current(filed).filter(AnnualReportChecks::general).isPresent();
     }
 
     /** 主数据带出来的记录类型一律先记成普通化妆品，还没核对过（没有日期）的看编号是不是特殊化妆品注册证。 */

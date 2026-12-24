@@ -51,6 +51,7 @@ public class GoLiveService {
     private final PartnerRepository partners;
     private final FormulaVersionRepository formulas;
     private final ProductFilingRepository filings;
+    private final com.cosmetic.scm.plm.FilingFactoryRepository filingFactories;
     private final RoutingStepRepository routing;
     private final EquipmentRepository equipment;
     private final BatchRepository batches;
@@ -180,6 +181,11 @@ public class GoLiveService {
         long unchecked = filings.findByStatus(FilingStatus.FILED).stream().filter(f -> AnnualReportChecks.needsDate(f, time.today().getYear())).count();
         c.add(unchecked == 0 ? new Check(g, "备案记录", "OK", fg.isEmpty() ? "还没有成品，导入后再检查" : "类型和备案时间都能确定", "/formulas?tab=filings")
                 : new Check(g, "备案记录", "WARN", unchecked + " 条是自动生成的，从备案编号判断不了类型或满没满一年，请补登类型和日期；特殊化妆品要补注册证有效期，否则到期提醒不生效", "/formulas?tab=filings"));
+        var registrations = com.cosmetic.scm.plm.ProductRegistrations.of(filings, fg.stream().map(Item::getId).toList(), time.today());
+        var listed = com.cosmetic.scm.plm.FilingFactories.load(filingFactories, registrations.values().stream().map(com.cosmetic.scm.plm.ProductRegistrations.Status::filingId).toList());
+        List<Item> noFactory = fg.stream().filter(i -> registrations.get(i.getId()).filingId() != null && !listed.containsKey(registrations.get(i.getId()).filingId())).toList();
+        c.add(noFactory.isEmpty() ? new Check(g, "备案的生产企业", "OK", fg.isEmpty() ? "还没有成品，导入后再检查" : "现行的注册备案都登记了生产企业", "/formulas?tab=filings")
+                : new Check(g, "备案的生产企业", "WARN", noFactory.size() + " 个成品现行的注册备案没有登记生产企业，下单和放行时核对不了，请照备案凭证补登：" + codes(noFactory), "/formulas?tab=filings"));
     }
 
     private void compliance(List<Check> c) {

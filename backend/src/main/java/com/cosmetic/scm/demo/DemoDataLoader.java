@@ -533,8 +533,12 @@ public class DemoDataLoader implements ApplicationRunner {
                 new BomLineReq(btl.getId(), BigDecimal.ONE, SupplyMode.BRAND),
                 new BomLineReq(box2.getId(), BigDecimal.ONE, SupplyMode.BRAND)))));
         as("admin", () -> formulas.submit(v2.id()));
+        // 精华液照备案凭证登记了禾川；面霜还没登记，总览会提醒
+        FilingService.FilingView filing1 = filings.listByItem(serum.getId()).get(0);
+        as("qso1", () -> filings.declareFactories(filing1.id(), new FilingService.FactoriesReq(List.of(a3.id()), "按备案凭证核对（示例）", DEMO_PASSWORD)));
         FilingService.FilingView filing2 = as("admin", () -> filings.create(new FilingService.FilingReq(serum.getId(), FilingType.GENERAL,
-                com.cosmetic.scm.domain.FilingApplyKind.CHANGE, v2.id(), "配方变更备案（示例）")));
+                com.cosmetic.scm.domain.FilingApplyKind.CHANGE, v2.id(), "配方变更备案（示例）",
+                List.of(new com.cosmetic.scm.plm.FilingContents.ChangeReq(com.cosmetic.scm.domain.FilingChangeItem.FORMULA, "透明质酸钠由 0.1% 提到 0.17%（示例）")), null)));
         sampleFile("admin", com.cosmetic.scm.domain.OwnerType.PRODUCT_FILING, filing2.id(), "精华液配方变更备案资料（示例）.txt");
         as("qso1", () -> filings.review(filing2.id(), com.cosmetic.scm.plm.FilingReviews.allPass(com.cosmetic.scm.domain.FilingReviewSubject.FILING,
                 "资料齐全，与配方 V2 一致（示例）", DEMO_PASSWORD)));

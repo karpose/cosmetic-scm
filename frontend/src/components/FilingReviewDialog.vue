@@ -7,6 +7,7 @@
         <h4>符合法律法规、强制性国家标准、技术规范的情况</h4><p class="text">{{ row.compliance }}</p>
       </template>
       <p v-else-if="row.note" class="text">{{ row.note }}</p>
+      <FilingContent v-if="!annual" :row="row" @changed="refresh" />
       <p v-if="row.voidedAt" class="text"><b>作废：</b>{{ row.voidedBy }} {{ fmtTime(row.voidedAt) }}，{{ row.voidReason }}</p>
       <p v-if="!annual && !auth.canSeeFormula()" class="muted small">备案资料含配方，不对销售和只读账号开放。</p>
       <AttachmentList v-else :owner-type="annual ? 'ANNUAL_REPORT' : 'PRODUCT_FILING'" :owner-id="row.id" :can-upload="canFile && !['WITHDRAWN', 'VOID'].includes(row.status)" :title="annual ? '报告和回执' : '备案资料'" empty-text="还没有上传" />
@@ -53,6 +54,7 @@
           </template>
           <el-form-item label="整改情况"><el-input id="fr-fix" v-model="form.fixNote" type="textarea" :rows="2" maxlength="500" /></el-form-item>
         </el-form>
+        <el-button v-if="!annual && ['INITIAL', 'CHANGE'].includes(row.applyKind)" @click="emit('edit', row)">{{ row.applyKind === 'CHANGE' ? '修改变更事项' : '修改生产企业' }}</el-button>
         <el-button type="primary" :loading="saving" @click="resubmit">整改完成，重新送审</el-button>
       </template>
 
@@ -84,10 +86,11 @@ import { REVIEW_TAG } from '../utils/filing'
 import { fmtTime, today } from '../utils/format'
 import { latestOnly } from '../utils/latest'
 import AttachmentList from './AttachmentList.vue'
+import FilingContent from './FilingContent.vue'
 
 // 备案资料和年度报告共用：看审核记录，按状态审核、整改后送审、登记提交
 const props = defineProps({ annual: { type: Boolean, default: false } })
-const emit = defineEmits(['changed'])
+const emit = defineEmits(['changed', 'edit'])
 
 const ITEMS = [['NAME', '产品名称'], ['FORMULA', '产品配方'], ['STANDARD', '产品执行的标准'], ['LABEL', '产品标签'], ['TEST_REPORT', '产品检验报告'], ['SAFETY', '产品安全评估'], ['EFFICACY', '功效宣称评价资料']]
 const ANNUAL_ITEMS = [['TRUTH', '内容真实'], ['ACCURACY', '内容准确']]
@@ -132,6 +135,10 @@ async function open(r) {
 }
 defineExpose({ open })
 
+async function refresh(r) {
+  emit('changed')
+  await open(r)
+}
 async function act(path, body, message) {
   if (saving.value) return
   saving.value = true

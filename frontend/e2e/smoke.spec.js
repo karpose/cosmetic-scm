@@ -608,6 +608,12 @@ test('备案资料：送审、退回整改、审核通过才能登记提交；�
   await page.getByRole('option', { name: /FG-CRM-002/ }).click()
   await fl.locator('.el-form-item').filter({ hasText: '申请类别' }).locator('.el-select').click()
   await page.getByRole('option', { name: '变更' }).click()
+  await fl.locator('.el-form-item').filter({ hasText: '变更哪些事项' }).locator('.el-select').click()
+  await page.getByRole('option', { name: '标签样稿' }).click()
+  await page.keyboard.press('Escape')
+  await expect(fl).toContainText('第四十四条')
+  await fl.getByLabel('标签样稿从什么改成什么').fill('E2E 成分表重新排序')
+  expect(await axe(fl)).toEqual([])
   await fl.getByRole('button', { name: '送质量安全负责人审核' }).click()
   await toast(page, '备案资料已送审')
   const row = page.locator('.el-table__row').filter({ hasText: 'FG-CRM-002' }).filter({ hasText: '变更' }).first()
@@ -671,6 +677,73 @@ test('备案资料：送审、退回整改、审核通过才能登记提交；�
   await toast(page, '已登记提交')
   await ad.getByRole('button', { name: '关闭', exact: true }).click()
   expect(await axe(page.locator('main'))).toEqual([])
+})
+
+test('备案的生产企业：补登后下单能核对，加生产企业走变更，注销要签批', async ({ page }) => {
+  const axe = async (el) => {
+    await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+    return el.evaluate(async (e) => (await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((v) => `${v.id}：${v.nodes[0].target[0]}`))
+  }
+  const dt = page.getByRole('dialog', { name: /^备案资料：/ })
+  const row = page.locator('.el-table__row').filter({ hasText: 'FG-CRM-002' }).filter({ hasText: '现行' })
+  await login(page, 'qso1')
+  await page.goto('/formulas?tab=filings')
+  await expect(row).toContainText('还没有登记')
+  await row.getByRole('button', { name: '详情' }).click()
+  await dt.getByRole('button', { name: '补登生产企业' }).click()
+  await dt.locator('.el-form-item').filter({ hasText: '备案凭证上的全部生产企业' }).locator('.el-select').click()
+  await page.getByRole('option', { name: /自有工厂/ }).click()
+  await page.keyboard.press('Escape')
+  await dt.locator('.el-form-item').filter({ hasText: '依据' }).locator('input').last().fill('E2E 按备案凭证核对')
+  await dt.locator('#fk-pwd-factories').fill(DEMO)
+  expect(await axe(dt)).toEqual([])
+  await dt.getByRole('button', { name: '签批登记生产企业' }).click()
+  await toast(page, '生产企业已登记')
+  await expect(row).toContainText('自有工厂')
+
+  // 注销只看表单，不真的注销示例成品
+  await dt.getByRole('button', { name: '注销这个注册备案' }).click()
+  await expect(dt).toContainText('不能再下单、发料和上市放行')
+  expect(await axe(dt)).toEqual([])
+  await dt.getByRole('button', { name: '签批注销' }).click()
+  await toast(page, '请选择注销原因')
+
+  // 没填报的受托厂：投产准备写明上市放行会被拦
+  const ids = await page.evaluate(async () => {
+    const h = { Authorization: `Bearer ${localStorage.getItem('scm_token')}` }
+    const [items, partners] = await Promise.all(['/api/items', '/api/partners'].map((u) => fetch(u, { headers: h }).then((r) => r.json())))
+    return { fg: items.find((i) => i.code === 'FG-CRM-002').id, oem: partners.find((p) => p.code === 'OEM-A3').id }
+  })
+  const view = await api(page, `/mfg-orders/readiness?factoryId=${ids.oem}&fgItemId=${ids.fg}`)
+  expect(view.checks.find((c) => c.key === 'FILING_FACTORY')).toMatchObject({ ok: false, gate: 'RELEASE' })
+
+  // 加一家走变更：选了生产企业事项才出现生产企业一栏，现行的先带出来
+  await login(page, 'qa1')
+  await page.goto('/formulas?tab=filings')
+  await page.getByRole('button', { name: '备案资料送审' }).click()
+  const fl = dialog(page, '备案资料送审')
+  await fl.locator('.el-select').first().click()
+  await page.getByRole('option', { name: /FG-CRM-002/ }).click()
+  await expect(fl).toContainText('填报的生产企业：')
+  await fl.locator('.el-form-item').filter({ hasText: '申请类别' }).locator('.el-select').click()
+  await page.getByRole('option', { name: '变更', exact: true }).click()
+  await fl.locator('.el-form-item').filter({ hasText: '变更哪些事项' }).locator('.el-select').click()
+  await page.getByRole('option', { name: '生产企业、生产场地' }).click()
+  await page.keyboard.press('Escape')
+  await fl.getByLabel('生产企业、生产场地从什么改成什么').fill('E2E 增加禾川')
+  const all = fl.locator('.el-form-item').filter({ hasText: '变更后的全部生产企业' })
+  await expect(all).toContainText('自有工厂')
+  await all.locator('.el-select').click()
+  await page.getByRole('option', { name: /禾川/ }).click()
+  await page.keyboard.press('Escape')
+  await fl.getByRole('button', { name: '送质量安全负责人审核' }).click()
+  await toast(page, '备案资料已送审')
+  const moving = page.locator('.el-table__row').filter({ hasText: 'FG-CRM-002' }).filter({ hasText: '生产企业、生产场地' })
+  await expect(moving).toContainText('禾川')
+  await moving.getByRole('button', { name: '撤回' }).click()
+  await page.locator('.el-message-box input').fill('E2E 撤回')
+  await page.locator('.el-message-box').getByRole('button', { name: '撤回' }).click()
+  await toast(page, '已撤回')
 })
 
 test('生产一致性审核：送审，不一致生成偏差，重新审核一致', async ({ page }) => {

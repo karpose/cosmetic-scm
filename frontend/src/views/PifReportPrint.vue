@@ -45,9 +45,9 @@
         <thead><tr><th>类型</th><th>配方版本</th><th>编号</th><th>提交日期</th><th>完成日期</th><th>有效期</th><th>状态</th></tr></thead>
         <tbody>
           <tr v-for="f in pif.filings" :key="f.id">
-            <td>{{ f.filingTypeLabel }}</td>
+            <td>{{ f.filingTypeLabel }}<template v-if="f.applyKindLabel">（{{ f.applyKindLabel }}）</template><div v-for="c in f.changes" :key="c.item">{{ c.itemLabel }}</div></td>
             <td class="mono">{{ f.versionNo ? `V${f.versionNo}` : '—' }}</td>
-            <td class="mono">{{ f.filingNo || '—' }}</td>
+            <td class="mono">{{ f.filingNo || '—' }}<div v-if="f.factories.length">{{ f.factories.map((x) => x.name).join('、') }}</div></td>
             <td class="mono">{{ f.submittedDate || '—' }}</td>
             <td class="mono">{{ f.filedDate || '—' }}</td>
             <td class="mono">{{ f.expiryDate || '长期' }}</td>
