@@ -280,8 +280,9 @@ class ReleaseEvidenceTest {
         assertThat(item(6, today, today).toString()).contains("没有分开记");
         assertThat(item(6, today, today).summary()).contains("家没有分开记体系和产能，请人工核对");
         db.update("update mfg_order set created_at = ? where mo_type = 'OEM' and id = (select x.id from (select min(id) as id from mfg_order where mo_type = 'OEM') x)",
-                today.minusDays(800).atStartOfDay());
-        GmpEvidenceService.Evidence before = item(6, today.minusDays(801), today);
+                today.minusDays(300).atStartOfDay());
+        db.update("update supplier_audit set audit_date = ? where partner_id = (select factory_id from mfg_order where id = (select min(id) from mfg_order where mo_type = 'OEM'))", today);
+        GmpEvidenceService.Evidence before = item(6, today.minusDays(301), today);
         assertThat(before.level()).isEqualTo("WARN");
         assertThat(before.details().toString()).contains("首次委托生产，下单前没有合格的审核记录");
     }

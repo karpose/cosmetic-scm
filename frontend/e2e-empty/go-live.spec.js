@@ -165,6 +165,12 @@ test('质检登记首次审核，供应商和受托厂列入合格名录后才�
     await row(page, code).getByRole('button', { name: '登记审核' }).click()
     await choose(page, field(dialog(page), '类型').locator('.el-select'), '首次审核')
     await page.locator('#ad-auditor').fill('张质检')
+    if (code === 'OEM-1') { // 受托厂分开评估体系和产能
+      await choose(page, selectOf(page, 'ad-system'), '合格')
+      await page.locator('#ad-system-note').fill('抽查批记录，制度执行到位')
+      await choose(page, selectOf(page, 'ad-capacity'), '合格')
+      await page.locator('#ad-capacity-note').fill('灌装线 2 条，满足委托数量')
+    }
     await page.locator('#ad-pwd').fill(SIGN)
     await dialog(page).getByRole('button', { name: '签批审核结论' }).click()
     await toast(page, '审核结论已签批')
@@ -353,6 +359,7 @@ test('受托厂账号：下单发料后在门户回传进度、传报告、申�
   await page.locator('.el-select-dropdown__item:visible').filter({ hasText: 'FG-A' }).click()
   await page.locator('#oc-title').click() // 多选不会自动收起
   await expect(page.locator('.el-select-dropdown__item:visible')).toHaveCount(0)
+  await choose(page, selectOf(page, 'oc-keeper'), '委托方')
   await ed.getByRole('button', { name: '保存草稿' }).click()
   await toast(page, '已登记')
   const ct = page.getByRole('dialog', { name: /^委托生产合同 HT/ })
@@ -452,6 +459,9 @@ test('受托厂账号：下单发料后在门户回传进度、传报告、申�
   await page.locator('#rel-rq').fill('6')
   await page.locator('#rel-rl').fill('留样室 A-03')
   await r.getByText('准予上市放行').click()
+  // 委托生产的要选看过的出厂检验报告文件
+  await r.locator('.reports input[type=file]').setInputFiles({ name: '出厂检验报告.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 x') })
+  await toast(page, '已上传 出厂检验报告.pdf')
   await page.locator('#rel-note').fill('检验合格')
   await page.locator('#rel-password').fill(SIGN)
   await r.getByRole('button', { name: '签批' }).click()

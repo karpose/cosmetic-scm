@@ -5198,3 +5198,126 @@ test('委托生产的例外：代采两个批号、寄存仓损耗、申报不�
   await rj.getByRole('button', { name: '签批判不合格' }).click()
   await toast(page, '已判定不合格')
 })
+
+test('放行凭据和合同条款：受托厂审核分开体系和产能、放行选报告文件、合同补充确认、线下停产通知', async ({ page }) => {
+  test.setTimeout(150_000)
+  const axe = async (el) => {
+    await sleep(300)
+    await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+    return el.evaluate(async (e) => (await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((v) => `${v.id}：${v.nodes[0].target[0]}`))
+  }
+  const pick = async (select, text) => {
+    await select.click()
+    await page.locator('.el-select-dropdown__item:visible').filter({ hasText: text }).first().click()
+    await expect(page.locator('.el-select-dropdown__item:visible')).toHaveCount(0) // 完全收起再点下一个
+  }
+  const selectOf = (scope, id) => scope.locator('.el-select').filter({ has: page.locator(`#${id}`) })
+
+  // 停产以后就不能再下单了，先留一张没发料的委托单
+  await login(page, 'prod1')
+  const moNo = await page.evaluate(async () => {
+    const h = { Authorization: `Bearer ${localStorage.getItem('scm_token')}`, 'Content-Type': 'application/json' }
+    const get = (u) => fetch(`/api${u}`, { headers: h }).then((r) => r.json())
+    const factoryId = (await get('/partners')).find((p) => p.code === 'OEM-A3').id
+    const fgItemId = (await get('/items')).find((i) => i.code === 'FG-SER-001').id
+    const r = await fetch('/api/mfg-orders', { method: 'POST', headers: h, body: JSON.stringify({ factoryId, fgItemId, plannedQty: 10 }) }).then((x) => x.json())
+    if (!r.moNo) throw new Error(r.message)
+    return r.moNo
+  })
+
+  // 受托厂审核：体系和产能分别填，少一项不能签批
+  await login(page, 'qa1')
+  await page.goto('/qms?tab=audits')
+  await page.locator('main .el-table__row:visible').filter({ hasText: 'OEM-A3' }).getByRole('button', { name: '登记审核' }).click()
+  const ad = dialog(page, '登记供应商审核')
+  await ad.locator('#ad-auditor').fill('张质检')
+  await ad.locator('#ad-pwd').fill(DEMO)
+  await pick(selectOf(ad, 'ad-system'), '合格')
+  await ad.locator('#ad-system-note').fill('E2E 抽查批记录 5 份，制度执行到位')
+  await ad.getByRole('button', { name: '签批审核结论' }).click()
+  await toast(page, '请分别填写')
+  await pick(selectOf(ad, 'ad-capacity'), '合格')
+  await ad.locator('#ad-capacity-note').fill('E2E 灌装线 2 条，满足委托数量')
+  expect(await axe(ad)).toEqual([])
+  await ad.getByRole('button', { name: '签批审核结论' }).click()
+  await toast(page, '审核结论已签批')
+
+  // 上市放行：委托生产的批次没选报告文件不能签批，当场上传后自动选上
+  await login(page, 'qso1')
+  await page.goto('/quality')
+  const fgRow = page.locator('.el-table__row').filter({ hasText: '烟酰胺精华液' }).filter({ has: page.getByRole('button', { name: '上市放行审核' }) }).first()
+  await fgRow.getByRole('button', { name: '上市放行审核' }).click()
+  const rel = dialog(page, '成品上市放行')
+  await expect(rel.getByText('委托生产的批次至少选一份')).toBeVisible()
+  for (const box of await rel.locator('.checks .el-checkbox').all()) await box.click()
+  await rel.locator('#rel-report').fill('QC-E2E-01')
+  await rel.locator('#rel-rq').fill('1')
+  await rel.locator('#rel-rl').fill('B-02')
+  await rel.getByText('准予上市放行').click()
+  await rel.locator('#rel-note').fill('E2E 检验合格')
+  await rel.locator('#rel-password').fill(DEMO)
+  await rel.getByRole('button', { name: '签批', exact: true }).click()
+  await toast(page, '请勾选看过的出厂检验报告文件')
+  await rel.locator('.reports input[type=file]').setInputFiles(pdfFile('出厂检验报告-E2E.pdf'))
+  await toast(page, '已上传 出厂检验报告-E2E.pdf')
+  await expect(rel.locator('.reports .el-checkbox').filter({ hasText: '出厂检验报告-E2E.pdf' })).toHaveClass(/is-checked/)
+  expect(await axe(rel)).toEqual([])
+  await rel.getByRole('button', { name: '签批', exact: true }).click()
+  await toast(page, '已上市放行')
+
+  // 以前签批的合同缺后加的约定：质量安全负责人补充确认（新签的合同都确认过，这里把读到的数据改成缺一项）
+  let sent = null
+  await page.route(/\/api\/oem-contracts(\/\d+\/supplement)?$/, async (route) => {
+    if (route.request().method() === 'POST') {
+      sent = route.request().postDataJSON()
+      const id = Number(route.request().url().match(/oem-contracts\/(\d+)/)[1])
+      const all = await api(page, '/oem-contracts?raw=1')
+      return route.fulfill({ json: all.contracts.find((c) => c.id === id) })
+    }
+    const res = await route.fetch()
+    const body = await res.json()
+    body.contracts.filter((c) => c.status === 'ACTIVE').forEach((c) => { c.missingClauses = body.clauses.filter((x) => x.code === 'STANDARDS') })
+    return route.fulfill({ response: res, json: body })
+  })
+  await page.goto('/oem-contracts')
+  await page.locator('main .el-table__row').filter({ hasText: '委托加工合同及质量协议（示例）' }).getByRole('button', { name: '详情' }).click()
+  const ct = page.getByRole('dialog', { name: /^委托生产合同 HT/ })
+  await expect(ct.getByText('这份合同还有约定没确认')).toBeVisible()
+  await ct.locator('.el-checkbox').first().click()
+  await ct.locator('#sp-note').fill('原合同第 5 条')
+  await ct.locator('#sp-pwd').fill(DEMO)
+  expect(await axe(ct)).toEqual([])
+  await ct.getByRole('button', { name: '签批补充确认' }).click()
+  await toast(page, '约定已全部确认')
+  expect(sent).toMatchObject({ checked: ['STANDARDS'], note: '原合同第 5 条' })
+  await page.unroute(/\/api\/oem-contracts(\/\d+\/supplement)?$/)
+
+  // 召回停产：受托厂没在门户确认，质量部电话通知后登记
+  const recall = await page.evaluate(async (password) => {
+    const h = { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('scm_token')}` }
+    const stock = await fetch('/api/stock', { headers: h }).then((r) => r.json())
+    let last = null
+    // 要一批出过库、没有在召回的，逐批试
+    for (const no of new Set(stock.filter((x) => x.itemCode === 'FG-SER-001').map((x) => x.batchNo))) {
+      last = await fetch('/api/recalls', { method: 'POST', headers: h, body: JSON.stringify({ batchNo: no, reason: 'E2E 线下停产通知', password, stopProduction: true }) }).then((r) => r.json())
+      if (last.recallNo) break
+    }
+    return last
+  }, DEMO)
+  expect(recall.recallNo, recall.message).toBeTruthy()
+  await page.goto('/quality-events?tab=recalls')
+  await page.locator('main .el-table__row:visible').filter({ hasText: recall.recallNo }).getByRole('button', { name: '详情' }).click()
+  const drawer = page.locator('.el-drawer:visible')
+  const stopRow = drawer.locator('.el-table__row').filter({ hasText: moNo })
+  await expect(stopRow).toContainText('受托厂未确认')
+  await stopRow.getByRole('button', { name: '登记线下通知' }).click()
+  const sn = dialog(page, `登记线下停产通知：${moNo}`)
+  await sn.locator('#sn-receiver').fill('王厂长')
+  await sn.locator('#sn-at').fill(new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 19).replace('T', ' '))
+  await sn.locator('#sn-at').press('Enter')
+  expect(await axe(sn)).toEqual([])
+  await sn.getByRole('button', { name: '登记停产通知' }).click()
+  await toast(page, '已登记停产通知')
+  await expect(stopRow).toContainText('王厂长')
+  expect(await axe(drawer)).toEqual([])
+})

@@ -433,8 +433,8 @@
             <template v-else>召回已关闭，停产已结束。</template>
           </div>
           <el-table v-if="dr.recall.stopOrders.length" :data="dr.recall.stopOrders" size="small">
-            <el-table-column label="生产单" min-width="150"><template #default="{ row }"><span class="mono">{{ row.moNo }}</span><div class="muted small">{{ row.moTypeLabel }} · {{ row.statusLabel }}</div></template></el-table-column>
-            <el-table-column prop="factoryName" label="生产方" min-width="140" />
+            <el-table-column label="生产单" :min-width="narrow ? 140 : 150"><template #default="{ row }"><span class="mono">{{ row.moNo }}</span><div class="muted small">{{ row.moTypeLabel }} · {{ row.statusLabel }}</div><div v-if="narrow" class="muted small">{{ row.factoryName }}</div></template></el-table-column>
+            <el-table-column v-if="!narrow" prop="factoryName" label="生产方" min-width="140" />
             <el-table-column label="停产通知" min-width="160">
               <template #default="{ row }">
                 <template v-if="!row.oem"><span class="muted small">自有工厂，无需确认</span></template>
@@ -513,6 +513,8 @@ import { latestOnly } from '../utils/latest'
 import { useLoader } from '../utils/loader'
 import { useRefData } from '../utils/refdata'
 import { textMatch, usePaged } from '../utils/table'
+
+const narrow = window.innerWidth < 640 // 手机上把生产方并进第一列，登记按钮不用横向滚动就能看到
 
 const auth = useAuth()
 const route = useRoute()

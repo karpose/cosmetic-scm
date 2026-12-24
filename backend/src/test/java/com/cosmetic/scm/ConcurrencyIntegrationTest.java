@@ -1009,4 +1009,55 @@ class ConcurrencyIntegrationTest {
         assertThat(fees.pending()).noneMatch(x -> x.moId().equals(mo));
         assertThat(orders.findById(mo).orElseThrow().getProcessingUnitFee()).isIn(new BigDecimal("2.0000"), new BigDecimal("3.0000"));
     }
+
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Autowired com.cosmetic.scm.oemportal.OemPortalService oemPortal;
+    @Autowired com.cosmetic.scm.recall.RecallStopAckRepository stopAckRepo;
+    @Autowired com.cosmetic.scm.security.UserService accounts;
+    @Autowired com.cosmetic.scm.oemcontract.OemContractService contracts;
+
+    /** 受托厂在门户确认停产，同时质量部登记线下通知：一张委托单只留一条记录。 */
+    @Test
+    void stopNoticeIsConfirmedOnlyOnceOnlineOrOffline() throws Exception {
+        Consignment c = consignment("STP");
+        Long mo = issuedOrder(c);
+        String batchNo = "FG-CSTP-B1";
+        addStock("FG-CSTP", batchNo, 20, com.cosmetic.scm.domain.BatchStatus.RELEASED);
+        as("admin", () -> accounts.newUser("oem-cstp", "并发受托厂账号", com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD,
+                java.util.EnumSet.of(com.cosmetic.scm.domain.Role.OEM_PORTAL), c.factory(), false));
+        var recall = new Long[1];
+        as("qso1", () -> recall[0] = recalls.create(new com.cosmetic.scm.recall.RecallService.RecallReq(batchNo, null, "停产通知", null, true, true), user("qso1")).id());
+        var offline = new com.cosmetic.scm.recall.RecallService.StopNoticeReq(com.cosmetic.scm.domain.StopNoticeMethod.PHONE, "王厂长", BusinessTime.now(), null);
+        assertThat(race("qa1", i -> {
+            if (i % 2 == 0) {
+                return recalls.registerStopNotice(recall[0], mo, offline);
+            }
+            SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("oem-cstp", null, List.of()));
+            return oemPortal.ackRecallStop(mo, recall[0], new com.cosmetic.scm.oemportal.OemPortalService.StopAckReq(null));
+        })).isEqualTo(1);
+        assertThat(stopAckRepo.findAll()).filteredOn(a -> a.getMoId().equals(mo)).hasSize(1);
+    }
+
+    /** 同一项约定同时补充确认只成一次；几个人各补一项，一项都不会被后写的盖掉。 */
+    @Test
+    void contractTermsConfirmedTogetherAreAllKept() throws Exception {
+        Consignment c = consignment("CTR");
+        List<String> all = new ArrayList<>(com.cosmetic.scm.oemcontract.OemContractService.CLAUSES.keySet());
+        var id = new Long[1];
+        LocalDate today = BusinessTime.today();
+        as("purchase1", () -> {
+            id[0] = contracts.create(new com.cosmetic.scm.oemcontract.OemContractService.SaveReq(c.factory(), "并发合同", null, today, today, today.plusYears(1),
+                    com.cosmetic.scm.domain.ContractSupply.BRAND, com.cosmetic.scm.domain.ContractSupply.BRAND, List.of(c.fg()), null, com.cosmetic.scm.domain.RecordKeeper.BRAND)).id();
+            contracts.submit(id[0]);
+        });
+        plm.attach(com.cosmetic.scm.domain.OwnerType.OEM_CONTRACT, id[0]);
+        String password = com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD;
+        as("qso1", () -> contracts.approve(id[0], new com.cosmetic.scm.oemcontract.OemContractService.ApproveReq(all, password)));
+        // 模拟 V91 以前签批的合同：清单里没有后加的三项
+        List<String> added = List.of("STANDARDS", "INCOMING", "LOGISTICS");
+        jdbc.update("update oem_contract set clauses = ? where id = ?", String.join(",", all.stream().filter(x -> !added.contains(x)).toList()), id[0]);
+        assertThat(race("qso1", i -> contracts.supplement(id[0], new com.cosmetic.scm.oemcontract.OemContractService.SupplementReq(
+                List.of(added.get(i % 3)), null, "补充协议 " + i, password)))).isEqualTo(3);
+        assertThat(contracts.listAll().stream().filter(x -> x.id().equals(id[0])).findFirst().orElseThrow().missingClauses()).isEmpty();
+    }
 }
