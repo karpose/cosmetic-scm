@@ -322,7 +322,7 @@ public class AttachmentService {
 
     private PurchaseOrder requireOwnPo(Long poId) {
         Long mine = currentUser.portalPartnerId();
-        return purchaseOrders.findById(poId).filter(p -> mine.equals(p.getSupplierId()))
+        return purchaseOrders.findById(poId).filter(p -> mine.equals(p.getSupplierId()) && p.visibleToSupplier())
                 .orElseThrow(() -> BizException.notFound("采购单"));
     }
 

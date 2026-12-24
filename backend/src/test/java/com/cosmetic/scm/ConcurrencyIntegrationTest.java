@@ -95,6 +95,11 @@ class ConcurrencyIntegrationTest {
     @Autowired com.cosmetic.scm.qms.CapaRepository capaRepo;
     @Autowired com.cosmetic.scm.quality.QualityService quality;
     @Autowired com.cosmetic.scm.purchase.PurchaseRuleService purchaseRules;
+    @Autowired com.cosmetic.scm.purchase.PurchaseRuleRepository ruleRepo;
+    @Autowired com.cosmetic.scm.purchase.PoApprovalService poApprovals;
+    @Autowired com.cosmetic.scm.purchase.PoChangeService poChanges;
+    @Autowired com.cosmetic.scm.purchase.PoChangeRepository poChangeRepo;
+    @Autowired com.cosmetic.scm.master.WarehouseRepository warehouses;
     @Autowired SupplierSteps supplierSteps;
     @Autowired com.cosmetic.scm.approvedlist.ApprovedMaterialService approvedMaterials;
     @Autowired com.cosmetic.scm.approvedlist.ApprovedMaterialRepository approvedEntries;
@@ -698,6 +703,54 @@ class ConcurrencyIntegrationTest {
             return true;
         })).isEqualTo(THREADS);
         assertThat(partners.findAllById(ids.subList(1, THREADS))).allMatch(Partner::isQualified);
+    }
+
+    /** 同时审批只成一次；同时提交变更只留一份待审批；改少数量和收货同时发生，收的不会超过改完的数量。 */
+    @Test
+    void purchaseOrderIsApprovedOnceAndChangesDoNotRaceReceipts() throws Exception {
+        Long[] ids = new Long[2];
+        as("admin", () -> {
+            Partner p = new Partner();
+            p.setCode("SUP-POA-" + System.nanoTime() % 100000);
+            p.setName("并发审批");
+            p.setKind(PartnerKind.SUPPLIER);
+            ids[0] = partners.save(p).getId();
+            supplierSteps.qualify(ids[0]);
+            ids[1] = items.findAll().stream().filter(i -> i.getItemType() == com.cosmetic.scm.domain.ItemType.RM && i.isActive() && !i.isBanned())
+                    .findFirst().orElseThrow().getId();
+        });
+        var rule = ruleRepo.current();
+        rule.setApproveFrom(new BigDecimal("1000"));
+        ruleRepo.save(rule);
+        try {
+            PurchaseService.PoView[] po = new PurchaseService.PoView[1];
+            as("purchase1", () -> po[0] = purchases.create(new PurchaseService.CreatePoReq(ids[0],
+                    List.of(new PurchaseService.PoLineReq(ids[1], new BigDecimal("20"), new BigDecimal("100"), BigDecimal.ZERO)))));
+            var yes = new com.cosmetic.scm.purchase.PoPriceService.DecideReq(true, null, com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD);
+            assertThat(race("finance1", i -> poApprovals.decide(po[0].id(), yes))).isEqualTo(1);
+
+            Long line = po[0].lines().get(0).id();
+            assertThat(race("purchase1", i -> poChanges.change(po[0].id(), new com.cosmetic.scm.purchase.PoChangeService.ChangeReq(
+                    List.of(new com.cosmetic.scm.purchase.PoChangeService.QtyReq(line, new BigDecimal(30 + i))), null, "加量")))).isEqualTo(1);
+            Long change = poChangeRepo.findByPoIdAndStatus(po[0].id(), com.cosmetic.scm.domain.PoChangeStatus.PENDING).get(0).getId();
+            assertThat(race("finance1", i -> poChanges.decide(change, yes))).isEqualTo(1);
+
+            // 每次收 5，同时有人把数量改成 10：不管谁先谁后，已收的不会超过订购的
+            Long wh = warehouses.findAll().stream().filter(w -> w.getKind() == com.cosmetic.scm.domain.WarehouseKind.OWN).findFirst().orElseThrow().getId();
+            race("purchase1", i -> i == 0
+                    ? poChanges.change(po[0].id(), new com.cosmetic.scm.purchase.PoChangeService.ChangeReq(
+                            List.of(new com.cosmetic.scm.purchase.PoChangeService.QtyReq(line, BigDecimal.TEN)), null, "减量"))
+                    : purchases.receive(po[0].id(), new PurchaseService.ReceiveReq(List.of(
+                            new PurchaseService.ReceiveLineReq(line, new BigDecimal("5"), "RACE-" + i, null, null, wh)))));
+            as("purchase1", () -> {
+                var after = purchases.get(po[0].id()).lines().get(0);
+                assertThat(after.receivedQty()).isLessThanOrEqualTo(after.qty());
+            });
+        } finally {
+            rule = ruleRepo.current();
+            rule.setApproveFrom(null);
+            ruleRepo.save(rule);
+        }
     }
 
     /** 同一供应商、物料和生产企业同时登记只成一条；换版后同时签批只成一次，名录里始终只有一条在用；同时移出只成一次。 */

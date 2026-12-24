@@ -35,4 +35,10 @@ public class PurchaseRule {
 
     /** 没有列入合格物料供应商名录的来源不能下单、不能检验放行；关着时只提醒。 */
     private boolean requireListedSource;
+
+    /** 采购单含税金额达到这个数要另一个人审批，空的是不按金额审批。 */
+    private BigDecimal approveFrom;
+
+    /** 达到这个数要财务或管理员审批，空的是不分档。 */
+    private BigDecimal seniorFrom;
 }

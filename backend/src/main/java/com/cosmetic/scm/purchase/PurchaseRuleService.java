@@ -34,7 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 页面上能改的采购规则：“有条件合格”的供应商能不能下单、没列入合格名录的来源能不能下单和放行（质量安全负责人改），
- * 采购改价的免签额度（财务或管理员改）。
+ * 采购改价的免签额度和采购单审批线（财务或管理员改）。
  * 修改都要输入签批密码、写原因，留下改前改后的值。
  */
 @Service
@@ -67,13 +67,21 @@ public class PurchaseRuleService {
                                @NotBlank(message = "请输入签批密码") String password) {
     }
 
+    /** 两个数都留空就是不按金额审批。 */
+    public record PoApprovalReq(@DecimalMin(value = "0.01", message = "审批线要大于 0") @Digits(integer = 12, fraction = 2, message = "审批线最多 2 位小数") BigDecimal approveFrom,
+                                @DecimalMin(value = "0.01", message = "审批线要大于 0") @Digits(integer = 12, fraction = 2, message = "审批线最多 2 位小数") BigDecimal seniorFrom,
+                                @NotBlank(message = "请填写修改原因") @Size(max = 300) String reason,
+                                @NotBlank(message = "请输入签批密码") String password) {
+    }
+
     public record ChangeView(String before, String after, String reason, String changedBy, LocalDateTime changedAt) {
     }
 
-    /** 免签额度和它的修改记录是采购金额，没有权限的为 null。 */
+    /** 免签额度、审批线和它们的修改记录是采购金额，没有权限的为 null。 */
     public record RulesView(boolean conditionalQualifies, List<ChangeView> conditionalChanges,
                             boolean requireListedSource, List<ChangeView> listedSourceChanges,
-                            RaiseFreeMode raiseFreeMode, BigDecimal raiseFreeValue, String raiseFreeText, List<ChangeView> raiseFreeChanges) {
+                            RaiseFreeMode raiseFreeMode, BigDecimal raiseFreeValue, String raiseFreeText, List<ChangeView> raiseFreeChanges,
+                            BigDecimal approveFrom, BigDecimal seniorFrom, String approvalText, List<ChangeView> approvalChanges) {
     }
 
     /** 改规则以后名录状态会变的单位。 */
@@ -87,7 +95,9 @@ public class PurchaseRuleService {
         return new RulesView(r.isConditionalQualifies(), history(PurchaseRuleChange.CONDITIONAL),
                 r.isRequireListedSource(), history(PurchaseRuleChange.LISTED_SOURCE),
                 price ? r.getRaiseFreeMode() : null, price ? r.getRaiseFreeValue() : null, price ? text(r) : null,
-                price ? history(PurchaseRuleChange.RAISE_FREE) : null);
+                price ? history(PurchaseRuleChange.RAISE_FREE) : null,
+                price ? r.getApproveFrom() : null, price ? r.getSeniorFrom() : null, price ? approvalText(r) : null,
+                price ? history(PurchaseRuleChange.PO_APPROVAL) : null);
     }
 
     /** 预览：改成 qualifies 以后哪些单位会列入或移出名录。 */
@@ -177,6 +187,40 @@ public class PurchaseRuleService {
         record(PurchaseRuleChange.RAISE_FREE, before, text(r), reason, signer);
         audit.logMoney("修改采购规则", "采购改价免签额度", before + " → " + text(r) + "，签批人 " + signer.getDisplayName(), reason);
         return view();
+    }
+
+    /** 采购单按金额审批。只影响之后的下单、改价和变更，已经在等审批的照旧要批。 */
+    @Transactional
+    @LocksFirst
+    public RulesView setPoApproval(PoApprovalReq req) {
+        PurchaseRule r = rules.lockCurrent();
+        AppUser signer = signature.verify(req.password());
+        if (req.seniorFrom() != null && (req.approveFrom() == null || req.seniorFrom().compareTo(req.approveFrom()) < 0)) {
+            throw new BizException("财务或管理员审批的金额不能低于开始审批的金额");
+        }
+        if (same(r.getApproveFrom(), req.approveFrom()) && same(r.getSeniorFrom(), req.seniorFrom())) {
+            throw new BizException("审批线没有变化");
+        }
+        String before = approvalText(r);
+        r.setApproveFrom(req.approveFrom());
+        r.setSeniorFrom(req.seniorFrom());
+        rules.save(r);
+        String reason = req.reason().trim();
+        record(PurchaseRuleChange.PO_APPROVAL, before, approvalText(r), reason, signer);
+        audit.logMoney("修改采购规则", "采购单审批线", before + " → " + approvalText(r) + "，签批人 " + signer.getDisplayName(), reason);
+        return view();
+    }
+
+    private static boolean same(BigDecimal a, BigDecimal b) {
+        return a == null || b == null ? a == b : a.compareTo(b) == 0;
+    }
+
+    private static String approvalText(PurchaseRule r) {
+        if (r.getApproveFrom() == null) {
+            return "不按金额审批";
+        }
+        return r.getApproveFrom().stripTrailingZeros().toPlainString() + " 元起要审批"
+                + (r.getSeniorFrom() == null ? "" : "，" + r.getSeniorFrom().stripTrailingZeros().toPlainString() + " 元起由财务或管理员审批");
     }
 
     /** 最近一次审核是“有条件合格”的单位，按规则该不该在名录内。其他单位不受这条规则影响。 */

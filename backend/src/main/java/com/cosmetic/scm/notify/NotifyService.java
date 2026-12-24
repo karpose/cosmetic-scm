@@ -203,6 +203,9 @@ public class NotifyService {
                     p.getLicenseNo() == null ? "—" : p.getLicenseNo(), "有效期至 " + p.getLicenseExpiry() + "，请上传新证", "/portal/supplier"));
         }
         for (PurchaseOrder po : purchaseOrders.findBySupplierIdAndStatusInOrderById(partnerId, List.of(PoStatus.OPEN, PoStatus.PARTIAL))) {
+            if (!po.visibleToSupplier()) {
+                continue;
+            }
             if (po.getSupplierConfirmedAt() == null) {
                 items.add(new Todo("SUP_CONFIRM", "待确认采购单", "warn", "采购单", po.getPoNo(),
                         (po.getExpectedDate() == null ? "" : "期望到货 " + po.getExpectedDate() + "，") + "请确认并回复交期", "/portal/supplier"));
