@@ -42,7 +42,7 @@
     <el-card v-if="tab === 'kitting'" shadow="never" body-style="padding:0 0 8px">
       <template #header>
         <div class="card-h">
-          <span><b>待发料生产 / 委托单齐套预检</b> <span class="muted small">按计划日期先后顺序模拟占用自有仓可用库存</span></span>
+          <span><b>待发料生产 / 委托单齐套预检</b> <span class="muted small">按计划日期先后模拟占用自有仓可用库存，缺口先用待检、再用在途补足。括号内为轮到本单时的余量。</span></span>
           <span class="toolbar">
             <el-radio-group v-model="kittingFilter" size="small">
               <el-radio-button value="">全部（{{ kitting.length }}）</el-radio-button>
@@ -75,7 +75,7 @@
             <template v-if="row.shortages?.length">
               <div v-for="s in row.shortages" :key="s.itemId" class="small">
                 <b>{{ s.itemName }}</b> 缺 <span class="mono" style="color:var(--el-color-danger)">{{ fmtQty(s.shortQty) }} {{ s.unit }}</span>
-                <span class="muted">（待检 {{ fmtQty(s.quarantineQty) }} / 在途 {{ fmtQty(s.onOrderQty) }} · {{ s.supplyHint }}）</span>
+                <span class="muted">（剩余待检 {{ fmtQty(s.quarantineQty) }} / 剩余在途 {{ fmtQty(s.onOrderQty) }} · {{ s.supplyHint }}）</span>
               </div>
             </template>
             <span v-else class="muted small">品牌供料已全部齐套，可直接发料</span>

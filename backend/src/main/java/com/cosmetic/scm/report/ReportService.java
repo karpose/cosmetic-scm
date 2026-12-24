@@ -584,12 +584,12 @@ public class ReportService {
         supplierPerformance.report(from, to).forEach(r -> rows.add(row(
                 r.supplierCode(), r.supplierName(), r.qualified() ? "合格" : "未批准",
                 r.totalBatches(), r.releasedBatches(), r.rejectedBatches(), r.passRatePct(),
-                r.deliveredPoCount(), r.onTimePoCount(), r.onTimeRatePct(),
-                r.receiptDisputeCount(), r.returnCount(), r.activeContractCount(), r.score(), r.grade())));
+                r.duePoCount(), r.onTimePoCount(), r.onTimeRatePct(),
+                r.receiptDisputeCount(), r.returnCount(), r.activeContractCount(), r.score(), r.grade() == null ? "-" : r.grade())));
         return new Table("供应商绩效考核", List.of("供应商编码", "供应商名称", "准入状态",
                 "来料总批数", "放行批数", "不合格批数", "来料合格率（%）",
-                "已交付PO数", "准时PO数", "准时交货率（%）",
-                "收货异议次数", "退供次数", "有效协议价数", "综合得分", "考核等级"), rows);
+                "已到交期PO数", "按时到齐PO数", "准时交货率（%）",
+                "收货异议次数（仅参考）", "退供次数（仅参考）", "有效协议价数", "综合得分", "考核等级"), rows);
     }
 
     private Table stock() {
@@ -1048,7 +1048,7 @@ public class ReportService {
         });
         return new Table("生产排产齐套预检清单", List.of("生产单号", "类型", "生产方", "成品编码", "成品名称",
                 "计划产量", "计划日期", "齐套率(%)", "齐套状态", "缺料编码", "缺料名称", "单位",
-                "需求数量", "可分配数", "缺口数量", "待检+在途", "供应建议"), rows);
+                "需求数量", "可分配数", "缺口数量", "本单占用前剩余待检+在途", "供应建议"), rows);
     }
 
     private Table rfqsReport() {

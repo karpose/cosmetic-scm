@@ -86,14 +86,14 @@ public interface BatchRepository extends JpaRepository<Batch, Long> {
     List<Batch> findBySourceTypeAndStatusAndCreatedAtGreaterThanEqualAndCreatedAtLessThan(com.cosmetic.scm.domain.SourceType sourceType, BatchStatus status,
             java.time.LocalDateTime from, java.time.LocalDateTime to);
 
-    /** 期间内采购收货生成的批次，按供应商和状态计数：[partnerId, status, count]。供应商绩效用。 */
+    /** 生产日期在期间内的所有来源批次，按供应商和状态计数：[partnerId, status, count]。供应商绩效用。 */
     @Query("""
             select b.partnerId, b.status, count(b) from Batch b
-            where b.sourceType = :source and b.partnerId is not null and b.createdAt >= :from and b.createdAt < :before
+            where b.partnerId is not null and b.mfgDate between :since and :until
             group by b.partnerId, b.status
             """)
-    List<Object[]> countBySupplierAndStatus(@Param("source") SourceType source, @Param("from") java.time.LocalDateTime from,
-                                            @Param("before") java.time.LocalDateTime before);
+    List<Object[]> countBySupplierAndStatus(@Param("since") java.time.LocalDate since,
+                                            @Param("until") java.time.LocalDate until);
 
     List<Batch> findByItemIdAndCreatedAtGreaterThanEqualAndCreatedAtLessThan(Long itemId, java.time.LocalDateTime from,
                                                                               java.time.LocalDateTime to);
