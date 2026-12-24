@@ -11,4 +11,6 @@ public interface SupplierPriceRepository extends JpaRepository<SupplierPrice, Lo
     List<SupplierPrice> findBySupplierIdAndItemIdAndActiveTrueOrderByValidFromDescIdDesc(Long supplierId, Long itemId);
 
     List<SupplierPrice> findByActiveTrue();
+
+    List<SupplierPrice> findByItemIdInAndActiveTrueOrderByValidFromDescIdDesc(java.util.Collection<Long> itemIds);
 }

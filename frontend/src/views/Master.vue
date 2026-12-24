@@ -301,6 +301,7 @@
       <div class="checks">
         <div v-for="c in bom.checks" :key="c.itemId" class="small">{{ c.itemName }}：<CheckTag :line="c" /></div>
       </div>
+      <FormulaCost v-if="bom.visible" :fg-item-id="bom.fgItemId" :lines="bom.lines" />
       <template #footer>
         <el-button @click="bom.visible = false">取消</el-button>
         <el-button type="primary" :loading="bom.saving" :disabled="bom.checks.some((c) => c.checkLevel === 'BANNED' || c.checkLevel === 'OVER_LIMIT')" @click="saveBom">保存首版配方</el-button>
@@ -316,6 +317,7 @@ import { computed, defineComponent, h, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElTag } from 'element-plus'
 import http from '../api'
 import ExportButton from '../components/ExportButton.vue'
+import FormulaCost from '../components/FormulaCost.vue'
 import ImportDialog from '../components/ImportDialog.vue'
 import ListPager from '../components/ListPager.vue'
 import LoadError from '../components/LoadError.vue'
