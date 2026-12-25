@@ -380,7 +380,7 @@ public class DemoDataLoader implements ApplicationRunner {
                 t.minusDays(4), t.minusDays(6), t.minusDays(4), null))));
         as("qso1", () -> complaints.assign(adverse.id(), new ComplaintService.AssignReq("qa1")));
 
-        // ---------- 一张部分收货的采购单，产生待检批次；收货时没登记生产企业，放行前要按包装标签补登 ----------
+        // ---------- 一张部分收货的采购单，产生待检批次；收货时没登记生产企业和来料验收，放行前要补登 ----------
         PoView po4 = as("purchase1", () -> purchase.create(new CreatePoReq(hc.id(), List.of(line(nia, "20"), line(gly, "50")))));
         PoLineView niaLine = po4.lines().get(0);
         as("purchase1", () -> purchase.receive(po4.id(), new ReceiveReq(List.of(new ReceiveLineReq(niaLine.id(),
@@ -775,12 +775,20 @@ public class DemoDataLoader implements ApplicationRunner {
         return new com.cosmetic.scm.approvedlist.ApprovedMaterialService.EntryRef(supplier.id(), e.id());
     }
 
+    /** 来料验收每项都符合；示例原料都是国产的，进口检验检疫不适用。 */
+    private static com.cosmetic.scm.purchase.ReceiptCheckService.CheckReq passed(String itemType) {
+        return new com.cosmetic.scm.purchase.ReceiptCheckService.CheckReq("示例送货单",
+                com.cosmetic.scm.domain.rules.ReceiptCheckRule.items(com.cosmetic.scm.domain.ItemType.valueOf(itemType)).stream()
+                        .collect(java.util.stream.Collectors.toMap(i -> i, i -> i == com.cosmetic.scm.domain.ReceiptCheckItem.IMPORT
+                                ? com.cosmetic.scm.domain.CheckResult.NA : com.cosmetic.scm.domain.CheckResult.OK)), null);
+    }
+
     /** 下采购单并全部收货，返回生成的批号。expDate 为空时按保质期推算。 */
     private List<String> buyAndReceive(Long supplierId, Long whId, LocalDate mfg, LocalDate exp, PoLineReq... lines) {
         PoView po = as("purchase1", () -> purchase.create(new CreatePoReq(supplierId, List.of(lines))));
         List<ReceiveLineReq> recv = po.lines().stream()
                 .map(l -> new ReceiveLineReq(l.id(), l.qty(), "EXT-" + l.itemCode() + "-" + mfg.toString().replace("-", ""),
-                        mfg, exp, whId, maker(l.itemCode())))
+                        mfg, exp, whId, maker(l.itemCode()), passed(l.itemType())))
                 .toList();
         return as("purchase1", () -> purchase.receive(po.id(), new ReceiveReq(recv)));
     }

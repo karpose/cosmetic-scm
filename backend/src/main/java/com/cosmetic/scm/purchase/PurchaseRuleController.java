@@ -58,4 +58,16 @@ public class PurchaseRuleController {
     public PurchaseRuleService.RulesView setPoApproval(@Valid @RequestBody PurchaseRuleService.PoApprovalReq req) {
         return rules.setPoApproval(req);
     }
+
+    @PostMapping("/receipt-check")
+    @PreAuthorize("hasRole('QSO')")
+    public PurchaseRuleService.RulesView setReceiptCheck(@Valid @RequestBody PurchaseRuleService.ReceiptCheckReq req) {
+        return rules.setReceiptCheck(req);
+    }
+
+    @PostMapping("/over-receipt")
+    @PreAuthorize("hasAnyRole('ADMIN','FINANCE')")
+    public PurchaseRuleService.RulesView setOverReceipt(@Valid @RequestBody PurchaseRuleService.OverReceiptReq req) {
+        return rules.setOverReceipt(req);
+    }
 }

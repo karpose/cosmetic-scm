@@ -62,9 +62,9 @@ async function onPick(e) {
   uploading.value = true
   try {
     const saved = await http.post('/attachments', form, { timeout: LONG_TIMEOUT })
-    // 传完马上选上，再提示：提示先出来的话，这时点签批会说还没勾选报告
-    emit('update:modelValue', [...props.modelValue, saved.id])
     await load()
+    // 勾选好了再提示，否则看到“已上传”就点签批，会被拦下说没有勾选
+    emit('update:modelValue', [...props.modelValue, saved.id])
     ElMessage.success(`已上传 ${file.name}`)
   } catch {
     // 接口层已提示

@@ -1883,7 +1883,7 @@ test('采购规则：质量安全负责人改有条件合格能否下单，财�
   await toast(page, '审核结论已签批')
   // 质量检验能看，不能改；看不到免签额度
   await page.goto('/purchase-rules')
-  await expect(page.getByText('由质量安全负责人修改')).toHaveCount(2)
+  await expect(page.getByText('由质量安全负责人修改')).toHaveCount(3)
   await expect(page.getByRole('button', { name: '改为可以下单' })).toHaveCount(0)
   await expect(page.getByText('采购改价的免签额度')).toHaveCount(0)
 
@@ -2164,7 +2164,112 @@ test('合格名录：采购登记，质量安全负责人批量签批，下单�
   await back.locator('#ls-reason').fill('恢复默认')
   await back.locator('#ls-password').fill(DEMO)
   await back.getByRole('button', { name: '签批修改' }).click()
-  await expect(page.getByText('现在：只提醒')).toBeVisible()
+  await expect(page.locator('.el-card').filter({ hasText: '没列入合格名录的来源怎么处理' }).getByText('现在：只提醒')).toBeVisible()
+})
+
+test('来料验收和超收：收货时逐项登记，有不符的放行要写处理说明，没登记的补登和更正，超收按比例', async ({ page }) => {
+  test.setTimeout(180_000)
+  await login(page, 'admin', 'Admin@123456')
+  const post = (path, body) => page.evaluate(async ([path, body]) => {
+    const r = await fetch(`/api${path}`, { method: 'POST', headers: { Authorization: `Bearer ${localStorage.getItem('scm_token')}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    if (!r.ok) throw new Error(await r.text())
+    return r.status === 204 ? null : r.json()
+  }, [path, body])
+  const axe = async (el) => {
+    await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+    return page.evaluate(async (e) => (await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((v) => `${v.id}: ${v.nodes[0].html.slice(0, 160)}`), el)
+  }
+  const row = (text) => page.locator('.el-table__row').filter({ hasText: text })
+  const choose = (box, item, result) => box.getByRole('radiogroup', { name: new RegExp(`${item}$`) }).locator('.el-radio-button').filter({ hasText: new RegExp(`^${result}$`) }).click()
+  const supplierId = (await api(page, '/partners')).find((p) => p.code === 'SUP-HC').id
+  const rm = await post('/items', { code: 'RM-RCK-E2E', name: '验收原料', itemType: 'RM', unit: 'kg', shelfMonths: 24, banned: false, active: true })
+  const pk = await post('/items', { code: 'PK-RCK-E2E', name: '验收彩盒', itemType: 'PK', unit: '个', shelfMonths: 24, banned: false, active: true })
+  const poNo = (await post('/purchase-orders', { supplierId, lines: [{ itemId: rm.id, qty: 10 }, { itemId: pk.id, qty: 1000 }] })).poNo
+
+  // 财务设超收比例
+  await login(page, 'finance1')
+  await page.goto('/purchase-rules')
+  await page.getByRole('button', { name: '修改超收比例' }).click()
+  const ov = dialog(page, '修改超收比例')
+  await ov.locator('#ov-pk').fill('3')
+  await ov.locator('#ov-reason').fill('印刷包材按批量交货')
+  await ov.locator('#ov-password').fill(DEMO)
+  expect(await axe('.el-dialog')).toEqual([])
+  await ov.getByRole('button', { name: '签批修改' }).click()
+  await toast(page, '超收比例已修改')
+  await expect(page.getByText('原料不能超收，包材最多超收 3%').first()).toBeVisible()
+
+  // 收货：原料登记验收，标签不符；彩盒多收 20，先不登记
+  await login(page, 'purchase1')
+  await page.goto('/purchase')
+  await row(poNo).getByRole('button', { name: '收货' }).click()
+  const rv = dialog(page, '收货：')
+  await expect(rv.getByText('允许超收 3%，最多收 1,030')).toBeVisible()
+  await rv.locator('#rv-delivery').fill('SH-E2E-1')
+  await rv.locator('input[id^=rv-ext]').nth(0).fill('RCK-RM-1')
+  await rv.locator('input[id^=rv-ext]').nth(1).fill('RCK-PK-1')
+  await rv.locator('input[id^=rv-qty]').nth(1).fill('1020')
+  await rv.locator('input[id^=rv-qty]').nth(1).blur()
+  await expect(rv.getByText('比未收数量多 20 个')).toBeVisible()
+  await choose(rv, '验收原料：物料标签', '不符')
+  await rv.getByRole('button', { name: '确认收货' }).click()
+  await toast(page, '来料验收还没选“送货票证”')
+  await rv.getByRole('button', { name: '验收原料 其余各项都符合' }).click()
+  await choose(rv, '验收原料：进口检验检疫证明', '不适用')
+  await rv.getByLabel('验收原料：不符的具体情况').fill('标签批号和检验报告不一致')
+  expect(await axe('.el-dialog')).toEqual([])
+  await rv.getByRole('button', { name: '确认收货' }).click()
+  await toast(page, '还有 1 批没登记来料验收')
+
+  // 补登彩盒，再更正一次
+  await page.getByRole('tab', { name: '来料验收' }).click()
+  await expect(row('验收原料')).toContainText('有不符')
+  await row('验收彩盒').getByRole('button', { name: /^登记/ }).click()
+  const rc = dialog(page, '来料验收：')
+  for (const item of ['送货票证', '物料标签', '出厂合格证明', '外包装']) await choose(rc, item, '符合')
+  expect(await axe('.el-dialog')).toEqual([])
+  await rc.getByRole('button', { name: '保存验收记录' }).click()
+  await toast(page, '验收记录已保存')
+  await expect(rc).toBeHidden()
+  await row('验收彩盒').getByRole('button', { name: /^查看/ }).click()
+  await rc.getByRole('button', { name: '更正验收记录' }).click()
+  await rc.locator('#rc-delivery').fill('SH-E2E-2')
+  await rc.locator('#rc-reason').fill('漏填送货单号')
+  await rc.getByRole('button', { name: '保存验收记录' }).click()
+  await expect(rc).toBeHidden()
+  await row('验收彩盒').getByRole('button', { name: /^查看/ }).click()
+  await expect(rc.getByText('SH-E2E-2')).toBeVisible()
+  await expect(rc.getByText('原因：漏填送货单号')).toBeVisible()
+  await rc.getByRole('button', { name: '关闭', exact: true }).click()
+  expect(await axe('main')).toEqual([])
+
+  // 放行：有不符的要写处理说明
+  await login(page, 'qa1')
+  await page.goto('/quality')
+  await row('验收原料').getByRole('button', { name: '检验放行' }).click()
+  const qc = dialog(page, '物料检验放行')
+  await expect(qc.getByText('有不符：标签批号和检验报告不一致')).toBeVisible()
+  await qc.locator('#qc-report').fill('COA-RCK')
+  await qc.locator('#qc-note').fill('外观、含量合格')
+  await qc.locator('#qc-password').fill(DEMO)
+  await qc.getByRole('button', { name: '签批', exact: true }).click()
+  await toast(page, '写明怎么处理的')
+  await qc.locator('#qc-receipt-note').fill('供应商补发了更正后的检验报告')
+  expect(await axe('.el-dialog')).toEqual([])
+  await qc.getByRole('button', { name: '签批', exact: true }).click()
+  await toast(page, '已放行')
+
+  // 质量安全负责人改成没有记录的不能放行，再改回来
+  await login(page, 'qso1')
+  await page.goto('/purchase-rules')
+  for (const [button, title] of [['改为不能放行', '没有验收记录的不能放行'], ['改为只提醒', '没有验收记录的只提醒']]) {
+    await page.getByRole('button', { name: button }).click()
+    const d = dialog(page, title)
+    await d.locator('#rc-rule-reason').fill('测试开关')
+    await d.locator('#rc-rule-password').fill(DEMO)
+    await d.getByRole('button', { name: '签批修改' }).click()
+    await expect(d).toBeHidden()
+  }
 })
 
 test('退供线下签收：采购从待办进入凭回单代录，批次追溯可查看', async ({ page }) => {

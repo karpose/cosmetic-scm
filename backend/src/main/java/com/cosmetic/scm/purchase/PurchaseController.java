@@ -126,6 +126,13 @@ public class PurchaseController {
         return purchase.receiptWarnings(id);
     }
 
+    /** 每一行这次最多能收多少，含允许超收的部分。 */
+    @GetMapping("/{id}/receipt-limits")
+    @PreAuthorize("hasAnyRole('ADMIN','PURCHASE','WAREHOUSE')")
+    public List<PurchaseService.ReceiptLimit> receiptLimits(@PathVariable Long id) {
+        return purchase.receiptLimits(id);
+    }
+
     @PostMapping("/{id}/close")
     @PreAuthorize("hasAnyRole('ADMIN','PURCHASE')")
     public PurchaseService.PoView close(@PathVariable Long id, @jakarta.validation.Valid @RequestBody PurchaseService.CloseReq req) {

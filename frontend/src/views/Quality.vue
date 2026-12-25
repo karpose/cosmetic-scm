@@ -177,6 +177,8 @@
         <el-descriptions-item v-if="qcSource" label="生产企业">{{ qcSource.makerName || '没有登记' }}
           <el-button v-if="canMaker" text size="small" type="primary" @click="openMaker(qc.batch)">{{ qcSource.makerName ? '更正生产企业' : '登记生产企业' }}</el-button></el-descriptions-item>
         <el-descriptions-item label="数量">{{ fmtQty(qc.batch.qtyIn) }} {{ qc.batch.unit }}</el-descriptions-item>
+        <el-descriptions-item v-if="qc.receipt" label="来料验收">{{ qc.receipt.statusLabel }}{{ qc.receipt.check?.issueNote ? `：${qc.receipt.check.issueNote}` : '' }}
+          <el-button text size="small" type="primary" @click="receiptDialog.open(qc.batch.id)">{{ qc.receipt.check || !qc.receipt.editable ? '查看验收记录' : '登记来料验收' }}</el-button></el-descriptions-item>
       </el-descriptions>
       <InspectionPanel v-if="qc.batch" :batch-id="qc.batch.id" :batch-no="qc.batch.batchNo" :can-record="canQc" :can-void="canRelease" @loaded="onQcPanel" @saved="qc.attKey++" />
       <el-alert v-if="qc.artwork && qc.artwork.stale" type="error" :closable="false" show-icon style="margin-top:12px"
@@ -194,11 +196,15 @@
       <el-form label-position="top" style="margin-top:12px" @submit.prevent>
         <el-alert v-if="qc.batch?.itemType !== 'FG' && supplierNote && qc.decision === 'RELEASED'" type="warning" :closable="false" show-icon :title="supplierNote" style="margin-bottom:12px" />
         <el-alert v-if="qcSource?.text && qc.decision === 'RELEASED'" :type="qcSource.blocked ? 'error' : 'warning'" :closable="false" show-icon :title="qcSource.text + (qcSource.blocked ? '，不能放行（可以拒收）' : '，请核对后再放行')" style="margin-bottom:12px" />
+        <el-alert v-if="qc.receipt?.status === 'MISSING' && qc.decision === 'RELEASED'" type="warning" :closable="false" show-icon title="这批还没有来料验收记录，请先补登再放行" style="margin-bottom:12px" />
         <el-form-item label="结论">
           <el-radio-group id="qc-decision" v-model="qc.decision">
             <el-radio v-if="!qc.frozen" value="RELEASED">合格，放行</el-radio>
             <el-radio value="REJECTED">不合格，{{ qc.frozen ? '不再使用' : '拒收' }}</el-radio>
           </el-radio-group>
+        </el-form-item>
+        <el-form-item v-if="qc.receipt?.status === 'ISSUE' && qc.decision === 'RELEASED'" label="来料验收不符的处理说明">
+          <el-input id="qc-receipt-note" v-model="qc.receiptNote" type="textarea" :rows="2" maxlength="300" placeholder="如：供应商补发了更正后的检验报告；受潮的 2 箱已挑出退回" />
         </el-form-item>
         <el-form-item label="检验报告编号"><el-input id="qc-report" v-model="qc.reportNo" placeholder="内部检验或供应商 COA 编号" /></el-form-item>
         <el-form-item label="签批说明"><el-input id="qc-note" v-model="qc.note" type="textarea" :rows="2" placeholder="例如：外观、气味、含量检测符合内控标准" /></el-form-item>
@@ -206,9 +212,11 @@
       </el-form>
       <template #footer>
         <el-button @click="qc.visible = false">取消</el-button>
-        <el-button type="primary" :loading="qc.saving" :disabled="!qc.panel || qc.artwork === undefined || (qc.decision === 'RELEASED' && (!!qc.panel.blocker || artworkBlocks || qcSource?.blocked))" @click="submitQc">签批</el-button>
+        <el-button type="primary" :loading="qc.saving" :disabled="!qc.panel || qc.artwork === undefined || qc.receipt === undefined || (qc.decision === 'RELEASED' && (!!qc.panel.blocker || artworkBlocks || qcSource?.blocked))" @click="submitQc">签批</el-button>
       </template>
     </el-dialog>
+
+    <ReceiptCheckDialog ref="receiptDialog" @saved="loadReceipt(qc.batch)" />
 
     <!-- 登记物料的生产企业 -->
     <el-dialog v-model="mk.visible" :title="`登记生产企业：${mk.batch?.batchNo || ''}`" width="460px">
@@ -336,6 +344,7 @@ import AttachmentList from '../components/AttachmentList.vue'
 import ExportButton from '../components/ExportButton.vue'
 import LabelMakerCheck from '../components/LabelMakerCheck.vue'
 import ReleaseReports from '../components/ReleaseReports.vue'
+import ReceiptCheckDialog from '../components/ReceiptCheckDialog.vue'
 import InspectionPanel from '../components/InspectionPanel.vue'
 import { useAuth } from '../stores/auth'
 import { fmtDate, fmtQty, fmtTime } from '../utils/format'
@@ -366,7 +375,8 @@ const filteredNcr = computed(() => {
 const canQc = computed(() => auth.hasAny('QA', 'QSO'))
 const canRelease = computed(() => auth.hasAny('QSO'))
 
-const qc = reactive({ visible: false, saving: false, attKey: 0, batch: null, frozen: false, panel: null, decision: 'RELEASED', reportNo: '', note: '', password: '', artwork: undefined, artworkConfirmed: false, proof: null, proofRequired: false, supplierName: '' })
+const receiptDialog = ref(null)
+const qc = reactive({ visible: false, saving: false, attKey: 0, receipt: undefined, receiptNote: '', batch: null, frozen: false, panel: null, decision: 'RELEASED', reportNo: '', note: '', password: '', artwork: undefined, artworkConfirmed: false, proof: null, proofRequired: false, supplierName: '' })
 // 下单以后供应商可能被移出名录或资质过期，放行前提醒
 const partners = ref([])
 const supplierNote = computed(() => {
@@ -411,6 +421,17 @@ async function loadArtwork(batch) {
   if (!current()) return
   Object.assign(qc, { proof: c?.proof || null, proofRequired: !!c?.proofRequired, supplierName: c?.supplierName || '' })
   qc.artwork = c?.artwork || null
+}
+// 采购来的批次核对来料验收记录；读完之前不能签批。读不到时由后端判断
+const receiptReq = latestOnly()
+async function loadReceipt(batch) {
+  const current = receiptReq()
+  if (batch.sourceType !== 'PO' || qc.frozen) {
+    qc.receipt = null
+    return
+  }
+  const r = await http.get(`/receipt-checks/batches/${batch.id}`, { silent: true }).catch(() => null)
+  if (current()) qc.receipt = r?.row || null
 }
 const rel = reactive({
   visible: false, saving: false, batch: null, panel: null, decision: 'RELEASED', reportNo: '', note: '', password: '',
@@ -463,17 +484,19 @@ async function load() {
 
 // frozen：放行后发现问题冻结的，只能判不合格；要继续使用走解冻
 function openQc(batch, frozen = false) {
-  Object.assign(qc, { visible: true, batch, frozen, panel: null, decision: frozen ? 'REJECTED' : 'RELEASED', reportNo: '', note: '', password: '', artwork: undefined, artworkConfirmed: false, proof: null, proofRequired: false, supplierName: '' })
+  Object.assign(qc, { visible: true, batch, frozen, panel: null, decision: frozen ? 'REJECTED' : 'RELEASED', reportNo: '', note: '', password: '', artwork: undefined, artworkConfirmed: false, proof: null, proofRequired: false, supplierName: '', receipt: undefined, receiptNote: '' })
   loadArtwork(batch)
+  loadReceipt(batch)
   http.get('/partners', { silent: true }).then((list) => { partners.value = list }).catch(() => {})
 }
 
 async function submitQc() {
   if (!qc.reportNo.trim() || !qc.note.trim() || !qc.password) return ElMessage.warning('请填写报告编号、签批说明和签批密码')
+  if (qc.decision === 'RELEASED' && qc.receipt?.status === 'ISSUE' && !qc.receiptNote.trim()) return ElMessage.warning('来料验收有不符，请写明怎么处理的')
   qc.saving = true
   try {
     await http.post(`/quality/batches/${qc.batch.id}/material-decision`, {
-      decision: qc.decision, reportNo: qc.reportNo, note: qc.note, password: qc.password, artworkConfirmed: qc.artworkConfirmed
+      decision: qc.decision, reportNo: qc.reportNo, note: qc.note, password: qc.password, artworkConfirmed: qc.artworkConfirmed, receiptNote: qc.receiptNote
     })
     ElMessage.success(qc.decision === 'RELEASED' ? '已放行，可用于发料' : '已判定不合格')
     qc.visible = false

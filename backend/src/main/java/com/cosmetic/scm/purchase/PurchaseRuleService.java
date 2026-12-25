@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
@@ -74,6 +75,18 @@ public class PurchaseRuleService {
                                 @NotBlank(message = "请输入签批密码") String password) {
     }
 
+    public record ReceiptCheckReq(@NotNull(message = "请选择拦住还是只提醒") Boolean required,
+                                  @NotBlank(message = "请填写修改原因") @Size(max = 300) String reason,
+                                  @NotBlank(message = "请输入签批密码") String password) {
+    }
+
+    /** 都填 0 就是不能超收。 */
+    public record OverReceiptReq(@NotNull(message = "请填写原料的超收比例") @DecimalMin(value = "0", message = "超收比例不能为负") @DecimalMax(value = "100", message = "超收比例不能超过 100%") @Digits(integer = 3, fraction = 2, message = "超收比例最多 2 位小数") BigDecimal rmPct,
+                                 @NotNull(message = "请填写包材的超收比例") @DecimalMin(value = "0", message = "超收比例不能为负") @DecimalMax(value = "100", message = "超收比例不能超过 100%") @Digits(integer = 3, fraction = 2, message = "超收比例最多 2 位小数") BigDecimal pkPct,
+                                 @NotBlank(message = "请填写修改原因") @Size(max = 300) String reason,
+                                 @NotBlank(message = "请输入签批密码") String password) {
+    }
+
     public record ChangeView(String before, String after, String reason, String changedBy, LocalDateTime changedAt) {
     }
 
@@ -81,7 +94,9 @@ public class PurchaseRuleService {
     public record RulesView(boolean conditionalQualifies, List<ChangeView> conditionalChanges,
                             boolean requireListedSource, List<ChangeView> listedSourceChanges,
                             RaiseFreeMode raiseFreeMode, BigDecimal raiseFreeValue, String raiseFreeText, List<ChangeView> raiseFreeChanges,
-                            BigDecimal approveFrom, BigDecimal seniorFrom, String approvalText, List<ChangeView> approvalChanges) {
+                            BigDecimal approveFrom, BigDecimal seniorFrom, String approvalText, List<ChangeView> approvalChanges,
+                            boolean requireReceiptCheck, List<ChangeView> receiptCheckChanges,
+                            BigDecimal overReceiptRmPct, BigDecimal overReceiptPkPct, String overReceiptText, List<ChangeView> overReceiptChanges) {
     }
 
     /** 改规则以后名录状态会变的单位。 */
@@ -97,7 +112,9 @@ public class PurchaseRuleService {
                 price ? r.getRaiseFreeMode() : null, price ? r.getRaiseFreeValue() : null, price ? text(r) : null,
                 price ? history(PurchaseRuleChange.RAISE_FREE) : null,
                 price ? r.getApproveFrom() : null, price ? r.getSeniorFrom() : null, price ? approvalText(r) : null,
-                price ? history(PurchaseRuleChange.PO_APPROVAL) : null);
+                price ? history(PurchaseRuleChange.PO_APPROVAL) : null,
+                r.isRequireReceiptCheck(), history(PurchaseRuleChange.RECEIPT_CHECK),
+                r.getOverReceiptRmPct(), r.getOverReceiptPkPct(), overReceiptText(r), history(PurchaseRuleChange.OVER_RECEIPT));
     }
 
     /** 预览：改成 qualifies 以后哪些单位会列入或移出名录。 */
@@ -209,6 +226,54 @@ public class PurchaseRuleService {
         record(PurchaseRuleChange.PO_APPROVAL, before, approvalText(r), reason, signer);
         audit.logMoney("修改采购规则", "采购单审批线", before + " → " + approvalText(r) + "，签批人 " + signer.getDisplayName(), reason);
         return view();
+    }
+
+    /** 没有来料验收记录的批次，检验放行时拦住还是只提醒。 */
+    @Transactional
+    @LocksFirst
+    public RulesView setReceiptCheck(ReceiptCheckReq req) {
+        PurchaseRule r = rules.lockCurrent();
+        AppUser signer = signature.verify(req.password());
+        if (r.isRequireReceiptCheck() == req.required()) {
+            throw new BizException("现在已经是“" + receiptCheckText(req.required()) + "”，没有变化");
+        }
+        r.setRequireReceiptCheck(req.required());
+        rules.save(r);
+        String reason = req.reason().trim();
+        record(PurchaseRuleChange.RECEIPT_CHECK, receiptCheckText(!req.required()), receiptCheckText(req.required()), reason, signer);
+        audit.log("修改采购规则", "没有来料验收记录的", receiptCheckText(!req.required()) + " → " + receiptCheckText(req.required()) + "，签批人 " + signer.getDisplayName(), reason);
+        return view();
+    }
+
+    /** 允许超收的比例，之后的收货按新比例算。 */
+    @Transactional
+    @LocksFirst
+    public RulesView setOverReceipt(OverReceiptReq req) {
+        PurchaseRule r = rules.lockCurrent();
+        AppUser signer = signature.verify(req.password());
+        if (same(r.getOverReceiptRmPct(), req.rmPct()) && same(r.getOverReceiptPkPct(), req.pkPct())) {
+            throw new BizException("超收比例没有变化");
+        }
+        String before = overReceiptText(r);
+        r.setOverReceiptRmPct(req.rmPct());
+        r.setOverReceiptPkPct(req.pkPct());
+        rules.save(r);
+        String reason = req.reason().trim();
+        record(PurchaseRuleChange.OVER_RECEIPT, before, overReceiptText(r), reason, signer);
+        audit.log("修改采购规则", "允许超收的比例", before + " → " + overReceiptText(r) + "，签批人 " + signer.getDisplayName(), reason);
+        return view();
+    }
+
+    private static String receiptCheckText(boolean required) {
+        return required ? "不能检验放行" : "只提醒";
+    }
+
+    private static String overReceiptText(PurchaseRule r) {
+        return "原料" + overReceiptText(r.getOverReceiptRmPct()) + "，包材" + overReceiptText(r.getOverReceiptPkPct());
+    }
+
+    private static String overReceiptText(BigDecimal pct) {
+        return pct.signum() == 0 ? "不能超收" : "最多超收 " + pct.stripTrailingZeros().toPlainString() + "%";
     }
 
     private static boolean same(BigDecimal a, BigDecimal b) {

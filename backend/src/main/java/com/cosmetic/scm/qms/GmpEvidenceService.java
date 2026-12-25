@@ -868,7 +868,9 @@ public class GmpEvidenceService {
         long rejected = material.size() - released;
         long rm = material.stream().map(d -> byId.get(d.getBatchId())).filter(Objects::nonNull)
                 .map(b -> c.items().get(b.getItemId())).filter(i -> i != null && i.getItemType() == ItemType.RM).count();
-        String qc = "期间内物料检验放行 " + released + " 批、拒收 " + rejected + " 批（其中原料 " + rm + " 批）。";
+        int old = receiptStatusBatches(material, byId, null).size();
+        String qc = "期间内物料检验放行 " + released + " 批、拒收 " + rejected + " 批（其中原料 " + rm + " 批）。"
+                + (old == 0 ? "" : "其中 " + old + " 批采购来的在系统有来料验收记录以前放行，进货查验请对照纸质记录核对。");
         List<com.cosmetic.scm.oemsupply.SuppliedMaterials.Need> needs = com.cosmetic.scm.oemsupply.SuppliedMaterials.of(c.orders(), formulaLines, boms, bomLines);
         if (needs.isEmpty()) {
             return new Evidence(12, "INFO", "期间内的委托单没有品牌供料的物料，不向受托方提供物料的可判不适用。" + qc, List.of());
@@ -908,10 +910,15 @@ public class GmpEvidenceService {
         }
         problems.addAll(0, unsentResults(c));
         problems.addAll(0, unlistedSources(c, itemIds, material, byId));
+        // 第 1 点（按第三十条做进货查验）
+        List<String> unchecked = receiptStatusBatches(material, byId, com.cosmetic.scm.domain.rules.ReceiptCheckRule.Status.MISSING);
+        if (!unchecked.isEmpty()) {
+            problems.add(0, unchecked.size() + " 批物料放行时没有来料验收记录：" + String.join("、", unchecked.stream().limit(5).toList()) + (unchecked.size() > 5 ? " 等" : ""));
+        }
         String scope = "期间内委托生产用到品牌供料 " + itemIds.size() + " 种（" + factoryIds.size() + " 家受托厂）";
         if (problems.isEmpty()) {
             return new Evidence(12, "OK", scope + "，都有生效的质量标准，受托厂都确认收到了期间结束时的现行版本和已发料批次的验收结果，原料都登记了 INCI 名称。" + qc
-                    + "这些物料都有签批过的合格供应商和生产企业。供应商审核、进货查验的执行情况请对照审核和检验放行记录核对。", List.of());
+                    + "这些物料都有签批过的合格供应商和生产企业。进货查验记录按放行时的结果核对；供应商审核的执行情况请对照审核记录核对。", List.of());
         }
         return new Evidence(12, "WARN", scope + "，" + problems.size() + " 处要注意。" + qc, limit(problems));
     }
@@ -936,6 +943,14 @@ public class GmpEvidenceService {
             out.add(batches.size() + " 批物料放行时，供应商或生产企业不在合格名录内：" + String.join("、", batches.stream().limit(5).toList()) + (batches.size() > 5 ? " 等" : ""));
         }
         return out;
+    }
+
+    /** 期间内检验放行的采购批次里，放行当时验收情况是这一种的；status 为 null 取 V92 以前放行、没有存结果的。 */
+    private static List<String> receiptStatusBatches(List<QualityDecision> material, Map<Long, Batch> byId, com.cosmetic.scm.domain.rules.ReceiptCheckRule.Status status) {
+        String name = status == null ? null : status.name();
+        return material.stream().filter(d -> d.getDecision() == Decision.RELEASED && Objects.equals(d.getReceiptStatus(), name))
+                .map(d -> byId.get(d.getBatchId())).filter(b -> b != null && b.getSourceType() == com.cosmetic.scm.domain.SourceType.PO)
+                .map(Batch::getBatchNo).distinct().sorted().toList();
     }
 
     // ---- 放行、合格证明、留样 ----
