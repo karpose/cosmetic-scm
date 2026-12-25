@@ -5765,6 +5765,18 @@ test('委托单审批、变更、受托厂接单和异议、分批完工、结�
     await dlg.getByRole('button', { name: '签批修改' }).click()
     await toast(page, '委托单审批线已修改')
   }
+  // 前面的用例发起过停产的召回，先解除，否则这个成品不能下单
+  await login(page, 'qso1')
+  const lifted = await page.evaluate(async (password) => {
+    const h = { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('scm_token')}` }
+    const out = []
+    for (const r of (await fetch('/api/recalls', { headers: h }).then((x) => x.json())).filter((x) => x.stopActive)) {
+      const res = await fetch(`/api/recalls/${r.id}/lift-stop`, { method: 'POST', headers: h, body: JSON.stringify({ reason: 'E2E 原因已查清', password }) })
+      if (!res.ok) out.push((await res.json()).message)
+    }
+    return out
+  }, DEMO)
+  expect(lifted).toEqual([])
   await setLine('20')
   await expect(page.locator('main')).toContainText('计划数量 20 起要审批')
 
@@ -5778,6 +5790,7 @@ test('委托单审批、变更、受托厂接单和异议、分批完工、结�
     return fetch('/api/mfg-orders', { method: 'POST', headers: h, body: JSON.stringify({ factoryId, fgItemId, plannedQty: 20 }) }).then((r) => r.json())
   })
   const no = mo.moNo
+  expect(no, mo.message).toBeTruthy()
   await page.goto('/production')
   await expect(line(no)).toContainText('等另一位同事审批')
   await expect(page.locator('.el-table__row').filter({ hasText: no }).last().getByRole('button', { name: '发料' })).toHaveCount(0)
