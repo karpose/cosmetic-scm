@@ -110,6 +110,9 @@ public class AttachmentService {
     private final com.cosmetic.scm.plm.ConsistencyReviewRepository consistencyReviews;
     private final com.cosmetic.scm.master.RawMaterialProfileRepository rawMaterials;
     private final com.cosmetic.scm.approvedlist.ApprovedMaterialRepository approvedMaterials;
+    private final com.cosmetic.scm.supplierfile.SupplierContractRepository supplierContracts;
+    private final com.cosmetic.scm.supplierfile.SupplierLicenseRepository supplierLicenses;
+    private final com.cosmetic.scm.supplierfile.SupplierChangeRepository supplierChanges;
     private final com.cosmetic.scm.production.OemMaterialDisposalRepository oemDisposals;
     private final com.cosmetic.scm.staff.HealthCheckRepository healthChecks;
     private final com.cosmetic.scm.staff.TrainingSessionRepository trainingSessions;
@@ -177,6 +180,9 @@ public class AttachmentService {
         }
         if (ownerType == OwnerType.BACKUP_DRILL && !com.cosmetic.scm.security.Capability.MANAGE_RECORDS.granted()) {
             throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "仅管理员和质量安全负责人可访问演练附件");
+        }
+        if (ownerType == OwnerType.SUPPLIER_CONTRACT && !com.cosmetic.scm.security.Capability.VIEW_SUPPLIER_CONTRACT_FILE.granted()) {
+            throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "采购合同扫描件只有采购、财务、管理员和质量部门能看");
         }
         if (ownerType == OwnerType.SUPPLIER_STATEMENT && !com.cosmetic.scm.security.PriceAccess.allowed()) {
             throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "没有权限查看对账单的附件");
@@ -451,6 +457,9 @@ public class AttachmentService {
             case OEM_CHANGE -> oemChanges;
             case RAW_MATERIAL -> rawMaterials;
             case APPROVED_MATERIAL -> approvedMaterials;
+            case SUPPLIER_CONTRACT -> supplierContracts;
+            case SUPPLIER_LICENSE -> supplierLicenses;
+            case SUPPLIER_CHANGE -> supplierChanges;
             case OEM_DISPOSAL -> oemDisposals;
             case HEALTH_CHECK -> healthChecks;
             case TRAINING_SESSION -> trainingSessions;

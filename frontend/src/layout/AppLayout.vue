@@ -140,6 +140,7 @@ const groups = computed(() => {
         { path: '/qso', title: '质量安全负责人', icon: Avatar },
         { path: '/org', title: '组织机构', icon: OfficeBuilding },
         { path: '/oem-contracts', title: '委托合同', icon: DocumentChecked },
+        { path: '/supplier-files', title: '供应商合同和证照', icon: Tickets },
         { path: '/oem-supervision', title: '受托生产监督', icon: View },
         { path: '/compliance', title: '合规资料', icon: Stamp },
         { path: '/stability', title: '稳定性试验', icon: Timer },

@@ -50,6 +50,18 @@
       <el-card shadow="never">
         <template #header>
           <div class="head">
+            <b>没有采购合同的供应商能不能下单</b>
+            <el-button v-if="canConditional" size="small" @click="openContract">{{ data.requireContract ? '改为只提醒' : '改为不能下单' }}</el-button>
+          </div>
+        </template>
+        <p class="now">现在：<b>{{ data.requireContract ? '不能下单' : '只提醒' }}</b></p>
+        <p class="muted small">要有签批过、在有效期内的采购合同，并写明物料验收标准和双方质量责任，在<router-link to="/supplier-files" class="link">供应商合同和证照</router-link>里登记。{{ canConditional ? '' : '由质量安全负责人修改。' }}</p>
+        <PurchaseRuleHistory :rows="data.contractChanges" />
+      </el-card>
+
+      <el-card shadow="never">
+        <template #header>
+          <div class="head">
             <b>允许超收多少</b>
             <el-button v-if="canRaiseFree" size="small" @click="openOver">修改超收比例</el-button>
           </div>
@@ -93,6 +105,26 @@
       <template #footer>
         <el-button @click="rc.visible = false">取消</el-button>
         <el-button type="primary" :loading="rc.saving" @click="submitReceiptCheck">签批修改</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="ct.visible" :title="ct.required ? '改为：没有采购合同的不能下单' : '改为：没有采购合同的只提醒'" width="560px">
+      <template v-if="ct.required">
+        <el-alert v-if="ct.error" type="error" :closable="false" show-icon :title="ct.error" style="margin-bottom:12px" />
+        <el-alert v-else-if="ct.gaps?.length" type="warning" :closable="false" show-icon :title="`有 ${ct.gaps.length} 家合格供应商还缺合同，签批后不能再下单`" style="margin-bottom:12px">
+          <div v-for="g in ct.gaps.slice(0, 8)" :key="g.supplierId">{{ g.supplierName }}：{{ g.text }}</div>
+          <div v-if="ct.gaps.length > 8">等 {{ ct.gaps.length }} 家</div>
+        </el-alert>
+        <el-alert v-else-if="ct.gaps" type="info" :closable="false" show-icon title="合格供应商都有有效的采购合同" style="margin-bottom:12px" />
+        <p v-else class="muted small">正在核对哪些供应商还缺合同……</p>
+      </template>
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="修改原因"><el-input id="ct-reason" v-model="ct.reason" type="textarea" :rows="2" maxlength="300" /></el-form-item>
+        <el-form-item label="签批密码"><el-input id="ct-password" v-model="ct.password" type="password" show-password autocomplete="current-password" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="ct.visible = false">取消</el-button>
+        <el-button type="primary" :loading="ct.saving" :disabled="ct.required && !ct.gaps" @click="submitContract">签批修改</el-button>
       </template>
     </el-dialog>
 
@@ -291,6 +323,33 @@ async function submitReceiptCheck() {
     rc.visible = false
   } finally {
     rc.saving = false
+  }
+}
+
+const ct = reactive({ visible: false, saving: false, required: true, gaps: null, error: '', reason: '', password: '' })
+const latestContractGaps = latestOnly()
+// 改成拦住之前，先让签批人看到哪些供应商会受影响
+async function openContract() {
+  const current = latestContractGaps()
+  Object.assign(ct, { visible: true, saving: false, required: !data.value.requireContract, gaps: null, error: '', reason: '', password: '' })
+  if (!ct.required) return
+  try {
+    const { gaps } = await http.get('/supplier-files/contracts', { silent: true })
+    if (current()) ct.gaps = gaps
+  } catch {
+    if (current()) ct.error = '没能查到还缺合同的供应商，请关闭后重新打开'
+  }
+}
+async function submitContract() {
+  if (!ct.reason.trim() || !ct.password) return ElMessage.warning('请填写修改原因和签批密码')
+  ct.saving = true
+  try {
+    const { required, reason, password } = ct
+    data.value = await http.post('/purchase-rules/contract', { required, reason, password })
+    ElMessage.success(required ? '已改为不能下单' : '已改为只提醒')
+    ct.visible = false
+  } finally {
+    ct.saving = false
   }
 }
 

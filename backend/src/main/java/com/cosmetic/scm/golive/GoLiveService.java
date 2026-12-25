@@ -60,6 +60,7 @@ public class GoLiveService {
     private final com.cosmetic.scm.master.RegulatoryService regulatory;
     private final com.cosmetic.scm.plm.RawMaterialUsage rawMaterialUsage;
     private final com.cosmetic.scm.approvedlist.ApprovedMaterialRepository approvedMaterials;
+    private final com.cosmetic.scm.supplierfile.SupplierFiles supplierFiles;
     private final com.cosmetic.scm.plm.ProductEvidence productEvidence;
     private final com.cosmetic.scm.plm.ProductStandards productStandards;
     private final ComplianceService complianceDocs;
@@ -168,6 +169,12 @@ public class GoLiveService {
         c.add(unlisted.isEmpty() ? new Check(g, "合格物料供应商名录", "OK", "配方里由品牌供料的物料都有签批过的供应商和生产企业", "/qms?tab=approved")
                 : new Check(g, "合格物料供应商名录", "WARN", unlisted.size() + " 种品牌供料的物料没有列入名录（供应商、质量要求、生产企业），可以批量导入："
                         + String.join("、", unlisted.stream().limit(5).toList()) + (unlisted.size() > 5 ? " 等" : ""), "/qms?tab=approved"));
+        // GMP 第二十八条第一款：和物料供应商签采购合同，写明物料验收标准和双方质量责任
+        List<Partner> suppliers = all.stream().filter(p -> p.getKind() == PartnerKind.SUPPLIER && p.isQualified()).toList();
+        java.util.Map<Long, String> gaps = supplierFiles.contractGaps(suppliers.stream().map(Partner::getId).toList());
+        c.add(gaps.isEmpty() ? new Check(g, "供应商采购合同", "OK", suppliers.isEmpty() ? "还没有合格供应商，审核后再检查" : "合格供应商都有签批过的有效采购合同", "/supplier-files")
+                : new Check(g, "供应商采购合同", "WARN", gaps.size() + " 家合格供应商没有签批过的有效采购合同，或没写明物料验收标准、双方质量责任："
+                        + names(suppliers.stream().filter(p -> gaps.containsKey(p.getId())).toList()), "/supplier-files"));
         List<Partner> noContact = all.stream().filter(p -> p.getKind() == PartnerKind.CUSTOMER && (p.getContact() == null || p.getAddress() == null)).toList();
         boolean noCustomers = all.stream().noneMatch(p -> p.getKind() == PartnerKind.CUSTOMER);
         c.add(noContact.isEmpty() ? new Check(g, "客户联系方式", "OK", noCustomers ? "还没有客户，导入后再检查" : "都已填写", "/master")

@@ -44,7 +44,10 @@ public enum OwnerType {
     OEM_CHANGE("受托厂条件变化"),
     RAW_MATERIAL("原料资料"),
     APPROVED_MATERIAL("合格物料供应商名录"),
-    OEM_DISPOSAL("受托厂余料处理");
+    OEM_DISPOSAL("受托厂余料处理"),
+    SUPPLIER_CONTRACT("采购合同"),
+    SUPPLIER_LICENSE("供应商证照"),
+    SUPPLIER_CHANGE("供应商条件变化");
 
     private final String label;
 

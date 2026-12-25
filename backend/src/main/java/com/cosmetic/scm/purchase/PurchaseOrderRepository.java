@@ -33,6 +33,15 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
 
     List<PurchaseOrder> findTop300BySupplierIdAndApprovalStatusInOrderByIdDesc(Long supplierId, Collection<PoApproval> approvals);
 
+    /** 有没收完的采购单，或 since 以后下过单的供应商。 */
+    @Query("""
+            select distinct p.supplierId from PurchaseOrder p where p.status <> com.cosmetic.scm.domain.PoStatus.CANCELLED
+            and (p.status in (com.cosmetic.scm.domain.PoStatus.OPEN, com.cosmetic.scm.domain.PoStatus.PARTIAL) or p.orderDate >= :since)
+            """)
+    List<Long> findActiveSupplierIds(@Param("since") java.time.LocalDate since);
+
+    List<PurchaseOrder> findByOrderDateBetweenAndStatusNotOrderById(java.time.LocalDate from, java.time.LocalDate to, PoStatus status);
+
     List<PurchaseOrder> findByApprovalStatusOrderById(PoApproval approval);
 
     List<PurchaseOrder> findBySupplierIdAndStatusInOrderById(Long supplierId, Collection<PoStatus> statuses);

@@ -197,6 +197,39 @@ test('采购批量导入合格名录，质量安全负责人批量签批，上�
   await expect(page.locator('.row').filter({ hasText: '合格物料供应商名录' })).toContainText('都有签批过的供应商和生产企业')
 })
 
+test('采购登记供应商合同，质量安全负责人签批，上线检查通过', async ({ page }) => {
+  await login(page, 'qso_li')
+  await page.goto('/golive')
+  await expect(page.locator('.row').filter({ hasText: '供应商采购合同' })).toContainText('2 家合格供应商')
+  const suppliers = ['华澄原料', '明源物料']
+  const ct = page.getByRole('dialog', { name: /^采购合同 CG/ })
+  await login(page, 'buy_wang')
+  await page.goto('/supplier-files')
+  for (const name of suppliers) {
+    await page.getByRole('button', { name: '登记合同' }).click()
+    await choose(page, selectOf(page, 'sc-supplier'), name)
+    await page.locator('#sc-title').fill('年度采购合同')
+    await page.getByRole('dialog', { name: '登记合同' }).getByRole('button', { name: '保存草稿' }).click()
+    await toast(page, '已登记')
+    await ct.locator('input[type=file]').setInputFiles({ name: `${name}合同.pdf`, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 x') })
+    await toast(page, `已上传 ${name}合同.pdf`)
+    await ct.getByRole('button', { name: '提交签批' }).click()
+    await expect(ct).toBeHidden()
+  }
+  await login(page, 'qso_li')
+  await page.goto('/supplier-files')
+  for (const name of suppliers) {
+    await row(page, name).getByRole('button', { name: '签批' }).click()
+    for (const box of await ct.locator('.el-checkbox').all()) await box.click()
+    await page.locator('#sc-pwd').fill(SIGN)
+    await ct.getByRole('button', { name: '签批生效' }).click()
+    await expect(ct).toBeHidden()
+    await expect(row(page, name)).toContainText('执行中')
+  }
+  await page.goto('/golive')
+  await expect(page.locator('.row').filter({ hasText: '供应商采购合同' })).toContainText('都有签批过的有效采购合同')
+})
+
 test('采购下单，仓库收货，质量放行', async ({ page }) => {
   await login(page, 'buy_wang')
   await page.goto('/purchase')

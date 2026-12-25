@@ -39,6 +39,9 @@ public enum Capability {
     /** 除销售和只读以外的内部岗位可查看配方、每件用量和按配方算出的物料需求（2026-12-23 用户确认）。见 FormulaAccess。 */
     VIEW_FORMULA("ROLE_ADMIN", "ROLE_MASTER_DATA", "ROLE_PURCHASE", "ROLE_WAREHOUSE", "ROLE_PRODUCTION", "ROLE_QA", "ROLE_QSO", "ROLE_FINANCE"),
 
+    /** 采购合同扫描件里可能有价格，只给能看采购价的岗位和签批合同的质量部。 */
+    VIEW_SUPPLIER_CONTRACT_FILE("ROLE_ADMIN", "ROLE_PURCHASE", "ROLE_FINANCE", "ROLE_QA", "ROLE_QSO"),
+
     /** 只有管理员可导出账号、提醒发送记录等管理台账。 */
     ADMIN_LEDGER("ROLE_ADMIN");
 
