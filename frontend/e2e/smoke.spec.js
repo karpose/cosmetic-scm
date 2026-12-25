@@ -6318,10 +6318,13 @@ test('分段委托：料体配制单、半成品检验放行、灌装单用料�
     expect(mo.moNo, mo.message).toBeTruthy()
     return mo
   }
+  // 发料成功后抽屉自己会关，等它关掉再打开明细看
   const issue = async (no) => {
     await row(no).getByRole('button', { name: '发料' }).click()
     await drawer.getByRole('button', { name: '确认发料' }).click()
     await toast(page, '发料')
+    await expect(drawer).toBeHidden()
+    await row(no).getByRole('button', { name: '明细' }).click()
   }
 
   // 半成品在物料里登记：属于哪个成品、使用期限和依据
