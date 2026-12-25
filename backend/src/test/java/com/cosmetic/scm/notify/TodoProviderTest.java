@@ -68,7 +68,7 @@ class TodoProviderTest {
                 "OemContractTodoProvider", "OemSupervisionTodoProvider", "OemSupplyTodoProvider", "OemMaterialTodoProvider",
                 "StorageTodoProvider", "TransportTodoProvider", "BatchCorrectionTodoProvider", "RetainSiteTodoProvider", "RetainObservationTodoProvider",
                 "RecordTodoProvider", "RecallReportTodoProvider", "RecallDrillTodoProvider", "ComplaintTodoProvider", "CauseCheckTodoProvider", "SelfCheckTodoProvider", "PlmControlTodoProvider", "QualitySpecTodoProvider",
-                "SupplierPriceTodoProvider", "PoPriceTodoProvider", "ReceiptCheckTodoProvider", "SupplierFileTodoProvider", "SupplierAuditTodoProvider", "FeeChangeTodoProvider", "ApprovedMaterialTodoProvider", "StabilityTodoProvider");
+                "SupplierPriceTodoProvider", "PoPriceTodoProvider", "ReceiptCheckTodoProvider", "SupplierFileTodoProvider", "SupplierAuditTodoProvider", "FeeChangeTodoProvider", "OemOrderTodoProvider", "ApprovedMaterialTodoProvider", "StabilityTodoProvider");
         // 示例数据里有的类型：主线的发货在前，各模块的在中间，缺单价和退货等在后
         assertThat(dashboard.summary().todos()).extracting(DashboardService.Todo::kind).containsSubsequence(
                 "SHIPMENT", "COMPLIANCE_MISSING", "DOC_APPROVE", "ARTWORK_REVIEW", "SALES_RECORD_GAPS", "OEM_CONTRACT_APPROVE",
@@ -84,6 +84,10 @@ class TodoProviderTest {
         assertRoles("RAW_MATERIAL_FILING", Role.QA, Role.QSO);
         assertRoles("RAW_MATERIAL_MISSING", Role.MASTER_DATA, Role.PURCHASE, Role.QA);
         assertRoles("OEM_RESULT_ACK", Role.QA, Role.QSO);
+        assertRoles("MO_APPROVAL", Role.PRODUCTION);
+        assertRoles("MO_CHANGE", Role.PRODUCTION);
+        assertRoles("MO_FACTORY_DISPUTE", Role.PRODUCTION);
+        assertRoles("MO_FACTORY_REPLY", Role.PRODUCTION);
         assertRoles("OEM_RECEIPT_MISSING", Role.PRODUCTION, Role.WAREHOUSE);
         assertRoles("OEM_RECEIPT_DIFF", Role.QA, Role.QSO);
         assertRoles("OEM_COUNT_DUE", Role.WAREHOUSE, Role.QA);

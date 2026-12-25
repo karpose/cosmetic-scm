@@ -102,6 +102,7 @@ public class OrderReadiness {
     private final ConsistencyChecks consistency;
     private final FactoryTests factoryTests;
     private final LabelChecks labels;
+    private final MoFactoryReplyRepository factoryReplies;
     private final TimeProvider time;
 
     @Value("${scm.oem.require-contract-for-order:false}")
@@ -191,7 +192,8 @@ public class OrderReadiness {
                          List<ContractCoverage.Term> terms, Map<Long, OemContract> contracts, Map<Long, List<ContractCoverage.Line>> bom,
                          Map<ConsistencyChecks.Pair, ConsistencyChecks.Status> consistency, Map<Long, Map<Long, SupplySpecRule.State>> unconfirmed,
                          Map<MfgOrder, List<Long>> materials, LabelChecks.CurrentArtworks artworks, Map<Long, FactoryTests.ProductRow> factoryTests, Map<Long, List<ComplianceDoc>> docs, Map<Long, Long> productVersions,
-                         Map<Long, List<OemQsoRule.Term>> qsos, Map<Long, LocalDate> supervised, Set<Long> reported, Set<Long> withFiles) {
+                         Map<Long, List<OemQsoRule.Term>> qsos, Map<Long, LocalDate> supervised, Set<Long> reported, Set<Long> withFiles,
+                         Map<Long, MoFactoryReply> replies) {
     }
 
     private Facts load(List<MfgOrder> list) {
@@ -235,13 +237,17 @@ public class OrderReadiness {
                 versions.findAllById(list.stream().map(MfgOrder::getFormulaVersionId).filter(Objects::nonNull).distinct().toList()).stream()
                         .collect(Collectors.toMap(FormulaVersion::getId, FormulaVersion::productVersionId)),
                 OemQsoTerms.load(oemQsos, oemIds), supervised, reported, reported.isEmpty() ? Set.of()
-                        : Set.copyOf(attachments.findOwnerIdsWithFiles(com.cosmetic.scm.domain.OwnerType.MFG_ORDER, reported)));
+                        : Set.copyOf(attachments.findOwnerIdsWithFiles(com.cosmetic.scm.domain.OwnerType.MFG_ORDER, reported)),
+                factoryReplies.latest(moIds));
     }
 
     private View view(MfgOrder m, Facts x) {
         Item fg = x.items().get(m.getFgItemId());
         Partner f = x.partners().get(m.getFactoryId());
         Collector c = new Collector(m.getStatus());
+        if (m.getMoType() == MoType.OEM && m.getId() != null) {
+            order(c, m, x);
+        }
         factory(c, m, fg, f, x);
         product(c, fg, x);
         filingFactory(c, fg, f, x);
@@ -263,6 +269,21 @@ public class OrderReadiness {
         Gate first = c.out.stream().map(Check::gate).filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(null);
         return new View(m.getId(), m.getMoNo(), m.getStatus(), m.getStatus() == null ? null : m.getStatus().getLabel(), m.getMoType(), m.getPlannedDate(), fg.getId(), fg.getCode(),
                 fg.getName(), f.getId(), f.getName(), c.out, c.out.stream().filter(k -> !k.ok()).count(), first, first == null ? null : first.getLabel());
+    }
+
+    /** 委托单自己的审批和受托厂接单。 */
+    private void order(Collector c, MfgOrder m, Facts x) {
+        String route = "/production?tab=orders";
+        if (m.getApprovalStatus() == com.cosmetic.scm.domain.PoApproval.PENDING) {
+            c.bad("APPROVAL", "委托单审批", m.getApprovalReason() + "，还没有审批，受托厂也看不到", "另一位生产或管理员", route, Gate.ISSUE);
+            return;
+        }
+        var state = MoFactoryReply.state(m, x.replies().get(m.getId()));
+        switch (state) {
+            case CONFIRMED -> c.ok("FACTORY_REPLY", "受托厂接单", "已确认第 " + m.getRevisionNo() + " 版");
+            case DISPUTED -> c.bad("FACTORY_REPLY", "受托厂接单", "受托厂有异议：" + x.replies().get(m.getId()).getNote(), "生产计划", route, Gate.ISSUE);
+            default -> c.bad("FACTORY_REPLY", "受托厂接单", "第 " + m.getRevisionNo() + " 版" + state.getLabel(), "受托厂在门户确认，不用门户的由生产登记", route);
+        }
     }
 
     private void factory(Collector c, MfgOrder m, Item fg, Partner f, Facts x) {

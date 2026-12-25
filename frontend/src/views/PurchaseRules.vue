@@ -94,6 +94,18 @@
         <p class="muted small">按整张采购单的含税金额算。达到审批线的，另一位有采购价格权限的同事批准后供应商才能看到、才能收货；加数量、加物料或改价使金额变大的也要审批。没设审批线时，下单价高于协议价超出免签额度的仍要审批。{{ canRaiseFree ? '' : '由财务或管理员修改。' }}</p>
         <PurchaseRuleHistory :rows="data.approvalChanges" />
       </el-card>
+
+      <el-card shadow="never">
+        <template #header>
+          <div class="head">
+            <b>委托单按数量审批</b>
+            <el-button v-if="canOem" size="small" @click="openOem">修改委托单审批线</el-button>
+          </div>
+        </template>
+        <p class="now">现在：<b>{{ data.oemApprovalText }}</b></p>
+        <p class="muted small">按委托单的计划数量算，只管委托生产，不管自有工厂。达到审批线的，另一位生产或管理员账号批准后受托厂才能看到、才能发料；下单以后加量达到审批线的也要批准。{{ canOem ? '' : '由管理员修改。' }}</p>
+        <PurchaseRuleHistory :rows="data.oemApprovalChanges" />
+      </el-card>
     </template>
 
     <el-dialog v-model="rc.visible" :title="rc.required ? '改为：没有验收记录的不能放行' : '改为：没有验收记录的只提醒'" width="560px">
@@ -152,6 +164,19 @@
       <template #footer>
         <el-button @click="ap.visible = false">取消</el-button>
         <el-button type="primary" :loading="ap.saving" @click="submitApproval">签批修改</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="oa.visible" title="修改委托单审批线" width="560px">
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="计划数量达到多少要审批（留空不审批，填 0 每张都审批）"><el-input-number id="oa-rule-qty" v-model="oa.approveQty" :min="0" :precision="0" :controls="false" style="width:100%" /></el-form-item>
+        <p class="muted small" style="margin-top:0">只影响之后的下单和变更，已经在等审批的委托单照旧要批。</p>
+        <el-form-item label="修改原因"><el-input id="oa-rule-reason" v-model="oa.reason" type="textarea" :rows="2" maxlength="300" /></el-form-item>
+        <el-form-item label="签批密码"><el-input id="oa-rule-password" v-model="oa.password" type="password" show-password autocomplete="current-password" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="oa.visible = false">取消</el-button>
+        <el-button type="primary" :loading="oa.saving" @click="submitOem">签批修改</el-button>
       </template>
     </el-dialog>
 
@@ -230,6 +255,7 @@ import { useLoader } from '../utils/loader'
 
 const auth = useAuth()
 const canConditional = computed(() => auth.hasAny('QSO'))
+const canOem = computed(() => auth.hasAny('ADMIN'))
 const canRaiseFree = computed(() => auth.hasAny('ADMIN', 'FINANCE'))
 
 const data = ref(null)
@@ -368,6 +394,22 @@ async function submitOver() {
     ov.visible = false
   } finally {
     ov.saving = false
+  }
+}
+
+const oa = reactive({ visible: false, saving: false, approveQty: undefined, reason: '', password: '' })
+function openOem() {
+  Object.assign(oa, { visible: true, saving: false, approveQty: data.value.oemApproveQty ?? undefined, reason: '', password: '' })
+}
+async function submitOem() {
+  if (!oa.reason.trim() || !oa.password) return ElMessage.warning('请填写修改原因和签批密码')
+  oa.saving = true
+  try {
+    data.value = await http.post('/purchase-rules/oem-approval', { approveQty: oa.approveQty ?? null, reason: oa.reason, password: oa.password })
+    ElMessage.success('委托单审批线已修改')
+    oa.visible = false
+  } finally {
+    oa.saving = false
   }
 }
 

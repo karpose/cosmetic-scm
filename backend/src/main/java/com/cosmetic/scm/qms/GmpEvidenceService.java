@@ -50,6 +50,7 @@ import com.cosmetic.scm.plm.ProductFiling;
 import com.cosmetic.scm.plm.ProductFilingRepository;
 import com.cosmetic.scm.production.MfgOrder;
 import com.cosmetic.scm.production.MfgOrderRepository;
+import com.cosmetic.scm.production.MoOutput;
 import com.cosmetic.scm.quality.QualityDecision;
 import com.cosmetic.scm.quality.QualityDecisionRepository;
 import com.cosmetic.scm.recall.RecallRepository;
@@ -1307,18 +1308,23 @@ public class GmpEvidenceService {
         }
         Map<Long, com.cosmetic.scm.transport.TransportReq> byItem = active.stream()
                 .collect(Collectors.toMap(com.cosmetic.scm.transport.TransportReq::getItemId, Function.identity()));
-        List<MfgOrder> requiredMo = transportDocs.requiredOemOrders(c.start(), c.end(), MoType.OEM, MoStatus.COMPLETED).stream()
-                .filter(m -> !byItem.get(m.getFgItemId()).getEffectiveFrom().isAfter(m.getCompletedAt().toLocalDate())).toList();
+        List<MoOutput> outs = transportDocs.requiredOemOutputs(c.start(), c.end(), MoType.OEM);
+        Map<Long, MfgOrder> outMos = mfgOrders.findAllById(outs.stream().map(MoOutput::getMoId).distinct().toList()).stream()
+                .collect(Collectors.toMap(MfgOrder::getId, m -> m));
+        List<MoOutput> requiredMo = outs.stream()
+                .filter(o -> !byItem.get(outMos.get(o.getMoId()).getFgItemId()).getEffectiveFrom().isAfter(o.getCreatedAt().toLocalDate())).toList();
         Set<Long> recordedMo = requiredMo.isEmpty() ? Set.of()
-                : transportDocs.findByDocTypeAndDocIdInAndDupKeyIsNotNull(com.cosmetic.scm.domain.TransportDocType.MO, requiredMo.stream().map(MfgOrder::getId).toList())
+                : transportDocs.findByDocTypeAndDocIdInAndDupKeyIsNotNull(com.cosmetic.scm.domain.TransportDocType.MO, requiredMo.stream().map(MoOutput::getId).toList())
                         .stream().map(com.cosmetic.scm.transport.TransportDoc::getDocId).collect(Collectors.toSet());
-        List<MfgOrder> missingMo = requiredMo.stream().filter(m -> !recordedMo.contains(m.getId()) && !m.getCompletedAt().toLocalDate().isAfter(cutoff)).toList();
-        missingMo.forEach(m -> {
+        List<MoOutput> missingMo = requiredMo.stream().filter(o -> !recordedMo.contains(o.getId()) && !o.getCreatedAt().toLocalDate().isAfter(cutoff)).toList();
+        missingMo.forEach(o -> {
+            MfgOrder m = outMos.get(o.getMoId());
             Partner p = c.partners().get(m.getFactoryId());
-            lines.add(m.getMoNo() + " " + name(c, m.getFgItemId()) + "（" + (p == null ? "" : p.getName()) + "）" + m.getCompletedAt().toLocalDate() + " 完工入库，没有到仓运输记录");
+            lines.add(m.getMoNo() + (o.getSeqNo() > 1 ? " 第 " + o.getSeqNo() + " 批" : "") + " " + name(c, m.getFgItemId()) + "（" + (p == null ? "" : p.getName()) + "）"
+                    + o.getCreatedAt().toLocalDate() + " 完工入库，没有到仓运输记录");
         });
         long missing = missingSo + missingMo.size();
-        String summary = "设了运输条件的成品 " + active.size() + " 个，期间内要登记运输的销售出库 " + requiredSo + " 单、受托厂成品到仓 " + requiredMo.size() + " 单"
+        String summary = "设了运输条件的成品 " + active.size() + " 个，期间内要登记运输的销售出库 " + requiredSo + " 单、受托厂成品到仓 " + requiredMo.size() + " 批"
                 + (missing > 0 ? "，" + missing + " 单超过 " + transportGraceDays + " 天没有运输记录" : requiredSo + requiredMo.size() > 0 ? "，都有运输记录" : "")
                 + "；运输记录 " + recs.size() + " 条" + (bad.isEmpty() ? recs.isEmpty() ? "" : "，都符合运输条件" : badText) + "（见“贮存和运输 → 运输”）。";
         return new StorageCheck(missing > 0 || openDevs > 0, summary, lines);

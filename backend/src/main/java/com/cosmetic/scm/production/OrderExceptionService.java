@@ -124,6 +124,9 @@ public class OrderExceptionService {
         if (mo.getStatus() != MoStatus.ISSUED) {
             throw new BizException(mo.getMoNo() + " 当前状态为" + mo.getStatus().getLabel() + "，不能整批报废");
         }
+        if (mo.partlyDone()) {
+            throw new BizException(mo.getMoNo() + " 已经有完工入库的批次，不能整批报废。后面没做成的，用掉的料登记损耗，再“结束委托单”");
+        }
         if (oemReports.findFirstByMoIdAndStatus(moId, OemReportStatus.SUBMITTED).isPresent()) {
             throw new BizException("受托厂已申报完工，和整批报废对不上，请先核对并退回申报");
         }
@@ -142,6 +145,7 @@ public class OrderExceptionService {
         mo.setScrappedAt(time.now());
         orders.save(mo);
         production.closeFeeChange(mo, "生产单已整批报废");
+        production.closeChange(mo, "生产单已整批报废");
         Item fg = lookup.item(mo.getFgItemId());
         String deviationNo = deviations.findByMoId(moId).stream()
                 .filter(d -> d.getStatus() == CaseStatus.OPEN && d.getLevel() != DeviationLevel.MINOR).map(Deviation::getDeviationNo).findFirst()

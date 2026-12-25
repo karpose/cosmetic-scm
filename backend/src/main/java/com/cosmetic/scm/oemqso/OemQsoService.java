@@ -106,7 +106,7 @@ public class OemQsoService {
         Batch b = lockPendingOemBatch(batchId);
         MfgOrder mo = orders.findByMoNo(b.getSourceNo()).filter(m -> m.getMoType() == MoType.OEM)
                 .orElseThrow(() -> new BizException("只有委托生产的批次需要登记受托厂负责人审核"));
-        reports.findFirstByMoIdAndStatus(mo.getId(), OemReportStatus.ACCEPTED).filter(r -> r.isQsoReviewed()).ifPresent(r -> {
+        reports.findFirstByBatchIdAndStatus(batchId, OemReportStatus.ACCEPTED).filter(r -> r.isQsoReviewed()).ifPresent(r -> {
             throw new BizException("受托厂申报已声明由 " + r.getQsoReviewer() + " 于 " + r.getQsoReviewedDate()
                     + " 审核，不能另行登记。姓名对不上时请核实往来单位的任职登记");
         });

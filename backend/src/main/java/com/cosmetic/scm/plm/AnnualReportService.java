@@ -12,13 +12,12 @@ import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.AnnualReportStatus;
 import com.cosmetic.scm.domain.FilingReviewSubject;
-import com.cosmetic.scm.domain.MoStatus;
 import com.cosmetic.scm.domain.rules.AnnualReportRule;
 import com.cosmetic.scm.master.Item;
 import com.cosmetic.scm.master.ItemRepository;
 import com.cosmetic.scm.master.MasterLookup;
-import com.cosmetic.scm.production.MfgOrder;
-import com.cosmetic.scm.production.MfgOrderRepository;
+import com.cosmetic.scm.production.MoOutput;
+import com.cosmetic.scm.production.MoOutputRepository;
 import com.cosmetic.scm.security.AppUser;
 import com.cosmetic.scm.security.CurrentUser;
 import com.cosmetic.scm.security.SignatureService;
@@ -44,7 +43,7 @@ public class AnnualReportService {
     private final ProductFilingRepository filings;
     private final FilingReviews reviews;
     private final ItemRepository items;
-    private final MfgOrderRepository orders;
+    private final MoOutputRepository outputs;
     private final MasterLookup lookup;
     private final SignatureService signature;
     private final AuditService audit;
@@ -108,13 +107,11 @@ public class AnnualReportService {
     @Transactional(readOnly = true)
     public String productionFact(Long fgItemId, int reportYear) {
         int y = reportYear - 1;
-        List<MfgOrder> done = orders.findByFgItemIdAndStatusAndCompletedAtGreaterThanEqualAndCompletedAtLessThanOrderByIdDesc(fgItemId, MoStatus.COMPLETED,
-                LocalDate.of(y, 1, 1).atStartOfDay(), LocalDate.of(reportYear, 1, 1).atStartOfDay());
+        List<MoOutput> done = outputs.findByFg(fgItemId, LocalDate.of(y, 1, 1).atStartOfDay(), LocalDate.of(reportYear, 1, 1).atStartOfDay());
         if (done.isEmpty()) {
             return y + " 年系统里没有完工入库";
         }
-        BigDecimal qty = done.stream().map(m -> m.getReceivedQty() == null ? m.getActualQty() : m.getReceivedQty()).filter(java.util.Objects::nonNull)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal qty = done.stream().map(MoOutput::getReceivedQty).reduce(BigDecimal.ZERO, BigDecimal::add);
         return y + " 年完工入库 " + done.size() + " 批，共 " + qty.stripTrailingZeros().toPlainString() + " " + lookup.item(fgItemId).getUnit();
     }
 

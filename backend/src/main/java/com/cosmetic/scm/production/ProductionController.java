@@ -29,6 +29,10 @@ public class ProductionController {
     private final OrderReadiness readiness;
     private final OrderExceptionService exceptions;
     private final ProcessingFeeService fees;
+    private final OrderApprovalService approvals;
+    private final OrderChangeService orderChanges;
+    private final FactoryReplyService replies;
+    private final OrderPrintService prints;
     private final com.cosmetic.scm.security.SignatureService signature;
 
     @GetMapping
@@ -74,6 +78,85 @@ public class ProductionController {
         ProductionService.MoView mo = production.cancel(id, req);
         cache.evictPrefix("planning:");
         return mo;
+    }
+
+    // ---------- 审批、变更、受托厂接单、打印 ----------
+
+    @GetMapping("/approvals")
+    public List<MoView> pendingApprovals() {
+        return approvals.pending();
+    }
+
+    @PostMapping("/{id}/approval")
+    @PreAuthorize("hasAnyRole('ADMIN','PRODUCTION')")
+    public MoView decideApproval(@PathVariable Long id, @Valid @RequestBody OrderApprovalService.DecideReq req) {
+        MoView mo = approvals.decide(id, req);
+        cache.evictPrefix("planning:");
+        return mo;
+    }
+
+    @GetMapping("/changes")
+    public List<OrderChangeService.ChangeView> pendingChanges() {
+        return orderChanges.pending();
+    }
+
+    @GetMapping("/{id}/changes")
+    public List<OrderChangeService.ChangeView> changeHistory(@PathVariable Long id) {
+        return orderChanges.history(id);
+    }
+
+    @PostMapping("/{id}/changes")
+    @PreAuthorize("hasAnyRole('ADMIN','PRODUCTION')")
+    public OrderChangeService.ChangeResult change(@PathVariable Long id, @Valid @RequestBody OrderChangeService.ChangeReq req) {
+        OrderChangeService.ChangeResult r = orderChanges.change(id, req);
+        cache.evictPrefix("planning:");
+        return r;
+    }
+
+    @PostMapping("/changes/{changeId}/decide")
+    @PreAuthorize("hasAnyRole('ADMIN','PRODUCTION')")
+    public MoView decideChange(@PathVariable Long changeId, @Valid @RequestBody OrderApprovalService.DecideReq req) {
+        MoView mo = orderChanges.decide(changeId, req);
+        cache.evictPrefix("planning:");
+        return mo;
+    }
+
+    @GetMapping("/{id}/factory-replies")
+    public List<FactoryReplyService.ReplyView> factoryReplies(@PathVariable Long id) {
+        return replies.history(id);
+    }
+
+    @PostMapping("/{id}/factory-replies")
+    @PreAuthorize("hasAnyRole('ADMIN','PRODUCTION')")
+    public List<FactoryReplyService.ReplyView> registerFactoryReply(@PathVariable Long id, @Valid @RequestBody FactoryReplyService.OfflineReq req) {
+        return replies.registerOffline(id, req);
+    }
+
+    @PostMapping("/{id}/factory-replies/answer")
+    @PreAuthorize("hasAnyRole('ADMIN','PRODUCTION')")
+    public List<FactoryReplyService.ReplyView> answerFactory(@PathVariable Long id, @Valid @RequestBody FactoryReplyService.AnswerReq req) {
+        return replies.answer(id, req);
+    }
+
+    @GetMapping("/{id}/print")
+    public OrderPrintService.PrintView print(@PathVariable Long id) {
+        return prints.print(id);
+    }
+
+    /** 加量以后按新的计划数量补发品牌供料。 */
+    @PostMapping("/{id}/top-up")
+    @PreAuthorize("hasAnyRole('ADMIN','PRODUCTION','WAREHOUSE')")
+    public MoDetail topUp(@PathVariable Long id) {
+        return production.topUp(id);
+    }
+
+    /** 分批完工后不再生产剩下的数量。 */
+    @PostMapping("/{id}/finish")
+    @PreAuthorize("hasAnyRole('ADMIN','PRODUCTION')")
+    public MoDetail finish(@PathVariable Long id, @Valid @RequestBody ProductionService.FinishReq req) {
+        MoDetail d = production.finish(id, req);
+        cache.evictPrefix("planning:");
+        return d;
     }
 
     @PostMapping("/{id}/issue")

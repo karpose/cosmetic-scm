@@ -1,14 +1,24 @@
 /** 工厂代采物料按批号登记：一种物料可以用好几个批号，每个批号一行。受托厂申报和品牌方完工登记共用。 */
 
-/** 按单子要代采的物料生成填写行；有已登记的批号（上次申报）就带出来。 */
-export function extRows(requirements, materials = []) {
+/** 按单子要代采的物料生成填写行；有已登记的批号（上次申报）就带出来。share 是这一批占计划数量的比例，分批完工时不到 1。 */
+export function extRows(requirements, materials = [], share = 1) {
+  const need = (r) => Number((Number(r.requiredQty) * share).toFixed(4))
   return requirements.filter((r) => r.supplyMode === 'OEM').map((r) => {
     const given = materials.filter((m) => m.itemId === r.itemId)
     return {
-      itemId: r.itemId, itemName: r.itemName, unit: r.unit, requiredQty: r.requiredQty,
-      lots: given.length ? given.map((m) => ({ extBatchNo: m.extBatchNo, qty: Number(m.qty) })) : [{ extBatchNo: '', qty: Number(r.requiredQty) }]
+      itemId: r.itemId, itemName: r.itemName, unit: r.unit, requiredQty: need(r),
+      lots: given.length ? given.map((m) => ({ extBatchNo: m.extBatchNo, qty: Number(m.qty) })) : [{ extBatchNo: '', qty: need(r) }]
     }
   })
+}
+
+/** 分批完工时改了这一批的产量：还没改过的行跟着按比例变，人工填过的不动。 */
+export function rescaleExt(rows, requirements, share) {
+  for (const r of rows) {
+    const need = Number((Number(requirements.find((x) => x.itemId === r.itemId).requiredQty) * share).toFixed(4))
+    if (r.lots.length === 1 && r.lots[0].qty === r.requiredQty) r.lots[0].qty = need
+    r.requiredQty = need
+  }
 }
 
 /** 没填好时返回提示，填好了返回空字符串。 */

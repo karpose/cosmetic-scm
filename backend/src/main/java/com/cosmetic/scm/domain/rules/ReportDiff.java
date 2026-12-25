@@ -14,7 +14,12 @@ public final class ReportDiff {
     private ReportDiff() {
     }
 
-    public record Facts(BigDecimal actualQty, LocalDate mfgDate, String extBatchNo, List<ExtLots.Lot> lots, Map<String, BigDecimal> leftovers) {
+    public record Facts(BigDecimal actualQty, LocalDate mfgDate, String extBatchNo, List<ExtLots.Lot> lots, Map<String, BigDecimal> leftovers,
+                        boolean moreBatches, Map<String, BigDecimal> used) {
+        public Facts(BigDecimal actualQty, LocalDate mfgDate, String extBatchNo, List<ExtLots.Lot> lots, Map<String, BigDecimal> leftovers) {
+            this(actualQty, mfgDate, extBatchNo, lots, leftovers, false, Map.of());
+        }
+
         public Facts(BigDecimal actualQty, LocalDate mfgDate, String extBatchNo, List<ExtLots.Lot> lots) {
             this(actualQty, mfgDate, extBatchNo, lots, Map.of());
         }
@@ -49,6 +54,11 @@ public final class ReportDiff {
         Map<String, BigDecimal> entry = plainQty(entered.leftovers());
         if (!kept.equals(entry)) {
             out.add("留厂余料申报 " + lots(kept) + "，登记 " + lots(entry));
+        }
+        if (reported.moreBatches() != entered.moreBatches()) {
+            out.add("后续批次申报" + (reported.moreBatches() ? "还有" : "没有了") + "，登记" + (entered.moreBatches() ? "还有" : "没有了"));
+        } else if (!plainQty(reported.used()).equals(plainQty(entered.used()))) {
+            out.add("本批用料申报 " + lots(plainQty(reported.used())) + "，登记 " + lots(plainQty(entered.used())));
         }
         return out;
     }

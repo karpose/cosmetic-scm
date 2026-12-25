@@ -6,6 +6,7 @@ import java.time.LocalDateTime;
 
 import com.cosmetic.scm.domain.MoStatus;
 import com.cosmetic.scm.domain.MoType;
+import com.cosmetic.scm.domain.PoApproval;
 
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -46,8 +47,10 @@ public class MfgOrder {
     @Enumerated(EnumType.STRING)
     private MoStatus status;
 
+    /** 最近一次完工的成品批次。分批完工的有几个，全部的看 {@link MoOutput}。 */
     private Long outBatchId;
 
+    /** 各批合计的实际产量；分批完工、还没结束的是到现在为止的合计。 */
     private BigDecimal actualQty;
 
     private BigDecimal receivedQty;
@@ -96,4 +99,52 @@ public class MfgOrder {
 
     /** 生产日期早于发料日期时的说明。 */
     private String mfgDateNote;
+
+    /** 委托单的审批，和生产状态分开。待审批的不能发料、打印，受托厂也看不到。 */
+    @Enumerated(EnumType.STRING)
+    private PoApproval approvalStatus = PoApproval.NONE;
+
+    private String approvalReason;
+
+    private String approvedBy;
+
+    private LocalDateTime approvedAt;
+
+    private String approvalNote;
+
+    /** 待审批期间最后改过这张单的人，不能审批。 */
+    private String editedBy;
+
+    /** 第几版：审批后每次变更加 1，受托厂要重新确认。 */
+    private int revisionNo = 1;
+
+    private LocalDateTime revisedAt;
+
+    /** 分批完工后不再生产、提前结束时的说明。 */
+    private String finishNote;
+
+    /** 受托厂能看到的：不用审批的和已经批准的。 */
+    public boolean visibleToFactory() {
+        return approvalStatus == PoApproval.NONE || approvalStatus == PoApproval.APPROVED;
+    }
+
+    /** 分批完工、还有后续批次的：已经入过库，单子还没有结束。 */
+    public boolean partlyDone() {
+        return status == MoStatus.ISSUED && actualQty != null;
+    }
+
+    /** 还没做出来的计划数量；做多了的算 0。 */
+    public BigDecimal remainingQty() {
+        return actualQty == null ? plannedQty : plannedQty.subtract(actualQty).max(BigDecimal.ZERO);
+    }
+
+    /** 受托厂什么时候能看到现在这一版。 */
+    public LocalDateTime sentAt() {
+        return revisedAt != null ? revisedAt : approvedAt != null ? approvedAt : createdAt;
+    }
+
+    void revise(LocalDateTime at) {
+        revisionNo++;
+        revisedAt = at;
+    }
 }

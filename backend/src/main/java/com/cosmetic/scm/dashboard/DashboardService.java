@@ -337,10 +337,13 @@ public class DashboardService {
         Map<Long, Item> im = lookup.itemMap();
         for (MfgOrder m : wip) {
             boolean planned = m.getStatus() == MoStatus.PLANNED;
+            if (planned && !m.visibleToFactory()) {
+                continue; // 待审批的另有待办，批准以后才能发料
+            }
             long late = DeliveryRule.daysLate(m.getPlannedDate(), today);
             todos.add(new Todo(planned ? "MO_ISSUE" : "MO_COMPLETE", planned ? "待发料" : "待完工",
                     late > DeliveryRule.GRACE_DAYS ? "bad" : late > 0 ? "warn" : "muted",
-                    im.get(m.getFgItemId()).getName() + " × " + plain(m.getPlannedQty()), m.getMoNo(),
+                    im.get(m.getFgItemId()).getName() + " × " + plain(m.remainingQty()), m.getMoNo(),
                     "计划 " + m.getPlannedDate() + (late > 0 ? "，已超期 " + late + " 天" : ""), "/production"));
         }
         var factoryIds = wip.stream().filter(m -> m.getMoType() == com.cosmetic.scm.domain.MoType.OEM)

@@ -11,17 +11,16 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-import com.cosmetic.scm.domain.MoStatus;
 import com.cosmetic.scm.domain.MoType;
 import com.cosmetic.scm.domain.TransportDocType;
-import com.cosmetic.scm.production.MfgOrder;
+import com.cosmetic.scm.production.MoOutput;
 import com.cosmetic.scm.sales.SalesOrder;
 
 import jakarta.persistence.LockModeType;
 
 /**
  * 运输记录的单据，以及“要登记运输的单据”的查询。要登记的：出库单里有设了运输条件（启用、出库日期不早于生效日期）的成品；
- * 委托生产完工入库的成品设了运输条件（完工日期不早于生效日期，生效日期在 Java 里核对，委托单量小）。有效记录是 dupKey 不为空的。
+ * 委托生产完工入库的批次，成品设了运输条件（入库日期不早于生效日期，生效日期在 Java 里核对，委托单量小）。有效记录是 dupKey 不为空的。
  */
 public interface TransportDocRepository extends JpaRepository<TransportDoc, Long> {
 
@@ -58,22 +57,21 @@ public interface TransportDocRepository extends JpaRepository<TransportDoc, Long
             order by s.id""")
     List<SalesOrder> unrecordedSos(@Param("date") LocalDate date, @Param("warehouseId") Long warehouseId, @Param("so") TransportDocType so, Pageable page);
 
-    /** 完工入库、还没有有效运输记录的委托单。required：只要成品设了启用的运输条件的。 */
+    /** 委托单完工入库、还没有有效运输记录的批次。required：只要成品设了启用的运输条件的。 */
     @Query("""
-            select m from MfgOrder m
-            where m.moType = :oem and m.status = :done and m.completedAt >= :from and m.completedAt < :to
+            select o from MoOutput o, MfgOrder m
+            where m.id = o.moId and m.moType = :oem and o.createdAt >= :from and o.createdAt < :to
               and (:required = false or exists (select 1 from TransportReq q where q.itemId = m.fgItemId and q.active = true))
-              and not exists (select 1 from TransportDoc d where d.docType = :mo and d.docId = m.id and d.dupKey is not null)
-            order by m.completedAt, m.id""")
-    List<MfgOrder> unrecordedOemOrders(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to, @Param("required") boolean required,
-                                       @Param("oem") MoType oem, @Param("done") MoStatus done, @Param("mo") TransportDocType mo);
+              and not exists (select 1 from TransportDoc d where d.docType = :mo and d.docId = o.id and d.dupKey is not null)
+            order by o.createdAt, o.id""")
+    List<MoOutput> unrecordedOemOutputs(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to, @Param("required") boolean required,
+                                        @Param("oem") MoType oem, @Param("mo") TransportDocType mo);
 
-    /** 完工入库、成品设了启用的运输条件的委托单（不管登没登记，生效日期在 Java 里核对）。 */
+    /** 委托单完工入库、成品设了启用的运输条件的批次（不管登没登记，生效日期在 Java 里核对）。 */
     @Query("""
-            select m from MfgOrder m
-            where m.moType = :oem and m.status = :done and m.completedAt >= :from and m.completedAt < :to
+            select o from MoOutput o, MfgOrder m
+            where m.id = o.moId and m.moType = :oem and o.createdAt >= :from and o.createdAt < :to
               and exists (select 1 from TransportReq q where q.itemId = m.fgItemId and q.active = true)
-            order by m.completedAt, m.id""")
-    List<MfgOrder> requiredOemOrders(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to,
-                                     @Param("oem") MoType oem, @Param("done") MoStatus done);
+            order by o.createdAt, o.id""")
+    List<MoOutput> requiredOemOutputs(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to, @Param("oem") MoType oem);
 }

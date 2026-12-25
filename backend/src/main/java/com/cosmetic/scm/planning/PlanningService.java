@@ -204,7 +204,7 @@ public class PlanningService {
 
         // 在制：已计划、已发料的生产 / 委托单；默认生产方取最近一次的
         Map<Long, BigDecimal> wip = mfgOrders.findByStatusIn(List.of(MoStatus.PLANNED, MoStatus.ISSUED)).stream()
-                .collect(Collectors.toMap(MfgOrder::getFgItemId, MfgOrder::getPlannedQty, BigDecimal::add));
+                .collect(Collectors.toMap(MfgOrder::getFgItemId, MfgOrder::remainingQty, BigDecimal::add));
         Map<Long, Long> lastFactory = new HashMap<>();
         for (MfgOrder m : mfgOrders.findTop300ByOrderByIdDesc()) {
             lastFactory.putIfAbsent(m.getFgItemId(), m.getFactoryId());

@@ -18,6 +18,12 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 
+import com.cosmetic.scm.domain.FactoryReply;
+import com.cosmetic.scm.domain.PoChangeStatus;
+import com.cosmetic.scm.domain.rules.OemOrderRule.ReplyState;
+import com.cosmetic.scm.production.FactoryReplyService;
+import com.cosmetic.scm.production.MoChange;
+import com.cosmetic.scm.production.MoFactoryReply;
 import com.cosmetic.scm.domain.rules.ExtLots;
 import com.cosmetic.scm.domain.rules.OemQsoRule;
 import com.cosmetic.scm.oemqso.OemQsoRepository;
@@ -58,6 +64,8 @@ public class OemPortalService {
     private final com.cosmetic.scm.recall.RecallRepository recalls;
     private final com.cosmetic.scm.recall.RecallStopAckRepository stopAcks;
     private final com.cosmetic.scm.inventory.BatchRepository batches;
+    private final com.cosmetic.scm.production.MoFactoryReplyRepository factoryReplies;
+    private final com.cosmetic.scm.production.MoChangeRepository orderChanges;
     private final MasterLookup lookup;
     private final AuditService audit;
     private final TimeProvider time;
@@ -94,7 +102,16 @@ public class OemPortalService {
                             @Valid List<MaterialReq> materials,
                             @NotNull(message = RETAIN_REQUIRED) @Positive(message = RETAIN_REQUIRED) Integer oemRetainQty,
                             @Size(max = 300) String mfgDateNote,
-                            @Valid List<ProductionService.LeftoverReq> leftovers) {
+                            @Valid List<ProductionService.LeftoverReq> leftovers,
+                            Boolean moreBatches,
+                            @Valid List<ProductionService.LeftoverReq> used) {
+
+        public ReportReq(BigDecimal actualQty, LocalDate mfgDate, String extBatchNo, String releaseReportNo, String releasedBy, String balanceNote,
+                         boolean qsoReviewed, String qsoReviewer, LocalDate qsoReviewedDate, List<MaterialReq> materials, Integer oemRetainQty,
+                         String mfgDateNote, List<ProductionService.LeftoverReq> leftovers) {
+            this(actualQty, mfgDate, extBatchNo, releaseReportNo, releasedBy, balanceNote, qsoReviewed, qsoReviewer, qsoReviewedDate, materials, oemRetainQty,
+                    mfgDateNote, leftovers, null, null);
+        }
 
         public ReportReq(BigDecimal actualQty, LocalDate mfgDate, String extBatchNo, String releaseReportNo, String releasedBy, String balanceNote,
                          boolean qsoReviewed, String qsoReviewer, LocalDate qsoReviewedDate, List<MaterialReq> materials, Integer oemRetainQty) {
@@ -120,7 +137,8 @@ public class OemPortalService {
                              boolean qsoReviewed, String qsoReviewer, LocalDate qsoReviewedDate, OemQsoTerms.Review qsoReview,
                              String balanceNote, List<MaterialView> materials, String submittedBy,
                              LocalDateTime submittedAt, String reviewedBy, LocalDateTime reviewedAt, String reviewNote,
-                             String mfgDateNote, String acceptDiff, String acceptNote, List<LeftoverView> leftovers) {
+                             String mfgDateNote, String acceptDiff, String acceptNote, List<LeftoverView> leftovers,
+                             boolean moreBatches, List<LeftoverView> used, String batchNo) {
     }
 
     /** 门户看到的委托单：只有本厂需要的信息。 */
@@ -128,7 +146,21 @@ public class OemPortalService {
                                LocalDate plannedDate, LocalDate issuedOn, MoStatus status, String statusLabel, String outBatchNo,
                                OemStage stage, String stageLabel, LocalDate promiseDate,
                                List<RequirementView> requirements, List<ProgressView> progress,
-                               List<ReportView> reports, List<RecallStopView> recallStops) {
+                               List<ReportView> reports, List<RecallStopView> recallStops,
+                               BigDecimal doneQty, int revisionNo, ReplyState replyState, String replyStateLabel,
+                               List<RevisionView> revisions, List<FactoryReplyView> replies) {
+    }
+
+    /** 委托单的一版：改了什么。不带品牌方内部写的变更原因。 */
+    public record RevisionView(int revisionNo, String text, LocalDateTime at) {
+    }
+
+    /** 本厂回复过的内容和品牌方的答复。 */
+    public record FactoryReplyView(int revisionNo, String replyLabel, String note, boolean offline, String createdBy, LocalDateTime createdAt,
+                                   String handledNote, LocalDateTime handledAt) {
+    }
+
+    public record OrderReplyReq(@NotNull(message = "请选择接单或提出异议") FactoryReply reply, @Size(max = 300) String note) {
     }
 
     /** 召回停产通知（检查要点第 24 项）：这张单的成品正在召回、已停止生产，受托厂要确认收到。 */
@@ -148,10 +180,15 @@ public class OemPortalService {
     @Transactional(readOnly = true)
     public List<OemOrderView> myOrders() {
         Long factoryId = currentUser.portalPartnerId();
-        List<MfgOrder> list = orders.findByFactoryIdAndMoTypeOrderByIdDesc(factoryId, MoType.OEM);
+        List<MfgOrder> list = orders.findByFactoryIdAndMoTypeOrderByIdDesc(factoryId, MoType.OEM).stream().filter(MfgOrder::visibleToFactory).toList();
         Map<Long, List<ProgressView>> pm = progressOf(list.stream().map(MfgOrder::getId).toList());
         Map<Long, List<ReportView>> rm = reportsOf(list.stream().map(MfgOrder::getId).toList(), null);
         Map<Long, List<RecallStopView>> sm = recallStopsOf(list);
+        List<Long> ids = list.stream().map(MfgOrder::getId).toList();
+        Map<Long, List<MoFactoryReply>> replyMap = ids.isEmpty() ? Map.of() : factoryReplies.findByMoIdInOrderById(ids).stream()
+                .collect(Collectors.groupingBy(MoFactoryReply::getMoId));
+        Map<Long, List<MoChange>> changeMap = ids.isEmpty() ? Map.of() : orderChanges.findByMoIdInAndStatusOrderById(ids, PoChangeStatus.APPLIED).stream()
+                .filter(c -> c.getRevisionNo() > 1).collect(Collectors.groupingBy(MoChange::getMoId));
         List<OemOrderView> out = new ArrayList<>();
         for (MfgOrder m : list) {
             ProductionService.MoDetail d = production.detail(m.getId());
@@ -159,10 +196,16 @@ public class OemPortalService {
             ProgressView lastStage = pv.stream().filter(p -> p.stage() != OemStage.NOTE).reduce((a, b) -> b).orElse(null);
             LocalDate promise = pv.stream().map(ProgressView::promiseDate).filter(java.util.Objects::nonNull)
                     .reduce((a, b) -> b).orElse(null);
+            List<MoFactoryReply> rs = replyMap.getOrDefault(m.getId(), List.of());
             out.add(new OemOrderView(m.getId(), m.getMoNo(), d.mo().fgCode(), d.mo().fgName(), m.getPlannedQty(),
                     m.getPlannedDate(), d.mo().issuedOn(), m.getStatus(), m.getStatus().getLabel(), d.mo().outBatchNo(),
                     lastStage == null ? null : lastStage.stage(), lastStage == null ? "待接单" : lastStage.stageLabel(),
-                    promise, d.requirements().stream().map(r -> r.forFactory(m.getStatus() == MoStatus.PLANNED)).toList(), pv, rm.getOrDefault(m.getId(), List.of()), sm.getOrDefault(m.getId(), List.of())));
+                    promise, d.requirements().stream().map(r -> r.forFactory(m.getStatus() == MoStatus.PLANNED)).toList(), pv, rm.getOrDefault(m.getId(), List.of()), sm.getOrDefault(m.getId(), List.of()),
+                    m.getActualQty(), m.getRevisionNo(), d.mo().replyState(), d.mo().replyStateLabel(),
+                    changeMap.getOrDefault(m.getId(), List.of()).stream().map(c -> new RevisionView(c.getRevisionNo(), c.text(),
+                            c.getDecidedAt() == null ? c.getRequestedAt() : c.getDecidedAt())).toList(),
+                    rs.stream().map(r -> new FactoryReplyView(r.getRevisionNo(), r.getReply().getLabel(), r.getNote(), r.isOffline(), r.getCreatedBy(), r.getCreatedAt(),
+                            r.getHandledNote(), r.getHandledAt())).toList()));
         }
         return out;
     }
@@ -196,8 +239,39 @@ public class OemPortalService {
         p.setCreatedBy(currentUser.usernameOrSystem());
         p.setCreatedAt(time.now());
         progress.save(p);
+        // 回传“已接单”就是确认现在这一版；没改过的单子，直接回传排产、生产也说明已经接单
+        MoFactoryReply last = factoryReplies.findFirstByMoIdOrderByIdDesc(mo.getId()).orElse(null);
+        ReplyState state = MoFactoryReply.state(mo, last);
+        if (state != ReplyState.CONFIRMED && (req.stage() == OemStage.CONFIRMED || (req.stage() != OemStage.NOTE && last == null && mo.getRevisionNo() == 1))) {
+            factoryReplies.save(MoFactoryReply.of(mo, FactoryReply.CONFIRMED, p.getNote(), p.getCreatedBy(), p.getCreatedAt()));
+        }
         audit.log("受托厂回传进度", mo.getMoNo(), req.stage().getLabel()
                 + (req.promiseDate() == null ? "" : "，承诺交期 " + req.promiseDate()), p.getNote());
+        return single(mo);
+    }
+
+    /** 对委托单现在这一版接单，或者提出异议。提了异议的，品牌方处理以前不会发料。 */
+    @Transactional
+    @com.cosmetic.scm.common.LocksFirst
+    public OemOrderView replyOrder(Long moId, OrderReplyReq req) {
+        MfgOrder mo = mineLocked(moId);
+        FactoryReplyService.requireRepliable(mo, factoryReplies.findFirstByMoIdOrderByIdDesc(moId).orElse(null), req.reply());
+        String note = blankToNull(req.note());
+        if (req.reply() == FactoryReply.DISPUTED && note == null) {
+            throw new BizException("请写清对什么有异议，例如数量做不了、交期来不及");
+        }
+        MoFactoryReply r = MoFactoryReply.of(mo, req.reply(), note, currentUser.usernameOrSystem(), time.now());
+        factoryReplies.save(r);
+        if (req.reply() == FactoryReply.CONFIRMED && progress.findByMoIdInOrderByIdAsc(List.of(moId)).stream().noneMatch(p -> p.getStage() != OemStage.NOTE)) {
+            OemProgress p = new OemProgress();
+            p.setMoId(moId);
+            p.setStage(OemStage.CONFIRMED);
+            p.setNote(note);
+            p.setCreatedBy(r.getCreatedBy());
+            p.setCreatedAt(r.getCreatedAt());
+            progress.save(p);
+        }
+        audit.log(req.reply() == FactoryReply.CONFIRMED ? "受托厂确认委托单" : "受托厂提出异议", mo.getMoNo(), "第 " + mo.getRevisionNo() + " 版", note);
         return single(mo);
     }
 
@@ -277,11 +351,12 @@ public class OemPortalService {
         if (req.qsoReviewedDate().isAfter(time.today()) || req.qsoReviewedDate().isBefore(req.mfgDate())) {
             throw new BizException("负责人审核日期不能早于生产日期，也不能晚于今天");
         }
-        BigDecimal ratio = req.actualQty().divide(mo.getPlannedQty(), 4, RoundingMode.HALF_UP);
-        boolean outOfRange = ratio.compareTo(ProductionService.YIELD_MIN) < 0 || ratio.compareTo(ProductionService.YIELD_MAX) > 0;
-        if (outOfRange && (req.balanceNote() == null || req.balanceNote().isBlank())) {
-            throw new BizException("实际产量为计划的 " + ratio.movePointRight(2).stripTrailingZeros().toPlainString()
-                    + "%，超出 95%–102% 的限度，请填写物料平衡说明");
+        boolean more = Boolean.TRUE.equals(req.moreBatches());
+        BigDecimal total = mo.getActualQty() == null ? req.actualQty() : mo.getActualQty().add(req.actualQty());
+        if (req.balanceNote() == null || req.balanceNote().isBlank()) {
+            ProductionService.yieldProblem(total, mo.getPlannedQty(), more, mo.getActualQty() == null).ifPresent(p -> {
+                throw new BizException(p);
+            });
         }
         List<MaterialReq> mats = req.materials() == null ? List.of() : req.materials();
         ExtLots.problem(mats.stream().map(m -> new ExtLots.Lot(m.itemId(), m.extBatchNo(), m.qty())).toList(), production.factorySupplied(mo.getId()))
@@ -289,7 +364,8 @@ public class OemPortalService {
                     throw new BizException(m);
                 });
         List<ProductionService.LeftoverReq> leftovers = req.leftovers() == null ? List.of() : req.leftovers();
-        production.requireLeftovers(mo.getId(), leftovers);
+        List<ProductionService.LeftoverReq> used = req.used() == null ? List.of() : req.used();
+        production.requireBatchMaterials(mo.getId(), more, leftovers, used);
 
         OemReport rep = new OemReport();
         rep.setMoId(mo.getId());
@@ -305,6 +381,7 @@ public class OemPortalService {
         rep.setReleasedBy(req.releasedBy().trim());
         rep.setBalanceNote(blankToNull(req.balanceNote()));
         rep.setMfgDateNote(blankToNull(req.mfgDateNote()));
+        rep.setMoreBatches(more);
         rep.setSubmittedBy(currentUser.usernameOrSystem());
         rep.setSubmittedAt(time.now());
         reports.save(rep);
@@ -316,20 +393,26 @@ public class OemPortalService {
             rm.setQty(m.qty());
             reportMaterials.save(rm);
         }
-        for (ProductionService.LeftoverReq l : leftovers) {
-            OemReportLeftover rl = new OemReportLeftover();
-            rl.setReportId(rep.getId());
-            rl.setBatchId(l.batchId());
-            rl.setQty(l.qty());
-            reportLeftovers.save(rl);
-        }
-        audit.log("受托厂完工申报", mo.getMoNo(), "产量 " + plain(req.actualQty()) + "，本厂留样 " + req.oemRetainQty()
+        saveMaterials(rep, leftovers, OemReportLeftover.LEFT);
+        saveMaterials(rep, used, OemReportLeftover.USED);
+        audit.log("受托厂完工申报", mo.getMoNo(), "产量 " + plain(req.actualQty()) + (more ? "（还有后续批次）" : "") + "，本厂留样 " + req.oemRetainQty()
                 + "，成品批号 " + rep.getExtBatchNo()
                 + (leftovers.isEmpty() ? "" : "，留厂余料 " + leftovers.size() + " 批")
                 + (rep.getMfgDateNote() == null ? "" : "，生产日期 " + rep.getMfgDate() + "（" + rep.getMfgDateNote() + "）")
                 + "，出厂报告 " + rep.getReleaseReportNo() + "，放行人 " + rep.getReleasedBy()
                 + "，生产和质量记录由本厂质量安全负责人 " + rep.getQsoReviewer() + " 于 " + rep.getQsoReviewedDate() + " 审核批准", rep.getBalanceNote());
         return single(mo);
+    }
+
+    private void saveMaterials(OemReport rep, List<ProductionService.LeftoverReq> lines, String kind) {
+        for (ProductionService.LeftoverReq l : lines) {
+            OemReportLeftover rl = new OemReportLeftover();
+            rl.setReportId(rep.getId());
+            rl.setBatchId(l.batchId());
+            rl.setQty(l.qty());
+            rl.setKind(kind);
+            reportLeftovers.save(rl);
+        }
     }
 
     // ---------- 品牌方 ----------
@@ -362,14 +445,14 @@ public class OemPortalService {
     private MfgOrder mine(Long moId) {
         Long factoryId = currentUser.portalPartnerId();
         return orders.findById(moId)
-                .filter(m -> m.getMoType() == MoType.OEM && factoryId.equals(m.getFactoryId()))
+                .filter(m -> m.getMoType() == MoType.OEM && factoryId.equals(m.getFactoryId()) && m.visibleToFactory())
                 .orElseThrow(() -> BizException.notFound("委托单"));
     }
 
     private MfgOrder mineLocked(Long moId) {
         var locked = orders.lockById(moId);
         Long factoryId = currentUser.portalPartnerId();
-        return locked.filter(m -> m.getMoType() == MoType.OEM && factoryId.equals(m.getFactoryId()))
+        return locked.filter(m -> m.getMoType() == MoType.OEM && factoryId.equals(m.getFactoryId()) && m.visibleToFactory())
                 .orElseThrow(() -> BizException.notFound("委托单"));
     }
 
@@ -407,18 +490,26 @@ public class OemPortalService {
         Map<Long, com.cosmetic.scm.inventory.Batch> bm = left.isEmpty() ? Map.of()
                 : batches.findAllById(left.stream().map(OemReportLeftover::getBatchId).distinct().toList()).stream()
                         .collect(Collectors.toMap(com.cosmetic.scm.inventory.Batch::getId, b -> b));
-        Map<Long, List<LeftoverView>> lm = left.stream().collect(Collectors.groupingBy(OemReportLeftover::getReportId, Collectors.mapping(l -> {
-            com.cosmetic.scm.inventory.Batch b = bm.get(l.getBatchId());
-            Item i = im.get(b.getItemId());
-            return new LeftoverView(b.getId(), b.getBatchNo(), i.getName(), i.getUnit(), l.getQty());
-        }, Collectors.toList())));
+        Map<Long, List<LeftoverView>> lm = byReport(left, OemReportLeftover.LEFT, bm, im);
+        Map<Long, List<LeftoverView>> um = byReport(left, OemReportLeftover.USED, bm, im);
+        Map<Long, String> outNos = batches.findAllById(list.stream().map(OemReport::getBatchId).filter(java.util.Objects::nonNull).toList()).stream()
+                .collect(Collectors.toMap(com.cosmetic.scm.inventory.Batch::getId, com.cosmetic.scm.inventory.Batch::getBatchNo));
         return list.stream().collect(Collectors.groupingBy(OemReport::getMoId, Collectors.mapping(r -> new ReportView(
                 r.getId(), r.getStatus(), r.getStatus().getLabel(), r.getActualQty(), r.getOemRetainQty(), r.getMfgDate(), r.getExtBatchNo(),
                 r.getReleaseReportNo(), r.getReleasedBy(), r.isQsoReviewed(), r.getQsoReviewer(), r.getQsoReviewedDate(),
                 terms == null ? null : OemQsoTerms.review(terms, r), r.getBalanceNote(), mm.getOrDefault(r.getId(), List.of()),
                 r.getSubmittedBy(), r.getSubmittedAt(), r.getReviewedBy(), r.getReviewedAt(), r.getReviewNote(),
-                r.getMfgDateNote(), r.getAcceptDiff(), r.getAcceptNote(), lm.getOrDefault(r.getId(), List.of())),
+                r.getMfgDateNote(), r.getAcceptDiff(), r.getAcceptNote(), lm.getOrDefault(r.getId(), List.of()),
+                r.isMoreBatches(), um.getOrDefault(r.getId(), List.of()), r.getBatchId() == null ? null : outNos.get(r.getBatchId())),
                 Collectors.toList())));
+    }
+
+    private static Map<Long, List<LeftoverView>> byReport(List<OemReportLeftover> lines, String kind, Map<Long, com.cosmetic.scm.inventory.Batch> bm, Map<Long, Item> im) {
+        return lines.stream().filter(l -> kind.equals(l.getKind())).collect(Collectors.groupingBy(OemReportLeftover::getReportId, Collectors.mapping(l -> {
+            com.cosmetic.scm.inventory.Batch b = bm.get(l.getBatchId());
+            Item i = im.get(b.getItemId());
+            return new LeftoverView(b.getId(), b.getBatchNo(), i.getName(), i.getUnit(), l.getQty());
+        }, Collectors.toList())));
     }
 
     private static String blankToNull(String s) {

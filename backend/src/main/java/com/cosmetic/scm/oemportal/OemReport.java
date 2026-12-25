@@ -68,4 +68,10 @@ public class OemReport {
     private String acceptDiff;
 
     private String acceptNote;
+
+    /** 采纳后对应的成品批次。 */
+    private Long batchId;
+
+    /** 这张单还有后续批次，这次只是其中一批。 */
+    private boolean moreBatches;
 }

@@ -672,7 +672,7 @@ public class DemoDataLoader implements ApplicationRunner {
         // 天猫那单、后两批完工的精华液还没登记（出库、完工 3 天内登记，之后进总览待办） ----------
         as("qa1", () -> transport.createRequirement(new TransportService.ReqReq(serum.getId(), new BigDecimal("5"), new BigDecimal("30"), true,
                 "避免阳光直射，防冻（示例，请按产品标签的贮存条件设定）", t.minusDays(30), null)));
-        as("prod1", () -> transport.create(new TransportService.CreateReq(com.cosmetic.scm.domain.TransportDirection.INBOUND, List.of(mo1.id()),
+        as("prod1", () -> transport.create(new TransportService.CreateReq(com.cosmetic.scm.domain.TransportDirection.INBOUND, List.of(done1.outputs().get(0).id()),
                 com.cosmetic.scm.domain.TransportMode.VEHICLE, "禾川生物自有货车（示例）", null, t.minusDays(13).atTime(9, 0), t.minusDays(13).atTime(15, 30),
                 true, new BigDecimal("16.5"), new BigDecimal("23.0"), "TH-CAR-01（示例）", false, null, null)));
         java.time.LocalDateTime shipJd = time.now().minusHours(2);

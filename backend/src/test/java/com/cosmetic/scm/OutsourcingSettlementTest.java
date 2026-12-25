@@ -56,6 +56,7 @@ class OutsourcingSettlementTest {
     @Autowired ItemRepository items;
     @Autowired BatchRepository batches;
     @Autowired MfgOrderRepository mfgOrders;
+    @Autowired com.cosmetic.scm.production.MoOutputRepository moOutputs;
     @Autowired com.cosmetic.scm.security.UserRepository users;
     @Autowired com.cosmetic.scm.security.UserService userService;
     @Autowired TimeProvider time;
@@ -126,6 +127,15 @@ class OutsourcingSettlementTest {
         mo.setCreatedAt(time.now());
         mo.setCompletedAt(time.now());
         mfgOrders.save(mo);
+        com.cosmetic.scm.production.MoOutput output = new com.cosmetic.scm.production.MoOutput();
+        output.setMoId(mo.getId());
+        output.setSeqNo(1);
+        output.setBatchId(outBatch.getId());
+        output.setActualQty(mo.getActualQty());
+        output.setReceivedQty(mo.getActualQty());
+        output.setCreatedBy("prod1");
+        output.setCreatedAt(time.now());
+        moOutputs.save(output);
 
         String buyer = login("purchase1");
         String finance = login("finance1");

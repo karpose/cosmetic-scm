@@ -1,8 +1,8 @@
 <template>
   <div class="left">
     <div v-for="r in rows" :key="r.batchId" class="row">
-      <div>{{ r.itemName }}<div class="muted small"><span class="mono">{{ r.batchNo }}</span> · 发了 {{ fmtQty(r.max) }} {{ r.unit }}</div></div>
-      <el-input-number :id="`${idPrefix}-left-${r.batchId}`" v-model="r.qty" :aria-label="`${r.itemName} ${r.batchNo} 的余料数量`" placeholder="没有余料留空"
+      <div>{{ r.itemName }}<div class="muted small"><span class="mono">{{ r.batchNo }}</span> · 最多 {{ fmtQty(r.max) }} {{ r.unit }}</div></div>
+      <el-input-number :id="`${idPrefix}-${used ? 'used' : 'left'}-${r.batchId}`" v-model="r.qty" :aria-label="`${r.itemName} ${r.batchNo} 的${used ? '用料' : '余料'}数量`" :placeholder="used ? '没用到留空' : '没有余料留空'"
                        :min="0" :max="r.max" :precision="4" :controls="false" />
     </div>
     <p class="muted small tip">{{ hint }}</p>
@@ -12,11 +12,12 @@
 <script setup>
 import { fmtQty } from '../utils/format'
 
-/** 留在受托厂的余料，行的数据由 utils/leftovers.js 生成。 */
+/** 留在受托厂的余料，行的数据由 utils/leftovers.js 生成；used 时填的是这一批用掉的料，由 utils/batchUse.js 生成。 */
 defineProps({
   rows: { type: Array, required: true },
   idPrefix: { type: String, required: true },
-  hint: { type: String, required: true }
+  hint: { type: String, required: true },
+  used: { type: Boolean, default: false }
 })
 </script>
 

@@ -36,6 +36,9 @@ public class PurchaseRuleChange {
     public static final String OVER_RECEIPT = "OVER_RECEIPT";
     public static final String CONTRACT = "CONTRACT";
 
+    /** 委托单的审批线。 */
+    public static final String OEM_APPROVAL = "OEM_APPROVAL";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;

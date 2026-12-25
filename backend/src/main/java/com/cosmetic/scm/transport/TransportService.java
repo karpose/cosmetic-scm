@@ -32,7 +32,6 @@ import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.CaseStatus;
 import com.cosmetic.scm.domain.DeviationLevel;
 import com.cosmetic.scm.domain.ItemType;
-import com.cosmetic.scm.domain.MoStatus;
 import com.cosmetic.scm.domain.MoType;
 import com.cosmetic.scm.domain.TransportDirection;
 import com.cosmetic.scm.domain.TransportDocType;
@@ -46,6 +45,8 @@ import com.cosmetic.scm.master.Partner;
 import com.cosmetic.scm.master.Warehouse;
 import com.cosmetic.scm.production.MfgOrder;
 import com.cosmetic.scm.production.MfgOrderRepository;
+import com.cosmetic.scm.production.MoOutput;
+import com.cosmetic.scm.production.MoOutputRepository;
 import com.cosmetic.scm.qms.Deviation;
 import com.cosmetic.scm.qms.DeviationRepository;
 import com.cosmetic.scm.qms.DeviationService;
@@ -95,6 +96,7 @@ public class TransportService {
     private final SoLineRepository soLines;
     private final SoAllocationRepository allocations;
     private final MfgOrderRepository mfgOrders;
+    private final MoOutputRepository moOutputs;
     private final BatchRepository batches;
     private final DeviationRepository deviationRepo;
     private final DeviationService deviationService;
@@ -293,9 +295,7 @@ public class TransportService {
         }
         LocalDate day = date == null ? time.today() : date;
         LocalDate from = date == null ? day.minusDays(INBOUND_LOOKBACK_DAYS - 1L) : day;
-        List<MfgOrder> list = docs.unrecordedOemOrders(from.atStartOfDay(), day.plusDays(1).atStartOfDay(), false,
-                MoType.OEM, MoStatus.COMPLETED, TransportDocType.MO);
-        return moCandidates(list, names());
+        return moCandidates(inbound(docs.unrecordedOemOutputs(from.atStartOfDay(), day.plusDays(1).atStartOfDay(), false, MoType.OEM, TransportDocType.MO)), names());
     }
 
     private List<Candidate> soCandidates(List<SalesOrder> list, Names n) {
@@ -310,15 +310,37 @@ public class TransportService {
         }).toList();
     }
 
-    private List<Candidate> moCandidates(List<MfgOrder> list, Names n) {
+    /** 受托厂成品到仓按完工入库的批次登记：分批完工的委托单，一批一次到仓。docId 是完工批次记录的 id。 */
+    private record Inbound(MoOutput out, MfgOrder mo) {
+
+        Long id() {
+            return out.getId();
+        }
+
+        String no() {
+            return out.getSeqNo() == 1 ? mo.getMoNo() : mo.getMoNo() + " 第 " + out.getSeqNo() + " 批";
+        }
+
+        LocalDate date() {
+            return out.getCreatedAt().toLocalDate();
+        }
+    }
+
+    private List<Inbound> inbound(List<MoOutput> list) {
+        Map<Long, MfgOrder> mos = list.isEmpty() ? Map.of() : mfgOrders.findAllById(list.stream().map(MoOutput::getMoId).distinct().toList()).stream()
+                .collect(Collectors.toMap(MfgOrder::getId, Function.identity()));
+        return list.stream().map(o -> new Inbound(o, mos.get(o.getMoId()))).toList();
+    }
+
+    private List<Candidate> moCandidates(List<Inbound> list, Names n) {
         if (list.isEmpty()) {
             return List.of();
         }
         DocInfo info = moInfo(list, n);
         return list.stream().map(m -> {
-            List<TransportRule.Requirement> r = info.reqs().getOrDefault(m.getId(), List.of());
-            return new Candidate(TransportDocType.MO, m.getId(), m.getMoNo(), m.getCompletedAt().toLocalDate(), partyName(n, m.getFactoryId()), null,
-                    info.items().get(m.getId()), info.batches().get(m.getId()), !r.isEmpty(), r.isEmpty() ? null : TransportRule.combine(r).text());
+            List<TransportRule.Requirement> r = info.reqs().getOrDefault(m.id(), List.of());
+            return new Candidate(TransportDocType.MO, m.id(), m.no(), m.date(), partyName(n, m.mo().getFactoryId()), null,
+                    info.items().get(m.id()), info.batches().get(m.id()), !r.isEmpty(), r.isEmpty() ? null : TransportRule.combine(r).text());
         }).toList();
     }
 
@@ -350,21 +372,20 @@ public class TransportService {
         return new DocInfo(itemText, batchText, r, batchIds);
     }
 
-    private DocInfo moInfo(List<MfgOrder> list, Names n) {
+    private DocInfo moInfo(List<Inbound> list, Names n) {
         Map<Long, Item> items = n.items();
-        Map<Long, TransportReq> active = activeReqs(list.stream().map(MfgOrder::getFgItemId).collect(Collectors.toSet()));
-        Map<Long, Batch> bs = batchMap(list.stream().map(MfgOrder::getOutBatchId).filter(Objects::nonNull).collect(Collectors.toSet()));
+        Map<Long, TransportReq> active = activeReqs(list.stream().map(m -> m.mo().getFgItemId()).collect(Collectors.toSet()));
+        Map<Long, Batch> bs = batchMap(list.stream().map(m -> m.out().getBatchId()).collect(Collectors.toSet()));
         Map<Long, String> itemText = new HashMap<>();
         Map<Long, String> batchText = new HashMap<>();
         Map<Long, List<TransportRule.Requirement>> r = new HashMap<>();
         Map<Long, Set<Long>> batchIds = new HashMap<>();
-        for (MfgOrder m : list) {
-            itemText.put(m.getId(), name(items, m.getFgItemId()) + (m.getActualQty() == null ? "" : " ×" + plain(m.getActualQty())));
-            Batch b = m.getOutBatchId() == null ? null : bs.get(m.getOutBatchId());
-            batchText.put(m.getId(), b == null ? "" : b.getBatchNo());
-            batchIds.put(m.getId(), m.getOutBatchId() == null ? Set.of() : Set.of(m.getOutBatchId()));
-            LocalDate d = m.getCompletedAt() == null ? time.today() : m.getCompletedAt().toLocalDate();
-            r.put(m.getId(), requirementsOf(List.of(m.getFgItemId()), active, items, d));
+        for (Inbound m : list) {
+            itemText.put(m.id(), name(items, m.mo().getFgItemId()) + " ×" + plain(m.out().getActualQty()));
+            Batch b = bs.get(m.out().getBatchId());
+            batchText.put(m.id(), b == null ? "" : b.getBatchNo());
+            batchIds.put(m.id(), Set.of(m.out().getBatchId()));
+            r.put(m.id(), requirementsOf(List.of(m.mo().getFgItemId()), active, items, m.date()));
         }
         return new DocInfo(itemText, batchText, r, batchIds);
     }
@@ -402,27 +423,25 @@ public class TransportService {
         }
         // 先按 id 顺序锁住这些单据（事务第一句），再查它们是不是已经在别的运输记录里
         List<SalesOrder> sos = new ArrayList<>();
-        List<MfgOrder> mos = new ArrayList<>();
+        List<MoOutput> outs = new ArrayList<>();
         for (Long id : ids) {
             if (outbound) {
                 sos.add(salesOrders.lockById(id).orElseThrow(() -> BizException.notFound("出库单")));
             } else {
-                mos.add(mfgOrders.lockById(id).orElseThrow(() -> BizException.notFound("委托单")));
+                outs.add(moOutputs.lockById(id).orElseThrow(() -> BizException.notFound("完工入库的批次")));
             }
         }
+        List<Inbound> mos = inbound(outs);
         Map<Long, String> docNos = new LinkedHashMap<>();
         sos.forEach(s -> docNos.put(s.getId(), s.getSoNo()));
-        mos.forEach(m -> docNos.put(m.getId(), m.getMoNo()));
+        mos.forEach(m -> docNos.put(m.id(), m.no()));
         if (!outbound) {
             if (req.mode() == TransportMode.PICKUP) {
                 throw new BizException("客户自提只用于销售发运；受托厂送货请选专车、物流、快递或冷链");
             }
-            for (MfgOrder m : mos) {
-                if (m.getMoType() != MoType.OEM) {
-                    throw new BizException(m.getMoNo() + " 是自产生产单；到仓运输只登记委托生产的成品");
-                }
-                if (m.getStatus() != MoStatus.COMPLETED) {
-                    throw new BizException(m.getMoNo() + " 还没有完工入库，完工入库后再登记到仓运输");
+            for (Inbound m : mos) {
+                if (m.mo().getMoType() != MoType.OEM) {
+                    throw new BizException(m.no() + " 是自产生产单；到仓运输只登记委托生产的成品");
                 }
             }
         }
@@ -615,15 +634,16 @@ public class TransportService {
         }
         Map<Long, TransportReq> byItem = active.stream().collect(Collectors.toMap(TransportReq::getItemId, Function.identity()));
         Map<Long, Item> items = n.items();
-        for (MfgOrder m : docs.unrecordedOemOrders(from.atStartOfDay(), today.plusDays(1).atStartOfDay(), true, MoType.OEM, MoStatus.COMPLETED, TransportDocType.MO)) {
-            TransportReq q = byItem.get(m.getFgItemId());
-            LocalDate d = m.getCompletedAt().toLocalDate();
+        for (Inbound m : inbound(docs.unrecordedOemOutputs(from.atStartOfDay(), today.plusDays(1).atStartOfDay(), true, MoType.OEM, TransportDocType.MO))) {
+            TransportReq q = byItem.get(m.mo().getFgItemId());
+            LocalDate d = m.date();
             if (q == null || q.getEffectiveFrom().isAfter(d)) {
                 continue;
             }
             boolean overdue = !d.isAfter(cutoff);
-            out.add(new MissingRow(TransportDirection.INBOUND, TransportDirection.INBOUND.getLabel(), d, null, partyName(n, m.getFactoryId()), 1, m.getId(), m.getMoNo(),
-                    overdue, d + " 完工入库的 " + name(items, m.getFgItemId()) + "（" + partyName(n, m.getFactoryId()) + "）还没有到仓运输记录"
+            String factory = partyName(n, m.mo().getFactoryId());
+            out.add(new MissingRow(TransportDirection.INBOUND, TransportDirection.INBOUND.getLabel(), d, null, factory, 1, m.id(), m.no(),
+                    overdue, d + " 完工入库的 " + name(items, m.mo().getFgItemId()) + "（" + factory + "）还没有到仓运输记录"
                     + (overdue ? "（超过 " + graceDays + " 天）" : "（完工后 " + graceDays + " 天内登记）")));
         }
         out.sort(Comparator.comparing(MissingRow::date).thenComparing(MissingRow::direction));
@@ -676,11 +696,10 @@ public class TransportService {
         }
         Map<Long, DocView> moViews = new HashMap<>();
         if (!moIds.isEmpty()) {
-            List<MfgOrder> mos = mfgOrders.findAllById(moIds);
+            List<Inbound> mos = inbound(moOutputs.findAllById(moIds));
             DocInfo info = moInfo(mos, n);
-            mos.forEach(m -> moViews.put(m.getId(), new DocView(TransportDocType.MO, TransportDocType.MO.getLabel(), m.getId(), m.getMoNo(),
-                    m.getCompletedAt() == null ? null : m.getCompletedAt().toLocalDate(), partyName(n, m.getFactoryId()), null,
-                    info.items().get(m.getId()), info.batches().get(m.getId()))));
+            mos.forEach(m -> moViews.put(m.id(), new DocView(TransportDocType.MO, TransportDocType.MO.getLabel(), m.id(), m.no(), m.date(),
+                    partyName(n, m.mo().getFactoryId()), null, info.items().get(m.id()), info.batches().get(m.id()))));
         }
         Map<Long, Deviation> ds = deviationRepo.findAllById(list.stream().map(TransportRecord::getDeviationId).filter(Objects::nonNull).distinct().toList()).stream()
                 .collect(Collectors.toMap(Deviation::getId, Function.identity()));

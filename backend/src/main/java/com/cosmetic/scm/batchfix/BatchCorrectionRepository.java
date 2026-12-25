@@ -58,9 +58,11 @@ public interface BatchCorrectionRepository extends JpaRepository<BatchCorrection
     }
 
     @Query("""
-            select m.moNo as moNo, b.batchNo as outputNo from MfgIssue i join MfgOrder m on m.id = i.moId
-            left join Batch b on b.id = m.outBatchId where i.batchId = :id
-            group by m.moNo, b.batchNo having sum(i.qty) > 0 order by m.moNo
+            select m.moNo as moNo, b.batchNo as outputNo from MfgOrder m
+            left join MoOutput o on o.moId = m.id and exists (select 1 from BatchGenealogy g where g.childBatchId = o.batchId and g.parentBatchId = :id)
+            left join Batch b on b.id = o.batchId
+            where (select sum(i.qty) from MfgIssue i where i.moId = m.id and i.batchId = :id and i.issueType <> 'USE') > 0
+            order by m.moNo, b.batchNo
             """)
     List<Production> production(@Param("id") Long id);
 

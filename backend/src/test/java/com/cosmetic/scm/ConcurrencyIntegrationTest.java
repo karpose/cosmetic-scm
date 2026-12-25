@@ -1136,4 +1136,76 @@ class ConcurrencyIntegrationTest {
                 List.of(added.get(i % 3)), null, "补充协议 " + i, password)))).isEqualTo(3);
         assertThat(contracts.listAll().stream().filter(x -> x.id().equals(id[0])).findFirst().orElseThrow().missingClauses()).isEmpty();
     }
+
+    @Autowired com.cosmetic.scm.production.OrderApprovalService orderApprovals;
+    @Autowired com.cosmetic.scm.production.OrderChangeService orderChanges;
+    @Autowired com.cosmetic.scm.production.FactoryReplyService factoryReplies;
+    @Autowired com.cosmetic.scm.production.MoOutputRepository moOutputs;
+
+    /** 委托单只能批一次；同时批准和取消只成一个；变更一次一版，不会有两个同号的版本。 */
+    @Test
+    void outsourcedOrderIsApprovedOnceAndEveryChangeGetsItsOwnRevision() throws Exception {
+        Consignment c = consignment("APR");
+        var id = new Long[2];
+        // 直接设审批线，不影响这个库里别的用例
+        jdbc.update("update purchase_rule set oem_approve_qty = 1");
+        try {
+            as("prod1", () -> {
+                id[0] = production.create(new ProductionService.CreateMoReq(c.factory(), c.fg(), BigDecimal.TEN, null)).id();
+                id[1] = production.create(new ProductionService.CreateMoReq(c.factory(), c.fg(), BigDecimal.TEN, null)).id();
+            });
+        } finally {
+            jdbc.update("update purchase_rule set oem_approve_qty = null");
+        }
+        var yes = new com.cosmetic.scm.production.OrderApprovalService.DecideReq(true, null, "Admin@123456");
+        assertThat(race("admin", i -> orderApprovals.decide(id[0], yes))).isEqualTo(1);
+        // 批准后还能取消，所以取消先成时批准必须失败，不会把取消的单子批成有效的
+        race("admin", i -> i % 2 == 0 ? orderApprovals.decide(id[1], yes) : production.cancel(id[1], new ProductionService.CancelReq("同时")));
+        assertThat(orders.findById(id[1]).orElseThrow().getStatus()).isEqualTo(MoStatus.CANCELLED);
+
+        int ok = race("prod1", i -> orderChanges.change(id[0], new com.cosmetic.scm.production.OrderChangeService.ChangeReq(new BigDecimal(20 + i), BusinessTime.today(), "改数量" + i)));
+        var history = orderChanges.history(id[0]);
+        assertThat(ok).isEqualTo(THREADS);
+        assertThat(history).extracting(com.cosmetic.scm.production.OrderChangeService.ChangeView::revisionNo).doesNotHaveDuplicates().hasSize(THREADS);
+        assertThat(orders.findById(id[0]).orElseThrow().getRevisionNo()).isEqualTo(THREADS + 1);
+        assertThat(orders.findById(id[0]).orElseThrow().getPlannedQty()).isEqualByComparingTo(history.get(0).newQty());
+
+        // 同一版，门户确认和线下登记只留一条接单
+        as("admin", () -> accounts.newUser("oem-capr", "并发接单账号", com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD,
+                java.util.EnumSet.of(com.cosmetic.scm.domain.Role.OEM_PORTAL), c.factory(), false));
+        var confirmed = com.cosmetic.scm.domain.FactoryReply.CONFIRMED;
+        assertThat(race("prod1", i -> {
+            if (i % 2 == 0) {
+                return factoryReplies.registerOffline(id[0], new com.cosmetic.scm.production.FactoryReplyService.OfflineReq(confirmed, "王厂长", "电话确认"));
+            }
+            SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("oem-capr", null, List.of()));
+            return oemPortal.replyOrder(id[0], new com.cosmetic.scm.oemportal.OemPortalService.OrderReplyReq(confirmed, null));
+        })).isEqualTo(1);
+    }
+
+    /** 同时登记几批完工：批次号次不重复，料不会核销两次；最后一批和提前结束只成一个。 */
+    @Test
+    void partialCompletionsNeverShareABatchNumberOrMaterial() throws Exception {
+        Consignment c = consignment("PRT");
+        Long mo = issuedOrder(c);
+        Long wh = mainWarehouse();
+        var use = List.of(new ProductionService.LeftoverReq(c.lot().getId(), new BigDecimal("2")));
+        // 发了 10 kg，每批用 2 kg：最多 5 批
+        int ok = race("prod1", i -> production.complete(mo, new ProductionService.CompleteReq(new BigDecimal("2"), BusinessTime.today(), "P-" + i, wh, true, null,
+                List.of(), null, null, null, null, List.of(), true, use)));
+        var outs = moOutputs.findByMoIdOrderBySeqNo(mo);
+        assertThat(ok).isBetween(1, 5);
+        assertThat(outs).extracting(com.cosmetic.scm.production.MoOutput::getSeqNo).containsExactlyElementsOf(java.util.stream.IntStream.rangeClosed(1, ok).boxed().toList());
+        assertThat(inConsignment(c)).isEqualByComparingTo(new BigDecimal(10 - 2 * ok));
+        assertThat(heldByOrders(c)).isEqualByComparingTo(inConsignment(c));
+        assertThat(orders.findById(mo).orElseThrow().getActualQty()).isEqualByComparingTo(new BigDecimal(2 * ok));
+
+        Long second = issuedOrder(c);
+        as("prod1", () -> production.complete(second, new ProductionService.CompleteReq(new BigDecimal("2"), BusinessTime.today(), "Q-1", wh, true, null,
+                List.of(), null, null, null, null, List.of(), true, use)));
+        assertThat(race("prod1", i -> i % 2 == 0 ? production.finish(second, new ProductionService.FinishReq("不再生产"))
+                : production.complete(second, new ProductionService.CompleteReq(new BigDecimal("8"), BusinessTime.today(), "Q-2", wh, true, null,
+                        List.of(), null, null, null, null, List.of(), false, List.of())))).isEqualTo(1);
+        assertThat(orders.findById(second).orElseThrow().getStatus()).isEqualTo(MoStatus.COMPLETED);
+    }
 }

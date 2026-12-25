@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -28,6 +29,8 @@ import com.cosmetic.scm.domain.ItemType;
 import com.cosmetic.scm.domain.MoStatus;
 import com.cosmetic.scm.domain.MoType;
 import com.cosmetic.scm.domain.OemReportStatus;
+import com.cosmetic.scm.domain.PoApproval;
+import com.cosmetic.scm.domain.rules.OemOrderRule;
 import com.cosmetic.scm.domain.OemStage;
 import com.cosmetic.scm.domain.PartnerKind;
 import com.cosmetic.scm.domain.SourceType;
@@ -82,6 +85,11 @@ public class ProductionService {
     /** 没用完、留在受托厂寄存仓的数量，也记成负的发料明细；库存不动，下一张单可以用。 */
     static final String KEEP = "KEEP";
 
+    /** 分批完工时已经用到前面批次里的数量，记成负的发料明细，剩下的留给后续批次。统计发了多少、用了多少时不算这一种。 */
+    static final String USE = "USE";
+
+    static final String APPROVAL_REASON = "计划数量达到审批线";
+
     private final MfgOrderRepository orders;
     private final MfgIssueRepository issues;
     private final MasterService master;
@@ -114,6 +122,10 @@ public class ProductionService {
     private final com.cosmetic.scm.plm.ConsistencyChecks consistency;
     private final com.cosmetic.scm.plm.ProductFilingRepository filings;
     private final com.cosmetic.scm.plm.FilingFactoryRepository filingFactories;
+    private final MoOutputRepository outputs;
+    private final MoChangeRepository changes;
+    private final MoFactoryReplyRepository factoryReplies;
+    private final com.cosmetic.scm.purchase.PurchaseRuleRepository rules;
 
     /** 打开后，委托单必须有覆盖这个成品的有效委托生产合同（默认只提醒）。 */
     @org.springframework.beans.factory.annotation.Value("${scm.oem.require-contract-for-order:false}")
@@ -132,7 +144,10 @@ public class ProductionService {
                                  @NotNull @Positive @Qty BigDecimal qty) {
     }
 
-    /** diffNote：和受托厂申报不一致时的原因；mfgDateNote：生产日期早于发料日期时的说明。 */
+    /**
+     * diffNote：和受托厂申报不一致时的原因；mfgDateNote：生产日期早于发料日期时的说明。
+     * moreBatches：分批完工，这张单还有后续批次，这时 used 填这一批用掉的品牌供料，leftovers 留到最后一批再填。
+     */
     public record CompleteReq(@NotNull @Positive @Qty BigDecimal actualQty,
                               LocalDate mfgDate,
                               @Size(max = 60) String extBatchNo,
@@ -144,7 +159,15 @@ public class ProductionService {
                               @Size(max = 300) String receivedNote,
                               @Size(max = 300) String diffNote,
                               @Size(max = 300) String mfgDateNote,
-                              @Valid List<LeftoverReq> leftovers) {
+                              @Valid List<LeftoverReq> leftovers,
+                              Boolean moreBatches,
+                              @Valid List<LeftoverReq> used) {
+        public CompleteReq(BigDecimal actualQty, LocalDate mfgDate, String extBatchNo, Long warehouseId,
+                           boolean oemReleased, String balanceNote, List<ExtMaterialReq> extMaterials,
+                           BigDecimal receivedQty, String receivedNote, String diffNote, String mfgDateNote, List<LeftoverReq> leftovers) {
+            this(actualQty, mfgDate, extBatchNo, warehouseId, oemReleased, balanceNote, extMaterials, receivedQty, receivedNote, diffNote, mfgDateNote, leftovers, null, null);
+        }
+
         public CompleteReq(BigDecimal actualQty, LocalDate mfgDate, String extBatchNo, Long warehouseId,
                            boolean oemReleased, String balanceNote, List<ExtMaterialReq> extMaterials,
                            BigDecimal receivedQty, String receivedNote, String diffNote, String mfgDateNote) {
@@ -163,9 +186,13 @@ public class ProductionService {
         }
     }
 
-    /** 完工时没用完、留在受托厂寄存仓的品牌供料。 */
-    public record LeftoverReq(@NotNull(message = "请选择余料批次") Long batchId,
-                              @NotNull(message = "请填写余料数量") @Positive @Qty BigDecimal qty) {
+    /** 品牌供料的一个批次和数量：完工时没用完、留在受托厂寄存仓的，或者分批完工时这一批用掉的。 */
+    public record LeftoverReq(@NotNull(message = "请选择物料批次") Long batchId,
+                              @NotNull(message = "请填写物料数量") @Positive @Qty BigDecimal qty) {
+    }
+
+    /** 分批完工后不再生产剩下的数量。 */
+    public record FinishReq(@NotBlank(message = "请填写为什么不再生产、差的数量怎么处理") @Size(max = 300) String note) {
     }
 
     public record CancelReq(@NotBlank(message = "请填写取消原因") @Size(max = 300) String reason) {
@@ -229,18 +256,21 @@ public class ProductionService {
     public record ExtLotView(String extBatchNo, BigDecimal qty) {
     }
 
-    /** extBatchNo 是全部代采批号合在一起的文字，extQty 是合计用量，逐个批号在 extLots。 */
+    /**
+     * extBatchNo 是全部代采批号合在一起的文字，extQty 是合计用量，逐个批号在 extLots。
+     * issuedQty 是净发料合计，usedQty 是其中已经用到前面完工批次里的，picks 只列还没核销的。
+     */
     public record RequirementView(Long itemId, String itemCode, String itemName, String unit, SupplyMode supplyMode,
                                   String supplyLabel, BigDecimal requiredQty, BigDecimal issuedQty,
                                   List<PickView> picks, BigDecimal shortQty, String extBatchNo, BigDecimal extQty,
-                                  List<ExtLotView> extLots) {
+                                  List<ExtLotView> extLots, BigDecimal usedQty) {
 
         /** 给受托厂看的：不带品牌方的仓库名称；还没发料的不带批次预览和缺料数量，那是品牌方的库存情况。 */
         public RequirementView forFactory(boolean planned) {
             List<PickView> visible = planned ? List.of() : picks.stream()
                     .map(p -> new PickView(p.batchId(), p.batchNo(), null, null, p.qty(), p.expDate())).toList();
             return new RequirementView(itemId, itemCode, itemName, unit, supplyMode, supplyLabel, requiredQty, issuedQty, visible,
-                    planned ? null : shortQty, extBatchNo, extQty, extLots);
+                    planned ? null : shortQty, extBatchNo, extQty, extLots, usedQty);
         }
     }
 
@@ -253,7 +283,16 @@ public class ProductionService {
                          String oemStageLabel, OemReportStatus oemReportStatus, String oemReportStatusLabel,
                          String cancelReason, String cancelledBy, LocalDateTime cancelledAt,
                          LocalDate issuedOn, String mfgDateNote,
-                         String scrapReason, String scrappedBy, LocalDateTime scrappedAt) {
+                         String scrapReason, String scrappedBy, LocalDateTime scrappedAt,
+                         PoApproval approvalStatus, String approvalStatusLabel, String approvalReason, String approvedBy,
+                         LocalDateTime approvedAt, String approvalNote, int revisionNo, LocalDateTime revisedAt,
+                         com.cosmetic.scm.domain.rules.OemOrderRule.ReplyState replyState, String replyStateLabel, boolean changePending,
+                         List<OutputView> outputs, String finishNote) {
+    }
+
+    /** 一次完工入库的成品批次。 */
+    public record OutputView(Long id, int seqNo, Long batchId, String batchNo, String extBatchNo, LocalDate mfgDate, BigDecimal actualQty,
+                             BigDecimal receivedQty, String receivedNote, BatchStatus batchStatus, String batchStatusLabel, LocalDateTime createdAt) {
     }
 
     /** factoryProblems：生产方现在的问题（不在合格名录、许可证过期、已停止委托），没有的为空。 */
@@ -282,12 +321,10 @@ public class ProductionService {
         return views(orders.findAllByOrderByIdDesc());
     }
 
-    private List<MoView> views(List<MfgOrder> list) {
+    List<MoView> views(List<MfgOrder> list) {
         Map<Long, Item> im = lookup.itemMap();
         Map<Long, Partner> pm = lookup.partnerMap();
-        Map<Long, String> outNos = batches.findAllById(list.stream().map(MfgOrder::getOutBatchId)
-                        .filter(java.util.Objects::nonNull).toList()).stream()
-                .collect(Collectors.toMap(Batch::getId, Batch::getBatchNo));
+        Extra extra = extra(list);
         // 受托厂门户回传的最新进度和申报状态，列表上直接显示
         List<Long> ids = list.stream().map(MfgOrder::getId).toList();
         Map<Long, String> stages = new java.util.HashMap<>();
@@ -302,7 +339,7 @@ public class ProductionService {
                 reportStates.put(r.getMoId(), r.getStatus());
             }
         }
-        return list.stream().map(m -> toView(m, im, pm, outNos, stages.get(m.getId()), reportStates.get(m.getId()))).toList();
+        return list.stream().map(m -> toView(m, im, pm, extra, stages.get(m.getId()), reportStates.get(m.getId()))).toList();
     }
 
     /** 生产单详情。已计划的单据给出 FEFO 发料预览；已发料的给出实际净发料批次及发料/补料/退库记录。 */
@@ -315,7 +352,8 @@ public class ProductionService {
         List<MfgIssue> done = issues.findByMoIdOrderByIdAsc(moId);
         Map<Long, Batch> issuedBatches = batches.findAllById(done.stream().map(MfgIssue::getBatchId).distinct().toList())
                 .stream().collect(Collectors.toMap(Batch::getId, Function.identity()));
-        List<BatchGenealogy> gen = mo.getOutBatchId() == null ? List.of() : genealogy.findByChildBatchId(mo.getOutBatchId());
+        List<Long> outIds = outputs.findByMoIdOrderBySeqNo(moId).stream().map(MoOutput::getBatchId).toList();
+        List<BatchGenealogy> gen = outIds.isEmpty() ? List.of() : genealogy.findByChildBatchIdIn(outIds);
         List<Long> own = ownWarehouseIds();
         Warehouse oemWh = mo.getStatus() == MoStatus.PLANNED ? consignmentWarehouse(mo) : null;
 
@@ -323,6 +361,7 @@ public class ProductionService {
         for (Requirement r : requirements(mo)) {
             List<PickView> picks = new ArrayList<>();
             BigDecimal issued = BigDecimal.ZERO;
+            BigDecimal used = BigDecimal.ZERO;
             BigDecimal shortQty = BigDecimal.ZERO;
             List<ExtLotView> extLots = new ArrayList<>();
             if (r.mode() == SupplyMode.BRAND) {
@@ -341,7 +380,11 @@ public class ProductionService {
                             String key = i.getBatchId() + "-" + i.getWarehouseId();
                             netByKey.merge(key, i.getQty(), BigDecimal::add);
                             sampleByKey.putIfAbsent(key, i);
-                            issued = issued.add(i.getQty());
+                            if (USE.equals(i.getIssueType())) {
+                                used = used.subtract(i.getQty());
+                            } else {
+                                issued = issued.add(i.getQty());
+                            }
                         }
                     }
                     for (Map.Entry<String, BigDecimal> e : netByKey.entrySet()) {
@@ -364,7 +407,7 @@ public class ProductionService {
             reqs.add(new RequirementView(r.item().getId(), r.item().getCode(), r.item().getName(), r.item().getUnit(),
                     r.mode(), r.mode().getLabel(), r.qty(), issued, picks, shortQty,
                     extLots.isEmpty() ? null : extLots.stream().map(ExtLotView::extBatchNo).collect(Collectors.joining("、")),
-                    extLots.isEmpty() ? null : extLots.stream().map(ExtLotView::qty).reduce(BigDecimal.ZERO, BigDecimal::add), extLots));
+                    extLots.isEmpty() ? null : extLots.stream().map(ExtLotView::qty).reduce(BigDecimal.ZERO, BigDecimal::add), extLots, used));
         }
         List<IssueLogView> logs = new ArrayList<>();
         for (MfgIssue i : done) {
@@ -379,14 +422,12 @@ public class ProductionService {
         }
         String oemWhName = mo.getOemWarehouseId() == null ? null
                 : (wm.get(mo.getOemWarehouseId()) == null ? null : wm.get(mo.getOemWarehouseId()).getName());
-        Map<Long, String> outNos = mo.getOutBatchId() == null ? Map.of()
-                : Map.of(mo.getOutBatchId(), inventory.batch(mo.getOutBatchId()).getBatchNo());
         Integer versionNo = mo.getFormulaVersionId() == null ? null
                 : formulaVersions.findById(mo.getFormulaVersionId()).map(FormulaVersion::getVersionNo).orElse(null);
         // 只有没完工的单子才提醒；完工以后看上市放行当时记下的
         List<String> problems = mo.getStatus() == MoStatus.PLANNED || mo.getStatus() == MoStatus.ISSUED
                 ? com.cosmetic.scm.oemsupervision.OemStops.problems(oemChanges, pm.get(mo.getFactoryId()), time.today()) : List.of();
-        return new MoDetail(toView(mo, im, pm, outNos), reqs, versionNo, oemWhName, logs, problems);
+        return new MoDetail(toView(mo, im, pm), reqs, versionNo, oemWhName, logs, problems);
     }
 
     /** 委外寄售料账：各受托厂寄存仓里的原料和包材，分开记在委托单上的和余料（价格字段按 PriceAccess 权限控制）。 */
@@ -438,7 +479,8 @@ public class ProductionService {
         if (moIds == null || moIds.isEmpty()) {
             return List.of();
         }
-        return computeMaterialVariance(orders.findAllById(moIds), true, true);
+        // 分批完工还没结束的，后面的批次还要用料，现在比不出超耗
+        return computeMaterialVariance(orders.findAllById(moIds).stream().filter(m -> m.getStatus() != MoStatus.ISSUED).toList(), true, true);
     }
 
     private List<MaterialVarianceRow> computeMaterialVariance(List<MfgOrder> mos, boolean showPrice, boolean onlyOveruse) {
@@ -451,8 +493,8 @@ public class ProductionService {
         List<Long> moIds = mos.stream().map(MfgOrder::getId).toList();
         Map<String, BigDecimal> netByMoItem = new java.util.HashMap<>();
         for (MfgIssue i : issues.findByMoIdIn(moIds)) {
-            // 寄存仓里报废、丢失的也是用掉的料，算在这张单的耗用里
-            if (LOSS.equals(i.getIssueType())) {
+            // 寄存仓里报废、丢失的也是用掉的料，算在这张单的耗用里；分批核销到前面批次的同样是用掉的
+            if (LOSS.equals(i.getIssueType()) || USE.equals(i.getIssueType())) {
                 continue;
             }
             netByMoItem.merge(i.getMoId() + ":" + i.getItemId(), i.getQty(), BigDecimal::add);
@@ -511,28 +553,63 @@ public class ProductionService {
         if (factory.getKind() != PartnerKind.OEM && factory.getKind() != PartnerKind.OWN_FACTORY) {
             throw new BizException(factory.getName() + " 不是生产方，请选择受托生产企业或自有工厂");
         }
-        requireUsable(factory, today, "下单");
         Item fg = lookup.item(req.fgItemId());
         if (fg.getItemType() != ItemType.FG) {
             throw new BizException(fg.getName() + " 不是成品");
         }
+        String filingNote = requireOrderable(factory, fg, "下生产单");
+        ContractBasis basis = contractBasis(factory, fg, "下委托单");
+        MfgOrder mo = new MfgOrder();
+        mo.setMoNo(docNo.next("MO", today));
+        mo.setMoType(factory.getKind() == PartnerKind.OWN_FACTORY ? MoType.OWN : MoType.OEM);
+        mo.setFactoryId(factory.getId());
+        mo.setFgItemId(fg.getId());
+        mo.setPlannedQty(req.plannedQty());
+        mo.setPlannedDate(req.plannedDate() == null ? today : req.plannedDate());
+        mo.setFormulaVersionId(master.effectiveVersionId(fg.getId()));
+        mo.setStatus(MoStatus.PLANNED);
+        mo.setCreatedBy(currentUser.usernameOrSystem());
+        mo.setCreatedAt(basis.at());
+        boolean approve = mo.getMoType() == MoType.OEM && OemOrderRule.needsApproval(mo.getPlannedQty(), rules.current().getOemApproveQty());
+        if (approve) {
+            mo.setApprovalStatus(PoApproval.PENDING);
+            mo.setApprovalReason(APPROVAL_REASON);
+        }
+        orders.save(mo);
+        audit.log(mo.getMoType() == MoType.OWN ? "新建自产工单" : "新建委托单", mo.getMoNo(),
+                fg.getName() + " × " + plain(req.plannedQty()) + "，" + factory.getName() + basis.note() + filingNote + (approve ? "，" + APPROVAL_REASON + "，待审批" : ""));
+        return toView(mo, lookup.itemMap(), lookup.partnerMap());
+    }
+
+    /** 下单、加量和审批时都核对的前提，action 写进提示里。返回写进审计的备案说明。 */
+    String requireOrderable(Partner factory, Item fg, String action) {
+        LocalDate today = time.today();
+        requireUsable(factory, today, action.equals("下生产单") ? "下单" : action);
         if (master.bomLines(fg.getId()).isEmpty()) {
-            throw new BizException(fg.getName() + " 没有生效配方，不能下生产单。首版配方录入后要质量安全负责人签批才生效");
+            throw new BizException(fg.getName() + " 没有生效配方，不能" + action + "。首版配方录入后要质量安全负责人签批才生效");
         }
         // 特殊化妆品注册后方可生产（化妆品监督管理条例第十七条），没有开关；普通化妆品没备案只在投产准备里提醒
-        com.cosmetic.scm.plm.ProductRegistrations.requireProducible(filings, fg, today, "下生产单");
+        com.cosmetic.scm.plm.ProductRegistrations.requireProducible(filings, fg, today, action);
         // 生产方要在注册备案填报的生产企业里（注册备案资料管理规定第三十八条）：特殊化妆品拦住，普通化妆品上市放行才拦
-        String filingNote = com.cosmetic.scm.plm.FilingFactories.requireProducible(filings, filingFactories, fg, factory, today, "下生产单");
+        String filingNote = com.cosmetic.scm.plm.FilingFactories.requireProducible(filings, filingFactories, fg, factory, today, action);
         // 召回停止生产（检查要点第 24 项）
-        com.cosmetic.scm.recall.RecallStops.requireNone(recalls, fg.getId(), fg.getName(), "下生产单");
+        com.cosmetic.scm.recall.RecallStops.requireNone(recalls, fg.getId(), fg.getName(), action);
         // 评估后停止委托的受托厂（检查要点第 10 项）
-        com.cosmetic.scm.oemsupervision.OemStops.requireNone(oemChanges, factory, "下委托单");
+        com.cosmetic.scm.oemsupervision.OemStops.requireNone(oemChanges, factory, action.equals("下生产单") ? "下委托单" : action);
         // 眼部护肤类、儿童护肤类产品：生产企业的许可项目要标注具备相应生产条件（检查要点委托生产版第 2 项）
         List<String> missingConditions = factory.missingConditionsFor(fg);
         if (!missingConditions.isEmpty()) {
             throw new BizException(com.cosmetic.scm.domain.rules.LicenseScope.message(factory.getName(), fg.getName(), missingConditions,
                     factory.getKind() == PartnerKind.OEM ? "委托生产" : "生产"));
         }
+        return filingNote;
+    }
+
+    private record ContractBasis(String note, LocalDateTime at) {
+    }
+
+    private ContractBasis contractBasis(Partner factory, Item fg, String action) {
+        LocalDate today = time.today();
         // 委托生产合同（检查要点第 8 项）：按下单这一刻核对，默认只在审计和总览里提醒。
         // 先锁住候选合同（共享锁，和终止互斥），锁到以后再取下单时间，按整秒记，和事后读库的判断一致
         String contractNote = "";
@@ -546,28 +623,19 @@ public class ProductionService {
             if (cover.isPresent()) {
                 contractNote = "，依据合同 " + cover.get().contractNo();
             } else if (requireContract) {
-                throw new BizException(factory.getName() + " 没有覆盖 " + fg.getName() + " 的有效委托生产合同，不能下委托单。请先在“委托合同”登记合同并签批");
+                throw new BizException(factory.getName() + " 没有覆盖 " + fg.getName() + " 的有效委托生产合同，不能" + action + "。请先在“委托合同”登记合同并签批");
             } else {
                 contractNote = "，没有有效的委托生产合同";
             }
         } else {
             now = time.now();
         }
-        MfgOrder mo = new MfgOrder();
-        mo.setMoNo(docNo.next("MO", today));
-        mo.setMoType(factory.getKind() == PartnerKind.OWN_FACTORY ? MoType.OWN : MoType.OEM);
-        mo.setFactoryId(factory.getId());
-        mo.setFgItemId(fg.getId());
-        mo.setPlannedQty(req.plannedQty());
-        mo.setPlannedDate(req.plannedDate() == null ? today : req.plannedDate());
-        mo.setFormulaVersionId(master.effectiveVersionId(fg.getId()));
-        mo.setStatus(MoStatus.PLANNED);
-        mo.setCreatedBy(currentUser.usernameOrSystem());
-        mo.setCreatedAt(now);
-        orders.save(mo);
-        audit.log(mo.getMoType() == MoType.OWN ? "新建自产工单" : "新建委托单", mo.getMoNo(),
-                fg.getName() + " × " + plain(req.plannedQty()) + "，" + factory.getName() + contractNote + filingNote);
-        return toView(mo, lookup.itemMap(), lookup.partnerMap(), Map.of());
+        return new ContractBasis(contractNote, now);
+    }
+
+    /** 加量等于又下了一部分单：现在也要有有效的合同，规则和开关同下单。返回写进审计的说明。 */
+    String contractNote(Partner factory, Item fg, String action) {
+        return contractBasis(factory, fg, action).note();
     }
 
     /** 生产方要在合格名录内、许可证没过期：下单和首次发料都核对。 */
@@ -603,6 +671,10 @@ public class ProductionService {
         if (mo.getStatus() != MoStatus.PLANNED) {
             throw new BizException(mo.getMoNo() + " 当前状态为" + mo.getStatus().getLabel() + "，不能发料");
         }
+        if (mo.getApprovalStatus() == PoApproval.PENDING) {
+            throw new BizException(mo.getMoNo() + " 还没有审批，批准后才能发料");
+        }
+        requireNoDispute(mo, "发料");
         com.cosmetic.scm.recall.RecallStops.requireNone(recalls, mo.getFgItemId(), lookup.item(mo.getFgItemId()).getName(), "发料");
         com.cosmetic.scm.oemsupervision.OemStops.requireNone(oemChanges, lookup.partner(mo.getFactoryId()), "发料");
         // 下单以后许可证过期、被移出名录、注册证过期的，同样不能开始生产
@@ -644,7 +716,7 @@ public class ProductionService {
         mes.createRecord(mo);
         String oemNote = (oemWh != null && !detail.isEmpty()) ? "（入 " + oemWh.getName() + "）" : "";
         audit.log("生产发料", mo.getMoNo(), (detail.isEmpty() ? "无品牌供料物料" : String.join("，", detail)) + oemNote + consistencyNote + filingNote);
-        return toView(mo, lookup.itemMap(), lookup.partnerMap(), Map.of());
+        return toView(mo, lookup.itemMap(), lookup.partnerMap());
     }
 
     /** 生产补料（超耗领料）：已发料工单按 FEFO 追加领用品牌供料，自动计入寄售仓与完工谱系。 */
@@ -668,6 +740,48 @@ public class ProductionService {
         String reason = req.reason().trim();
         List<String> detail = ship(mo, req.itemId(), alloc, mo.getOemWarehouseId(), "SUPPLEMENT", reason, time.now());
         audit.log("生产补料", mo.getMoNo(), matched.item().getName() + "：" + String.join("，", detail), reason);
+        return detail(moId);
+    }
+
+    /** 加量以后按新的计划数量补发差的品牌供料。已经净发够的物料不动；和首次发料一样，任何一种不足就整单不发。 */
+    @Transactional
+    public MoDetail topUp(Long moId) {
+        MfgOrder mo = lock(moId);
+        if (mo.getStatus() != MoStatus.ISSUED) {
+            throw new BizException(mo.getMoNo() + " 当前状态为" + mo.getStatus().getLabel() + "，只有已发料的单子才能按新数量补发");
+        }
+        requireNoDispute(mo, "补发");
+        com.cosmetic.scm.recall.RecallStops.requireNone(recalls, mo.getFgItemId(), lookup.item(mo.getFgItemId()).getName(), "补发");
+        com.cosmetic.scm.oemsupervision.OemStops.requireNone(oemChanges, lookup.partner(mo.getFactoryId()), "补发");
+        // 损耗掉的要另外补料，不能当成这里已经发够
+        Map<Long, BigDecimal> sent = new LinkedHashMap<>();
+        issues.findByMoIdOrderByIdAsc(moId).stream().filter(i -> !USE.equals(i.getIssueType()))
+                .forEach(i -> sent.merge(i.getItemId(), i.getQty(), BigDecimal::add));
+        Warehouse oemWh = mo.getOemWarehouseId() == null ? null : lookup.warehouse(mo.getOemWarehouseId());
+        Map<Requirement, Supply> plan = new LinkedHashMap<>();
+        List<String> shortages = new ArrayList<>();
+        for (Requirement r : requirements(mo)) {
+            BigDecimal gap = r.qty().subtract(sent.getOrDefault(r.item().getId(), BigDecimal.ZERO));
+            if (r.mode() != SupplyMode.BRAND || gap.signum() <= 0) {
+                continue;
+            }
+            Supply a = supply(r.item().getId(), gap, ownWarehouseIds(), oemWh, true);
+            if (a.shortQty().signum() > 0) {
+                shortages.add(r.item().getName() + " 缺 " + plain(a.shortQty()) + " " + r.item().getUnit());
+            }
+            plan.put(r, a);
+        }
+        if (plan.isEmpty()) {
+            throw new BizException(mo.getMoNo() + " 的品牌供料已经按现在的计划数量发够，不用补发");
+        }
+        if (!shortages.isEmpty()) {
+            throw new BizException("已放行库存不足，无法补发：" + String.join("；", shortages));
+        }
+        LocalDateTime now = time.now();
+        List<String> detail = new ArrayList<>();
+        String reason = "计划数量改为 " + plain(mo.getPlannedQty());
+        plan.forEach((r, a) -> detail.addAll(ship(mo, r.item().getId(), a, mo.getOemWarehouseId(), "CHANGE", reason, now)));
+        audit.log("按新数量补发", mo.getMoNo(), String.join("，", detail), reason);
         return detail(moId);
     }
 
@@ -734,6 +848,9 @@ public class ProductionService {
         if (mo.getStatus() != MoStatus.PLANNED && mo.getStatus() != MoStatus.ISSUED) {
             throw new BizException(mo.getMoNo() + " 当前为" + mo.getStatus().getLabel() + "，不能取消");
         }
+        if (mo.partlyDone()) {
+            throw new BizException(mo.getMoNo() + " 已经有完工入库的批次，不能取消。不再生产的，走“结束委托单”");
+        }
         String returned = "";
         if (mo.getStatus() == MoStatus.ISSUED) {
             if (mes.started(moId)) {
@@ -786,11 +903,15 @@ public class ProductionService {
         mo.setCancelledAt(time.now());
         orders.save(mo);
         closeFeeChange(mo, "生产单已取消");
+        closeChange(mo, "生产单已取消");
         audit.log("取消生产单", mo.getMoNo(), lookup.item(mo.getFgItemId()).getName() + " × " + plain(mo.getPlannedQty()) + returned, mo.getCancelReason());
-        return toView(mo, lookup.itemMap(), lookup.partnerMap(), Map.of());
+        return toView(mo, lookup.itemMap(), lookup.partnerMap());
     }
 
-    /** 完工入库：生成成品批次（待上市放行），记录批次谱系；委外单同步核销寄存仓寄售料账。 */
+    /**
+     * 完工入库：生成成品批次（待上市放行），记录批次谱系；委外单同步核销寄存仓寄售料账。
+     * 委托单可以分几批完工：还有后续批次的，只核销这一批用掉的料，单子仍是已发料；最后一批核销剩下的全部净发料。
+     */
     @Transactional
     public MoView complete(Long moId, CompleteReq req) {
         MfgOrder mo = lock(moId);
@@ -799,6 +920,12 @@ public class ProductionService {
         }
         LocalDate today = time.today();
         Partner factory = lookup.partner(mo.getFactoryId());
+        boolean more = Boolean.TRUE.equals(req.moreBatches());
+        if (more && mo.getMoType() != MoType.OEM) {
+            throw new BizException("自产工单的批生产记录按整张单填写，不能分批完工；要分批的请分开下单");
+        }
+        requireNoPendingChange(mo);
+        List<MoOutput> before = outputs.findByMoIdOrderBySeqNo(mo.getId());
         List<String> recordGaps = mes.missing(mo.getId());
         if (!recordGaps.isEmpty()) {
             throw new BizException("批生产记录未完成，不能入库：" + String.join("；", recordGaps));
@@ -824,7 +951,8 @@ public class ProductionService {
             throw new BizException(m);
         });
         List<LeftoverReq> leftovers = req.leftovers() == null ? List.of() : req.leftovers();
-        requireLeftovers(mo, leftovers);
+        List<LeftoverReq> used = req.used() == null ? List.of() : req.used();
+        requireBatchMaterials(mo, more, leftovers, used);
         OemReport report = oemReports.findFirstByMoIdAndStatus(mo.getId(), OemReportStatus.SUBMITTED).orElse(null);
         String mfgDateNote = blankToNull(req.mfgDateNote());
         if (mfgDateNote == null && report != null && mfg.equals(report.getMfgDate())) {
@@ -839,9 +967,9 @@ public class ProductionService {
             diffs = ReportDiff.between(new ReportDiff.Facts(report.getActualQty(), report.getMfgDate(), report.getExtBatchNo(),
                             oemReportMaterials.findByReportIdIn(List.of(report.getId())).stream()
                                     .map(m -> new ExtLots.Lot(m.getItemId(), m.getExtBatchNo(), m.getQty())).toList(),
-                            byBatchNo(oemReportLeftovers.findByReportIdIn(List.of(report.getId())).stream()
-                                    .map(l -> new LeftoverReq(l.getBatchId(), l.getQty())).toList())),
-                    new ReportDiff.Facts(req.actualQty(), mfg, req.extBatchNo(), extLots, byBatchNo(leftovers)),
+                            reported(report, com.cosmetic.scm.oemportal.OemReportLeftover.LEFT), report.isMoreBatches(),
+                            reported(report, com.cosmetic.scm.oemportal.OemReportLeftover.USED)),
+                    new ReportDiff.Facts(req.actualQty(), mfg, req.extBatchNo(), extLots, byBatchNo(leftovers), more, byBatchNo(used)),
                     reqs.stream().collect(Collectors.toMap(r -> r.item().getId(), r -> r.item().getName(), (a, b) -> a)));
             if (!diffs.isEmpty() && diffNote == null) {
                 throw new BizException("登记内容和受托厂申报不一致：" + String.join("；", diffs) + "。请核对，确实要按现在的登记入库的，写明原因");
@@ -859,22 +987,22 @@ public class ProductionService {
             throw new BizException("入库数量与实际产量不一致，请填写差额去向（例如受托厂留样 6）");
         }
 
-        BigDecimal ratio = req.actualQty().divide(mo.getPlannedQty(), 4, RoundingMode.HALF_UP);
-        boolean outOfRange = ratio.compareTo(YIELD_MIN) < 0 || ratio.compareTo(YIELD_MAX) > 0;
-        if (outOfRange && (req.balanceNote() == null || req.balanceNote().isBlank())) {
-            throw new BizException("实际产量为计划的 " + ratio.movePointRight(2).stripTrailingZeros().toPlainString()
-                    + "%，超出 95%–102% 的限度，请填写物料平衡说明");
-        }
+        BigDecimal total = before.stream().map(MoOutput::getActualQty).reduce(req.actualQty(), BigDecimal::add);
+        String balanceNote = blankToNull(req.balanceNote());
+        yieldProblem(total, mo.getPlannedQty(), more, before.isEmpty()).filter(p -> balanceNote == null).ifPresent(p -> {
+            throw new BizException(p);
+        });
 
         // 没用完的先从这张单上减掉，留在寄存仓；下面的理论用量核对、核销和谱系都按减掉以后的净发料算
         for (LeftoverReq l : leftovers) {
             keepAtFactory(mo, inventory.batch(l.batchId()), l.qty(), "完工余料", null);
         }
-        Map<Long, List<MfgIssue>> byBatch = issues.findByMoIdOrderByIdAsc(mo.getId()).stream()
-                .collect(Collectors.groupingBy(MfgIssue::getBatchId, LinkedHashMap::new, Collectors.toList()));
-        List<String> shortUse = requireMaterialUsed(reqs, byBatch, req.actualQty());
-        if (!shortUse.isEmpty() && (req.balanceNote() == null || req.balanceNote().isBlank())) {
-            throw new BizException("净发料少于理论用量的 95%：" + String.join("；", shortUse) + "。漏登的先补料，确实少用的填写物料平衡说明");
+        List<MfgIssue> rows = issues.findByMoIdOrderByIdAsc(mo.getId());
+        Map<Long, Used> byBatch = more ? usedNow(rows, used) : usedUp(rows);
+        List<String> shortUse = requireMaterialUsed(reqs, byBatch.values(), req.actualQty(), more);
+        if (!shortUse.isEmpty() && balanceNote == null) {
+            throw new BizException((more ? "这一批的用料" : "净发料") + "少于理论用量的 95%：" + String.join("；", shortUse)
+                    + (more ? "。请核对用料数量，确实少用的填写物料平衡说明" : "。漏登的先补料，确实少用的填写物料平衡说明"));
         }
 
         Item fg = lookup.item(mo.getFgItemId());
@@ -888,19 +1016,22 @@ public class ProductionService {
         batches.save(out);
         inventory.change(out, wh.getId(), received, TxnType.PRODUCE, mo.getMoNo());
 
-        for (Map.Entry<Long, List<MfgIssue>> e : byBatch.entrySet()) {
-            BigDecimal netQty = e.getValue().stream().map(MfgIssue::getQty).reduce(BigDecimal.ZERO, BigDecimal::add);
-            if (netQty.signum() <= 0) {
+        int seq = before.size() + 1;
+        for (Used u : byBatch.values()) {
+            if (u.qty().signum() <= 0) {
                 continue;
             }
             if (mo.getOemWarehouseId() != null) {
-                takeFromConsignment(mo, inventory.batch(e.getKey()), netQty, TxnType.ISSUE);
+                takeFromConsignment(mo, inventory.batch(u.batchId()), u.qty(), TxnType.ISSUE);
+            }
+            if (more) {
+                takeOffOrder(mo, left(mo).stream().filter(l -> l.row().getBatchId().equals(u.batchId())).toList(), u.qty(), USE, "第 " + seq + " 批 " + batchNo);
             }
             BatchGenealogy g = new BatchGenealogy();
             g.setChildBatchId(out.getId());
-            g.setParentBatchId(e.getKey());
-            g.setItemId(e.getValue().get(0).getItemId());
-            g.setQty(netQty);
+            g.setParentBatchId(u.batchId());
+            g.setItemId(u.itemId());
+            g.setQty(u.qty());
             g.setSupplyMode(SupplyMode.BRAND);
             genealogy.save(g);
         }
@@ -915,21 +1046,37 @@ public class ProductionService {
             genealogy.save(g);
         }
 
-        mo.setStatus(MoStatus.COMPLETED);
+        MoOutput o = new MoOutput();
+        o.setMoId(mo.getId());
+        o.setSeqNo(seq);
+        o.setBatchId(out.getId());
+        o.setActualQty(req.actualQty());
+        o.setReceivedQty(received);
+        o.setReceivedNote(receivedNote);
+        o.setMfgDateNote(mfgDateNote);
+        o.setCreatedBy(currentUser.usernameOrSystem());
+        o.setCreatedAt(time.now());
+        outputs.save(o);
+
+        // 单子上记各批合计，逐批的在 mo_output
         mo.setOutBatchId(out.getId());
-        mo.setActualQty(req.actualQty());
-        mo.setReceivedQty(received);
+        mo.setActualQty(total);
+        mo.setReceivedQty(before.stream().map(MoOutput::getReceivedQty).reduce(received, BigDecimal::add));
         mo.setReceivedNote(receivedNote);
         mo.setMfgDateNote(mfgDateNote);
-        mo.setCompletedAt(time.now());
+        if (!more) {
+            mo.setStatus(MoStatus.COMPLETED);
+            mo.setCompletedAt(o.getCreatedAt());
+        }
         orders.save(mo);
-        // 生产过程中的偏差此时才有批次可挂：重大偏差没关闭，这批不能上市放行
-        deviations.findByMoId(mo.getId()).forEach(d -> {
+        // 生产过程中的偏差此时才有批次可挂：重大偏差没关闭，这批不能上市放行。已经挂到前面批次的不改，放行时按整张单核对
+        deviations.findByMoId(mo.getId()).stream().filter(d -> d.getBatchId() == null).forEach(d -> {
             d.setBatchId(out.getId());
             deviations.save(d);
         });
         if (report != null) {
             report.setStatus(OemReportStatus.ACCEPTED);
+            report.setBatchId(out.getId());
             report.setReviewedBy(currentUser.usernameOrSystem());
             report.setReviewedAt(time.now());
             if (!diffs.isEmpty()) {
@@ -941,17 +1088,55 @@ public class ProductionService {
             oemReports.save(report);
         }
         List<String> problems = com.cosmetic.scm.oemsupervision.OemStops.problems(oemChanges, factory, today);
-        audit.log("完工入库", batchNo, mo.getMoNo() + "，实际产量 " + plain(req.actualQty()) + "（计划 " + plain(mo.getPlannedQty())
-                + "），入库数量 " + plain(received) + "，入 " + wh.getName()
+        audit.log("完工入库", batchNo, mo.getMoNo() + (more || seq > 1 ? "，第 " + seq + " 批" + (more ? "（还有后续批次）" : "（最后一批）") : "")
+                + "，实际产量 " + plain(req.actualQty()) + "（计划 " + plain(mo.getPlannedQty()) + (seq > 1 ? "，累计 " + plain(total) : "") + "），入库数量 " + plain(received) + "，入 " + wh.getName()
                 + "，差额去向 " + (receivedNote == null ? "无" : receivedNote)
                 + (mfgDateNote == null ? "" : "，生产日期 " + mfg + " 早于发料日期（" + mfgDateNote + "）")
                 + (leftovers.isEmpty() ? "" : "，余料留在受托厂 " + byBatchNo(leftovers).entrySet().stream()
                         .map(e -> e.getKey() + "×" + plain(e.getValue())).collect(Collectors.joining("、")))
-                + unsignedNote(byBatch.values().stream().flatMap(List::stream).toList())
+                + unsignedNote(rows)
                 + reportNote + (shortUse.isEmpty() ? "" : "，净发料偏少：" + String.join("；", shortUse))
                 + (problems.isEmpty() ? "" : "，生产方提醒：" + String.join("；", problems)),
-                outOfRange || !shortUse.isEmpty() ? "物料平衡说明：" + req.balanceNote().trim() : null);
-        return toView(mo, lookup.itemMap(), lookup.partnerMap(), Map.of(out.getId(), batchNo));
+                balanceNote == null ? null : "物料平衡说明：" + balanceNote);
+        return toView(mo, lookup.itemMap(), lookup.partnerMap());
+    }
+
+    /**
+     * 结束委托单：分批完工后剩下的不做了。没用完的料要说清去向，有寄存仓的全部记成留厂余料，没有寄存仓的要先退库；
+     * 已经用掉、报损的先登记损耗。差的产量写进说明。
+     */
+    @Transactional
+    public MoDetail finish(Long moId, FinishReq req) {
+        MfgOrder mo = lock(moId);
+        if (!mo.partlyDone()) {
+            throw new BizException(mo.getMoNo() + (mo.getStatus() == MoStatus.ISSUED ? " 还没有完工入库的批次，整批没做成的走“整批报废”，没开工的可以取消"
+                    : " 当前状态为" + mo.getStatus().getLabel() + "，不用再结束"));
+        }
+        if (oemReports.findFirstByMoIdAndStatus(moId, OemReportStatus.SUBMITTED).isPresent()) {
+            throw new BizException("受托厂又申报了一批完工，请先登记入库或退回申报，再结束委托单");
+        }
+        requireReceiptsSettled(mo, "结束");
+        requireNoPendingChange(mo);
+        List<String> kept = new ArrayList<>();
+        List<Left> left = left(mo);
+        if (!left.isEmpty() && mo.getOemWarehouseId() == null) {
+            throw new BizException(mo.getMoNo() + " 还有没核销的料：" + left.stream().map(l -> inventory.batch(l.row().getBatchId()).getBatchNo() + "×" + plain(l.qty()))
+                    .collect(Collectors.joining("、")) + "。这家受托厂没有寄存仓，请先做“余料退库”，再结束委托单");
+        }
+        Map<Long, BigDecimal> rest = left.stream().collect(Collectors.toMap(l -> l.row().getBatchId(), Left::qty, BigDecimal::add, LinkedHashMap::new));
+        String note = req.note().trim();
+        rest.forEach((batchId, qty) -> {
+            Batch b = inventory.batch(batchId);
+            keepAtFactory(mo, b, qty, "委托单提前结束", null);
+            kept.add(b.getBatchNo() + "×" + plain(qty));
+        });
+        mo.setStatus(MoStatus.COMPLETED);
+        mo.setCompletedAt(time.now());
+        mo.setFinishNote(note);
+        orders.save(mo);
+        audit.log("结束委托单", mo.getMoNo(), "计划 " + plain(mo.getPlannedQty()) + "，累计完工 " + plain(mo.getActualQty()) + "，剩下的不再生产"
+                + (kept.isEmpty() ? "" : "，余料留在受托厂 " + String.join("、", kept)), note);
+        return detail(moId);
     }
 
     // ---------- 内部 ----------
@@ -1071,35 +1256,52 @@ public class ProductionService {
                 && (warehouseId == null || l.row().getWarehouseId().equals(warehouseId))).toList(), qty, KEEP, reason);
     }
 
-    /** 余料要是这张单发过的批次，数量不超过净发料量。受托厂申报和品牌方完工登记共用。 */
-    private void requireLeftovers(MfgOrder mo, List<LeftoverReq> leftovers) {
+    /** 分批完工填这一批用掉的，最后一批填留厂余料，两样不能混着填。受托厂申报和品牌方完工登记共用。 */
+    private void requireBatchMaterials(MfgOrder mo, boolean more, List<LeftoverReq> leftovers, List<LeftoverReq> used) {
+        if (more && !leftovers.isEmpty()) {
+            throw new BizException("还有后续批次时不登记余料，剩下的料留给后面的批次；最后一批完工时再填余料");
+        }
+        if (!more && !used.isEmpty()) {
+            throw new BizException("最后一批按剩下的净发料核销，不用填这一批用了多少；没用完的填留厂余料");
+        }
+        if (!leftovers.isEmpty() && mo.getOemWarehouseId() == null) {
+            throw new BizException(mo.getMoNo() + " 的料没有进受托厂寄存仓，不能登记留厂余料；没用完的走“余料退库”");
+        }
+        requireOnOrder(mo, leftovers, "余料");
+        requireOnOrder(mo, used, "用料");
+    }
+
+    /** 要是这张单发过的批次，数量不超过还没核销的净发料。 */
+    private void requireOnOrder(MfgOrder mo, List<LeftoverReq> leftovers, String what) {
         if (leftovers.isEmpty()) {
             return;
-        }
-        if (mo.getOemWarehouseId() == null) {
-            throw new BizException(mo.getMoNo() + " 的料没有进受托厂寄存仓，不能登记留厂余料；没用完的走“余料退库”");
         }
         Map<Long, BigDecimal> net = left(mo).stream().collect(Collectors.toMap(l -> l.row().getBatchId(), Left::qty, BigDecimal::add));
         java.util.Set<Long> seen = new java.util.HashSet<>();
         for (LeftoverReq l : leftovers) {
             BigDecimal max = net.get(l.batchId());
             if (max == null) {
-                throw new BizException("余料里有批次不是 " + mo.getMoNo() + " 发的料，请刷新后重新选择");
+                throw new BizException(what + "里有批次不是 " + mo.getMoNo() + " 发的料，请刷新后重新选择");
             }
             String no = inventory.batch(l.batchId()).getBatchNo();
             if (!seen.add(l.batchId())) {
-                throw new BizException("余料里批次 " + no + " 重复，请合并成一行");
+                throw new BizException(what + "里批次 " + no + " 重复，请合并成一行");
             }
             if (l.qty().compareTo(max) > 0) {
-                throw new BizException("批次 " + no + " 只发了 " + plain(max) + "，余料不能超过它");
+                throw new BizException("批次 " + no + (mo.partlyDone() ? " 只剩 " : " 只发了 ") + plain(max) + "，" + what + "不能超过它");
             }
         }
     }
 
     /** 代工厂门户申报完工时用。 */
     @Transactional(readOnly = true)
-    public void requireLeftovers(Long moId, List<LeftoverReq> leftovers) {
-        requireLeftovers(require(moId), leftovers);
+    public void requireBatchMaterials(Long moId, boolean more, List<LeftoverReq> leftovers, List<LeftoverReq> used) {
+        requireBatchMaterials(require(moId), more, leftovers, used);
+    }
+
+    private Map<String, BigDecimal> reported(OemReport report, String kind) {
+        return byBatchNo(oemReportLeftovers.findByReportIdIn(List.of(report.getId())).stream().filter(l -> kind.equals(l.getKind()))
+                .map(l -> new LeftoverReq(l.getBatchId(), l.getQty())).toList());
     }
 
     private Map<String, BigDecimal> byBatchNo(List<LeftoverReq> leftovers) {
@@ -1147,7 +1349,8 @@ public class ProductionService {
      * 返回写进审计的说明。
      */
     private String requireReportAgain(MfgOrder mo, Partner factory) {
-        boolean returned = oemReports.findFirstByMoIdAndStatus(mo.getId(), OemReportStatus.RETURNED).isPresent();
+        boolean returned = oemReports.findFirstByMoIdOrderByIdDesc(mo.getId())
+                .filter(r -> r.getStatus() == OemReportStatus.RETURNED).isPresent();
         if (!returned) {
             return "";
         }
@@ -1157,13 +1360,33 @@ public class ProductionService {
         return "，受托厂的申报已退回，门户账号没有启用，按线下资料登记";
     }
 
+    /** 一批成品用掉的一个品牌供料批次。 */
+    private record Used(Long batchId, Long itemId, BigDecimal qty) {
+    }
+
+    /** 最后一批：没退库、没报损、没留厂、前面批次没用掉的，全部算这一批用的。 */
+    private static Map<Long, Used> usedUp(List<MfgIssue> rows) {
+        Map<Long, Used> out = new LinkedHashMap<>();
+        rows.forEach(i -> out.merge(i.getBatchId(), new Used(i.getBatchId(), i.getItemId(), i.getQty()),
+                (a, b) -> new Used(a.batchId(), a.itemId(), a.qty().add(b.qty()))));
+        return out;
+    }
+
+    /** 还有后续批次：按登记的用量。发过、这一批没填的物料按 0 列出来，下面会提示。 */
+    private static Map<Long, Used> usedNow(List<MfgIssue> rows, List<LeftoverReq> used) {
+        Map<Long, Used> out = new LinkedHashMap<>();
+        Map<Long, BigDecimal> qty = used.stream().collect(Collectors.toMap(LeftoverReq::batchId, LeftoverReq::qty));
+        rows.forEach(i -> out.putIfAbsent(i.getBatchId(), new Used(i.getBatchId(), i.getItemId(), qty.getOrDefault(i.getBatchId(), BigDecimal.ZERO))));
+        return out;
+    }
+
     /**
      * 发过料的品牌供料不能全部退掉还照样完工，否则成品的谱系里没有这种物料。
-     * 返回净发料少于理论用量 95% 的物料，要写物料平衡说明。只看有发料明细的物料：早期的单子按当前配方读用量，可能对不上。
+     * 返回用量少于理论用量 95% 的物料，要写物料平衡说明。只看有发料明细的物料：早期的单子按当前配方读用量，可能对不上。
      */
-    private static List<String> requireMaterialUsed(List<Requirement> reqs, Map<Long, List<MfgIssue>> byBatch, BigDecimal actualQty) {
+    private static List<String> requireMaterialUsed(List<Requirement> reqs, java.util.Collection<Used> used, BigDecimal actualQty, boolean more) {
         Map<Long, BigDecimal> net = new LinkedHashMap<>();
-        byBatch.values().forEach(l -> l.forEach(i -> net.merge(i.getItemId(), i.getQty(), BigDecimal::add)));
+        used.forEach(u -> net.merge(u.itemId(), u.qty(), BigDecimal::add));
         List<String> none = new ArrayList<>();
         List<String> few = new ArrayList<>();
         for (Requirement r : reqs) {
@@ -1175,13 +1398,32 @@ public class ProductionService {
             if (n.signum() <= 0) {
                 none.add(r.item().getName());
             } else if (n.compareTo(need.multiply(YIELD_MIN)) < 0) {
-                few.add(r.item().getName() + " 净发料 " + plain(n) + "，理论用量 " + plain(need.setScale(4, RoundingMode.HALF_UP)) + " " + r.item().getUnit());
+                few.add(r.item().getName() + (more ? " 用料 " : " 净发料 ") + plain(n) + "，理论用量 " + plain(need.setScale(4, RoundingMode.HALF_UP)) + " " + r.item().getUnit());
             }
         }
+        if (!none.isEmpty() && more) {
+            throw new BizException("请填写这一批用了多少：" + String.join("、", none) + "。分批完工时每种品牌供料都要登记，否则追溯不到这一批");
+        }
         if (!none.isEmpty()) {
-            throw new BizException(String.join("、", none) + " 已全部退库或报损，没有料可以核销，不能完工。实际用了料的先补料；整批没做成的走“整批报废”");
+            throw new BizException(String.join("、", none) + " 已全部退库、报损或用在前面的批次，没有料可以核销，不能完工。实际用了料的先补料；整批没做成的走“整批报废”");
         }
         return few;
+    }
+
+    /** 累计产量超出计划 95%–102% 的说明。还有后续批次的只看有没有超出上限。 */
+    public static Optional<String> yieldProblem(BigDecimal total, BigDecimal planned, boolean more, boolean single) {
+        BigDecimal ratio = total.divide(planned, 4, RoundingMode.HALF_UP);
+        if ((more || ratio.compareTo(YIELD_MIN) >= 0) && ratio.compareTo(YIELD_MAX) <= 0) {
+            return Optional.empty();
+        }
+        return Optional.of((single ? "实际产量" : "各批合计的实际产量") + "为计划的 " + ratio.movePointRight(2).stripTrailingZeros().toPlainString()
+                + "%，超出 95%–102% 的限度，请填写物料平衡说明");
+    }
+
+    private void requireNoPendingChange(MfgOrder mo) {
+        if (changes.existsByMoIdAndStatus(mo.getId(), com.cosmetic.scm.domain.PoChangeStatus.PENDING)) {
+            throw new BizException(mo.getMoNo() + " 有待审批的变更，请先审批或撤回");
+        }
     }
 
     /** 从受托厂寄存仓扣这张单的料。以前在库存作业里报废、盘亏过的，账面会不够，要先记到单子上。 */
@@ -1203,6 +1445,25 @@ public class ProductionService {
             c.setDecisionNote(note);
             feeChanges.save(c);
         });
+    }
+
+    /** 等审批的变更同样一起退回。 */
+    void closeChange(MfgOrder mo, String note) {
+        changes.findByMoIdAndStatus(mo.getId(), com.cosmetic.scm.domain.PoChangeStatus.PENDING).forEach(c -> {
+            c.setStatus(com.cosmetic.scm.domain.PoChangeStatus.REJECTED);
+            c.setDecidedBy(currentUser.usernameOrSystem());
+            c.setDecidedAt(time.now());
+            c.setDecisionNote(note);
+            changes.save(c);
+        });
+    }
+
+    /** 受托厂对现在这一版提了异议、还没处理的，先别把料发过去。 */
+    private void requireNoDispute(MfgOrder mo, String action) {
+        MoFactoryReply last = factoryReplies.findFirstByMoIdOrderByIdDesc(mo.getId()).orElse(null);
+        if (mo.getMoType() == MoType.OEM && MoFactoryReply.state(mo, last) == OemOrderRule.ReplyState.DISPUTED) {
+            throw new BizException("受托厂对 " + mo.getMoNo() + " 提出了异议：" + last.getNote() + "。请先变更委托单或答复异议，再" + action);
+        }
     }
 
     private List<Requirement> requirements(MfgOrder mo) {
@@ -1230,26 +1491,50 @@ public class ProductionService {
         return orders.findById(id).orElseThrow(() -> BizException.notFound("生产单"));
     }
 
-    private MoView toView(MfgOrder m, Map<Long, Item> im, Map<Long, Partner> pm, Map<Long, String> outNos) {
-        return toView(m, im, pm, outNos, null, null);
+    /** 列表和明细都要的附加数据，一次查好：各批成品、受托厂的回复、有没有待审批的变更。 */
+    private record Extra(Map<Long, List<MoOutput>> outputs, Map<Long, Batch> batches, Map<Long, MoFactoryReply> replies, java.util.Set<Long> changing) {
     }
 
-    private MoView toView(MfgOrder m, Map<Long, Item> im, Map<Long, Partner> pm, Map<Long, String> outNos,
+    private Extra extra(List<MfgOrder> list) {
+        List<Long> ids = list.stream().map(MfgOrder::getId).toList();
+        Map<Long, List<MoOutput>> outs = outputs.byOrder(list.stream().filter(m -> m.getOutBatchId() != null).map(MfgOrder::getId).toList());
+        Map<Long, Batch> bm = outs.isEmpty() ? Map.of() : batches.findAllById(outs.values().stream().flatMap(List::stream).map(MoOutput::getBatchId).toList()).stream()
+                .collect(Collectors.toMap(Batch::getId, Function.identity()));
+        return new Extra(outs, bm, factoryReplies.latest(ids), changes.findByStatusOrderById(com.cosmetic.scm.domain.PoChangeStatus.PENDING).stream()
+                .map(MoChange::getMoId).collect(Collectors.toSet()));
+    }
+
+    private MoView toView(MfgOrder m, Map<Long, Item> im, Map<Long, Partner> pm) {
+        return toView(m, im, pm, extra(List.of(m)), null, null);
+    }
+
+    private MoView toView(MfgOrder m, Map<Long, Item> im, Map<Long, Partner> pm, Extra extra,
                           String oemStage, OemReportStatus oemReport) {
         Item fg = im.get(m.getFgItemId());
         Partner f = pm.get(m.getFactoryId());
         boolean showPrice = com.cosmetic.scm.security.PriceAccess.allowed();
-        BigDecimal yieldPct = m.getActualQty() == null ? null
+        BigDecimal yieldPct = m.getActualQty() == null || m.partlyDone() ? null
                 : m.getActualQty().multiply(BigDecimal.valueOf(100)).divide(m.getPlannedQty(), 1, RoundingMode.HALF_UP);
+        List<OutputView> outs = extra.outputs().getOrDefault(m.getId(), List.of()).stream().map(o -> {
+            Batch b = extra.batches().get(o.getBatchId());
+            return new OutputView(o.getId(), o.getSeqNo(), b.getId(), b.getBatchNo(), b.getExtBatchNo(), b.getMfgDate(), o.getActualQty(), o.getReceivedQty(),
+                    o.getReceivedNote(), b.getStatus(), b.getStatus().getLabel(), o.getCreatedAt());
+        }).toList();
+        // 取消的、整批报废的不用再接单；已经完工的看以前的记录
+        OemOrderRule.ReplyState reply = m.getMoType() != MoType.OEM || (m.getStatus() != MoStatus.PLANNED && m.getStatus() != MoStatus.ISSUED) || !m.visibleToFactory() ? null
+                : MoFactoryReply.state(m, extra.replies().get(m.getId()));
         return new MoView(m.getId(), m.getMoNo(), m.getMoType(), m.getMoType().getLabel(), m.getFactoryId(),
                 f == null ? null : f.getName(), m.getFgItemId(), fg.getCode(), fg.getName(), m.getPlannedQty(),
                 m.getPlannedDate(), m.getStatus(), m.getStatus().getLabel(),
-                m.getOutBatchId() == null ? null : outNos.get(m.getOutBatchId()), m.getActualQty(), m.getReceivedQty(), m.getReceivedNote(), yieldPct,
+                outs.isEmpty() ? null : outs.stream().map(OutputView::batchNo).collect(Collectors.joining("、")),
+                m.getActualQty(), m.getReceivedQty(), m.getReceivedNote(), yieldPct,
                 showPrice ? m.getProcessingUnitFee() : null, showPrice ? m.getProcessingTaxRate() : null,
                 m.getCreatedBy(), m.getCreatedAt(), oemStage, oemReport, oemReport == null ? null : oemReport.getLabel(),
                 m.getCancelReason(), m.getCancelledBy(), m.getCancelledAt(),
                 m.getIssuedAt() == null ? null : m.getIssuedAt().toLocalDate(), m.getMfgDateNote(),
-                m.getScrapReason(), m.getScrappedBy(), m.getScrappedAt());
+                m.getScrapReason(), m.getScrappedBy(), m.getScrappedAt(),
+                m.getApprovalStatus(), m.getApprovalStatus().getLabel(), m.getApprovalReason(), m.getApprovedBy(), m.getApprovedAt(), m.getApprovalNote(),
+                m.getRevisionNo(), m.getRevisedAt(), reply, reply == null ? null : reply.getLabel(), extra.changing().contains(m.getId()), outs, m.getFinishNote());
     }
 
     private static String issueTypeLabel(String type) {
@@ -1258,6 +1543,8 @@ public class ProductionService {
             case "RETURN" -> "余料退库";
             case LOSS -> "寄存仓损耗";
             case KEEP -> "余料留厂";
+            case USE -> "分批核销";
+            case "CHANGE" -> "加量补发";
             default -> "首次发料";
         };
     }
