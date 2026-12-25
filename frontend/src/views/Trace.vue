@@ -102,6 +102,7 @@
             <div class="mono">{{ t.source.no }}</div>
             <div class="small">{{ t.source.partnerName }} · 来料批号 {{ t.source.extBatchNo || '—' }}</div>
             <div v-if="t.source.makerName" class="small">生产企业 {{ t.source.makerName }}</div>
+            <div v-if="t.source.replaces" class="small">{{ t.source.replaces }}</div>
           </div>
           <template v-else>
             <div class="node">

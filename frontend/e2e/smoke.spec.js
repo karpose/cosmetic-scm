@@ -1786,6 +1786,111 @@ test('退货给供应商：质量签批扣库存，登记物流后供应商签�
   await expect(row.getByRole('button', { name: '改物流' })).toHaveCount(0)
 })
 
+test('供应商换货：退供选换货，供应商回复日期，仓库收货后可以不再换货', async ({ page }) => {
+  test.setTimeout(240_000)
+  const daysLater = (n) => new Date(Date.now() + n * 86400000).toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })
+  const axe = async (el) => {
+    await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+    return el.evaluate(async (e) => (await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((v) => `${v.id}：${v.nodes[0].target[0]}`))
+  }
+  await login(page, 'purchase1')
+  const hc = (await api(page, '/partners')).find((p) => p.code === 'SUP-HC').id
+  const item = (await api(page, '/items')).find((i) => i.code === 'RM-GLY-002').id
+  const wh = (await api(page, '/warehouses')).find((w) => w.code === 'WH-MAIN').id
+  const batchNo = await page.evaluate(async ([hc, item, wh]) => {
+    const h = { Authorization: `Bearer ${localStorage.getItem('scm_token')}`, 'Content-Type': 'application/json' }
+    const po = await (await fetch('/api/purchase-orders', { method: 'POST', headers: h, body: JSON.stringify({ supplierId: hc, lines: [{ itemId: item, qty: 9 }] }) })).json()
+    const res = await (await fetch(`/api/purchase-orders/${po.id}/receipts`, { method: 'POST', headers: h, body: JSON.stringify({ lines: [{ poLineId: po.lines[0].id, qty: 9, extBatchNo: 'HC-RP-BAD', warehouseId: wh }] }) })).json()
+    return res.batchNos[0]
+  }, [hc, item, wh])
+
+  await page.goto('/supplier-returns')
+  await page.getByRole('button', { name: '发起退供' }).click()
+  const d = dialog(page, '发起退供')
+  await d.locator('.el-select:has(#rs-supplier)').click()
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: '华澄' }).click()
+  await expect(page.locator('.el-select-dropdown__item:visible')).toHaveCount(0)
+  await d.locator('.el-select:has(#rs-batch)').click()
+  await page.locator('.el-select-dropdown__item:visible').filter({ hasText: batchNo }).click()
+  await d.locator('#rs-qty').fill('6')
+  await d.locator('.el-radio').filter({ hasText: '让供应商换货' }).click()
+  await d.locator('#rs-reason').fill('桶盖破损')
+  // 没填期望日期不能提交
+  await d.getByRole('button', { name: '提交质量签批' }).click()
+  await toast(page, '期望换货什么时候到')
+  await d.locator('#rs-replace-on').fill(daysLater(7))
+  await d.locator('#rs-replace-on').press('Enter')
+  await d.getByRole('button', { name: '提交质量签批' }).click()
+  await toast(page, '等质量签批')
+  const row = page.locator('.el-table__row').filter({ hasText: batchNo })
+  await expect(row).toContainText('换货，期望')
+  const returnNo = await row.getByText(/^RS-\d/).innerText()
+
+  await login(page, 'qa1')
+  await page.goto(`/supplier-returns?no=${returnNo}`)
+  await row.getByRole('button', { name: '签批' }).click()
+  const ap = dialog(page, '签批退供')
+  await expect(ap).toContainText('换货')
+  await ap.locator('#rs-password').fill(DEMO)
+  await ap.getByRole('button', { name: '签批并扣库存' }).click()
+  await toast(page, '库存已扣减')
+
+  // 供应商回复日期和物流
+  await login(page, 'sup1')
+  await page.getByRole('tab', { name: /退货.*待回复换货/ }).click()
+  const card = page.locator('.return-card').filter({ hasText: returnNo })
+  await expect(card).toContainText('请换货 6 kg')
+  await card.getByRole('button', { name: '回复换货日期' }).click()
+  const rep = dialog(page, `换货：${returnNo}`)
+  await rep.locator('#rr-promised').fill(daysLater(3))
+  await rep.locator('#rr-promised').press('Enter')
+  await rep.locator('#rr-shipped').fill(daysLater(0))
+  await rep.locator('#rr-shipped').press('Enter')
+  await rep.locator('#rr-carrier').fill('快递')
+  await rep.locator('#rr-tracking').fill('WAY-RP-E2E')
+  await rep.getByRole('button', { name: '回复品牌方' }).click()
+  await toast(page, '换货安排已回复')
+  await expect(card).toContainText('WAY-RP-E2E')
+
+  // 从总览进换货跟踪，先收一部分
+  await login(page, 'purchase1')
+  const todo = page.locator('li').filter({ hasText: '换货已发出，待收货' }).filter({ hasText: returnNo })
+  await todo.getByRole('button', { name: '去处理' }).click()
+  await expect(page).toHaveURL(/supplier-returns\?tab=replacements$/)
+  const waiting = page.locator('.el-table__row').filter({ hasText: returnNo })
+  await expect(waiting).toContainText('WAY-RP-E2E')
+  // 有门户账号的不能代登记
+  await expect(waiting.getByRole('button', { name: '登记回复' })).toHaveCount(0)
+  await waiting.getByRole('button', { name: '收货' }).click()
+  const rv = dialog(page, `换货收货：${returnNo}`)
+  await expect(rv.locator('#rp-qty')).toHaveValue('6.0000')
+  await rv.locator('#rp-qty').fill('4')
+  await rv.locator('#rp-ext').fill('HC-RP-BAD')
+  await expect(rv).toContainText('和退回的那批批号相同')
+  await rv.locator('#rp-ext').fill('HC-RP-NEW')
+  expect(await axe(rv)).toEqual([])
+  await rv.getByRole('button', { name: '确认收货' }).click()
+  await toast(page, '换货已收')
+  await expect(waiting).toContainText('已换回 4')
+
+  // 剩下的不换了
+  await waiting.getByRole('button', { name: '不再换货' }).click()
+  const box = page.locator('.el-message-box')
+  await box.getByRole('textbox').fill('供应商没货了')
+  await box.getByRole('button', { name: '不再换货' }).click()
+  await toast(page, '已改为不再换货')
+  await expect(waiting).toHaveCount(0)
+  await page.goto(`/supplier-returns?no=${returnNo}`)
+  await expect(row).toContainText('不再换货：供应商没货了')
+  await expect(row.getByRole('button', { name: '改为换货' })).toBeVisible()
+
+  const [ret] = await api(page, `/supplier-returns?returnNo=${returnNo}`)
+  const newNo = ret.replacement.batches[0].batchNo
+  expect(Number((await api(page, '/stock')).find((x) => x.batchNo === newNo).qty)).toBe(4)
+  await page.goto(`/trace?no=${newNo}`)
+  await expect(page.getByText(`顶替退供单 ${returnNo} 退回的批次 ${batchNo}`)).toBeVisible()
+})
+
 test('新供应商先审核再下单；改价高于协议价要另一人签批；没有门户账号的凭回签单确认对账，财务可撤回审批', async ({ page }) => {
   test.setTimeout(180_000)
   await login(page, 'admin', 'Admin@123456')
@@ -5001,7 +5106,7 @@ test('无障碍：所有页面 axe 无违规，侧栏可以用键盘走', async 
   await page.evaluate(() => localStorage.clear())
   await audit('/login')
   await login(page, 'admin', 'Admin@123456')
-  const pages = ['/', '/analytics', '/planning', '/purchase', '/purchase?tab=terms', '/compliance', '/compliance?tab=evidence', '/compliance?tab=regulatory', '/compliance?tab=materials', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/supplier-files', '/supplier-files?tab=licenses', '/supplier-files?tab=changes', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
+  const pages = ['/', '/analytics', '/planning', '/purchase', '/purchase?tab=terms', '/compliance', '/compliance?tab=evidence', '/compliance?tab=regulatory', '/compliance?tab=materials', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/supplier-files', '/supplier-files?tab=licenses', '/supplier-files?tab=changes', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/supplier-returns?tab=replacements', '/sourcing', '/settlement', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
     '/dealer-orders', '/integration', '/trace', '/quality-events', '/quality-events?tab=staff', '/quality-events?tab=causeChecks', '/quality-events?tab=drills', '/qms', '/qms?tab=approved', '/qms?tab=keyMaterials', '/qms?tab=rawSamples', '/qms?tab=retainSites', '/purchase-rules', '/serials', '/audit', '/master', '/formulas', '/formulas?tab=standards', '/formulas?tab=products', '/golive', '/users', '/notifications']
   for (const p of pages) await audit(p)
   // 深色单独算一遍对比度，抽业务最常用的几页

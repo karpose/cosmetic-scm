@@ -49,7 +49,7 @@
 | 领域 | 后端包 | 主要页面 |
 | --- | --- | --- |
 | 主数据 | `master` | 主数据（物料、往来单位、仓库、BOM） |
-| 采购 | `purchase`、`sourcing`、`supplierreturn` | 采购入库（含供应商协议价和加工费协议价、采购周期和起订量、催货看板）、询价比价、退供（含不合格成品退回受托厂） |
+| 采购 | `purchase`、`sourcing`、`supplierreturn` | 采购入库（含供应商协议价和加工费协议价、采购周期和起订量、催货看板）、询价比价、退供（含供应商换货、不合格成品退回受托厂） |
 | 库存 | `inventory` | 库存、库存作业（调拨、盘点、报废、期初导入）、扫码作业、批次标签 |
 | 生产 | `production`、`mes` | 生产与委托（受托厂物料、物料超耗）、配方与备案 → 工艺路线、批生产记录 |
 | 质量放行 | `quality` | 质量放行（检验录入、不合格品处置）、质量标准 |
@@ -341,7 +341,7 @@ backend/
     supplierportal/    供应商门户：确认订单、回复交期、送货通知
     sourcing/          询价比价：封标、多轮议价、开标、定标生成采购单；供应商协议价；采购周期和起订量
     settlement/        对账结算：采购和委外对账、受托厂扣款、发票、审批、付款登记；客户应收对账和回款；应付应收账龄
-    supplierreturn/    退货给供应商、不合格成品退回受托厂：质量签批后扣库存，影响对账
+    supplierreturn/    退货给供应商和换货、不合格成品退回受托厂：质量签批后扣库存，影响对账
     dealer/            经销商门户订货、品牌方审核、召回通知确认
     integration/       电商 ERP 对接（订单推送、取消、可售库存、异常重试）；财务系统凭证拉取和收付款回调；对接日志
     planning/          补货建议：需求预测、再订货点、BOM 展开的物料净需求
@@ -447,6 +447,7 @@ scripts/               依赖漏洞扫描（dep-scan.py）、业务流程架构�
 | 撤回对账单审批 | ADMIN、FINANCE（需签批，付款前） |
 | 供应商协议价 `/api/supplier-prices` | 查看 ADMIN、PURCHASE、FINANCE；维护 ADMIN、PURCHASE |
 | 采购周期和起订量 `/api/supply-terms` | 查看所有内部岗位；维护 ADMIN、PURCHASE，生产方的 PRODUCTION 也能维护 |
+| 退供和换货 `/api/supplier-returns` | 内部岗位可查；发起、取消、登记物流、收换货 ADMIN、PURCHASE、WAREHOUSE；签批 QA、QSO（需签批，不能是发起人）；改为换货、登记供应商回复（对方没有启用的门户账号时）、不再换货 ADMIN、PURCHASE |
 | 客户协议价 `/api/customer-prices`、销售单价、缺单价和补单价（`/api/sales-orders/unpriced-lines`、`/api/sales-orders/customers/{id}/line-prices`） | 仅 ADMIN、SALES、FINANCE |
 | 客户应收 `/api/ar-statements` | 生成、查看 ADMIN、SALES、FINANCE；登记发票、审批（需签批，不能是制单人）、登记回款、作废 ADMIN、FINANCE |
 | 批次成本、盘点报废损益、库存 ABC | 仅 ADMIN、PURCHASE、FINANCE |
@@ -487,7 +488,7 @@ mvn test -Dgroups=mysql -Dscm.test.mysql=true   # 并发用例换到 MySQL 8 上
 - `DemandForecastTest`：移动平均、同比（增长率封顶）、季节指数（旺季、近期水平、最多看 3 年）。
 - `PasswordPolicyTest`、`ReplenishmentTest`、`OrderLotTest`、`SerialCodesTest`：密码复杂度、补货计算、起订量和倍数取整、防伪码生成与规范化规则。
 - 回归和边界：`TraceRecallDrillTest`（追溯和召回的标准答案）、`NumbersGroundTruthTest`（看板和补货的手算结果，关掉示例数据）、`InputBoundaryTest`、`AuditTrailTest`、`DeploymentSecretsCheckTest`。
-- 供应商协同和财务：`SrmControlGapsTest`、`SupplierPortalTest`、`SupplierNotifyTest`、`SourcingSettlementTest`、`SupplierReturnTest`、`SupplierPriceTest`、`SupplyTermTest`（采购周期和起订量）、`OutsourcingSettlementTest`、`ArSettlementTest`、`CustomerPriceCreditAndPlanningTest`、`AgingAndDealerPortalTest`、`FinanceIntegrationTest`、`SupplierPerformanceTest`。其中 `SourcingSettlementTest.pricesAndAmountsDoNotLeakToOtherInternalRoles` 扫一遍所有不带路径参数的 GET 接口，确认只读、质量、生产、销售账号看不到采购价格和金额。
+- 供应商协同和财务：`SrmControlGapsTest`、`SupplierPortalTest`、`SupplierNotifyTest`、`SourcingSettlementTest`、`SupplierReturnTest`、`SupplierReplacementTest`（供应商换货）、`SupplierPriceTest`、`SupplyTermTest`（采购周期和起订量）、`OutsourcingSettlementTest`、`ArSettlementTest`、`CustomerPriceCreditAndPlanningTest`、`AgingAndDealerPortalTest`、`FinanceIntegrationTest`、`SupplierPerformanceTest`。其中 `SourcingSettlementTest.pricesAndAmountsDoNotLeakToOtherInternalRoles` 扫一遍所有不带路径参数的 GET 接口，确认只读、质量、生产、销售账号看不到采购价格和金额。
 - 研发和质量体系：`ComplianceRegulatoryTest`、`ComplianceReleaseGateTest`、`StabilityStudyFlowTest`、`QualitySpecInspectionTest`、`NpdFlowTest`、`DocChangeControlTest`、`ChangeFormulaLinkTest`、`ChangeArtworkLinkTest`、`ArtworkFlowTest`、`GmpSelfCheckTest`、`PlmInsightsTest`；纯规则 `CasNumberTest`、`SpecLimitTest`、`SettlementRuleTest`、`SupplierScoreTest`、`GmpJudgementTest`。
 - 委托生产和 GMP 自查：`OemOrderIntegrityTest`（几个代采批号都能追溯、寄存仓损耗、整批报废、和申报不一致、加工费改价签批、准时率、冻结成品判不合格）、`OemCompletionRulesTest`、`OemMaterialTest`（来料签收和差异、余料留给下一张单、对账、退回和销毁、停止委托后的清点）、`ConsignmentRuleTest`、`OemOrderChangeTest`（委托单审批、变更留版本、受托厂接单和异议、分批完工、结束）、`OemOrderRuleTest`、`OemDeliveryTest`、`DeliveryRuleTest`（承诺交期和延期原因、受托厂邮件、受托厂评分）、`OemNonconformingTest`（不合格成品返工、退回受托厂、扣款、加工费协议价）、`StagedOutsourcingTest`、`BulkRuleTest`（分段委托、半成品使用期限）、`OemContractTest`、`ContractCoverageTest`（合同依据）、`LicenseScopeTest`（眼部、儿童护肤类许可标注）、`OemSupervisionTest`、`SupervisionRuleTest`、`OemSupplySpecTest`、`SupplySpecRuleTest`（委托方提供物料的验收标准）、`OemQsoIntegrationTest`（含开关打开后的 `OemQsoStrictTest`）、`OemQsoRuleTest`（受托方质量安全负责人审核和线下登记）、`QsoAppointmentTest`、`GmpEvidenceTest`（自查各项的系统核对）。
 - 贮存、运输、留样和召回演练：`StorageMonitorTest`、`StorageConditionTest`、`TransportRecordTest`、`TransportRuleTest`、`RetainSiteTest`、`RetainSiteRuleTest`、`RetainObservationTest`、`RetainObservationRuleTest`、`RecallDrillTest`、`RecallDrillRuleTest`；销售记录和补单价：`SalesRecordTest`、`SoLinePriceFillTest`。

@@ -95,6 +95,56 @@ public class SupplierReturn {
 
     private LocalDateTime createdAt;
 
+    /** 要供应商换货。假的按退货冲减；退回受托厂的一律是假。 */
+    private boolean replaceGoods;
+
+    /** 我们期望换货什么时候到。 */
+    private LocalDate replaceExpectedOn;
+
+    /** 供应商回复的到货日期。 */
+    private LocalDate replacePromisedOn;
+
+    private LocalDate replaceShippedOn;
+
+    private String replaceCarrier;
+
+    private String replaceTrackingNo;
+
+    private String replaceReplyBy;
+
+    private LocalDateTime replaceReplyAt;
+
+    /** 已经换回多少。 */
+    private BigDecimal replacedQty = BigDecimal.ZERO;
+
+    /** 剩下的不换了：谁、什么时候、为什么。 */
+    private String replaceClosedBy;
+
+    private LocalDateTime replaceClosedAt;
+
+    private String replaceCloseReason;
+
+    /** 质量签批以后还在等换货。 */
+    public boolean awaitingReplacement() {
+        return status == SupplierReturnStatus.DONE && replaceGoods && replaceClosedAt == null && replaceLeft().signum() > 0;
+    }
+
+    public BigDecimal replaceLeft() {
+        return qty.subtract(replacedQty).max(BigDecimal.ZERO);
+    }
+
+    /** 收货或重新约定以后，上一次发货的物流不再适用。 */
+    public void clearReplaceShipping() {
+        replaceShippedOn = null;
+        replaceCarrier = null;
+        replaceTrackingNo = null;
+    }
+
+    /** 换货该什么时候到：供应商回复的优先。 */
+    public LocalDate replaceDueOn() {
+        return replacePromisedOn != null ? replacePromisedOn : replaceExpectedOn;
+    }
+
     public boolean awaitingReceipt() {
         return status == SupplierReturnStatus.DONE && shippedAt != null && supplierConfirmedAt == null;
     }

@@ -72,13 +72,18 @@ public class SupplierReturnService {
     private final UserRepository users;
     private final com.cosmetic.scm.production.MfgOrderRepository orders;
     private final com.cosmetic.scm.attachment.AttachmentRepository attachments;
+    private final SupplierReplacementRepository replacements;
 
     public record CreateReq(@NotNull(message = "请选择批次") Long batchId, @NotNull(message = "请选择仓库") Long warehouseId,
                             @NotNull(message = "请填写数量") @Positive(message = "数量要大于 0") @Qty BigDecimal qty,
                             @NotBlank(message = "请写明退货原因") @Size(max = 300) String reason,
-                            ReturnHandling handling) {
+                            ReturnHandling handling, Boolean replaceGoods, LocalDate replaceExpectedOn) {
         public CreateReq(Long batchId, Long warehouseId, BigDecimal qty, String reason) {
             this(batchId, warehouseId, qty, reason, null);
+        }
+
+        public CreateReq(Long batchId, Long warehouseId, BigDecimal qty, String reason, ReturnHandling handling) {
+            this(batchId, warehouseId, qty, reason, handling, null, null);
         }
     }
 
@@ -113,7 +118,18 @@ public class SupplierReturnService {
                              String supplierConfirmedBy, LocalDateTime supplierConfirmedAt, String supplierNote,
                              ReceiptSource receiptSource, LocalDate receivedOn, String receiptReference, boolean offlineReceiptPending,
                              String createdBy, LocalDateTime createdAt,
-                             boolean toFactory, ReturnHandling handling, String handlingLabel, boolean proofMissing) {
+                             boolean toFactory, ReturnHandling handling, String handlingLabel, boolean proofMissing,
+                             Long itemId, String itemType, Integer shelfMonths, String poNo, ReplacementView replacement) {
+    }
+
+    /** 换货的进度。dueOn：供应商回复的到货日期，没回复的按期望日期。supplierHasPortal 为假的由采购登记供应商的回复。 */
+    public record ReplacementView(boolean open, LocalDate expectedOn, LocalDate promisedOn, LocalDate dueOn, boolean overdue,
+                                  LocalDate shippedOn, String carrier, String trackingNo, String replyBy, LocalDateTime replyAt,
+                                  boolean supplierHasPortal, BigDecimal replacedQty, BigDecimal left, String closedBy, LocalDateTime closedAt,
+                                  String closeReason, List<ReplacementBatch> batches) {
+    }
+
+    public record ReplacementBatch(String batchNo, String extBatchNo, BigDecimal qty, String statusLabel, String receivedBy, LocalDateTime receivedAt) {
     }
 
     @Transactional(readOnly = true)
@@ -266,9 +282,10 @@ public class SupplierReturnService {
         Long supplierId = currentUser.portalPartnerId();
         Map<Long, SupplierReturn> rows = new LinkedHashMap<>();
         returns.findAwaitingReceipt(supplierId, SupplierReturnStatus.DONE).forEach(r -> rows.put(r.getId(), r));
+        returns.findAwaitingReplacementOf(supplierId, SupplierReturnStatus.DONE).forEach(r -> rows.putIfAbsent(r.getId(), r));
         returns.findTop300BySupplierIdAndStatusOrderByIdDesc(supplierId, SupplierReturnStatus.DONE)
                 .forEach(r -> rows.putIfAbsent(r.getId(), r));
-        return views(new ArrayList<>(rows.values()));
+        return portalViews(new ArrayList<>(rows.values()));
     }
 
     /** 退回受托厂销毁、已经签收却还没传销毁证明的。 */
@@ -320,6 +337,13 @@ public class SupplierReturnService {
         if (factory && req.handling() == null) {
             throw new BizException("请选择退回以后由受托厂销毁还是另行处理");
         }
+        boolean replace = Boolean.TRUE.equals(req.replaceGoods());
+        if (replace && factory) {
+            throw new BizException("退回受托厂的成品不能换货。能返工的请到“质检放行 → 不合格品处置闭环”下返工单");
+        }
+        if (replace) {
+            requireFuture(req.replaceExpectedOn());
+        }
         Stock s = stocks.findByBatchId(b.getId()).stream().filter(x -> x.getWarehouseId().equals(req.warehouseId())).findFirst()
                 .orElseThrow(() -> new BizException("批次 " + b.getBatchNo() + " 在这个仓库没有库存"));
         BigDecimal pending = returns.findByBatchIdInAndStatus(List.of(b.getId()), SupplierReturnStatus.PENDING).stream()
@@ -345,12 +369,14 @@ public class SupplierReturnService {
         r.setQty(req.qty());
         r.setReason(req.reason().trim());
         r.setHandling(factory ? req.handling() : null);
+        r.setReplaceGoods(replace);
+        r.setReplaceExpectedOn(replace ? req.replaceExpectedOn() : null);
         r.setStatus(SupplierReturnStatus.PENDING);
         r.setCreatedBy(currentUser.usernameOrSystem());
         r.setCreatedAt(time.now());
         returns.save(r);
         audit.log("发起退供", r.getReturnNo(), lookup.partner(b.getPartnerId()).getName() + ", 批次 " + b.getBatchNo() + " × " + plain(req.qty())
-                + (r.getHandling() == null ? "" : "，" + r.getHandling().getLabel()), r.getReason());
+                + (r.getHandling() == null ? "" : "，" + r.getHandling().getLabel()) + (replace ? "，换货，期望 " + r.getReplaceExpectedOn() + " 到" : ""), r.getReason());
         return views(List.of(r)).get(0);
     }
 
@@ -373,7 +399,8 @@ public class SupplierReturnService {
         r.setSignedBy(signer.getUsername());
         r.setSignedAt(time.now());
         returns.save(r);
-        audit.log("退供签批", r.getReturnNo(), "批次 " + b.getBatchNo() + " × " + plain(r.getQty()) + " 退回 " + lookup.partner(r.getSupplierId()).getName() + ", 库存已扣减", r.getReason());
+        audit.log("退供签批", r.getReturnNo(), "批次 " + b.getBatchNo() + " × " + plain(r.getQty()) + " 退回 " + lookup.partner(r.getSupplierId()).getName() + ", 库存已扣减"
+                + (r.isReplaceGoods() ? "，等供应商换货" : ""), r.getReason());
         return views(List.of(r)).get(0);
     }
 
@@ -406,7 +433,7 @@ public class SupplierReturnService {
         requireAwaitingReceipt(r);
         saveReceipt(r, ReceiptSource.PORTAL, currentUser.usernameOrSystem(), req == null ? null : req.note());
         audit.log(r.getHandling() == null ? "供应商确认退货收货" : "受托厂确认退回收货", r.getReturnNo(), lookup.partner(r.getSupplierId()).getName(), r.getSupplierNote());
-        return views(List.of(r)).get(0);
+        return portalViews(List.of(r)).get(0);
     }
 
     /** 采购凭线下回单代录未启用供应商门户的退货签收。 */
@@ -467,7 +494,25 @@ public class SupplierReturnService {
         }
     }
 
-    private List<ReturnView> views(List<SupplierReturn> list) {
+    void requireFuture(LocalDate expectedOn) {
+        if (expectedOn == null) {
+            throw new BizException("请填写期望换货什么时候到");
+        }
+        if (expectedOn.isBefore(time.today())) {
+            throw new BizException("期望换货到货的日期不能早于今天");
+        }
+    }
+
+    /** 给门户看的：不再换货的原因和仓库收货人是内部信息，不带出去。 */
+    List<ReturnView> portalViews(List<SupplierReturn> list) {
+        return views(list, true);
+    }
+
+    List<ReturnView> views(List<SupplierReturn> list) {
+        return views(list, false);
+    }
+
+    private List<ReturnView> views(List<SupplierReturn> list, boolean portal) {
         if (list.isEmpty()) {
             return List.of();
         }
@@ -478,6 +523,7 @@ public class SupplierReturnService {
         Set<Long> portalSuppliers = enabledPortalSuppliers(list);
         List<Long> destroyed = list.stream().filter(r -> r.getHandling() == ReturnHandling.DESTROY && r.getSupplierConfirmedAt() != null).map(SupplierReturn::getId).toList();
         Set<Long> withProof = destroyed.isEmpty() ? Set.of() : new java.util.HashSet<>(attachments.findOwnerIdsWithFiles(com.cosmetic.scm.domain.OwnerType.SUPPLIER_RETURN, destroyed));
+        Map<Long, ReplacementView> replaced = replacementViews(list, portal);
         return list.stream().map(r -> {
             Batch b = bm.get(r.getBatchId());
             Item i = items.get(b.getItemId());
@@ -488,8 +534,39 @@ public class SupplierReturnService {
                     r.getSupplierConfirmedBy(), r.getSupplierConfirmedAt(), r.getSupplierNote(),
                     r.getReceiptSource(), r.getReceivedOn(), r.getReceiptReference(), r.awaitingReceipt() && !portalSuppliers.contains(r.getSupplierId()),
                     r.getCreatedBy(), r.getCreatedAt(), r.getHandling() != null, r.getHandling(), r.getHandling() == null ? null : r.getHandling().getLabel(),
-                    destroyed.contains(r.getId()) && !withProof.contains(r.getId()));
+                    destroyed.contains(r.getId()) && !withProof.contains(r.getId()),
+                    i.getId(), i.getItemType().name(), i.getShelfMonths(), b.getSourceType() == SourceType.PO ? b.getSourceNo() : null, replaced.get(r.getId()));
         }).toList();
+    }
+
+    /** 选了换货的才有。 */
+    private Map<Long, ReplacementView> replacementViews(List<SupplierReturn> list, boolean portal) {
+        List<SupplierReturn> mine = list.stream().filter(SupplierReturn::isReplaceGoods).toList();
+        if (mine.isEmpty()) {
+            return Map.of();
+        }
+        List<SupplierReplacement> got = replacements.findByReturnIdInOrderById(mine.stream().map(SupplierReturn::getId).toList());
+        Map<Long, Batch> bm = new HashMap<>();
+        if (!got.isEmpty()) {
+            batches.findAllById(got.stream().map(SupplierReplacement::getBatchId).toList()).forEach(b -> bm.put(b.getId(), b));
+        }
+        Map<Long, List<ReplacementBatch>> byReturn = new HashMap<>();
+        for (SupplierReplacement g : got) {
+            Batch b = bm.get(g.getBatchId());
+            byReturn.computeIfAbsent(g.getReturnId(), k -> new ArrayList<>()).add(new ReplacementBatch(b.getBatchNo(), b.getExtBatchNo(), g.getQty(),
+                    b.getStatus().getLabel(), portal ? null : g.getReceivedBy(), g.getReceivedAt()));
+        }
+        Set<Long> withPortal = users.partnersWithEnabledPortalRole(Role.SUPPLIER_PORTAL, mine.stream().map(SupplierReturn::getSupplierId).distinct().toList());
+        LocalDate today = time.today();
+        Map<Long, ReplacementView> out = new HashMap<>();
+        for (SupplierReturn r : mine) {
+            out.put(r.getId(), new ReplacementView(r.awaitingReplacement(), r.getReplaceExpectedOn(), r.getReplacePromisedOn(), r.replaceDueOn(),
+                    r.awaitingReplacement() && r.replaceDueOn() != null && r.replaceDueOn().isBefore(today),
+                    r.getReplaceShippedOn(), r.getReplaceCarrier(), r.getReplaceTrackingNo(), portal ? null : r.getReplaceReplyBy(), r.getReplaceReplyAt(),
+                    withPortal.contains(r.getSupplierId()), r.getReplacedQty(), r.replaceLeft(), portal ? null : r.getReplaceClosedBy(), r.getReplaceClosedAt(),
+                    portal ? null : r.getReplaceCloseReason(), byReturn.getOrDefault(r.getId(), List.of())));
+        }
+        return out;
     }
 
     private Set<Long> enabledPortalSuppliers(List<SupplierReturn> list) {

@@ -93,6 +93,7 @@ public class PlanningService {
     private final com.cosmetic.scm.approvedlist.ApprovedSources approvedSources;
     private final com.cosmetic.scm.production.ConsignmentStock consignment;
     private final com.cosmetic.scm.sourcing.SupplyTerms supplyTerms;
+    private final com.cosmetic.scm.supplierreturn.SupplierReturnRepository supplierReturns;
     private final TimeProvider time;
 
     /** useForecast：按未来 3 个月的预测算日均，而不是观察期的历史平均。 */
@@ -405,11 +406,19 @@ public class PlanningService {
                 quarantine.merge(s.getItemId(), s.getQty(), BigDecimal::add);
             }
         }
+        return new MaterialSupply(openNeed, onHand, quarantine, onOrder());
+    }
+
+    /** 采购在途：采购单还没收的，加上供应商答应换、还没到的货。 */
+    private Map<Long, BigDecimal> onOrder() {
         List<PurchaseOrder> open = purchaseOrders.findByStatusIn(List.of(PoStatus.OPEN, PoStatus.PARTIAL));
-        Map<Long, BigDecimal> onOrder = open.isEmpty() ? Map.of() : poLines.findByPoIdIn(ids(open)).stream()
-                .collect(Collectors.toMap(PoLine::getItemId, l -> l.getQty().subtract(l.getReceivedQty()).max(BigDecimal.ZERO),
-                        BigDecimal::add));
-        return new MaterialSupply(openNeed, onHand, quarantine, onOrder);
+        Map<Long, BigDecimal> out = new HashMap<>();
+        if (!open.isEmpty()) {
+            poLines.findByPoIdIn(ids(open)).forEach(l -> out.merge(l.getItemId(), l.remaining(), BigDecimal::add));
+        }
+        supplierReturns.replacementOnTheWay(com.cosmetic.scm.domain.SupplierReturnStatus.DONE)
+                .forEach(x -> out.merge((Long) x[0], (BigDecimal) x[1], BigDecimal::add));
+        return out;
     }
 
     /** 每种物料向谁买：有效协议价最低的 → 上次采购的 → 合格名录里的。 */
@@ -544,14 +553,7 @@ public class PlanningService {
         Map<String, BigDecimal> leftoverPool = new HashMap<>();
         consignment.all().stream().filter(com.cosmetic.scm.production.ConsignmentStock.Line::reusable)
                 .forEach(l -> leftoverPool.merge(l.factoryId() + "/" + l.item().getId(), l.free(), BigDecimal::add));
-        List<PurchaseOrder> openPos = purchaseOrders.findByStatusIn(List.of(PoStatus.OPEN, PoStatus.PARTIAL));
-        Map<Long, BigDecimal> onOrderPool = new HashMap<>();
-        if (!openPos.isEmpty()) {
-            for (PoLine line : poLines.findByPoIdIn(ids(openPos))) {
-                BigDecimal remaining = line.getQty().subtract(line.getReceivedQty()).max(BigDecimal.ZERO);
-                onOrderPool.merge(line.getItemId(), remaining, BigDecimal::add);
-            }
-        }
+        Map<Long, BigDecimal> onOrderPool = onOrder();
 
         // 料体不采购，在途的是还没做完的配制单
         mfgOrders.findByStatusIn(List.of(MoStatus.PLANNED, MoStatus.ISSUED)).stream().filter(MfgOrder::bulk)

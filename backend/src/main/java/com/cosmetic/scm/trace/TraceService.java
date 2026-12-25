@@ -66,6 +66,8 @@ public class TraceService {
     private final SalesOrderRepository salesOrders;
     private final SalesReturnRepository returns;
     private final com.cosmetic.scm.supplierreturn.SupplierReturnService supplierReturns;
+    private final com.cosmetic.scm.supplierreturn.SupplierReplacementRepository replacements;
+    private final com.cosmetic.scm.supplierreturn.SupplierReturnRepository returnRepo;
     private final SalesReturnLineRepository returnLines;
     private final RecallRepository recalls;
     private final QualityService quality;
@@ -74,7 +76,7 @@ public class TraceService {
     private final com.cosmetic.scm.common.TimeProvider time;
 
     public record SourceView(String type, String no, String partnerName, String licenseNo, String extBatchNo,
-                             String moTypeLabel, String makerName) {
+                             String moTypeLabel, String makerName, String replaces) {
     }
 
     public record UpstreamView(Long batchId, String batchNo, String itemCode, String itemName, String unit,
@@ -156,7 +158,7 @@ public class TraceService {
             moTypeLabel = mfgOrders.findByMoNo(b.getSourceNo()).map(m -> m.getMoType().getLabel()).orElse(null);
         }
         SourceView source = new SourceView(b.getSourceType().getLabel(), b.getSourceNo(),
-                src == null ? null : src.getName(), src == null ? null : src.getLicenseNo(), b.getExtBatchNo(), moTypeLabel, b.getMakerName());
+                src == null ? null : src.getName(), src == null ? null : src.getLicenseNo(), b.getExtBatchNo(), moTypeLabel, b.getMakerName(), replacedReturn(b));
 
         // 向上：成品的物料批次
         List<UpstreamView> upstream = new ArrayList<>();
@@ -336,5 +338,11 @@ public class TraceService {
             out.add(c);
         }
         return out;
+    }
+
+    /** 供应商换来的批次，顶替的是哪张退供单、哪个批次。 */
+    private String replacedReturn(Batch b) {
+        return replacements.findByBatchId(b.getId()).flatMap(x -> returnRepo.findById(x.getReturnId()))
+                .map(r -> "换货到货，顶替退供单 " + r.getReturnNo() + " 退回的批次 " + inventory.batch(r.getBatchId()).getBatchNo()).orElse(null);
     }
 }

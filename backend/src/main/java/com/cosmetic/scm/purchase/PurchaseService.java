@@ -33,6 +33,7 @@ import com.cosmetic.scm.domain.PoChangeStatus;
 import com.cosmetic.scm.domain.PoStatus;
 import com.cosmetic.scm.domain.ShipmentStatus;
 import com.cosmetic.scm.domain.SourceType;
+import com.cosmetic.scm.domain.SupplierReturnStatus;
 import com.cosmetic.scm.domain.TxnType;
 import com.cosmetic.scm.domain.WarehouseKind;
 import com.cosmetic.scm.domain.rules.OverReceiptRule;
@@ -44,6 +45,8 @@ import com.cosmetic.scm.master.MasterLookup;
 import com.cosmetic.scm.master.Partner;
 import com.cosmetic.scm.master.Warehouse;
 import com.cosmetic.scm.security.CurrentUser;
+import com.cosmetic.scm.supplierreturn.SupplierReturn;
+import com.cosmetic.scm.supplierreturn.SupplierReturnRepository;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -78,6 +81,7 @@ public class PurchaseService {
     private final PoChangeRepository poChanges;
     private final PurchaseRuleRepository rules;
     private final ReceiptCheckService receiptChecks;
+    private final SupplierReturnRepository supplierReturns;
 
     /** makerName：要哪家企业生产的，选填；没填、名录里只有一家时用那一家。 */
     public record PoLineReq(@NotNull Long itemId, @NotNull @Positive @Qty BigDecimal qty,
@@ -545,34 +549,13 @@ public class PurchaseService {
                         + (overPct.signum() > 0 ? "，允许超收 " + plain(overPct) + "%，最多能收 " + plain(max) : "")
                         + "。多出来的请退回供应商，要留下的先由采购改采购单数量");
             }
-            Warehouse wh = lookup.warehouse(r.warehouseId());
-            if (wh.getKind() != WarehouseKind.OWN) {
-                throw new BizException("采购收货只能入自有仓");
-            }
-            LocalDate mfg = r.mfgDate() == null ? today : r.mfgDate();
-            if (mfg.isAfter(today)) {
-                throw new BizException(item.getName() + " 的生产日期不能晚于今天");
-            }
-            LocalDate exp = r.expDate() != null ? r.expDate() : ShelfLife.expiryFrom(mfg, item.getShelfMonths());
-            if (exp != null && !exp.isAfter(mfg)) {
-                throw new BizException(item.getName() + " 的有效期必须晚于生产日期");
-            }
-            if (exp != null && exp.isBefore(today)) {
-                throw new BizException(item.getName() + " 来料已过有效期 " + exp + "，不能收货");
-            }
-            String prefix = item.getItemType() == ItemType.PK ? "P" : "R";
-            String batchNo = docNo.next(prefix, today);
-            String actualLot = r.extBatchNo().trim();
-            Batch b = inventory.createBatch(batchNo, item, mfg, exp, BatchStatus.QUARANTINE, SourceType.PO, po.getPoNo(),
-                    po.getSupplierId(), actualLot, r.qty());
+            Batch b = quarantine(po, item, r, listed, po.getPoNo());
+            String batchNo = b.getBatchNo();
+            String actualLot = b.getExtBatchNo();
             if (shipment != null) {
                 b.setPoShipmentId(shipment.getId());
             }
-            // 没填的留空，不能拿采购单上的顶替：要登记的是包装标签上实际的生产企业
-            b.setMakerName(r.makerName() == null || r.makerName().isBlank() ? null
-                    : listed.makerFor(po.getSupplierId(), item.getId(), r.makerName()));
             received.add(new Received(item, b.getMakerName(), line.getMakerName()));
-            inventory.change(b, wh.getId(), r.qty(), TxnType.RECEIPT, po.getPoNo());
             // COA 只适用于通知上申报的批号，批号有差异时仍按实物收货。
             PoShipmentLine sl = shipmentLineMap.get(r.poLineId());
             if (sl != null && actualLot.equals(sl.getExtBatchNo())) {
@@ -609,7 +592,7 @@ public class PurchaseService {
         if (allDone) {
             settleShipments(poId, ShipmentStatus.CLOSED);
         }
-        List<String> warnings = receiptWarnings(po, received.stream().map(Received::item).distinct().toList());
+        List<String> warnings = supplierWarnings(po, received.stream().map(Received::item).distinct().toList());
         warnings.addAll(sourceWarnings(po, received, listed));
         warnings.addAll(notes);
         if (!unchecked.isEmpty()) {
@@ -618,6 +601,41 @@ public class PurchaseService {
         audit.log("采购收货", po.getPoNo(), "生成待检批次 " + String.join("、", made)
                 + (warnings.isEmpty() ? "" : "。收货时提醒：" + String.join("；", warnings)));
         return made;
+    }
+
+    /** 到货的一批：核对仓库、日期，生成待检批次并入库。采购收货和换货到货共用，docRef 是库存流水上的单号。 */
+    Batch quarantine(PurchaseOrder po, Item item, ReceiveLineReq r, com.cosmetic.scm.approvedlist.ApprovedSources.Checker listed, String docRef) {
+        LocalDate today = time.today();
+        Warehouse wh = lookup.warehouse(r.warehouseId());
+        if (wh.getKind() != WarehouseKind.OWN) {
+            throw new BizException("采购收货只能入自有仓");
+        }
+        LocalDate mfg = r.mfgDate() == null ? today : r.mfgDate();
+        if (mfg.isAfter(today)) {
+            throw new BizException(item.getName() + " 的生产日期不能晚于今天");
+        }
+        LocalDate exp = r.expDate() != null ? r.expDate() : ShelfLife.expiryFrom(mfg, item.getShelfMonths());
+        if (exp != null && !exp.isAfter(mfg)) {
+            throw new BizException(item.getName() + " 的有效期必须晚于生产日期");
+        }
+        if (exp != null && exp.isBefore(today)) {
+            throw new BizException(item.getName() + " 来料已过有效期 " + exp + "，不能收货");
+        }
+        String batchNo = docNo.next(item.getItemType() == ItemType.PK ? "P" : "R", today);
+        Batch b = inventory.createBatch(batchNo, item, mfg, exp, BatchStatus.QUARANTINE, SourceType.PO, po.getPoNo(),
+                po.getSupplierId(), r.extBatchNo().trim(), r.qty());
+        // 没填的留空，不能拿采购单上的顶替：要登记的是包装标签上实际的生产企业
+        b.setMakerName(r.makerName() == null || r.makerName().isBlank() ? null
+                : listed.makerFor(po.getSupplierId(), item.getId(), r.makerName()));
+        inventory.change(b, wh.getId(), r.qty(), TxnType.RECEIPT, docRef);
+        return b;
+    }
+
+    /** 收货时的提醒：供应商和物料现在的状态、名录、生产企业和采购单是不是一致。 */
+    List<String> arrivalWarnings(PurchaseOrder po, Item item, String maker, String ordered, com.cosmetic.scm.approvedlist.ApprovedSources.Checker listed) {
+        List<String> out = supplierWarnings(po, List.of(item));
+        out.addAll(sourceWarnings(po, List.of(new Received(item, maker, ordered)), listed));
+        return out;
     }
 
     @Transactional(readOnly = true)
@@ -638,7 +656,7 @@ public class PurchaseService {
         PurchaseOrder po = orders.findById(poId).orElseThrow(() -> BizException.notFound("采购单"));
         Map<Long, Item> im = lookup.itemMap();
         List<PoLine> left = lines.findByPoIdOrderByLineNo(poId).stream().filter(l -> l.remaining().signum() > 0).toList();
-        List<String> out = receiptWarnings(po, left.stream().map(l -> im.get(l.getItemId())).toList());
+        List<String> out = supplierWarnings(po, left.stream().map(l -> im.get(l.getItemId())).toList());
         // 还没收货，按采购单写的生产企业核对
         var listed = approvedSources.ofSuppliers(List.of(po.getSupplierId()));
         String supplier = lookup.partner(po.getSupplierId()).getName();
@@ -647,6 +665,14 @@ public class PurchaseService {
             String text = listed.text(state, supplier, im.get(l.getItemId()).getName(), po.getSupplierId(), l.getItemId(), l.getMakerName());
             if (text != null) {
                 out.add(text);
+            }
+        }
+        // 换来的货不占原单的未收数量，在这里收会记成原单收货
+        for (SupplierReturn r : supplierReturns.findAwaitingReplacementOf(po.getSupplierId(), SupplierReturnStatus.DONE)) {
+            Batch b = inventory.batch(r.getBatchId());
+            if (po.getPoNo().equals(b.getSourceNo())) {
+                out.add("退供单 " + r.getReturnNo() + " 还有 " + im.get(b.getItemId()).getName() + " " + plain(r.replaceLeft())
+                        + " 没换回。换来的货请到“退供 → 换货跟踪”收，不要在这里收");
             }
         }
         return out;
@@ -673,7 +699,7 @@ public class PurchaseService {
         return out.stream().distinct().toList();
     }
 
-    private List<String> receiptWarnings(PurchaseOrder po, List<Item> received) {
+    List<String> supplierWarnings(PurchaseOrder po, List<Item> received) {
         List<String> out = new ArrayList<>();
         Partner supplier = lookup.partner(po.getSupplierId());
         if (!supplier.isQualified()) {

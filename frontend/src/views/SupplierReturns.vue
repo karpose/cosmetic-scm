@@ -3,7 +3,7 @@
     <div class="page-head">
       <div>
         <h2>退供</h2>
-        <p>来料退给供应商，不合格的委托生产成品退回受托厂。质量签批后登记退货物流，对方在门户确认收货，未启用门户的由采购凭回单代录签收。</p>
+        <p>来料退给供应商，可以冲减货款，也可以换货；不合格的委托生产成品退回受托厂。质量签批后登记退货物流，对方在门户确认收货，未启用门户的由采购凭回单代录签收。</p>
       </div>
       <div class="toolbar">
         <ExportButton :report="activeTab === 'closure' ? 'supplier-return-closure' : 'supplier-returns'" :label="activeTab === 'closure' ? '导出闭环监控' : '导出台账'" />
@@ -32,6 +32,7 @@
 
     <el-tabs v-if="!selectedNo" v-model="activeTab" class="seg">
       <el-tab-pane label="退供台账" name="list" />
+      <el-tab-pane :label="`换货跟踪（${replacements.length}）`" name="replacements" />
       <el-tab-pane :label="`闭环监控（${closureBoard?.totalOpenCount ?? 0}）`" name="closure" />
     </el-tabs>
 
@@ -78,6 +79,26 @@
       </el-table>
     </el-card>
 
+    <el-card v-else-if="!selectedNo && activeTab === 'replacements'" shadow="never" body-style="padding:0 0 8px">
+      <template #header>
+        <div class="muted small">供应商答应换、还没到齐的。换来的货在这里收，生成新的待检批次，不占原采购单的数量；检验放行后按原单价结算。</div>
+      </template>
+      <LoadError v-if="loader.error.value" :message="loader.error.value" :loading="loader.loading.value" @retry="load" />
+      <el-table v-else :data="replacements" v-loading="loader.loading.value" empty-text="没有在等的换货" scrollbar-tabindex="0">
+        <el-table-column label="退供单 / 供应商" :min-width="narrow ? 130 : 170">
+          <template #default="{ row }"><span class="mono">{{ row.returnNo }}</span><div class="muted small">{{ row.supplierName }}</div><div class="muted small">采购单 <span class="mono">{{ row.poNo }}</span></div></template>
+        </el-table-column>
+        <el-table-column label="还没换回" :min-width="narrow ? 200 : 190">
+          <template #default="{ row }">{{ row.itemName }} · <b class="mono">{{ fmtQty(row.replacement.left) }}</b> {{ row.unit }}
+            <div class="muted small">退 {{ fmtQty(row.qty) }}，已换回 {{ fmtQty(row.replacement.replacedQty) }} · 退回批号 <span class="mono">{{ row.extBatchNo }}</span></div>
+            <template v-if="narrow"><ReplacementDue :row="row" style="margin:6px 0" /><ReplacementButtons :row="row" :dialogs="dialogs" /></template>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="!narrow" label="什么时候到" min-width="200"><template #default="{ row }"><ReplacementDue :row="row" /></template></el-table-column>
+        <el-table-column v-if="!narrow" label="" width="270"><template #default="{ row }"><ReplacementButtons :row="row" :dialogs="dialogs" /></template></el-table-column>
+      </el-table>
+    </el-card>
+
     <el-card v-else shadow="never" body-style="padding:0 0 8px">
       <template #header>
         <div v-if="selectedNo" class="filters">
@@ -99,16 +120,23 @@
             <div v-if="row.status === 'DONE'" class="small">
               <div v-if="row.shippedAt">{{ row.carrier }} <span class="mono">{{ row.trackingNo }}</span></div>
               <el-tag v-if="row.supplierConfirmedAt" size="small" type="success" disable-transitions>{{ row.receiptSource === 'OFFLINE' ? '采购已代录签收' : row.toFactory ? '受托厂已签收' : '供应商已签收' }}</el-tag>
-              <el-tag v-if="row.proofMissing" size="small" type="warning" disable-transitions>缺销毁证明</el-tag>
               <el-tag v-else-if="row.offlineReceiptPending" size="small" type="warning" disable-transitions>待代录签收</el-tag>
               <el-tag v-else-if="row.shippedAt" size="small" type="warning" disable-transitions>已发出待签收</el-tag>
               <el-tag v-else size="small" type="info" disable-transitions>待登记退货物流</el-tag>
+              <el-tag v-if="row.proofMissing" size="small" type="warning" disable-transitions>缺销毁证明</el-tag>
               <div v-if="row.supplierConfirmedAt" class="muted small">
                 <div v-if="row.receiptSource === 'OFFLINE'">签收 {{ row.receivedOn }} · 凭证 <span class="mono">{{ row.receiptReference }}</span></div>
                 {{ fmtTime(row.supplierConfirmedAt) }}<span v-if="row.supplierNote"> · {{ row.supplierNote }}</span>
               </div>
             </div>
             <span v-else class="muted small">—</span>
+            <div v-if="row.replacement" class="small replace">
+              <template v-if="row.status === 'PENDING'">换货，期望 {{ row.replacement.expectedOn }} 到</template>
+              <template v-else-if="row.replacement.open">等换货 {{ fmtQty(row.replacement.left) }} {{ row.unit }}，<span :class="{ late: row.replacement.overdue }">{{ row.replacement.dueOn }} 到</span></template>
+              <template v-else-if="row.replacement.closedAt">不再换货：{{ row.replacement.closeReason }}</template>
+              <template v-else-if="row.status === 'DONE'">已全部换回</template>
+              <div v-for="b in row.replacement.batches" :key="b.batchNo" class="muted">换回 {{ fmtQty(b.qty) }} {{ row.unit }} <BatchNo :no="b.batchNo" /> {{ b.statusLabel }}</div>
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="130"><template #default="{ row }"><StatusTag :status="row.status" :label="row.statusLabel" /><div v-if="row.signedBy" class="muted small">{{ row.signedBy }}</div><div v-if="row.cancelReason" class="muted small">{{ row.cancelReason }}</div></template></el-table-column>
@@ -118,6 +146,7 @@
             <el-button v-if="row.status === 'PENDING' && canMake" size="small" text @click="cancel(row)">取消</el-button>
             <el-button v-if="row.status === 'DONE' && !row.supplierConfirmedAt && canMake" size="small" @click="openShip(row)">{{ row.trackingNo ? '改物流' : '登记物流' }}</el-button>
             <el-button v-if="row.offlineReceiptPending && canRecordReceipt" size="small" type="primary" @click="openReceipt(row)">代录签收</el-button>
+            <el-button v-if="canReplace(row)" size="small" text @click="dialogs.start(row)">改为换货</el-button>
             <el-button v-if="row.toFactory && row.status === 'DONE'" size="small" @click="openProof(row)">{{ row.handling === 'DESTROY' ? '销毁证明' : '附件' }}</el-button>
           </template>
         </el-table-column>
@@ -146,6 +175,15 @@
           <el-radio-group v-model="cr.handling" aria-label="退回以后怎么处理"><el-radio value="DESTROY">受托厂销毁，要交销毁证明</el-radio><el-radio value="OTHER">受托厂另行处理</el-radio></el-radio-group>
           <div class="muted small">要返工的请到“质检放行 → 不合格品处置闭环”下返工单，不用退供。</div>
         </el-form-item>
+        <template v-if="cr.supplierId && !toFactory">
+          <el-form-item label="退了以后">
+            <el-radio-group v-model="cr.replaceGoods" aria-label="退了以后"><el-radio :value="false">冲减货款</el-radio><el-radio :value="true">让供应商换货</el-radio></el-radio-group>
+            <div class="muted small">还没谈好的先选冲减货款，质量签批以后随时可以改为换货。</div>
+          </el-form-item>
+          <el-form-item v-if="cr.replaceGoods" label="期望换货到货">
+            <el-date-picker id="rs-replace-on" v-model="cr.replaceExpectedOn" type="date" value-format="YYYY-MM-DD" :disabled-date="(d) => d < startOfBusinessDay()" style="width:100%" />
+          </el-form-item>
+        </template>
         <el-form-item label="退货原因"><el-input id="rs-reason" v-model="cr.reason" type="textarea" :rows="2" maxlength="300" show-word-limit placeholder="如：来料检验不合格，COA 编号……" /></el-form-item>
       </el-form>
       <template #footer>
@@ -160,7 +198,7 @@
 
     <el-dialog v-model="ap.visible" :title="`签批退供：${ap.row?.returnNo || ''}`" width="480px" :close-on-click-modal="false">
       <el-form label-position="top" @submit.prevent>
-        <p style="margin-top:0">{{ ap.row?.supplierName }}：{{ ap.row?.itemName }} <span class="mono">{{ ap.row?.batchNo }}</span> × {{ fmtQty(ap.row?.qty) }} {{ ap.row?.unit }}{{ ap.row?.toFactory ? `，${ap.row.handlingLabel}` : '' }}。签批后立即扣库存。</p>
+        <p style="margin-top:0">{{ ap.row?.supplierName }}：{{ ap.row?.itemName }} <span class="mono">{{ ap.row?.batchNo }}</span> × {{ fmtQty(ap.row?.qty) }} {{ ap.row?.unit }}{{ ap.row?.toFactory ? `，${ap.row.handlingLabel}` : ap.row?.replacement ? `，换货，期望 ${ap.row.replacement.expectedOn} 到` : '' }}。签批后立即扣库存。</p>
         <p class="muted small">原因：{{ ap.row?.reason }}</p>
         <p v-if="ap.row?.createdBy === auth.user?.username" class="late small">这张单是您发起的，要由另一位质量人员签批。</p>
         <el-form-item label="签批密码"><el-input id="rs-password" v-model="ap.password" type="password" show-password autocomplete="current-password" /></el-form-item>
@@ -207,6 +245,7 @@
         <el-button type="primary" :loading="rc.saving" @click="submitReceipt">登记签收</el-button>
       </template>
     </el-dialog>
+    <ReplacementDialogs ref="dialogs" @saved="load" />
   </div>
 </template>
 
@@ -221,6 +260,9 @@ import ExportButton from '../components/ExportButton.vue'
 import ListCapHint from '../components/ListCapHint.vue'
 import ListPager from '../components/ListPager.vue'
 import LoadError from '../components/LoadError.vue'
+import ReplacementButtons from '../components/ReplacementButtons.vue'
+import ReplacementDialogs from '../components/ReplacementDialogs.vue'
+import ReplacementDue from '../components/ReplacementDue.vue'
 import StatusTag from '../components/StatusTag.vue'
 import { useAuth } from '../stores/auth'
 import { fmtQty, fmtTime, startOfBusinessDay, today } from '../utils/format'
@@ -236,7 +278,11 @@ const canMake = computed(() => auth.hasAny('ADMIN', 'PURCHASE', 'WAREHOUSE'))
 const canSign = computed(() => auth.hasAny('QA', 'QSO'))
 const canRecordReceipt = computed(() => auth.hasAny('ADMIN', 'PURCHASE'))
 
-const activeTab = ref(route.query.tab === 'closure' ? 'closure' : 'list')
+const activeTab = ref(['closure', 'replacements'].includes(route.query.tab) ? route.query.tab : 'list')
+const dialogs = ref(null)
+const replacements = ref([])
+// 签批过、退给供应商、没有在等换货也没全部换回的，谈好了随时能改
+const canReplace = (row) => canRecordReceipt.value && row.status === 'DONE' && !row.toFactory && !row.replacement?.open && Number(row.replacement?.left ?? row.qty) > 0
 const rows = ref([])
 const summary = ref(null)
 const closureBoard = ref(null)
@@ -252,15 +298,17 @@ const selectedNo = computed(() => typeof route.query.no === 'string' ? route.que
 const listRequest = latestOnly()
 const loader = useLoader(async () => {
   const current = listRequest()
-  const [data, sum, cb] = await Promise.all([
+  const [data, sum, cb, rep] = await Promise.all([
     http.get('/supplier-returns', { params: { returnNo: selectedNo.value || undefined } }),
     http.get('/supplier-returns/summary'),
-    http.get('/supplier-returns/closure-board')
+    http.get('/supplier-returns/closure-board'),
+    http.get('/supplier-returns/replacements')
   ])
   if (current()) {
     rows.value = data
     summary.value = sum
     closureBoard.value = cb
+    replacements.value = rep
   }
 })
 const openApproveById = (id) => { const r = rows.value.find((x) => x.id === id); if (r) openApprove(r) }
@@ -275,12 +323,12 @@ onMounted(() => { load(); rd.load(); window.addEventListener('resize', onResize)
 onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 
 const candidatesReq = latestOnly()
-const cr = reactive({ visible: false, saving: false, supplierId: null, candidates: [], pick: null, qty: undefined, handling: null, reason: '' })
+const cr = reactive({ visible: false, saving: false, supplierId: null, candidates: [], pick: null, qty: undefined, handling: null, replaceGoods: false, replaceExpectedOn: null, reason: '' })
 const toFactory = computed(() => rd.oems.value.some((p) => p.id === cr.supplierId))
 const picked = computed(() => (cr.pick === null ? null : cr.candidates[cr.pick]))
 async function openCreate() {
   await rd.ready()
-  Object.assign(cr, { visible: true, saving: false, supplierId: null, candidates: [], pick: null, qty: undefined, handling: null, reason: '' })
+  Object.assign(cr, { visible: true, saving: false, supplierId: null, candidates: [], pick: null, qty: undefined, handling: null, replaceGoods: false, replaceExpectedOn: null, reason: '' })
 }
 async function loadCandidates() {
   const current = candidatesReq()
@@ -288,6 +336,8 @@ async function loadCandidates() {
   cr.pick = null
   cr.qty = undefined
   cr.handling = null
+  cr.replaceGoods = false
+  cr.replaceExpectedOn = null
   const res = await http.get('/supplier-returns/candidates', { params: { supplierId: cr.supplierId } })
   if (current()) cr.candidates = res
 }
@@ -298,10 +348,12 @@ async function submitCreate() {
   if (!picked.value) return ElMessage.warning('请选择批次')
   if (!(cr.qty > 0)) return ElMessage.warning('请填写退货数量')
   if (toFactory.value && !cr.handling) return ElMessage.warning('请选择退回以后怎么处理')
+  if (cr.replaceGoods && !cr.replaceExpectedOn) return ElMessage.warning('请填写期望换货什么时候到')
   if (!cr.reason.trim()) return ElMessage.warning('请写明退货原因')
   cr.saving = true
   try {
-    const r = await http.post('/supplier-returns', { batchId: picked.value.batchId, warehouseId: picked.value.warehouseId, qty: cr.qty, handling: cr.handling, reason: cr.reason })
+    const r = await http.post('/supplier-returns', { batchId: picked.value.batchId, warehouseId: picked.value.warehouseId, qty: cr.qty, handling: cr.handling, reason: cr.reason,
+      replaceGoods: cr.replaceGoods, replaceExpectedOn: cr.replaceGoods ? cr.replaceExpectedOn : null })
     ElMessage.success(`退供单 ${r.returnNo} 已提交，等质量签批`)
     cr.visible = false
     load()
@@ -383,5 +435,6 @@ async function cancel(row) {
 .kpi-card { padding: 14px 16px; border-radius: 14px; background: var(--lg-fill); border: 1px solid var(--lg-stroke); display: grid; gap: 4px; }
 .kpi-card.warn { border-color: var(--el-color-danger-light-5); }
 .kpi-val { font-size: 20px; font-weight: 600; }
+.replace { margin-top: 4px; }
 .late { color: var(--el-color-danger); }
 </style>
