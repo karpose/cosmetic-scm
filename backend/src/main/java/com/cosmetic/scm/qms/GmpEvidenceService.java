@@ -150,6 +150,9 @@ public class GmpEvidenceService {
     private final com.cosmetic.scm.oemsupply.OemResultAckRepository oemResultAcks;
     private final com.cosmetic.scm.production.MfgIssueRepository mfgIssues;
     private final com.cosmetic.scm.approvedlist.ApprovedMaterialRepository approvedMaterials;
+    private final com.cosmetic.scm.supplierfile.SupplierFiles supplierFiles;
+    private final com.cosmetic.scm.supplierfile.SupplierChangeRepository supplierChanges;
+    private final com.cosmetic.scm.purchase.PurchaseOrderRepository purchaseOrders;
     private final com.cosmetic.scm.transport.TransportReqRepository transportReqs;
     private final com.cosmetic.scm.transport.TransportRecordRepository transportRecords;
     private final com.cosmetic.scm.transport.TransportDocRepository transportDocs;
@@ -900,6 +903,7 @@ public class GmpEvidenceService {
             }
         }
         problems.addAll(0, unsentResults(c));
+        problems.addAll(0, supplierFileGaps(c));
         problems.addAll(0, unlistedSources(c, itemIds, material, byId));
         // 第 1 点（按第三十条做进货查验）
         List<String> unchecked = receiptStatusBatches(material, byId, com.cosmetic.scm.domain.rules.ReceiptCheckRule.Status.MISSING);
@@ -909,7 +913,7 @@ public class GmpEvidenceService {
         String scope = "期间内委托生产用到品牌供料 " + itemIds.size() + " 种（" + factoryIds.size() + " 家受托厂）";
         if (problems.isEmpty()) {
             return new Evidence(12, "OK", scope + "，都有生效的质量标准，受托厂都确认收到了期间结束时的现行版本和已发料批次的验收结果，原料都登记了 INCI 名称。" + qc
-                    + "这些物料都有签批过的合格供应商和生产企业。进货查验记录按放行时的结果核对；供应商审核的执行情况请对照审核记录核对。", List.of());
+                    + "这些物料都有签批过的合格供应商和生产企业，采购单都有合同依据。进货查验记录按放行时的结果核对；供应商审核的执行情况请对照审核记录核对。", List.of());
         }
         return new Evidence(12, "WARN", scope + "，" + problems.size() + " 处要注意。" + qc, limit(problems));
     }
@@ -932,6 +936,27 @@ public class GmpEvidenceService {
                 .map(d -> byId.get(d.getBatchId())).filter(Objects::nonNull).map(Batch::getBatchNo).distinct().sorted().toList();
         if (!batches.isEmpty()) {
             out.add(batches.size() + " 批物料放行时，供应商或生产企业不在合格名录内：" + String.join("、", batches.stream().limit(5).toList()) + (batches.size() > 5 ? " 等" : ""));
+        }
+        return out;
+    }
+
+    /** 第 12 项第 1 点（按第二十八条第一款签采购合同、评价供应商）：期间内下的采购单当天有没有合同依据，期间结束时还没评估的供应商变化。 */
+    private List<String> supplierFileGaps(Ctx c) {
+        List<String> out = new ArrayList<>();
+        List<com.cosmetic.scm.purchase.PurchaseOrder> placed = purchaseOrders.findByOrderDateBetweenAndStatusNotOrderById(c.from(), c.to(), com.cosmetic.scm.domain.PoStatus.CANCELLED);
+        var signed = supplierFiles.signed(placed.stream().map(com.cosmetic.scm.purchase.PurchaseOrder::getSupplierId).collect(Collectors.toSet()));
+        Map<Long, Long> uncovered = placed.stream()
+                .filter(p -> com.cosmetic.scm.domain.rules.SupplierContractRule.gapOn(signed.getOrDefault(p.getSupplierId(), List.of()), p.getOrderDate()) != null)
+                .collect(Collectors.groupingBy(com.cosmetic.scm.purchase.PurchaseOrder::getSupplierId, java.util.TreeMap::new, Collectors.counting()));
+        if (!uncovered.isEmpty()) {
+            out.add(uncovered.size() + " 家供应商的采购单，下单那天没有写明物料验收标准和双方质量责任的有效采购合同："
+                    + uncovered.entrySet().stream().limit(5).map(e -> c.partners().get(e.getKey()).getName() + " " + e.getValue() + " 张").collect(Collectors.joining("、"))
+                    + (uncovered.size() > 5 ? " 等" : ""));
+        }
+        for (com.cosmetic.scm.supplierfile.SupplierChange x : supplierChanges.findByFoundOnBetweenOrderByIdDesc(LocalDate.of(1000, 1, 1), c.to())) {
+            if (x.getStatus() != com.cosmetic.scm.domain.SupplierChangeStatus.CANCELLED && (x.getAssessedAt() == null || !x.getAssessedAt().isBefore(c.end()))) {
+                out.add(x.getChangeNo() + "：" + c.partners().get(x.getSupplierId()).getName() + " " + x.getFoundOn() + " 发现条件变化，期间结束时还没有评估");
+            }
         }
         return out;
     }

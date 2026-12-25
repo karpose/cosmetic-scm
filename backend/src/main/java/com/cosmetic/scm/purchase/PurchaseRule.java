@@ -40,6 +40,9 @@ public class PurchaseRule {
     /** 没有来料验收记录的不能检验放行；关着时只提醒。 */
     private boolean requireReceiptCheck;
 
+    /** 没有有效采购合同的供应商不能下单；关着时只提醒。 */
+    private boolean requireContract;
+
     /** 原料、包材每行累计最多比订购数量多收百分之几，0 是不能超收。 */
     private BigDecimal overReceiptRmPct;
 

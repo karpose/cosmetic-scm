@@ -31,7 +31,7 @@
     <ListPager v-model:page="pg.page.value" v-model:size="pg.size.value" :total="pg.total.value" />
     <ListCapHint :count="data?.changes.length || 0" />
 
-    <el-dialog v-model="ed.visible" title="登记受托厂条件变化" width="600px" :close-on-click-modal="false">
+    <el-dialog append-to-body v-model="ed.visible" title="登记受托厂条件变化" width="600px" :close-on-click-modal="false">
       <el-form label-position="top" @submit.prevent>
         <el-form-item label="受托生产企业">
           <el-select id="oc-factory" v-model="ed.factoryId" placeholder="选择受托生产企业" filterable style="width:100%">
@@ -56,7 +56,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="as.visible" :title="`评估 ${as.row?.changeNo || ''}`" width="640px" :close-on-click-modal="false">
+    <el-dialog append-to-body v-model="as.visible" :title="`评估 ${as.row?.changeNo || ''}`" width="640px" :close-on-click-modal="false">
       <el-form v-if="as.row" label-position="top" @submit.prevent>
         <p class="small pre" style="margin-top:0"><b>{{ as.row.factoryName }}</b>，{{ as.row.typeLabels }}：{{ as.row.description }}</p>
         <p class="small">在做的委托单：{{ as.row.openOrders.length ? as.row.openOrders.join('、') : '没有' }}</p>
@@ -86,7 +86,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="dt.visible" :title="`受托厂条件变化 ${dt.row?.changeNo || ''}`" width="640px">
+    <el-dialog append-to-body v-model="dt.visible" :title="`受托厂条件变化 ${dt.row?.changeNo || ''}`" width="640px">
       <template v-if="dt.row">
         <p style="margin-top:0"><el-tag :type="TAG[dt.row.status]" size="small" disable-transitions>{{ dt.row.statusLabel }}</el-tag> {{ dt.row.factoryName }}，{{ dt.row.foundOn }} 发现（{{ dt.row.sourceLabel }}）</p>
         <p class="small pre"><b>{{ dt.row.typeLabels }}：</b>{{ dt.row.description }}</p>

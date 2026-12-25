@@ -135,6 +135,7 @@ sourcing.RfqService -> master.RegulatoryService
 sourcing.RfqService -> purchase.PurchaseService
 storage.StockCheckService -> qms.DeviationService
 storage.StorageMonitorService -> qms.DeviationService
+supplierfile.SupplierChangeService -> qms.DeviationService
 supplierportal.SupplierPortalController -> purchase.ReceiptDisputeService
 supplierportal.SupplierPortalController -> settlement.SettlementService
 supplierportal.SupplierPortalController -> sourcing.RfqService

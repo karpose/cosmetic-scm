@@ -1883,14 +1883,14 @@ test('采购规则：质量安全负责人改有条件合格能否下单，财�
   await toast(page, '审核结论已签批')
   // 质量检验能看，不能改；看不到免签额度
   await page.goto('/purchase-rules')
-  await expect(page.getByText('由质量安全负责人修改')).toHaveCount(3)
+  await expect(page.getByText('由质量安全负责人修改')).toHaveCount(4)
   await expect(page.getByRole('button', { name: '改为可以下单' })).toHaveCount(0)
   await expect(page.getByText('采购改价的免签额度')).toHaveCount(0)
 
   const usable = async () => (await api(page, '/partners')).find((p) => p.id === supplierId).usable
   const change = async (button, title, note) => {
     await page.goto('/purchase-rules')
-    await page.getByRole('button', { name: button }).click()
+    await page.locator('.el-card').filter({ hasText: '有条件合格' }).first().getByRole('button', { name: button }).click()
     const d = dialog(page, title)
     await expect(d).toContainText('SUP-COND-E2E')
     await d.locator('#cd-reason').fill(note)
@@ -2267,6 +2267,155 @@ test('来料验收和超收：收货时逐项登记，有不符的放行要写�
     const d = dialog(page, title)
     await d.locator('#rc-rule-reason').fill('测试开关')
     await d.locator('#rc-rule-password').fill(DEMO)
+    await d.getByRole('button', { name: '签批修改' }).click()
+    await expect(d).toBeHidden()
+  }
+})
+
+test('供应商合同和证照：登记签批合同，换证，评估条件变化，给审核补登整改，没有合同的可以改成不能下单', async ({ page }) => {
+  test.setTimeout(180_000)
+  const axe = async (el) => {
+    await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+    return page.evaluate(async (e) => (await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((v) => `${v.id} ${v.nodes[0].target[0]}`), el)
+  }
+  const row = (text) => page.locator('main .el-table__row:visible').filter({ hasText: text }).first()
+  const pick = async (id, text) => {
+    await page.locator('.el-select').filter({ has: page.locator(`#${id}`) }).click()
+    await page.locator('.el-select-dropdown__item:visible').filter({ hasText: text }).first().click()
+  }
+  const dialogBox = '.el-overlay:not([style*="display: none"]) .el-dialog'
+
+  // 新供应商：合格，还没有合同
+  await login(page, 'admin', 'Admin@123456')
+  const supplierId = await page.evaluate(async () => {
+    const r = await fetch('/api/partners', { method: 'POST', headers: { Authorization: `Bearer ${localStorage.getItem('scm_token')}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: 'SUP-FILE-E2E', name: '合同走查供应商', kind: 'SUPPLIER' }) })
+    return (await r.json()).id
+  })
+  await qualify(page, supplierId)
+
+  await login(page, 'purchase1')
+  await page.goto('/purchase')
+  await page.getByRole('button', { name: '新建采购单' }).click()
+  await pick('po-supplier', '合同走查供应商')
+  await expect(dialog(page, '新建采购单').locator('.file-note').filter({ hasText: '合同' })).toBeVisible()
+
+  // 登记合同、传扫描件、提交
+  await page.goto('/supplier-files')
+  await expect(page.getByText(/家合格供应商还缺合同/)).toBeVisible()
+  await page.getByRole('button', { name: '登记合同' }).click()
+  await pick('sc-supplier', '合同走查供应商')
+  await page.locator('#sc-title').fill('E2E 原料采购合同')
+  expect(await axe(dialogBox)).toEqual([])
+  await dialog(page, '登记合同').getByRole('button', { name: '保存草稿' }).click()
+  await toast(page, '请上传扫描件后提交签批')
+  const ct = page.getByRole('dialog', { name: /^采购合同 CG/ })
+  await ct.getByRole('button', { name: '提交签批' }).click()
+  await toast(page, '扫描件')
+  await ct.locator('input[type=file]').setInputFiles(pdfFile('采购合同.pdf'))
+  await toast(page, '已上传 采购合同.pdf')
+  await ct.getByRole('button', { name: '提交签批' }).click()
+  await toast(page, '已提交')
+
+  // 证照：登记、换证
+  await page.goto('/supplier-files?tab=licenses')
+  await page.getByRole('button', { name: '登记证照' }).click()
+  await pick('sl-supplier', '合同走查供应商')
+  await pick('sl-type', '经营许可证')
+  await page.locator('#sl-no').fill('E2E-LIC-1')
+  await page.locator('#sl-expires').fill('2020-01-31')
+  await page.locator('#sl-expires').press('Enter')
+  await dialog(page, '登记证照').getByText('下单必需，过期后不能下单').click()
+  expect(await axe(dialogBox)).toEqual([])
+  await dialog(page, '登记证照').getByRole('button', { name: '登记证照' }).click()
+  await toast(page, '证照已登记')
+  await page.getByRole('dialog', { name: '合同走查供应商' }).getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(row('E2E-LIC-1')).toContainText('已过期')
+  await page.goto('/purchase')
+  await page.getByRole('button', { name: '新建采购单' }).click()
+  await pick('po-supplier', '合同走查供应商')
+  await expect(dialog(page, '新建采购单').getByText(/E2E-LIC-1.*过期，不能下单/)).toBeVisible()
+  await page.goto('/supplier-files?tab=licenses')
+  await row('E2E-LIC-1').getByRole('button', { name: '换证' }).click()
+  await page.locator('#sl-no').fill('E2E-LIC-2')
+  await dialog(page, '换证：').getByRole('button', { name: '登记新证照' }).click()
+  await toast(page, '新证照已登记')
+  await page.getByRole('dialog', { name: '合同走查供应商' }).getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(row('E2E-LIC-2')).toContainText('长期')
+  await expect(row('E2E-LIC-1')).toHaveCount(0)
+
+  // 条件变化：采购登记
+  await page.goto('/supplier-files?tab=changes')
+  await page.getByRole('button', { name: '登记变化' }).click()
+  await pick('sg-supplier', '合同走查供应商')
+  const cr = dialog(page, '登记供应商条件变化')
+  await cr.locator('.el-checkbox').first().click()
+  await pick('sg-source', '供应商告知')
+  await page.locator('#sg-desc').fill('E2E 换了生产车间')
+  expect(await axe(dialogBox)).toEqual([])
+  await cr.getByRole('button', { name: '登记变化' }).click()
+  await toast(page, '等质量部门评估')
+
+  // 质量部评估为需要整改；再给有条件合格的审核补登整改
+  await login(page, 'qa1')
+  await page.goto('/supplier-files?tab=changes')
+  await row('合同走查供应商').getByRole('button', { name: '评估' }).click()
+  const as = page.getByRole('dialog', { name: /^评估 GB/ })
+  await as.getByText('需要整改', { exact: true }).click()
+  await as.locator('#sg-opinion').fill('新车间还没有洁净度检测报告')
+  await as.locator('#sg-capa').fill('补交洁净度检测报告')
+  await as.locator('#sg-owner').fill('采购部')
+  await as.locator('#sg-pwd').fill(DEMO)
+  expect(await axe(dialogBox)).toEqual([])
+  await as.getByRole('button', { name: '签批评估' }).click()
+  await expect(as).toBeHidden()
+  await expect(row('合同走查供应商')).toContainText('CAPA CA')
+
+  await page.goto('/qms?tab=audits')
+  await row('SUP-FILE-E2E').getByRole('button', { name: '登记审核' }).click()
+  const ad = dialog(page, '登记供应商审核')
+  await ad.locator('.el-form-item').filter({ hasText: '结论' }).first().locator('.el-select').click()
+  await page.getByRole('option', { name: '有条件合格' }).click()
+  await ad.locator('#ad-auditor').fill('质量部')
+  await ad.locator('.el-form-item').filter({ hasText: '发现的问题' }).locator('textarea').fill('E2E 缺检测报告')
+  await ad.locator('#ad-capa').fill('E2E 一个月内补交检测报告')
+  await ad.locator('#ad-pwd').fill(DEMO)
+  await ad.getByRole('button', { name: '签批审核结论' }).click()
+  await toast(page, '请填写整改负责人和期限')
+  await ad.locator('#ad-capa-owner').fill('采购部')
+  expect(await axe(dialogBox)).toEqual([])
+  await ad.locator('#ad-capa').fill('')
+  await ad.getByRole('button', { name: '签批审核结论' }).click()
+  await toast(page, '审核结论已签批')
+  await expect(row('E2E 缺检测报告')).toContainText('还没登记整改')
+  await row('E2E 缺检测报告').getByRole('button', { name: '登记整改' }).click()
+  const cp = dialog(page, '新建 CAPA')
+  await cp.locator('.el-form-item').filter({ hasText: '负责人' }).locator('input').fill('采购部')
+  await cp.getByRole('button', { name: '添加 CAPA' }).click()
+  await toast(page, 'CAPA 已添加')
+  await expect(row('E2E 缺检测报告')).toContainText(/整改：CA/)
+
+  // 质量安全负责人签批合同，再把规则改成没有合同的不能下单、改回来
+  await login(page, 'qso1')
+  await page.goto('/supplier-files')
+  await row('合同走查供应商').getByRole('button', { name: '签批' }).click()
+  for (const box of await ct.locator('.el-checkbox').all()) await box.click()
+  await ct.locator('#sc-pwd').fill(DEMO)
+  expect(await axe(dialogBox)).toEqual([])
+  await ct.getByRole('button', { name: '签批生效' }).click()
+  await toast(page, '已签批生效')
+  await expect(row('合同走查供应商')).toContainText('执行中')
+
+  await page.goto('/purchase-rules')
+  for (const [button, title] of [['改为不能下单', '没有采购合同的不能下单'], ['改为只提醒', '没有采购合同的只提醒']]) {
+    await page.locator('.el-card').filter({ hasText: '没有采购合同的供应商能不能下单' }).getByRole('button', { name: button }).click()
+    const d = dialog(page, title)
+    await d.locator('#ct-reason').fill('E2E 测试开关')
+    await d.locator('#ct-password').fill(DEMO)
+    if (button === '改为不能下单') {
+      await expect(d.getByText(/家合格供应商还缺合同/)).toBeVisible()
+      expect(await axe(dialogBox)).toEqual([])
+    }
     await d.getByRole('button', { name: '签批修改' }).click()
     await expect(d).toBeHidden()
   }
@@ -4664,7 +4813,7 @@ test('无障碍：所有页面 axe 无违规，侧栏可以用键盘走', async 
   await page.evaluate(() => localStorage.clear())
   await audit('/login')
   await login(page, 'admin', 'Admin@123456')
-  const pages = ['/', '/analytics', '/planning', '/purchase', '/compliance', '/compliance?tab=evidence', '/compliance?tab=regulatory', '/compliance?tab=materials', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
+  const pages = ['/', '/analytics', '/planning', '/purchase', '/compliance', '/compliance?tab=evidence', '/compliance?tab=regulatory', '/compliance?tab=materials', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/supplier-files', '/supplier-files?tab=licenses', '/supplier-files?tab=changes', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
     '/dealer-orders', '/integration', '/trace', '/quality-events', '/quality-events?tab=staff', '/quality-events?tab=causeChecks', '/quality-events?tab=drills', '/qms', '/qms?tab=approved', '/qms?tab=retainSites', '/purchase-rules', '/serials', '/audit', '/master', '/formulas', '/formulas?tab=standards', '/formulas?tab=products', '/golive', '/users', '/notifications']
   for (const p of pages) await audit(p)
   // 深色单独算一遍对比度，抽业务最常用的几页

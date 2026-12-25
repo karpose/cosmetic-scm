@@ -234,7 +234,7 @@
             <el-table-column label="编号" width="150"><template #default="{ row }"><span class="mono">{{ row.auditNo }}</span><div class="muted small mono">{{ row.auditDate }}</div></template></el-table-column>
             <el-table-column prop="partnerName" label="单位" min-width="170" />
             <el-table-column label="结论" width="140"><template #default="{ row }"><el-tag :type="RESULT_TAG[row.result]" size="small" disable-transitions>{{ row.resultLabel }}</el-tag><span v-if="row.score != null" class="mono small"> {{ row.score }} 分</span><div class="muted small">{{ row.auditTypeLabel }}</div></template></el-table-column>
-            <el-table-column label="发现的问题" min-width="220"><template #default="{ row }">{{ row.findings || '—' }}<div v-if="row.systemResultLabel" class="muted small">体系{{ row.systemResultLabel }}：{{ row.systemNote }}<br>产能{{ row.capacityResultLabel }}：{{ row.capacityNote }}<template v-if="row.licenseNo"><br>许可证 {{ row.licenseNo }}<template v-if="row.licenseExpiry">，{{ row.licenseExpiry }} 到期</template></template></div></template></el-table-column>
+            <el-table-column label="发现的问题" min-width="220"><template #default="{ row }">{{ row.findings || '—' }}<div v-if="row.capas.length" class="small">整改：{{ row.capas.map((c) => `${c.capaNo}（${c.statusLabel}）`).join('、') }}</div><div v-else-if="row.result === 'CONDITIONAL'" class="small warn">还没登记整改 <el-button v-if="isQa" size="small" @click="openCapaFor(row)">登记整改</el-button></div><div v-if="row.systemResultLabel" class="muted small">体系{{ row.systemResultLabel }}：{{ row.systemNote }}<br>产能{{ row.capacityResultLabel }}：{{ row.capacityNote }}<template v-if="row.licenseNo"><br>许可证 {{ row.licenseNo }}<template v-if="row.licenseExpiry">，{{ row.licenseExpiry }} 到期</template></template></div></template></el-table-column>
             <el-table-column label="审核员 / 签批" width="170"><template #default="{ row }">{{ row.auditor }}<div class="muted small">{{ row.signedBy }}</div></template></el-table-column>
           </el-table>
           <ListPager v-model:page="at.page.value" v-model:size="at.size.value" :total="at.total.value" />
@@ -492,6 +492,13 @@
           <el-form-item label="产能评估情况"><el-input id="ad-capacity-note" v-model="ad.capacityNote" type="textarea" :rows="2" maxlength="500" placeholder="设备、人员、现有订单，能不能满足委托的数量" /></el-form-item>
         </template>
         <el-form-item label="发现的问题（结论不是合格时必填）"><el-input v-model="ad.findings" type="textarea" :rows="3" maxlength="1000" show-word-limit /></el-form-item>
+        <template v-if="ad.result !== 'PASS'">
+          <el-form-item label="要供应商整改什么（生成 CAPA，可以以后补登）"><el-input id="ad-capa" v-model="ad.capaText" type="textarea" :rows="2" maxlength="900" /></el-form-item>
+          <div v-if="ad.capaText.trim()" class="grid2">
+            <el-form-item label="整改负责人"><el-input id="ad-capa-owner" v-model="ad.capaOwner" maxlength="64" /></el-form-item>
+            <el-form-item label="整改期限"><el-date-picker id="ad-capa-due" v-model="ad.capaDue" value-format="YYYY-MM-DD" :disabled-date="(d) => d < startOfBusinessDay()" style="width:100%" /></el-form-item>
+          </div>
+        </template>
         <el-form-item label="签批密码"><el-input id="ad-pwd" v-model="ad.password" type="password" show-password autocomplete="current-password" /></el-form-item>
       </el-form>
       <template #footer>
@@ -596,7 +603,7 @@ import RetainSitePane from '../components/RetainSitePane.vue'
 import LoadError from '../components/LoadError.vue'
 import StatusTag from '../components/StatusTag.vue'
 import { useAuth } from '../stores/auth'
-import { daysFromToday, fmtTime, today } from '../utils/format'
+import { daysFromToday, fmtTime, startOfBusinessDay, today } from '../utils/format'
 import { useLoader } from '../utils/loader'
 import { textMatch, usePaged } from '../utils/table'
 
@@ -745,6 +752,10 @@ async function closeDeviation() {
 
 // ---------- CAPA ----------
 const cp = reactive({ visible: false, saving: false, deviation: null, sourceType: 'COMPLAINT', sourceNo: '', actionType: 'CORRECTIVE', owner: '', dueDate: '', description: '' })
+// 给审核补登整改：按审核编号对上
+function openCapaFor(audit) {
+  Object.assign(cp, { visible: true, deviation: null, sourceType: 'AUDIT', sourceNo: audit.auditNo, actionType: 'CORRECTIVE', owner: '', dueDate: plusDays(30), description: audit.findings || '' })
+}
 function openCapa(deviation) {
   Object.assign(cp, { visible: true, deviation, sourceType: 'COMPLAINT', sourceNo: '', actionType: 'CORRECTIVE', owner: '', dueDate: plusDays(30), description: '' })
 }
@@ -790,14 +801,14 @@ async function verifyCapa() {
 }
 
 // ---------- 供应商审核 ----------
-const ad = reactive({ visible: false, saving: false, partnerId: null, auditDate: '', auditType: 'ROUTINE', result: 'PASS', score: null, auditor: '', nextAuditDate: '', findings: '', password: '', systemResult: '', systemNote: '', capacityResult: '', capacityNote: '' })
+const ad = reactive({ visible: false, saving: false, partnerId: null, auditDate: '', auditType: 'ROUTINE', result: 'PASS', score: null, auditor: '', nextAuditDate: '', findings: '', password: '', systemResult: '', systemNote: '', capacityResult: '', capacityNote: '', capaText: '', capaOwner: '', capaDue: plusDays(30) })
 const AUDIT_RESULTS = { PASS: '合格', CONDITIONAL: '有条件合格', FAIL: '不合格' }
 const adOem = computed(() => !!partners.value.find((x) => x.partnerId === ad.partnerId)?.oem)
 // “有条件合格”能不能下单由质量安全负责人在“采购规则”里定；查不到时按默认的不能下单提示
 const conditionalQualifies = ref(false)
 function openAudit(row) {
   http.get('/purchase-rules', { silent: true }).then((r) => { conditionalQualifies.value = r.conditionalQualifies }).catch(() => {})
-  Object.assign(ad, { visible: true, partnerId: row?.partnerId ?? null, auditDate: today(), auditType: 'ROUTINE', result: 'PASS', score: null, auditor: '', nextAuditDate: plusDays(365), findings: '', password: '', systemResult: '', systemNote: '', capacityResult: '', capacityNote: '' })
+  Object.assign(ad, { visible: true, partnerId: row?.partnerId ?? null, auditDate: today(), auditType: 'ROUTINE', result: 'PASS', score: null, auditor: '', nextAuditDate: plusDays(365), findings: '', password: '', systemResult: '', systemNote: '', capacityResult: '', capacityNote: '', capaText: '', capaOwner: '', capaDue: plusDays(30) })
 }
 // 名录以审核日期最近的一次“合格”或“不合格”为准
 const adNote = computed(() => {
@@ -810,10 +821,12 @@ const adNote = computed(() => {
 })
 async function saveAudit() {
   if (adOem.value && (!ad.systemResult || !ad.systemNote.trim() || !ad.capacityResult || !ad.capacityNote.trim())) return ElMessage.warning('请分别填写质量管理体系运行和生产能力的结论、评估情况')
+  if (ad.result !== 'PASS' && ad.capaText.trim() && (!ad.capaOwner.trim() || !ad.capaDue)) return ElMessage.warning('请填写整改负责人和期限')
   ad.saving = true
   try {
-    const { visible, saving, ...body } = ad
-    await http.post('/qms/audits', { ...body, nextAuditDate: body.nextAuditDate || null, systemResult: body.systemResult || null, capacityResult: body.capacityResult || null })
+    const { visible, saving, capaText, capaOwner, capaDue, ...body } = ad
+    const capa = body.result !== 'PASS' && capaText.trim() ? { actionType: 'CORRECTIVE', description: capaText, owner: capaOwner, dueDate: capaDue } : null
+    await http.post('/qms/audits', { ...body, capa, nextAuditDate: body.nextAuditDate || null, systemResult: body.systemResult || null, capacityResult: body.capacityResult || null })
     ElMessage.success('审核结论已签批')
     ad.visible = false
     load()

@@ -34,6 +34,7 @@ public class PurchaseRuleChange {
 
     /** 允许超收的比例。 */
     public static final String OVER_RECEIPT = "OVER_RECEIPT";
+    public static final String CONTRACT = "CONTRACT";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

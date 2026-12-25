@@ -65,6 +65,12 @@ public class PurchaseRuleController {
         return rules.setReceiptCheck(req);
     }
 
+    @PostMapping("/contract")
+    @PreAuthorize("hasRole('QSO')")
+    public PurchaseRuleService.RulesView setContract(@Valid @RequestBody PurchaseRuleService.ContractReq req) {
+        return rules.setContract(req);
+    }
+
     @PostMapping("/over-receipt")
     @PreAuthorize("hasAnyRole('ADMIN','FINANCE')")
     public PurchaseRuleService.RulesView setOverReceipt(@Valid @RequestBody PurchaseRuleService.OverReceiptReq req) {

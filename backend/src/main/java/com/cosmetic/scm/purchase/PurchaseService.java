@@ -72,6 +72,7 @@ public class PurchaseService {
     private final com.cosmetic.scm.master.RegulatoryService regulatory;
     private final com.cosmetic.scm.sourcing.SupplierPriceService supplierPrices;
     private final com.cosmetic.scm.approvedlist.ApprovedSources approvedSources;
+    private final com.cosmetic.scm.supplierfile.SupplierFiles supplierFiles;
     private final PoApprovals approvals;
     private final PoChangeRepository poChanges;
     private final PurchaseRuleRepository rules;
@@ -445,8 +446,12 @@ public class PurchaseService {
 
     /** 核对合格物料供应商名录，返回只提醒的说明。移出名录的一律不能下单，其他没列入的看采购规则。 */
     private List<String> requireOrderable(Partner supplier, List<PoLineReq> reqLines, com.cosmetic.scm.approvedlist.ApprovedSources.Checker listed) {
+        var files = supplierFiles.forOrder(supplier);
+        if (!files.blocks().isEmpty()) {
+            throw new BizException(String.join("；", files.blocks()) + "，不能下单。请在“供应商合同和证照”里登记");
+        }
         boolean required = approvedSources.required();
-        List<String> out = new ArrayList<>();
+        List<String> out = new ArrayList<>(files.warnings());
         for (PoLineReq l : reqLines) {
             var state = listed.order(supplier.getId(), l.itemId(), l.makerName());
             String text = listed.text(state, supplier.getName(), lookup.item(l.itemId()).getName(), supplier.getId(), l.itemId(), l.makerName());
@@ -664,6 +669,7 @@ public class PurchaseService {
         if (supplier.licenseExpired(time.today())) {
             out.add(supplier.getName() + " 的资质已于 " + supplier.getLicenseExpiry() + " 过期");
         }
+        out.addAll(supplierFiles.expiredTexts(supplier));
         var rules = regulatory.materialRules(received);
         for (Item item : received) {
             if (rules.get(item.getId()).banned()) {

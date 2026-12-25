@@ -146,6 +146,9 @@ public class DemoDataLoader implements ApplicationRunner {
     private final TransportService transport;
     private final com.cosmetic.scm.storage.StockCheckService stockCheckService;
     private final com.cosmetic.scm.oemsupervision.OemChangeService oemChangeService;
+    private final com.cosmetic.scm.supplierfile.SupplierContractService supplierContracts;
+    private final com.cosmetic.scm.supplierfile.SupplierLicenseService supplierLicenses;
+    private final com.cosmetic.scm.supplierfile.SupplierChangeService supplierChanges;
     private final com.cosmetic.scm.qms.RetainSiteService retainSites;
     private final com.cosmetic.scm.qms.OrgService org;
     private final com.cosmetic.scm.staff.StaffService staffService;
@@ -293,6 +296,21 @@ public class DemoDataLoader implements ApplicationRunner {
         }
         as("qso1", () -> approvedMaterials.approve(new com.cosmetic.scm.approvedlist.ApprovedMaterialService.ApproveReq(listed, DEMO_PASSWORD)));
         listSource(mp, box4, "外观、尺寸和印刷内容与签样一致（示例）");
+
+        // ---------- 采购合同和证照：华澄有签批过的合同、一份快到期的经营许可证；明瓶还没有合同，来函说换了印刷车间 ----------
+        var supplyContract = as("purchase1", () -> supplierContracts.create(new com.cosmetic.scm.supplierfile.SupplierContractService.SaveReq(hc.id(),
+                com.cosmetic.scm.domain.SupplierContractKind.PURCHASE, "原料采购合同（含质量条款，示例）", "示例合同-HC-01", t.minusDays(200), t.minusDays(200), t.plusDays(165), "全部原料（示例）")));
+        sampleFile("purchase1", com.cosmetic.scm.domain.OwnerType.SUPPLIER_CONTRACT, supplyContract.id(), "华澄原料采购合同扫描件（示例）.txt");
+        as("purchase1", () -> supplierContracts.submit(supplyContract.id()));
+        as("qso1", () -> supplierContracts.approve(supplyContract.id(), new com.cosmetic.scm.supplierfile.SupplierContractService.ApproveReq(
+                EnumSet.allOf(com.cosmetic.scm.domain.SupplierContractTerm.class), DEMO_PASSWORD)));
+        as("purchase1", () -> supplierLicenses.create(new com.cosmetic.scm.supplierfile.SupplierLicenseService.CreateReq(hc.id(),
+                com.cosmetic.scm.domain.SupplierLicenseType.TRADE, "示例经营许可证 0118", "化工原料批发（示例）", t.minusDays(1050), t.plusDays(45), true)));
+        as("purchase1", () -> supplierLicenses.create(new com.cosmetic.scm.supplierfile.SupplierLicenseService.CreateReq(mp.id(),
+                com.cosmetic.scm.domain.SupplierLicenseType.BUSINESS, "示例营业执照 2207", null, t.minusDays(2000), null, false)));
+        as("purchase1", () -> supplierChanges.create(new com.cosmetic.scm.supplierfile.SupplierChangeService.CreateReq(mp.id(),
+                EnumSet.of(com.cosmetic.scm.domain.SupplierChangeType.SITE), com.cosmetic.scm.domain.SupplierChangeSource.NOTICE, t.minusDays(2),
+                "明瓶来函：彩盒印刷搬到新车间，下个月起从新车间供货（示例）")));
 
         // ---------- 采购收货 ----------
         List<String> received = new java.util.ArrayList<>();

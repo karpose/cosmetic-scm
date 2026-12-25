@@ -683,9 +683,9 @@ public class ReportService {
         List<List<Object>> rows = new ArrayList<>();
         audits.listAll().forEach(a -> rows.add(row(a.auditNo(), a.partnerName(), a.auditDate(), a.auditTypeLabel(), a.score(), a.resultLabel(), a.findings(),
                 a.auditor(), a.nextAuditDate(), a.signedBy(), a.systemResultLabel(), a.systemNote(), a.capacityResultLabel(), a.capacityNote(),
-                a.licenseNo(), a.licenseExpiry())));
+                a.licenseNo(), a.licenseExpiry(), a.capas().stream().map(x -> x.capaNo() + "（" + x.statusLabel() + "）").collect(java.util.stream.Collectors.joining("、")))));
         return new Table("供应商审核", List.of("编号", "单位", "审核日期", "类型", "得分", "结论", "发现的问题", "审核员", "下次审核", "签批人",
-                "质量管理体系运行", "体系评估情况", "实际生产能力", "产能评估情况", "审核时的生产许可证", "许可证有效期至"), rows);
+                "质量管理体系运行", "体系评估情况", "实际生产能力", "产能评估情况", "审核时的生产许可证", "许可证有效期至", "整改（CAPA）"), rows);
     }
 
     private Table partnerComplianceReport() {

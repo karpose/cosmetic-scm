@@ -12,6 +12,7 @@ public enum CapaSource {
     RECALL_DRILL("召回演练"),
     CAUSE_CHECK("有因启动自查"),
     OEM_CHANGE("受托厂条件变化"),
+    SUPPLIER_CHG("供应商条件变化"),
     OTHER("其他");
 
     private final String label;

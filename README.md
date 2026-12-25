@@ -55,7 +55,7 @@
 | 质量放行 | `quality` | 质量放行（检验录入、不合格品处置）、质量标准 |
 | 销售 | `sales`、`salesreturn`、`dealer` | 销售出库（含客户协议价）、产品销售记录、销售退货、经销商订单 |
 | 投诉召回 | `complaint`、`recall` | 投诉与召回 |
-| 质量体系 | `qms`、`staff`、`oemcontract` | 质量体系（偏差、CAPA、供应商审核、留样、设备校准）、GMP 自查、组织机构、人员健康和培训、质量安全负责人、委托合同 |
+| 质量体系 | `qms`、`staff`、`oemcontract`、`supplierfile` | 质量体系（偏差、CAPA、供应商审核、留样、设备校准）、GMP 自查、组织机构、人员健康和培训、质量安全负责人、委托合同、供应商合同和证照 |
 | 研发合规 | `plm` | 配方与备案、合规资料（法规目录、原料资料）、稳定性试验、新品立项、受控文件、变更控制、标签设计稿 |
 | 外部门户 | `oemportal`、`supplierportal`、`dealer` | 代工厂门户、供应商门户、经销商门户 |
 | 结算 | `settlement` | 对账结算（应付、委外、客户应收、账龄、进项台账） |
@@ -288,7 +288,8 @@ docker compose start backend
 | 建立质量管理制度并受控执行 | GMP 第 54 条；检查要点附 2 第 11 项 | `DocControlService`：文件按版本由 QSO 签批，按生效日期定现行版，定期复审，纸质副本发放和回收；按岗位确认已读（`doc_ack`），需要时登记培训考核（`doc_assessment`）；文件标注对应的制度，`ProcedureCoverage` 按检查要点整理的 22 项制度算覆盖，上线检查和 GMP 自查都引用。**文件内容由企业制定，系统不内置** |
 | 合格物料供应商名录写明供应商名称、地址、联系方式，物料名称、质量要求、生产企业名称 | GMP 第 28 条第二款；检查要点附 2 第 12 项 | V88 迁移。`ApprovedMaterialService`：按供应商 × 物料 × 生产企业登记，质量安全负责人签批，内容变了重新登记，移出留原因；`ApprovedSources`：下单、收货、检验放行共用的核对，移出名录的不能下单，没列入的默认只提醒，“采购规则”里可以改成拦住；批次记生产企业（`batch.maker_name`），放行时的核对结果记在放行记录上，自查第 12 项按它核对；没列入的进总览和上线检查 |
 | 物料进货查验记录：票证、标签、出厂合格证明和实物、订单一致 | GMP 第 30 条第一款、第 54 条第二款；检查要点附 2 第 12 项 | V92 迁移。`ReceiptCheckService`：收货时逐批登记，没登记的检验放行前补登，更正留原因和原记录；放行时没有记录的默认只提醒，“采购规则”里可以改成不能放行，有不符的要写处理说明；当时的情况记在放行记录上，自查第 12 项按它核对。允许超收的比例在“采购规则”里设，默认不能超收 |
-| 供应商和受托厂审核评价 | GMP 第 28、48 条；检查要点附 2 第 6 项 | `SupplierAuditService`：审核签批，受托厂分别评估质量管理体系运行和生产能力（V91 迁移，`OemAuditRule`）；合格名录只跟日期最近的审核结论走（主数据和导入不能改），不合格移出名录、停止下单；下次审核到期提醒；统计近 12 个月来料拒收 |
+| 和物料供应商签订采购合同，写明物料验收标准和双方质量责任 | GMP 第 28 条第一款；检查要点附 2 第 12 项 | V94 迁移。`SupplierContractService`：采购合同和质量协议登记、上传扫描件，质量安全负责人对照签批；没有有效合同的默认下单只提醒，“采购规则”里可以改成不能下单；到期、缺合同进总览，自查第 12 项按期间内的采购单核对。`SupplierLicenseService`：多种证照各管有效期，标“下单必需”的过期不能下单。`SupplierChangeService`：供应商条件变化由质量部门评估，需要时转 CAPA 或重新审核 |
+| 供应商和受托厂审核评价 | GMP 第 28、48 条；检查要点附 2 第 6 项 | `SupplierAuditService`：审核签批，受托厂分别评估质量管理体系运行和生产能力（V91 迁移，`OemAuditRule`）；合格名录只跟日期最近的审核结论走（主数据和导入不能改），不合格移出名录、停止下单；下次审核到期提醒；审核发现的问题可以登记整改（CAPA），没登记的提醒；统计近 12 个月来料拒收 |
 | 留样保存到有效期满后 6 个月 | GMP 第 18 条 | `RetainService`：放行时自动入账，领用留痕，保存期满前不能销毁 |
 | 按留样管理制度定期观察留样，记录使用期限内的质量情况；使用期限内变质及时分析原因、依法召回 | GMP 第 18、56 条；检查要点附 2 第 16 项 | `RetainObservationService`（V63 迁移）：质量部门登记观察日期、观察方面和每份留样的结果，记录只增不改、录错作废留痕；`RetainObservationRule` 按周期（`SCM_RETAIN_OBSERVE_INTERVAL_MONTHS`，默认 6 个月，按制度填）和限期使用日期算下次观察日，到期、逾期在总览提醒（`RETAIN_OBSERVE`）；使用期限内异常自动生成重大偏差挂到批次（同一份留样偏差没关的并入）；GMP 自查第 16 项核对逾期和没关的偏差。**不自动冻结、不自动召回，由质量部门调查偏差后决定** |
 | 设备校准有效 | GMP 设备管理要求 | `EquipmentService`：校准过期或停用的设备不能写进批记录；校准不合格自动停用并生成偏差，列出受影响工单 |
@@ -326,6 +327,7 @@ backend/
     complaint/         投诉登记、调查和评价、不良反应监测记录和上报、处理和监测人员
     recall/            召回、客户通知、回收进度、召回演练
     oemportal/         代工厂门户：进度回传、完工与出厂放行申报
+    supplierfile/      物料供应商的采购合同和质量协议、多种证照、条件变化评估
     oemcontract/       委托生产合同（质量协议）：登记、签批、终止，委托单的合同依据
     oemsupervision/    受托生产监督：驻厂、现场检查、调阅记录，问题转 CAPA，QSO 审核
     storage/           贮存区域和温湿度记录：范围、录入和记录仪导入、超限转偏差、漏记提醒
@@ -422,7 +424,8 @@ scripts/               依赖漏洞扫描（dep-scan.py）、业务流程架构�
 | 登记寄存仓损耗、整批报废 | QA、QSO（需签批） |
 | 委外加工费 | ADMIN、PURCHASE、FINANCE；往上改、超过免签额度的由另一位 ADMIN、PURCHASE、FINANCE 签批后生效 |
 | 改采购单价 | ADMIN、PURCHASE；高于定标价或协议价、超过免签额度的由另一位 ADMIN、PURCHASE、FINANCE 签批后生效 |
-| 采购规则 `/api/purchase-rules` | 查看 ADMIN、PURCHASE、FINANCE、QA、QSO（免签额度、审批线仅 ADMIN、PURCHASE、FINANCE）；“有条件合格”能否下单、没列入合格名录的来源、没有来料验收记录的拦不拦仅 QSO 改，改价免签额度、采购单审批线和允许超收的比例 ADMIN、FINANCE 改（都需签批） |
+| 采购规则 `/api/purchase-rules` | 查看 ADMIN、PURCHASE、FINANCE、QA、QSO（免签额度、审批线仅 ADMIN、PURCHASE、FINANCE）；“有条件合格”能否下单、没列入合格名录的来源、没有来料验收记录、没有采购合同的拦不拦仅 QSO 改，改价免签额度、采购单审批线和允许超收的比例 ADMIN、FINANCE 改（都需签批） |
+| 供应商合同和证照 `/api/supplier-files` | 内部岗位可查（合同扫描件仅 ADMIN、PURCHASE、FINANCE、QA、QSO）；登记合同 ADMIN、PURCHASE、QA、QSO，签批、退回仅 QSO，终止 PURCHASE、QSO；登记证照 ADMIN、MASTER_DATA、PURCHASE、QA、QSO，作废 QA、QSO；登记条件变化 ADMIN、PURCHASE、WAREHOUSE、QA、QSO，评估、撤回 QA、QSO（评估需签批密码，不能是登记人） |
 | 来料验收 `/api/receipt-checks` | 内部岗位可查；登记、更正 ADMIN、PURCHASE、WAREHOUSE、QA、QSO（只限待检批次，更正要写原因） |
 | 合格物料供应商名录 `/api/approved-materials` | 内部岗位可查；登记和导入 ADMIN、MASTER_DATA、PURCHASE、QA、QSO；签批、退回、移出仅 QSO（签批、移出需签批密码，签批人不能是登记人）；补登待检批次的生产企业 WAREHOUSE、QA、QSO |
 | 凭回签单代供应商、受托厂确认对账 | ADMIN、PURCHASE（需签批，对方没有启用的门户账号时） |

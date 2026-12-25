@@ -7,7 +7,9 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -22,6 +24,8 @@ import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.AuditResult;
 import com.cosmetic.scm.domain.AuditType;
 import com.cosmetic.scm.domain.BatchStatus;
+import com.cosmetic.scm.domain.CapaSource;
+import com.cosmetic.scm.domain.CapaType;
 import com.cosmetic.scm.domain.PartnerKind;
 import com.cosmetic.scm.domain.PoStatus;
 import com.cosmetic.scm.domain.rules.ApprovedListRule;
@@ -51,6 +55,8 @@ public class SupplierAuditService {
     private final SupplierAuditRepository audits;
     private final PartnerRepository partners;
     private final BatchRepository batches;
+    private final CapaRepository capas;
+    private final DeviationService deviations;
     private final MasterLookup lookup;
     private final DocNoService docNo;
     private final AuditService audit;
@@ -68,12 +74,37 @@ public class SupplierAuditService {
                            LocalDate nextAuditDate,
                            @NotBlank(message = "请输入签批密码") String password,
                            AuditResult systemResult, @Size(max = 500, message = "质量管理体系评估最多 500 个字") String systemNote,
-                           AuditResult capacityResult, @Size(max = 500, message = "生产能力评估最多 500 个字") String capacityNote) {
+                           AuditResult capacityResult, @Size(max = 500, message = "生产能力评估最多 500 个字") String capacityNote,
+                           @Valid CapaPart capa) {
+
+        /** 不登记整改。 */
+        public AuditReq(Long partnerId, LocalDate auditDate, AuditType auditType, Integer score, AuditResult result, String findings,
+                        String auditor, LocalDate nextAuditDate, String password, AuditResult systemResult, String systemNote,
+                        AuditResult capacityResult, String capacityNote) {
+            this(partnerId, auditDate, auditType, score, result, findings, auditor, nextAuditDate, password, systemResult, systemNote, capacityResult, capacityNote, null);
+        }
 
         /** 供应商的审核，不分体系和产能。 */
         public AuditReq(Long partnerId, LocalDate auditDate, AuditType auditType, Integer score, AuditResult result, String findings,
                         String auditor, LocalDate nextAuditDate, String password) {
-            this(partnerId, auditDate, auditType, score, result, findings, auditor, nextAuditDate, password, null, null, null, null);
+            this(partnerId, auditDate, auditType, score, result, findings, auditor, nextAuditDate, password, null, null, null, null, null);
+        }
+    }
+
+    /** 审核或变化评估要供应商整改的，生成 CAPA 跟踪。 */
+    public record CapaPart(@NotNull(message = "请选择纠正还是预防") CapaType actionType,
+                           @NotBlank(message = "请填写整改措施") @Size(max = 900, message = "整改措施最多 900 字") String description,
+                           @NotBlank(message = "请填写整改负责人") @Size(max = 64, message = "负责人最多 64 个字") String owner,
+                           @NotNull(message = "请选择整改期限") LocalDate dueDate) {
+
+        public void requireDue(LocalDate today) {
+            if (dueDate.isBefore(today)) {
+                throw new BizException("整改期限不能早于今天");
+            }
+        }
+
+        public DeviationService.CapaReq toReq(CapaSource source, String sourceNo, String prefix) {
+            return new DeviationService.CapaReq(source, sourceNo, null, actionType, prefix + description.trim(), owner, dueDate);
         }
     }
 
@@ -81,7 +112,11 @@ public class SupplierAuditService {
                             AuditType auditType, String auditTypeLabel, Integer score, AuditResult result,
                             String resultLabel, String findings, String auditor, LocalDate nextAuditDate,
                             String signedBy, LocalDateTime signedAt, String systemResultLabel, String systemNote,
-                            String capacityResultLabel, String capacityNote, String licenseNo, LocalDate licenseExpiry) {
+                            String capacityResultLabel, String capacityNote, String licenseNo, LocalDate licenseExpiry,
+                            List<CapaRef> capas) {
+    }
+
+    public record CapaRef(String capaNo, String statusLabel) {
     }
 
     /** dueState: NONE（没审核过）/ OK / DUE（快到期）/ OVERDUE；licenseState: EXPIRED/EXPIRING/OK/NONE；complianceRisk: HIGH/MEDIUM/OK。 */
@@ -95,13 +130,20 @@ public class SupplierAuditService {
 
     @Transactional(readOnly = true)
     public List<AuditView> list() {
-        return audits.findTop300ByOrderByIdDesc().stream().map(this::toView).toList();
+        return views(audits.findTop300ByOrderByIdDesc());
     }
 
     /** 全部审核记录，导出用。 */
     @Transactional(readOnly = true)
     public List<AuditView> listAll() {
-        return audits.findAllByOrderByIdDesc().stream().map(this::toView).toList();
+        return views(audits.findAllByOrderByIdDesc());
+    }
+
+    /** 最近一次审核是“有条件合格”，还没有整改（CAPA）的单位。 */
+    @Transactional(readOnly = true)
+    public List<AuditView> withoutRectification() {
+        return views(audits.findLatestPerPartner().stream().filter(a -> a.getResult() == AuditResult.CONDITIONAL).toList()).stream()
+                .filter(a -> a.capas().isEmpty()).toList();
     }
 
     @Transactional(readOnly = true)
@@ -209,6 +251,12 @@ public class SupplierAuditService {
         if (req.result() != AuditResult.PASS && (req.findings() == null || req.findings().isBlank())) {
             throw new BizException("结论不是合格时请写明发现的问题");
         }
+        if (req.capa() != null) {
+            if (req.result() == AuditResult.PASS) {
+                throw new BizException("结论是合格的不用登记整改");
+            }
+            req.capa().requireDue(today);
+        }
         boolean oem = p.getKind() == PartnerKind.OEM;
         if (oem) {
             requireParts(req);
@@ -255,7 +303,10 @@ public class SupplierAuditService {
         audit.log("供应商审核", a.getAuditNo(), p.getName() + " " + req.result().getLabel()
                 + (req.score() == null ? "" : "（" + req.score() + " 分）")
                 + (oem ? "，质量管理体系" + req.systemResult().getLabel() + "，生产能力" + req.capacityResult().getLabel() : "") + nameList + "，签批人 " + signer.getDisplayName(), a.getFindings());
-        return toView(a);
+        if (req.capa() != null) {
+            deviations.createCapa(req.capa().toReq(CapaSource.AUDIT, a.getAuditNo(), "审核发现（" + p.getName() + "）："));
+        }
+        return views(List.of(a)).get(0);
     }
 
     /** 受托厂的审核要分别评估质量管理体系运行和实际生产能力，过程和结果都要有记录（检查要点第 6 项）。 */
@@ -274,11 +325,17 @@ public class SupplierAuditService {
         return r == null ? null : r.getLabel();
     }
 
-    private AuditView toView(SupplierAudit a) {
+    private List<AuditView> views(List<SupplierAudit> list) {
         Map<Long, Partner> pm = lookup.partnerMap();
+        Map<String, List<CapaRef>> capaOf = capas.findBySourceTypeAndSourceNoInOrderById(CapaSource.AUDIT, list.stream().map(SupplierAudit::getAuditNo).toList()).stream()
+                .collect(Collectors.groupingBy(Capa::getSourceNo, Collectors.mapping(c -> new CapaRef(c.getCapaNo(), c.getStatus().getLabel()), Collectors.toList())));
+        return list.stream().map(a -> toView(a, pm, capaOf.getOrDefault(a.getAuditNo(), List.of()))).toList();
+    }
+
+    private static AuditView toView(SupplierAudit a, Map<Long, Partner> pm, List<CapaRef> capaRefs) {
         return new AuditView(a.getId(), a.getAuditNo(), a.getPartnerId(), pm.get(a.getPartnerId()).getName(), a.getAuditDate(),
                 a.getAuditType(), a.getAuditType().getLabel(), a.getScore(), a.getResult(), a.getResult().getLabel(),
                 a.getFindings(), a.getAuditor(), a.getNextAuditDate(), a.getSignedBy(), a.getSignedAt(),
-                label(a.getSystemResult()), a.getSystemNote(), label(a.getCapacityResult()), a.getCapacityNote(), a.getLicenseNo(), a.getLicenseExpiry());
+                label(a.getSystemResult()), a.getSystemNote(), label(a.getCapacityResult()), a.getCapacityNote(), a.getLicenseNo(), a.getLicenseExpiry(), capaRefs);
     }
 }

@@ -40,6 +40,7 @@ class CapabilityTest {
                 case VIEW_STAFF_FILE -> Set.of(Role.ADMIN, Role.QA, Role.QSO);
                 case VIEW_ADVERSE_PERSON -> Set.of(Role.ADMIN, Role.SALES, Role.QA, Role.QSO);
                 case VIEW_FORMULA -> Set.of(Role.ADMIN, Role.MASTER_DATA, Role.PURCHASE, Role.WAREHOUSE, Role.PRODUCTION, Role.QA, Role.QSO, Role.FINANCE);
+                case VIEW_SUPPLIER_CONTRACT_FILE -> Set.of(Role.ADMIN, Role.PURCHASE, Role.FINANCE, Role.QA, Role.QSO);
                 case ADMIN_LEDGER -> Set.of(Role.ADMIN);
             };
             assertThat(cap.granted()).as("%s / %s", cap, role).isEqualTo(allowed.contains(role));

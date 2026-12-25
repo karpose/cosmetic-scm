@@ -193,11 +193,13 @@
     <el-dialog v-model="create.visible" title="新建采购单" width="640px">
       <el-form label-position="top" @submit.prevent>
         <el-form-item label="供应商">
-          <el-select id="po-supplier" v-model="create.supplierId" placeholder="选择供应商" filterable style="width:100%" @change="refreshContractPrices">
+          <el-select id="po-supplier" v-model="create.supplierId" placeholder="选择供应商" filterable style="width:100%" @change="onSupplier">
             <el-option v-for="p in rd.suppliers.value" :key="p.id" :value="p.id" :disabled="!p.usable"
                        :label="p.name + (p.usable ? '' : (p.qualified ? '（资质已过期）' : '（未进合格名录）'))" />
           </el-select>
           <div class="muted small">灰色选项不在合格名录或资质已过期，不能下单。</div>
+          <p v-for="t in create.files.blocks" :key="t" class="small late file-note">{{ t }}，不能下单</p>
+          <p v-for="t in create.files.warnings" :key="t" class="small warn file-note">{{ t }}</p>
         </el-form-item>
         <el-form-item label="期望到货日（选填，准时率按它算，直到供应商回复交期）">
           <el-date-picker id="po-expected" v-model="create.expectedDate" type="date" value-format="YYYY-MM-DD" style="width:100%" :disabled-date="(d) => d < startOfBusinessDay()" />
@@ -479,7 +481,8 @@ async function closeOrder(row) {
   load()
 }
 
-const create = reactive({ visible: false, saving: false, supplierId: null, expectedDate: null, lines: [] })
+const NO_FILES = { blocks: [], warnings: [] }
+const create = reactive({ visible: false, saving: false, supplierId: null, expectedDate: null, lines: [], files: NO_FILES })
 const recv = reactive({ visible: false, saving: false, po: null, lines: [], shipments: [], shipmentId: null, warnings: [], checking: false, deliveryNo: '' })
 const selectedShipment = computed(() => recv.shipments.find((s) => s.id === recv.shipmentId))
 const receiveLines = computed(() => {
@@ -615,7 +618,18 @@ async function load(withApprovals = true) {
 }
 
 function openCreate() {
-  Object.assign(create, { visible: true, supplierId: null, expectedDate: null, lines: [newPurchaseLine()] })
+  Object.assign(create, { visible: true, supplierId: null, expectedDate: null, lines: [newPurchaseLine()], files: NO_FILES })
+}
+
+// 供应商的合同、证照和条件变化，只提示；能不能下单由后端判断
+const latestFiles = latestOnly()
+async function onSupplier() {
+  refreshContractPrices()
+  const current = latestFiles()
+  create.files = NO_FILES
+  if (!create.supplierId) return
+  const r = await http.get('/supplier-files/check', { params: { supplierId: create.supplierId }, silent: true }).catch(() => NO_FILES)
+  if (current()) create.files = r
 }
 
 async function submitCreate() {
@@ -779,7 +793,8 @@ async function deactivatePrice(row) {
 .kpi-sub { font-size: 12px; color: var(--el-text-color-secondary); }
 .price-row { grid-column: 1 / -1; display: grid; grid-template-columns: 2fr 1fr; gap: 8px; margin-bottom: 8px; }
 .maker-row { grid-column: 1 / -1; margin-bottom: 8px; }
-.maker-row p { margin: 4px 0 0; }
+.maker-row p, .file-note { margin: 4px 0 0; }
+.file-note { width: 100%; line-height: 1.5; }
 .check-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 4px 0; }
 .check-head .el-button { margin-left: auto; }
 .warn { color: var(--el-color-warning); }
