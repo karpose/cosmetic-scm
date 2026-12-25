@@ -153,6 +153,7 @@ public class GmpEvidenceService {
     private final com.cosmetic.scm.production.ConsignmentStock consignment;
     private final com.cosmetic.scm.approvedlist.ApprovedMaterialRepository approvedMaterials;
     private final com.cosmetic.scm.supplierfile.SupplierFiles supplierFiles;
+    private final com.cosmetic.scm.keymaterial.KeyMaterialRepository keyMaterials;
     private final com.cosmetic.scm.supplierfile.SupplierChangeRepository supplierChanges;
     private final com.cosmetic.scm.purchase.PurchaseOrderRepository purchaseOrders;
     private final com.cosmetic.scm.transport.TransportReqRepository transportReqs;
@@ -915,6 +916,7 @@ public class GmpEvidenceService {
         problems.addAll(0, unsentResults(c));
         problems.addAll(0, supplierFileGaps(c));
         problems.addAll(0, unlistedSources(c, itemIds, material, byId));
+        problems.addAll(0, keyMaterialGaps(c, itemIds, material, byId));
         // 第 1 点（按第三十条做进货查验）
         List<String> unchecked = receiptStatusBatches(material, byId, com.cosmetic.scm.domain.rules.ReceiptCheckRule.Status.MISSING);
         if (!unchecked.isEmpty()) {
@@ -923,7 +925,7 @@ public class GmpEvidenceService {
         String scope = "期间内委托生产用到品牌供料 " + itemIds.size() + " 种（" + factoryIds.size() + " 家受托厂）";
         if (problems.isEmpty()) {
             return new Evidence(12, "OK", scope + "，都有生效的质量标准，受托厂都确认收到了期间结束时的现行版本和已发料批次的验收结果，原料都登记了 INCI 名称。" + qc
-                    + "这些物料都有签批过的合格供应商和生产企业，采购单都有合同依据。进货查验记录按放行时的结果核对；供应商审核的执行情况请对照审核记录核对。", List.of());
+                    + "这些物料都有签批过的合格供应商和生产企业，采购单都有合同依据，关键原料放行时都留了样。进货查验记录按放行时的结果核对；供应商审核的执行情况请对照审核记录核对。", List.of());
         }
         return new Evidence(12, "WARN", scope + "，" + problems.size() + " 处要注意。" + qc, limit(problems));
     }
@@ -946,6 +948,35 @@ public class GmpEvidenceService {
                 .map(d -> byId.get(d.getBatchId())).filter(Objects::nonNull).map(Batch::getBatchNo).distinct().sorted().toList();
         if (!batches.isEmpty()) {
             out.add(batches.size() + " 批物料放行时，供应商或生产企业不在合格名录内：" + String.join("、", batches.stream().limit(5).toList()) + (batches.size() > 5 ? " 等" : ""));
+        }
+        return out;
+    }
+
+    /**
+     * 第 12 项第 1 点（按第三十条第二款留样、第二十八条第二款明确关键原料供应商）：期间结束时关键原料目录里有没有品牌供料的原料，
+     * 期间内放行的关键原料当时留了样没有，供关键原料的供应商标了没有。哪些是关键原料由质量部定，这里只看有没有定。
+     */
+    private List<String> keyMaterialGaps(Ctx c, Set<Long> itemIds, List<QualityDecision> material, Map<Long, Batch> byId) {
+        List<String> out = new ArrayList<>();
+        if (itemIds.stream().map(c.items()::get).noneMatch(i -> i != null && i.getItemType() == ItemType.RM)) {
+            return out;
+        }
+        Set<Long> key = keyMaterials.findAllByOrderByIdDesc().stream().filter(k -> k.listedAt(c.end()))
+                .map(com.cosmetic.scm.keymaterial.KeyMaterial::getItemId).collect(Collectors.toSet());
+        if (key.isEmpty()) {
+            out.add("还没有建立关键原料目录，请质量部门确定哪些是关键原料和留样要求");
+            return out;
+        }
+        List<String> missing = material.stream().filter(d -> d.getDecision() == Decision.RELEASED
+                        && com.cosmetic.scm.domain.rules.KeyMaterialRule.State.MISSING.name().equals(d.getSampleStatus()))
+                .map(d -> byId.get(d.getBatchId())).filter(Objects::nonNull).map(Batch::getBatchNo).distinct().sorted().toList();
+        if (!missing.isEmpty()) {
+            out.add(missing.size() + " 批关键原料放行时没有留样：" + String.join("、", missing.stream().limit(5).toList()) + (missing.size() > 5 ? " 等" : ""));
+        }
+        List<String> unmarked = approvedMaterials.findByItemIdInOrderById(key).stream().filter(a -> a.listedAt(c.end()))
+                .map(a -> c.partners().get(a.getSupplierId())).filter(p -> p != null && !p.isCriticalSupplier()).map(Partner::getName).distinct().sorted().toList();
+        if (!unmarked.isEmpty()) {
+            out.add(unmarked.size() + " 家供应商供关键原料，主数据里没有标为关键原料供应商：" + String.join("、", unmarked.stream().limit(5).toList()) + (unmarked.size() > 5 ? " 等" : ""));
         }
         return out;
     }

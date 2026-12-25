@@ -91,6 +91,7 @@ public class StorageMonitorService {
     private final StockRepository stocks;
     private final BatchRepository batches;
     private final RetainSampleRepository retains;
+    private final com.cosmetic.scm.keymaterial.RawSampleRepository rawSamples;
     private final MasterLookup lookup;
     private final DocNoService docNo;
     private final AuditService audit;
@@ -661,6 +662,16 @@ public class StorageMonitorService {
                 Item i = b == null ? null : lookup.itemMap().get(b.getItemId());
                 affected.add(new AffectedRow(b == null ? "—" : b.getBatchNo(), i == null ? "" : i.getCode(), i == null ? "" : i.getName(),
                         s.getRemainingQty() + " 件留样", "保存至 " + s.getRetainUntil()));
+            }
+            List<com.cosmetic.scm.keymaterial.RawSample> raw = rawSamples.findHeldIn(RetainStatus.HELD, likeEscape(a.getName()), a.getCode());
+            Map<Long, Batch> rawBatches = batches.findAllById(raw.stream().map(com.cosmetic.scm.keymaterial.RawSample::getBatchId).toList()).stream()
+                    .collect(Collectors.toMap(Batch::getId, Function.identity()));
+            Map<Long, Item> rawItems = raw.isEmpty() ? Map.of() : lookup.itemMap();
+            for (com.cosmetic.scm.keymaterial.RawSample s : raw) {
+                Batch b = rawBatches.get(s.getBatchId());
+                Item i = rawItems.get(b.getItemId());
+                affected.add(new AffectedRow(b.getBatchNo(), i.getCode(), i.getName(),
+                        s.getRemainingQty().stripTrailingZeros().toPlainString() + " " + i.getUnit() + " 原料留样", "保存至 " + s.getRetainUntil()));
             }
             note = "留样地点和存放位置（如“品质部留样室 B-01”）以“" + a.getName() + "”开头或存放位置等于“" + a.getCode() + "”、现在还在库的留样。";
         } else if (a.getWarehouseId() != null) {

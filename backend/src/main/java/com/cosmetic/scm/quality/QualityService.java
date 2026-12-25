@@ -16,6 +16,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 
+import com.cosmetic.scm.domain.rules.KeyMaterialRule;
 import com.cosmetic.scm.domain.rules.LabelMakerRule;
 import com.cosmetic.scm.domain.rules.OemQsoRule;
 import com.cosmetic.scm.oemqso.OemQsoRepository;
@@ -84,6 +85,7 @@ public class QualityService {
     private final com.cosmetic.scm.master.RegulatoryService regulatory;
     private final com.cosmetic.scm.approvedlist.ApprovedSources approvedSources;
     private final com.cosmetic.scm.purchase.ReceiptChecks receiptChecks;
+    private final com.cosmetic.scm.keymaterial.KeyMaterials keyMaterials;
 
     private final QualityDecisionRepository decisions;
     private final com.cosmetic.scm.inventory.GenealogyRepository genealogy;
@@ -304,9 +306,11 @@ public class QualityService {
         String artworkCheck = null;
         SourceCheck source = null;
         ReceiptCheckRule.Status receipt = null;
+        KeyMaterialRule.State sample = null;
         if (req.decision() == Decision.RELEASED) {
             source = checkSource(b, item);
             receipt = checkReceipt(b, req.receiptNote());
+            sample = checkSample(b, item);
             specs.blocker(b).ifPresent(m -> {
                 throw new BizException(m);
             });
@@ -323,6 +327,7 @@ public class QualityService {
         QualityDecision d = newDecision(b, QcStage.MATERIAL_QC, req.decision(), req.reportNo(), req.note(), signer);
         d.setChecklist(artworkCheck);
         d.setSourceStatus(source == null ? null : source.state().name());
+        d.setSampleStatus(sample == null ? null : sample.name());
         d.setReceiptStatus(receipt == null ? null : receipt.name());
         d.setReceiptNote(receipt == ReceiptCheckRule.Status.ISSUE ? req.receiptNote().trim() : null);
         decisions.save(d);
@@ -330,8 +335,18 @@ public class QualityService {
                 item.getName() + "，报告 " + req.reportNo().trim() + (artworkCheck == null ? "" : "，" + artworkCheck)
                         + (source == null || source.text() == null ? "" : "。放行时提醒：" + source.text())
                         + (receipt == ReceiptCheckRule.Status.MISSING ? "。没有来料验收记录" : "")
+                        + (sample == KeyMaterialRule.State.MISSING ? "。关键原料没有留样" : "")
                         + (d.getReceiptNote() == null ? "" : "。来料验收有不符，处理说明：" + d.getReceiptNote()), req.note().trim());
         return single(b);
+    }
+
+    /** 关键原料要留样（默认只提醒，看采购规则）。 */
+    private KeyMaterialRule.State checkSample(Batch b, Item item) {
+        KeyMaterialRule.State s = keyMaterials.status(b);
+        if (s == KeyMaterialRule.State.MISSING && keyMaterials.required()) {
+            throw new BizException(item.getName() + " 是关键原料，批次 " + b.getBatchNo() + " 还没有留样，不能放行。请先登记留样");
+        }
+        return s;
     }
 
     /** 采购来的物料要有验收记录（默认只提醒，看采购规则）；验收有不符的，放行要写怎么处理的，没有开关。 */

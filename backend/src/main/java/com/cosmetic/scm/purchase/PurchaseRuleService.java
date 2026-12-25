@@ -87,6 +87,11 @@ public class PurchaseRuleService {
                               @NotBlank(message = "请输入签批密码") String password) {
     }
 
+    public record RawSampleReq(@NotNull(message = "请选择拦住还是只提醒") Boolean required,
+                               @NotBlank(message = "请填写修改原因") @Size(max = 300) String reason,
+                               @NotBlank(message = "请输入签批密码") String password) {
+    }
+
     /** 都填 0 就是不能超收。 */
     public record OverReceiptReq(@NotNull(message = "请填写原料的超收比例") @DecimalMin(value = "0", message = "超收比例不能为负") @DecimalMax(value = "100", message = "超收比例不能超过 100%") @Digits(integer = 3, fraction = 2, message = "超收比例最多 2 位小数") BigDecimal rmPct,
                                  @NotNull(message = "请填写包材的超收比例") @DecimalMin(value = "0", message = "超收比例不能为负") @DecimalMax(value = "100", message = "超收比例不能超过 100%") @Digits(integer = 3, fraction = 2, message = "超收比例最多 2 位小数") BigDecimal pkPct,
@@ -111,6 +116,7 @@ public class PurchaseRuleService {
                             boolean requireReceiptCheck, List<ChangeView> receiptCheckChanges,
                             BigDecimal overReceiptRmPct, BigDecimal overReceiptPkPct, String overReceiptText, List<ChangeView> overReceiptChanges,
                             boolean requireContract, List<ChangeView> contractChanges,
+                            boolean requireRawSample, List<ChangeView> rawSampleChanges,
                             BigDecimal oemApproveQty, String oemApprovalText, List<ChangeView> oemApprovalChanges) {
     }
 
@@ -131,6 +137,7 @@ public class PurchaseRuleService {
                 r.isRequireReceiptCheck(), history(PurchaseRuleChange.RECEIPT_CHECK),
                 r.getOverReceiptRmPct(), r.getOverReceiptPkPct(), overReceiptText(r), history(PurchaseRuleChange.OVER_RECEIPT),
                 r.isRequireContract(), history(PurchaseRuleChange.CONTRACT),
+                r.isRequireRawSample(), history(PurchaseRuleChange.RAW_SAMPLE),
                 r.getOemApproveQty(), oemApprovalText(r), history(PurchaseRuleChange.OEM_APPROVAL));
     }
 
@@ -252,13 +259,13 @@ public class PurchaseRuleService {
         PurchaseRule r = rules.lockCurrent();
         AppUser signer = signature.verify(req.password());
         if (r.isRequireReceiptCheck() == req.required()) {
-            throw new BizException("现在已经是“" + receiptCheckText(req.required()) + "”，没有变化");
+            throw new BizException("现在已经是“" + releaseText(req.required()) + "”，没有变化");
         }
         r.setRequireReceiptCheck(req.required());
         rules.save(r);
         String reason = req.reason().trim();
-        record(PurchaseRuleChange.RECEIPT_CHECK, receiptCheckText(!req.required()), receiptCheckText(req.required()), reason, signer);
-        audit.log("修改采购规则", "没有来料验收记录的", receiptCheckText(!req.required()) + " → " + receiptCheckText(req.required()) + "，签批人 " + signer.getDisplayName(), reason);
+        record(PurchaseRuleChange.RECEIPT_CHECK, releaseText(!req.required()), releaseText(req.required()), reason, signer);
+        audit.log("修改采购规则", "没有来料验收记录的", releaseText(!req.required()) + " → " + releaseText(req.required()) + "，签批人 " + signer.getDisplayName(), reason);
         return view();
     }
 
@@ -276,6 +283,23 @@ public class PurchaseRuleService {
         String reason = req.reason().trim();
         record(PurchaseRuleChange.CONTRACT, contractText(!req.required()), contractText(req.required()), reason, signer);
         audit.log("修改采购规则", "没有有效采购合同的供应商", contractText(!req.required()) + " → " + contractText(req.required()) + "，签批人 " + signer.getDisplayName(), reason);
+        return view();
+    }
+
+    /** 关键原料没有留样的批次，检验放行时拦住还是只提醒。 */
+    @Transactional
+    @LocksFirst
+    public RulesView setRawSample(RawSampleReq req) {
+        PurchaseRule r = rules.lockCurrent();
+        AppUser signer = signature.verify(req.password());
+        if (r.isRequireRawSample() == req.required()) {
+            throw new BizException("现在已经是“" + releaseText(req.required()) + "”，没有变化");
+        }
+        r.setRequireRawSample(req.required());
+        rules.save(r);
+        String reason = req.reason().trim();
+        record(PurchaseRuleChange.RAW_SAMPLE, releaseText(!req.required()), releaseText(req.required()), reason, signer);
+        audit.log("修改采购规则", "没有留样的关键原料", releaseText(!req.required()) + " → " + releaseText(req.required()) + "，签批人 " + signer.getDisplayName(), reason);
         return view();
     }
 
@@ -325,7 +349,7 @@ public class PurchaseRuleService {
         return required ? "不能下单" : "只提醒";
     }
 
-    private static String receiptCheckText(boolean required) {
+    private static String releaseText(boolean required) {
         return required ? "不能检验放行" : "只提醒";
     }
 

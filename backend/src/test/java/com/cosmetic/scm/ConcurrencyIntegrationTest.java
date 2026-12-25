@@ -65,6 +65,8 @@ class ConcurrencyIntegrationTest {
     @Autowired ProductionService production;
     @Autowired PurchaseService purchases;
     @Autowired com.cosmetic.scm.purchase.ReceiptCheckService receiptChecks;
+    @Autowired com.cosmetic.scm.keymaterial.KeyMaterialService keyMaterials;
+    @Autowired com.cosmetic.scm.keymaterial.RawSampleService rawSamples;
     @Autowired RetainService retains;
     @Autowired RetainSampleRepository samples;
     @Autowired SalesService sales;
@@ -428,6 +430,31 @@ class ConcurrencyIntegrationTest {
         int ok = race("qa1", i -> receiptChecks.register(batch, new com.cosmetic.scm.purchase.ReceiptCheckService.RegisterReq("SH-" + i, results, null, null)));
         assertThat(ok).isEqualTo(1);
         assertThat(receiptChecks.detail(batch).history()).isEmpty();
+    }
+
+    @Test
+    void keyMaterialIsSignedOnceAndABatchIsSampledAndUsedOnlyOnce() throws Exception {
+        var pending = keyMaterials.overview().rows().stream().filter(r -> r.status() == com.cosmetic.scm.domain.KeyMaterialStatus.PENDING).findFirst().orElseThrow();
+        var approve = new com.cosmetic.scm.keymaterial.KeyMaterialService.ApproveReq(
+                List.of(new com.cosmetic.scm.keymaterial.KeyMaterialService.EntryRef(pending.itemId(), pending.id())), "Demo@12345");
+        assertThat(race("qso1", i -> keyMaterials.approve(approve))).isEqualTo(1);
+
+        Partner sup = partners.findAll().stream().filter(p -> p.getKind() == PartnerKind.SUPPLIER && p.isQualified()).findFirst().orElseThrow();
+        var made = new String[1];
+        as("purchase1", () -> {
+            var po = purchases.create(new PurchaseService.CreatePoReq(sup.getId(), List.of(new PurchaseService.PoLineReq(pending.itemId(), BigDecimal.TEN))));
+            made[0] = purchases.receive(po.id(), new PurchaseService.ReceiveReq(List.of(new PurchaseService.ReceiveLineReq(po.lines().get(0).id(), BigDecimal.TEN,
+                    "KS-RACE", BusinessTime.today().minusDays(1), null, mainWarehouse())))).get(0);
+        });
+        Long batch = batches.findByBatchNo(made[0]).orElseThrow().getId();
+        Long wh = mainWarehouse();
+        assertThat(race("qa1", i -> rawSamples.take(batch, new com.cosmetic.scm.keymaterial.RawSampleService.TakeReq(
+                BigDecimal.ONE, wh, "柜 " + i, "甲厂", null, true)))).isEqualTo(1);
+        assertThat(inventory.onHand(batch)).isEqualByComparingTo("9");
+
+        Long sample = rawSamples.check(batch).sample().id();
+        assertThat(race("qa1", i -> rawSamples.use(batch, sample, new com.cosmetic.scm.keymaterial.RawSampleService.UseReq(BigDecimal.ONE, "同时领用")))).isEqualTo(1);
+        assertThat(rawSamples.check(batch).sample().remainingQty()).isZero();
     }
 
     @Test

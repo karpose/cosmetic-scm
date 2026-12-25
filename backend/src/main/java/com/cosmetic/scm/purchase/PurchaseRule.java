@@ -40,6 +40,9 @@ public class PurchaseRule {
     /** 没有来料验收记录的不能检验放行；关着时只提醒。 */
     private boolean requireReceiptCheck;
 
+    /** 关键原料没有留样的不能检验放行；关着时只提醒。 */
+    private boolean requireRawSample;
+
     /** 没有有效采购合同的供应商不能下单；关着时只提醒。 */
     private boolean requireContract;
 

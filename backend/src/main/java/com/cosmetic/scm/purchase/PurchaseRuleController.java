@@ -65,6 +65,12 @@ public class PurchaseRuleController {
         return rules.setReceiptCheck(req);
     }
 
+    @PostMapping("/raw-sample")
+    @PreAuthorize("hasRole('QSO')")
+    public PurchaseRuleService.RulesView setRawSample(@Valid @RequestBody PurchaseRuleService.RawSampleReq req) {
+        return rules.setRawSample(req);
+    }
+
     @PostMapping("/contract")
     @PreAuthorize("hasRole('QSO')")
     public PurchaseRuleService.RulesView setContract(@Valid @RequestBody PurchaseRuleService.ContractReq req) {

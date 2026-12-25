@@ -1883,7 +1883,7 @@ test('采购规则：质量安全负责人改有条件合格能否下单，财�
   await toast(page, '审核结论已签批')
   // 质量检验能看，不能改；看不到免签额度
   await page.goto('/purchase-rules')
-  await expect(page.getByText('由质量安全负责人修改')).toHaveCount(4)
+  await expect(page.getByText('由质量安全负责人修改')).toHaveCount(5)
   await expect(page.getByRole('button', { name: '改为可以下单' })).toHaveCount(0)
   await expect(page.getByText('采购改价的免签额度')).toHaveCount(0)
 
@@ -2263,7 +2263,7 @@ test('来料验收和超收：收货时逐项登记，有不符的放行要写�
   await login(page, 'qso1')
   await page.goto('/purchase-rules')
   for (const [button, title] of [['改为不能放行', '没有验收记录的不能放行'], ['改为只提醒', '没有验收记录的只提醒']]) {
-    await page.getByRole('button', { name: button }).click()
+    await page.locator('.el-card').filter({ hasText: '验收记录' }).getByRole('button', { name: button }).click()
     const d = dialog(page, title)
     await d.locator('#rc-rule-reason').fill('测试开关')
     await d.locator('#rc-rule-password').fill(DEMO)
@@ -2311,7 +2311,8 @@ test('供应商合同和证照：登记签批合同，换证，评估条件变�
   await toast(page, '请上传扫描件后提交签批')
   const ct = page.getByRole('dialog', { name: /^采购合同 CG/ })
   await ct.getByRole('button', { name: '提交签批' }).click()
-  await toast(page, '扫描件')
+  // 等这次提交被拒的提示，不能只写“扫描件”：保存草稿的提示里也有，会在提交还没回来时就上传，变成直接提交成功
+  await toast(page, '还没有上传双方签字盖章的扫描件')
   await ct.locator('input[type=file]').setInputFiles(pdfFile('采购合同.pdf'))
   await toast(page, '已上传 采购合同.pdf')
   await ct.getByRole('button', { name: '提交签批' }).click()
@@ -2419,6 +2420,128 @@ test('供应商合同和证照：登记签批合同，换证，评估条件变�
     await d.getByRole('button', { name: '签批修改' }).click()
     await expect(d).toBeHidden()
   }
+})
+
+test('关键原料：登记签批目录，收到的批次登记留样，打印标签，没有留样的放行时提醒，可以改成不能放行', async ({ page }) => {
+  test.setTimeout(180_000)
+  const axe = async (el) => {
+    await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+    return page.evaluate(async (e) => (await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((v) => `${v.id} ${v.nodes[0].target[0]}`), el)
+  }
+  const dialogBox = '.el-overlay:not([style*="display: none"]) .el-dialog'
+  const row = (text) => page.locator('main .el-table__row:visible').filter({ hasText: text }).first()
+  const send = (url, body) => page.evaluate(async ({ url, body }) => {
+    const r = await fetch(`/api${url}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('scm_token')}` }, body: JSON.stringify(body) })
+    if (!r.ok) throw new Error(await r.text())
+    return r.json()
+  }, { url, body })
+
+  await login(page, 'admin', 'Admin@123456')
+  const supplierId = (await send('/partners', { code: 'SUP-KM-E2E', name: '关键原料供应商', kind: 'SUPPLIER' })).id
+  const itemId = (await send('/items', { code: 'RM-KM-E2E', name: '走查活性物', itemType: 'RM', unit: 'kg', shelfMonths: 24, active: true })).id
+  await qualify(page, supplierId)
+
+  // 质检登记，质量安全负责人签批
+  await login(page, 'qa1')
+  await page.goto('/qms?tab=keyMaterials')
+  await page.getByRole('button', { name: '登记关键原料' }).click()
+  const cr = dialog(page, '登记关键原料')
+  await cr.locator('.el-select').click()
+  await page.getByRole('option', { name: 'RM-KM-E2E 走查活性物' }).click()
+  await cr.locator('#km-reason').fill('主要功效原料')
+  await cr.locator('#km-spec').fill('纯度不低于 99%')
+  await cr.locator('#km-storage').fill('密封避光，常温')
+  await cr.locator('#km-qty').fill('0.2')
+  await cr.locator('#km-keep').fill('6')
+  await cr.locator('#km-basis').fill('全项检验两次的量')
+  expect(await axe(dialogBox)).toEqual([])
+  await cr.getByRole('button', { name: '保存登记' }).click()
+  await toast(page, '待质量安全负责人签批')
+  await expect(row('走查活性物')).toContainText('待签批')
+
+  await login(page, 'qso1')
+  await page.goto('/qms?tab=keyMaterials')
+  await row('走查活性物').getByRole('button', { name: /^签批/ }).click()
+  const dt = dialog(page, '关键原料：走查活性物')
+  await dt.locator('#km-password').fill(DEMO)
+  expect(await axe(dialogBox)).toEqual([])
+  await dt.getByRole('button', { name: '签批', exact: true }).click()
+  await toast(page, '列入关键原料目录')
+  await expect(row('走查活性物')).toContainText('在目录内')
+
+  // 收两批，一批在台账登记留样，一批在放行时登记
+  await login(page, 'admin', 'Admin@123456')
+  const po = await send('/purchase-orders', { supplierId, orderDate: '2026-01-05', expectDate: '2027-01-05', lines: [{ itemId, qty: 20, unitPrice: 10 }] })
+  const warehouseId = (await api(page, '/warehouses')).find((w) => w.kind === 'OWN').id
+  const line = (await api(page, '/purchase-orders')).find((x) => x.id === po.id).lines[0]
+  for (const ext of ['KM-LOT-1', 'KM-LOT-2']) {
+    await send(`/purchase-orders/${po.id}/receipts`, { lines: [{ poLineId: line.id, warehouseId, qty: 10, extBatchNo: ext, mfgDate: '2026-11-01', makerName: '走查原料厂' }] })
+  }
+
+  await login(page, 'qa1')
+  await page.goto('/qms?tab=rawSamples')
+  await expect(page.getByText(/没有留样的，检验放行时只提醒/)).toBeVisible()
+  const more = page.getByRole('button', { name: /^显示全部/ })
+  if (await more.isVisible()) await more.click()
+  await row('KM-LOT-1').getByRole('button', { name: /^登记/ }).click()
+  const take = dialog(page, '登记留样：')
+  await expect(take.locator('#rsp-qty')).toHaveValue('0.2000')
+  await take.locator('#rsp-location').fill('留样室 原料柜 09')
+  await take.getByRole('button', { name: '保存留样' }).click()
+  await toast(page, '请确认留样已经密封')
+  await take.getByText('留样已经密封、贴好标签').click()
+  expect(await axe(dialogBox)).toEqual([])
+  await take.getByRole('button', { name: '保存留样' }).click()
+  await toast(page, '已登记，保存至')
+  await expect(take).toBeHidden()
+  await expect(row('留样室 原料柜 09')).toContainText('走查原料厂')
+
+  // 标签有规定的几项
+  await row('留样室 原料柜 09').getByRole('button', { name: /^查看/ }).click()
+  const sample = dialog(page, '原料留样：')
+  const [labels] = await Promise.all([page.waitForEvent('popup'), sample.getByRole('button', { name: '打印标签' }).click()])
+  await expect(labels.locator('.label')).toHaveCount(1)
+  for (const text of ['走查活性物', 'RM-KM-E2E', '走查原料厂', '纯度不低于 99%', '密封避光，常温', '使用期限至']) await expect(labels.locator('.label')).toContainText(text)
+  await labels.close()
+
+  await sample.getByRole('button', { name: '领用' }).click()
+  await sample.locator('#rsp-use-qty').fill('0.05')
+  await sample.locator('#rsp-reason').fill('含量复检')
+  await sample.getByRole('button', { name: '确认领用' }).click()
+  await toast(page, '已登记领用')
+  await expect(sample).toContainText('含量复检')
+
+  // 改成不能放行以后，没留样的不能签批；登记留样后可以
+  await login(page, 'qso1')
+  await page.goto('/purchase-rules')
+  const flip = async (button, title) => {
+    await page.locator('.el-card').filter({ hasText: '没有留样的关键原料能不能放行' }).getByRole('button', { name: button }).click()
+    const d = dialog(page, title)
+    await d.locator('#ks-reason').fill('E2E 测试开关')
+    await d.locator('#ks-password').fill(DEMO)
+    expect(await axe(dialogBox)).toEqual([])
+    await d.getByRole('button', { name: '签批修改' }).click()
+    await expect(d).toBeHidden()
+  }
+  await flip('改为不能放行', '没有留样的关键原料不能放行')
+
+  await page.goto('/quality')
+  await row('KM-LOT-2').getByRole('button', { name: '检验放行' }).click()
+  const qc = dialog(page, '物料检验放行')
+  await expect(qc.getByText('还没有留样，不能放行')).toBeVisible()
+  await expect(qc.getByRole('button', { name: '签批', exact: true })).toBeDisabled()
+  await qc.getByRole('button', { name: '登记留样' }).click()
+  await take.locator('#rsp-location').fill('留样室 原料柜 10')
+  await take.getByText('留样已经密封、贴好标签').click()
+  await take.getByRole('button', { name: '保存留样' }).click()
+  await toast(page, '已登记，保存至')
+  await expect(qc.getByText('还没有留样，不能放行')).toHaveCount(0)
+  await expect(qc.getByText('留样室 原料柜 10')).toBeVisible()
+  await expect(qc.getByRole('button', { name: '签批', exact: true })).toBeEnabled()
+  expect(await axe(dialogBox)).toEqual([])
+
+  await page.goto('/purchase-rules')
+  await flip('改为只提醒', '没有留样的关键原料只提醒')
 })
 
 test('退供线下签收：采购从待办进入凭回单代录，批次追溯可查看', async ({ page }) => {
@@ -4814,7 +4937,7 @@ test('无障碍：所有页面 axe 无违规，侧栏可以用键盘走', async 
   await audit('/login')
   await login(page, 'admin', 'Admin@123456')
   const pages = ['/', '/analytics', '/planning', '/purchase', '/compliance', '/compliance?tab=evidence', '/compliance?tab=regulatory', '/compliance?tab=materials', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/supplier-files', '/supplier-files?tab=licenses', '/supplier-files?tab=changes', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
-    '/dealer-orders', '/integration', '/trace', '/quality-events', '/quality-events?tab=staff', '/quality-events?tab=causeChecks', '/quality-events?tab=drills', '/qms', '/qms?tab=approved', '/qms?tab=retainSites', '/purchase-rules', '/serials', '/audit', '/master', '/formulas', '/formulas?tab=standards', '/formulas?tab=products', '/golive', '/users', '/notifications']
+    '/dealer-orders', '/integration', '/trace', '/quality-events', '/quality-events?tab=staff', '/quality-events?tab=causeChecks', '/quality-events?tab=drills', '/qms', '/qms?tab=approved', '/qms?tab=keyMaterials', '/qms?tab=rawSamples', '/qms?tab=retainSites', '/purchase-rules', '/serials', '/audit', '/master', '/formulas', '/formulas?tab=standards', '/formulas?tab=products', '/golive', '/users', '/notifications']
   for (const p of pages) await audit(p)
   // 深色单独算一遍对比度，抽业务最常用的几页
   await page.emulateMedia({ colorScheme: 'dark' })

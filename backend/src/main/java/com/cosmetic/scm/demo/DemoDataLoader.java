@@ -126,6 +126,8 @@ public class DemoDataLoader implements ApplicationRunner {
     private final com.cosmetic.scm.attachment.AttachmentService attachments;
     private final com.cosmetic.scm.plm.RawMaterialService rawMaterials;
     private final com.cosmetic.scm.approvedlist.ApprovedMaterialService approvedMaterials;
+    private final com.cosmetic.scm.keymaterial.KeyMaterialService keyMaterials;
+    private final com.cosmetic.scm.keymaterial.RawSampleService rawSamples;
     private final QualityService quality;
     private final ProductionService production;
     private final SalesService sales;
@@ -403,6 +405,16 @@ public class DemoDataLoader implements ApplicationRunner {
         PoLineView niaLine = po4.lines().get(0);
         as("purchase1", () -> purchase.receive(po4.id(), new ReceiveReq(List.of(new ReceiveLineReq(niaLine.id(),
                 new BigDecimal("20"), "HC-NA-NEW-03", t.minusDays(18), null, main.id())))));
+
+        // ---------- 关键原料目录（假数据，哪些是关键原料由质量部定）：烟酰胺、角鲨烷已签批，苯氧乙醇待签批；角鲨烷留了样，上面那批待检的烟酰胺还没留 ----------
+        List<com.cosmetic.scm.keymaterial.KeyMaterialService.EntryRef> key = List.of(
+                keyMaterial(nia, "影响美白功效宣称的主要原料（示例）", "纯度不低于 99%（示例）", "密封、避光、室温干燥处"),
+                keyMaterial(squ, "对氧化敏感，直接影响产品稳定性（示例）", "纯度不低于 92%（示例）", "密封、避光、阴凉处"));
+        as("qso1", () -> keyMaterials.approve(new com.cosmetic.scm.keymaterial.KeyMaterialService.ApproveReq(key, DEMO_PASSWORD)));
+        keyMaterial(phe, "防腐剂，有使用上限（示例）", "纯度不低于 99%（示例）", "密封、避光、室温处");
+        var squBatch = received.stream().map(inventory::batchByNo).filter(b -> b.getItemId().equals(squ.getId())).findFirst().orElseThrow();
+        as("qa1", () -> rawSamples.take(squBatch.getId(), new com.cosmetic.scm.keymaterial.RawSampleService.TakeReq(new BigDecimal("0.1"), main.id(),
+                "品质部留样室 原料柜 02", null, null, true)));
 
         // ---------- 门户账号：禾川的代工厂门户、华东经销商的订货门户 ----------
         PartnerView hd = as("admin", () -> master.listPartners().stream().filter(p -> "CUS-HD".equals(p.code())).findFirst().orElseThrow());
@@ -784,6 +796,13 @@ public class DemoDataLoader implements ApplicationRunner {
             case "PK-BOX-002", "PK-BOX-004" -> "示例印务";
             default -> "明瓶包装（示例）";
         };
+    }
+
+    /** 登记一条关键原料，待签批。 */
+    private com.cosmetic.scm.keymaterial.KeyMaterialService.EntryRef keyMaterial(Item item, String reason, String spec, String storageReq) {
+        var e = as("qa1", () -> keyMaterials.register(item.getId(), new com.cosmetic.scm.keymaterial.KeyMaterialService.RegisterReq(reason, spec, storageReq,
+                new BigDecimal("0.1"), "全项检验一次约用 50 g，留两次的量（示例）", 6)));
+        return new com.cosmetic.scm.keymaterial.KeyMaterialService.EntryRef(item.getId(), e.id());
     }
 
     /** 登记一条合格物料供应商名录。 */

@@ -179,6 +179,8 @@
         <el-descriptions-item label="数量">{{ fmtQty(qc.batch.qtyIn) }} {{ qc.batch.unit }}</el-descriptions-item>
         <el-descriptions-item v-if="qc.receipt" label="来料验收">{{ qc.receipt.statusLabel }}{{ qc.receipt.check?.issueNote ? `：${qc.receipt.check.issueNote}` : '' }}
           <el-button text size="small" type="primary" @click="receiptDialog.open(qc.batch.id)">{{ qc.receipt.check || !qc.receipt.editable ? '查看验收记录' : '登记来料验收' }}</el-button></el-descriptions-item>
+        <el-descriptions-item v-if="qc.sample?.listed" label="关键原料留样">{{ qc.sample.sample ? `${qc.sample.sample.sampleNo}，${fmtQty(qc.sample.sample.qty)} ${qc.sample.unit}，存于 ${qc.sample.sample.location}` : '还没有留样' }}
+          <el-button v-if="qc.sample.canTake && canQc" text size="small" type="primary" @click="sampleDialog.open(qc.batch.id)">登记留样</el-button></el-descriptions-item>
       </el-descriptions>
       <InspectionPanel v-if="qc.batch" :batch-id="qc.batch.id" :batch-no="qc.batch.batchNo" :can-record="canQc" :can-void="canRelease" @loaded="onQcPanel" @saved="qc.attKey++" />
       <el-alert v-if="qc.artwork && qc.artwork.stale" type="error" :closable="false" show-icon style="margin-top:12px"
@@ -197,6 +199,7 @@
         <el-alert v-if="qc.batch?.itemType !== 'FG' && supplierNote && qc.decision === 'RELEASED'" type="warning" :closable="false" show-icon :title="supplierNote" style="margin-bottom:12px" />
         <el-alert v-if="qcSource?.text && qc.decision === 'RELEASED'" :type="qcSource.blocked ? 'error' : 'warning'" :closable="false" show-icon :title="qcSource.text + (qcSource.blocked ? '，不能放行（可以拒收）' : '，请核对后再放行')" style="margin-bottom:12px" />
         <el-alert v-if="qc.receipt?.status === 'MISSING' && qc.decision === 'RELEASED'" type="warning" :closable="false" show-icon title="这批还没有来料验收记录，请先补登再放行" style="margin-bottom:12px" />
+        <el-alert v-if="qc.sample?.state === 'MISSING' && qc.decision === 'RELEASED'" :type="qc.sample.required ? 'error' : 'warning'" :closable="false" show-icon :title="qc.sample.required ? '这种原料是关键原料，还没有留样，不能放行（可以拒收）' : '这种原料是关键原料，还没有留样，请先登记留样再放行'" style="margin-bottom:12px" />
         <el-form-item label="结论">
           <el-radio-group id="qc-decision" v-model="qc.decision">
             <el-radio v-if="!qc.frozen" value="RELEASED">合格，放行</el-radio>
@@ -212,10 +215,11 @@
       </el-form>
       <template #footer>
         <el-button @click="qc.visible = false">取消</el-button>
-        <el-button type="primary" :loading="qc.saving" :disabled="!qc.panel || qc.artwork === undefined || qc.receipt === undefined || (qc.decision === 'RELEASED' && (!!qc.panel.blocker || artworkBlocks || qcSource?.blocked))" @click="submitQc">签批</el-button>
+        <el-button type="primary" :loading="qc.saving" :disabled="!qc.panel || qc.artwork === undefined || qc.receipt === undefined || qc.sample === undefined || (qc.decision === 'RELEASED' && (!!qc.panel.blocker || artworkBlocks || qcSource?.blocked || (qc.sample?.required && qc.sample.state === 'MISSING')))" @click="submitQc">签批</el-button>
       </template>
     </el-dialog>
 
+    <RawSampleDialog ref="sampleDialog" @saved="loadSample(qc.batch)" />
     <ReceiptCheckDialog ref="receiptDialog" @saved="loadReceipt(qc.batch)" />
 
     <!-- 登记物料的生产企业 -->
@@ -344,6 +348,7 @@ import AttachmentList from '../components/AttachmentList.vue'
 import ExportButton from '../components/ExportButton.vue'
 import LabelMakerCheck from '../components/LabelMakerCheck.vue'
 import ReleaseReports from '../components/ReleaseReports.vue'
+import RawSampleDialog from '../components/RawSampleDialog.vue'
 import ReceiptCheckDialog from '../components/ReceiptCheckDialog.vue'
 import InspectionPanel from '../components/InspectionPanel.vue'
 import { useAuth } from '../stores/auth'
@@ -376,7 +381,8 @@ const canQc = computed(() => auth.hasAny('QA', 'QSO'))
 const canRelease = computed(() => auth.hasAny('QSO'))
 
 const receiptDialog = ref(null)
-const qc = reactive({ visible: false, saving: false, attKey: 0, receipt: undefined, receiptNote: '', batch: null, frozen: false, panel: null, decision: 'RELEASED', reportNo: '', note: '', password: '', artwork: undefined, artworkConfirmed: false, proof: null, proofRequired: false, supplierName: '' })
+const sampleDialog = ref(null)
+const qc = reactive({ visible: false, saving: false, attKey: 0, receipt: undefined, receiptNote: '', sample: undefined, batch: null, frozen: false, panel: null, decision: 'RELEASED', reportNo: '', note: '', password: '', artwork: undefined, artworkConfirmed: false, proof: null, proofRequired: false, supplierName: '' })
 // 下单以后供应商可能被移出名录或资质过期，放行前提醒
 const partners = ref([])
 const supplierNote = computed(() => {
@@ -433,6 +439,17 @@ async function loadReceipt(batch) {
   const r = await http.get(`/receipt-checks/batches/${batch.id}`, { silent: true }).catch(() => null)
   if (current()) qc.receipt = r?.row || null
 }
+// 关键原料要留样；同样读完之前不能签批，读不到时由后端判断
+const sampleReq = latestOnly()
+async function loadSample(batch) {
+  const current = sampleReq()
+  if (batch.itemType !== 'RM' || qc.frozen) {
+    qc.sample = null
+    return
+  }
+  const r = await http.get(`/key-materials/batches/${batch.id}`, { silent: true }).catch(() => null)
+  if (current()) qc.sample = r
+}
 const rel = reactive({
   visible: false, saving: false, batch: null, panel: null, decision: 'RELEASED', reportNo: '', note: '', password: '',
   oemReleaseReviewed: false, inspectionPassed: false, recordsComplete: false, consistentWithFiling: false,
@@ -484,9 +501,10 @@ async function load() {
 
 // frozen：放行后发现问题冻结的，只能判不合格；要继续使用走解冻
 function openQc(batch, frozen = false) {
-  Object.assign(qc, { visible: true, batch, frozen, panel: null, decision: frozen ? 'REJECTED' : 'RELEASED', reportNo: '', note: '', password: '', artwork: undefined, artworkConfirmed: false, proof: null, proofRequired: false, supplierName: '', receipt: undefined, receiptNote: '' })
+  Object.assign(qc, { visible: true, batch, frozen, panel: null, decision: frozen ? 'REJECTED' : 'RELEASED', reportNo: '', note: '', password: '', artwork: undefined, artworkConfirmed: false, proof: null, proofRequired: false, supplierName: '', receipt: undefined, receiptNote: '', sample: undefined })
   loadArtwork(batch)
   loadReceipt(batch)
+  loadSample(batch)
   http.get('/partners', { silent: true }).then((list) => { partners.value = list }).catch(() => {})
 }
 
