@@ -50,6 +50,18 @@
       <el-card shadow="never">
         <template #header>
           <div class="head">
+            <b>没有留样的关键原料能不能放行</b>
+            <el-button v-if="canConditional" size="small" @click="openSample">{{ data.requireRawSample ? '改为只提醒' : '改为不能放行' }}</el-button>
+          </div>
+        </template>
+        <p class="now">现在：<b>{{ data.requireRawSample ? '不能检验放行' : '只提醒' }}</b></p>
+        <p class="muted small">哪些是关键原料、每批留多少，在<router-link to="/qms?tab=keyMaterials" class="link">质量体系的关键原料目录</router-link>里登记和签批。{{ canConditional ? '' : '由质量安全负责人修改。' }}</p>
+        <PurchaseRuleHistory :rows="data.rawSampleChanges" />
+      </el-card>
+
+      <el-card shadow="never">
+        <template #header>
+          <div class="head">
             <b>没有采购合同的供应商能不能下单</b>
             <el-button v-if="canConditional" size="small" @click="openContract">{{ data.requireContract ? '改为只提醒' : '改为不能下单' }}</el-button>
           </div>
@@ -105,6 +117,18 @@
       <template #footer>
         <el-button @click="rc.visible = false">取消</el-button>
         <el-button type="primary" :loading="rc.saving" @click="submitReceiptCheck">签批修改</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="ks.visible" :title="ks.required ? '改为：没有留样的关键原料不能放行' : '改为：没有留样的关键原料只提醒'" width="560px">
+      <p v-if="ks.required" class="muted small" style="margin-top:0">签批后，已收货、还在待检的关键原料也要先登记留样才能放行。判不合格不受限制。</p>
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="修改原因"><el-input id="ks-reason" v-model="ks.reason" type="textarea" :rows="2" maxlength="300" /></el-form-item>
+        <el-form-item label="签批密码"><el-input id="ks-password" v-model="ks.password" type="password" show-password autocomplete="current-password" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="ks.visible = false">取消</el-button>
+        <el-button type="primary" :loading="ks.saving" @click="submitSample">签批修改</el-button>
       </template>
     </el-dialog>
 
@@ -323,6 +347,23 @@ async function submitReceiptCheck() {
     rc.visible = false
   } finally {
     rc.saving = false
+  }
+}
+
+const ks = reactive({ visible: false, saving: false, required: true, reason: '', password: '' })
+function openSample() {
+  Object.assign(ks, { visible: true, saving: false, required: !data.value.requireRawSample, reason: '', password: '' })
+}
+async function submitSample() {
+  if (!ks.reason.trim() || !ks.password) return ElMessage.warning('请填写修改原因和签批密码')
+  ks.saving = true
+  try {
+    const { required, reason, password } = ks
+    data.value = await http.post('/purchase-rules/raw-sample', { required, reason, password })
+    ElMessage.success(required ? '已改为不能放行' : '已改为只提醒')
+    ks.visible = false
+  } finally {
+    ks.saving = false
   }
 }
 

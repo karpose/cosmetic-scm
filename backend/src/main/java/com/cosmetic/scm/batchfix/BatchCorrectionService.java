@@ -15,10 +15,12 @@ import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.CaseStatus;
 import com.cosmetic.scm.domain.RetainStatus;
+import com.cosmetic.scm.domain.rules.KeyMaterialRule;
 import com.cosmetic.scm.domain.rules.ShelfLife;
 import com.cosmetic.scm.inventory.Batch;
 import com.cosmetic.scm.inventory.BatchRepository;
 import com.cosmetic.scm.master.ItemRepository;
+import com.cosmetic.scm.keymaterial.RawSampleRepository;
 import com.cosmetic.scm.qms.RetainSampleRepository;
 import com.cosmetic.scm.recall.RecallRepository;
 import com.cosmetic.scm.security.CurrentUser;
@@ -38,6 +40,7 @@ public class BatchCorrectionService {
     private final ItemRepository items;
     private final RecallRepository recalls;
     private final RetainSampleRepository samples;
+    private final RawSampleRepository rawSamples;
     private final TimeProvider time;
     private final CurrentUser user;
     private final SignatureService signature;
@@ -144,6 +147,8 @@ public class BatchCorrectionService {
             b.setExpDate(c.getNewExpDate());
             samples.lockForCorrection(batchId, RetainStatus.HELD)
                     .forEach(s -> s.setRetainUntil(ShelfLife.retainUntil(b.getExpDate())));
+            rawSamples.lockValid(batchId, RetainStatus.HELD)
+                    .ifPresent(s -> s.setRetainUntil(KeyMaterialRule.corrected(s.getRetainUntil(), c.getOldExpDate(), b.getExpDate(), s.getKeepMonths())));
         }
         return finish(c, b, Status.CORRECTED, actor, null, FieldDiff.of(before, fields(b)));
     }
