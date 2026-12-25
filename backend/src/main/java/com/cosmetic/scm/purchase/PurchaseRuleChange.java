@@ -36,6 +36,9 @@ public class PurchaseRuleChange {
     public static final String OVER_RECEIPT = "OVER_RECEIPT";
     public static final String CONTRACT = "CONTRACT";
 
+    /** 关键原料没有留样的能不能检验放行。 */
+    public static final String RAW_SAMPLE = "RAW_SAMPLE";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;

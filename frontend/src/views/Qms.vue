@@ -244,6 +244,12 @@
       <el-tab-pane label="合格名录" name="approved" lazy>
         <ApprovedMaterialPane />
       </el-tab-pane>
+      <el-tab-pane label="关键原料" name="keyMaterials" lazy>
+        <KeyMaterialPane />
+      </el-tab-pane>
+      <el-tab-pane label="关键原料留样" name="rawSamples" lazy>
+        <RawSamplePane />
+      </el-tab-pane>
 
       <!-- ================= 留样 ================= -->
       <el-tab-pane label="留样台账" name="retains">
@@ -597,6 +603,8 @@ import BatchNo from '../components/BatchNo.vue'
 import AttachmentList from '../components/AttachmentList.vue'
 import ExportButton from '../components/ExportButton.vue'
 import ListCapHint from '../components/ListCapHint.vue'
+import KeyMaterialPane from '../components/KeyMaterialPane.vue'
+import RawSamplePane from '../components/RawSamplePane.vue'
 import ListPager from '../components/ListPager.vue'
 import RecordManagementPane from '../components/RecordManagementPane.vue'
 import RetainSitePane from '../components/RetainSitePane.vue'
@@ -607,7 +615,7 @@ import { daysFromToday, fmtTime, startOfBusinessDay, today } from '../utils/form
 import { useLoader } from '../utils/loader'
 import { textMatch, usePaged } from '../utils/table'
 
-const EXPORTS = { deviations: 'deviations', capas: 'capas', closure: 'qms-closure', audits: 'supplier-audits', approved: 'approved-materials', retains: 'retains', retainSites: 'retain-sites', equipment: 'equipment' }
+const EXPORTS = { deviations: 'deviations', capas: 'capas', closure: 'qms-closure', audits: 'supplier-audits', approved: 'approved-materials', keyMaterials: 'key-materials', rawSamples: 'raw-samples', retains: 'retains', retainSites: 'retain-sites', equipment: 'equipment' }
 const AREA = { PRODUCTION: '生产', QC: '检验', WAREHOUSE: '仓储', SUPPLIER: '供应商 / 受托厂', TRANSPORT: '运输', OTHER: '其他' }
 const LEVEL = { MINOR: '微小偏差', MAJOR: '重大偏差', CRITICAL: '严重偏差' }
 const LEVEL_TAG = { MINOR: 'info', MAJOR: 'warning', CRITICAL: 'danger' }

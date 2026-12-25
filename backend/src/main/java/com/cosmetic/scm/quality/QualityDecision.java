@@ -81,6 +81,9 @@ public class QualityDecision {
     /** 来料验收有不符仍放行的，质量部门写的处理说明。 */
     private String receiptNote;
 
+    /** 物料检验放行时关键原料的留样情况（KeyMaterialRule.State 的名称）。不在关键原料目录内的、期初批次、拒收和 V95 以前的放行为空。 */
+    private String sampleStatus;
+
     /** 上市放行时选了几份出厂检验报告文件（明细在 release_file）。只有委托生产的批次记，自产、期初和 V91 以前的放行为空。 */
     private Integer reportFileCount;
 }

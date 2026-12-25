@@ -61,6 +61,7 @@ public class GoLiveService {
     private final com.cosmetic.scm.plm.RawMaterialUsage rawMaterialUsage;
     private final com.cosmetic.scm.approvedlist.ApprovedMaterialRepository approvedMaterials;
     private final com.cosmetic.scm.supplierfile.SupplierFiles supplierFiles;
+    private final com.cosmetic.scm.keymaterial.KeyMaterialRepository keyMaterials;
     private final com.cosmetic.scm.plm.ProductEvidence productEvidence;
     private final com.cosmetic.scm.plm.ProductStandards productStandards;
     private final ComplianceService complianceDocs;
@@ -175,6 +176,11 @@ public class GoLiveService {
         c.add(gaps.isEmpty() ? new Check(g, "供应商采购合同", "OK", suppliers.isEmpty() ? "还没有合格供应商，审核后再检查" : "合格供应商都有签批过的有效采购合同", "/supplier-files")
                 : new Check(g, "供应商采购合同", "WARN", gaps.size() + " 家合格供应商没有签批过的有效采购合同，或没写明物料验收标准、双方质量责任："
                         + names(suppliers.stream().filter(p -> gaps.containsKey(p.getId())).toList()), "/supplier-files"));
+        // GMP 第三十条第二款：建立关键原料目录并留样。哪些是关键原料由质量部定
+        long supplied = keyMaterials.countSuppliedMaterials(com.cosmetic.scm.domain.SupplyMode.BRAND, ItemType.RM);
+        int listed = keyMaterials.findByStatusOrderById(com.cosmetic.scm.domain.KeyMaterialStatus.APPROVED).size();
+        c.add(supplied == 0 || listed > 0 ? new Check(g, "关键原料目录", "OK", listed > 0 ? "目录内 " + listed + " 种关键原料" : "生效配方里还没有品牌供料的原料", "/qms?tab=keyMaterials")
+                : new Check(g, "关键原料目录", "WARN", "生效配方里有 " + supplied + " 种品牌供料的原料，还没有登记哪些是关键原料", "/qms?tab=keyMaterials"));
         List<Partner> noContact = all.stream().filter(p -> p.getKind() == PartnerKind.CUSTOMER && (p.getContact() == null || p.getAddress() == null)).toList();
         boolean noCustomers = all.stream().noneMatch(p -> p.getKind() == PartnerKind.CUSTOMER);
         c.add(noContact.isEmpty() ? new Check(g, "客户联系方式", "OK", noCustomers ? "还没有客户，导入后再检查" : "都已填写", "/master")
