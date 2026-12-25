@@ -12,7 +12,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-/** 生产发料明细：记录首次发料（INITIAL）、超耗补料（SUPPLEMENT）、余料退库（RETURN，qty 为负）和寄存仓损耗（LOSS，qty 为负）。 */
+/** 生产发料明细：记录首次发料（INITIAL）、超耗补料（SUPPLEMENT）、余料退库（RETURN，qty 为负）和寄存仓损耗（LOSS，qty 为负）、余料留厂（KEEP，qty 为负，库存不动，变成可以给下一张单用的余料）。 */
 @Entity
 @Table(name = "mfg_issue")
 @Getter
@@ -37,6 +37,9 @@ public class MfgIssue {
     private String issueType = "INITIAL";
 
     private String reason;
+
+    /** 从自有仓发往受托厂的要签收；用留厂余料发的、自产的不用。 */
+    private boolean needReceipt;
 
     private String createdBy;
 

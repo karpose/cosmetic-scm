@@ -944,10 +944,11 @@ public class ReportService {
         production.oemConsignment().forEach(r -> rows.add(row(
                 r.factoryName(), r.warehouseCode(), r.warehouseName(), r.batchNo(),
                 r.itemCode(), r.itemName(), r.itemType(), r.qty(), r.unit(),
-                r.statusLabel(), r.expDate(), r.unitCost(), r.value())));
+                r.statusLabel(), r.expDate(), r.unitCost(), r.value(), r.held(), r.free(), String.join("、", r.moNos()),
+                (r.expired() ? "已过期 " : "") + (r.artworkOutdated() ? "旧版印刷" : ""))));
         return new Table("委外寄售料账", List.of("受托厂", "寄存仓编码", "寄存仓名称", "批号",
-                "物料编码", "物料名称", "类型", "在厂余料", "单位",
-                "批次状态", "有效期至", "单位成本(元)", "余料货值(元)"), rows);
+                "物料编码", "物料名称", "类型", "在厂数量", "单位",
+                "批次状态", "有效期至", "单位成本(元)", "在厂货值(元)", "委托单占用", "余料", "占用的委托单", "提醒"), rows);
     }
 
     private Table materialVarianceReport() {

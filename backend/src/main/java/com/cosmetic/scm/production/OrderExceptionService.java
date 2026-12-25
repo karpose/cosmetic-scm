@@ -2,10 +2,7 @@ package com.cosmetic.scm.production;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
-import java.util.Collection;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -76,10 +73,6 @@ public class OrderExceptionService {
                                 @NotBlank(message = "请输入签批密码") String password) {
     }
 
-    /** 一张单某个批次还没核销的发料：row 是第一条明细，发料仓以它为准。 */
-    private record Left(MfgIssue row, BigDecimal qty) {
-    }
-
     /**
      * 登记损耗：寄存仓里发给这张单的料报废、丢失或盘亏。扣寄存仓库存并记到这张单上，之后退库、完工都按剩下的算。
      * 以前在库存作业里已经扣掉的（账面比各单合计少），先抵掉这一部分，不再扣第二次。
@@ -95,8 +88,8 @@ public class OrderExceptionService {
             throw new BizException(mo.getMoNo() + " 的料没有进受托厂寄存仓，发料时已经从库存扣掉，不用登记损耗；需要多领的走“超耗补料”");
         }
         Batch b = inventory.batch(req.batchId());
-        List<Left> left = left(mo).stream().filter(l -> l.row().getBatchId().equals(b.getId())).toList();
-        BigDecimal total = left.stream().map(Left::qty).reduce(BigDecimal.ZERO, BigDecimal::add);
+        List<ProductionService.Left> left = production.left(mo).stream().filter(l -> l.row().getBatchId().equals(b.getId())).toList();
+        BigDecimal total = left.stream().map(ProductionService.Left::qty).reduce(BigDecimal.ZERO, BigDecimal::add);
         if (req.qty().compareTo(total) > 0) {
             throw new BizException("批次 " + b.getBatchNo() + " 在 " + mo.getMoNo() + " 上只剩 " + plain(total) + "，损耗数量不能超过它");
         }
@@ -110,25 +103,7 @@ public class OrderExceptionService {
         if (now.signum() > 0) {
             doc = "，报废单 " + scrapDoc(mo, b, now, reason, signer);
         }
-        BigDecimal rest = req.qty();
-        for (Left l : left) {
-            BigDecimal part = l.qty().min(rest);
-            if (part.signum() <= 0) {
-                break;
-            }
-            MfgIssue i = new MfgIssue();
-            i.setMoId(mo.getId());
-            i.setBatchId(b.getId());
-            i.setWarehouseId(l.row().getWarehouseId());
-            i.setItemId(l.row().getItemId());
-            i.setQty(part.negate());
-            i.setIssueType(ProductionService.LOSS);
-            i.setReason(reason);
-            i.setCreatedBy(currentUser.usernameOrSystem());
-            i.setCreatedAt(time.now());
-            issues.save(i);
-            rest = rest.subtract(part);
-        }
+        production.takeOffOrder(mo, left, req.qty(), ProductionService.LOSS, reason);
         audit.log("登记寄存仓损耗", mo.getMoNo(), lookup.item(b.getItemId()).getName() + " " + b.getBatchNo() + "×" + plain(req.qty())
                 + "，" + lookup.warehouse(mo.getOemWarehouseId()).getName() + doc
                 + (already.signum() > 0 ? "，其中 " + plain(already) + " 以前已在库存作业里扣过，这次不再扣库存" : "")
@@ -154,7 +129,7 @@ public class OrderExceptionService {
         }
         String reason = req.reason().trim();
         List<String> used = new ArrayList<>();
-        for (Left l : left(mo)) {
+        for (ProductionService.Left l : production.left(mo)) {
             Batch b = inventory.batch(l.row().getBatchId());
             if (mo.getOemWarehouseId() != null) {
                 production.takeFromConsignment(mo, b, l.qty(), TxnType.ISSUE);
@@ -179,16 +154,6 @@ public class OrderExceptionService {
 
     private MfgOrder lock(Long id) {
         return orders.lockById(id).orElseThrow(() -> BizException.notFound("生产单"));
-    }
-
-    /** 按批次和发料仓合计，减去退库和已登记的损耗，只留还有剩的。 */
-    private List<Left> left(MfgOrder mo) {
-        Map<String, Left> net = new LinkedHashMap<>();
-        for (MfgIssue i : issues.findByMoIdOrderByIdAsc(mo.getId())) {
-            net.merge(i.getBatchId() + "-" + i.getWarehouseId(), new Left(i, i.getQty()), (a, b) -> new Left(a.row(), a.qty().add(b.qty())));
-        }
-        Collection<Left> all = net.values();
-        return all.stream().filter(l -> l.qty().signum() > 0).toList();
     }
 
     /** 和库存作业的报废同一种单据，盘点报废损益照样能看到。 */

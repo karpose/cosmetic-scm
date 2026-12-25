@@ -115,6 +115,7 @@ public class DemoDataLoader implements ApplicationRunner {
     private final com.cosmetic.scm.quality.QualitySpecService qualitySpecService;
     private final com.cosmetic.scm.oemsupply.OemSupplyService oemSupplyService;
     private final com.cosmetic.scm.oemsupply.OemResultService oemResultService;
+    private final com.cosmetic.scm.production.OemReceiptService oemReceiptService;
     private final com.cosmetic.scm.plm.NpdService npdService;
     private final com.cosmetic.scm.plm.DocControlService docControlService;
     private final com.cosmetic.scm.plm.ChangeService changeService;
@@ -531,6 +532,13 @@ public class DemoDataLoader implements ApplicationRunner {
         as("oem1", () -> oemPortal.addProgress(mo4.id(), new OemPortalService.ProgressReq(OemStage.CONFIRMED, t.plusDays(9), "已收到品牌方发料（示例）")));
         as("oem1", () -> oemPortal.addProgress(mo4.id(), new OemPortalService.ProgressReq(OemStage.SCHEDULED, null, "排在 3 号灌装线（示例）")));
         as("oem1", () -> oemSupplyService.ack(btlSpec.id(), new com.cosmetic.scm.oemsupply.OemSupplyService.PortalAckReq("已发给来料检验（示例）")));
+        // 到货签收：禾川签收了一批（数量相符），其余的还没签收
+        var arrived = oemReceiptService.waiting(a3.id()).stream().filter(w -> w.moId().equals(mo4.id())).toList();
+        as("oem1", () -> {
+            oemReceiptService.signInPortal(mo4.id(), new com.cosmetic.scm.production.OemReceiptService.SignReq(t,
+                    List.of(new com.cosmetic.scm.production.OemReceiptService.LineReq(arrived.get(0).issueId(), arrived.get(0).sentQty(), false, null))));
+            return null;
+        });
         // 验收结果：禾川在门户确认了第一批来料，其余的还没确认
         as("oem1", () -> oemResultService.ack(new com.cosmetic.scm.oemsupply.OemResultService.PortalReq(List.of(oemResultService.mine().get(0).batchId()))));
 
@@ -701,7 +709,7 @@ public class DemoDataLoader implements ApplicationRunner {
                 m.itemId(), m.extBatchNo(), m.qty())).toList();
         as("oem1", () -> oemPortal.submitReport(id, new OemPortalService.ReportReq(req.actualQty(), req.mfgDate(),
                 req.extBatchNo(), "QC-" + req.extBatchNo(), "王敏（示例）", req.balanceNote(),
-                true, OEM_QSO, req.mfgDate(), materials, oemRetainQty, DEMO_DATE_NOTE)));
+                true, OEM_QSO, req.mfgDate(), materials, oemRetainQty, DEMO_DATE_NOTE, null)));
         return as("prod1", () -> production.complete(id, new CompleteReq(req.actualQty(), req.mfgDate(),
                 req.extBatchNo(), req.warehouseId(), req.oemReleased(), req.balanceNote(), req.extMaterials(),
                 req.actualQty().subtract(BigDecimal.valueOf(oemRetainQty)), "受托厂留样 " + oemRetainQty, null, DEMO_DATE_NOTE)));

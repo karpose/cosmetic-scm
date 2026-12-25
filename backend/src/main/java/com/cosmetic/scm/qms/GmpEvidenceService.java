@@ -149,6 +149,7 @@ public class GmpEvidenceService {
     private final com.cosmetic.scm.oemsupply.OemSpecAckRepository oemSpecAcks;
     private final com.cosmetic.scm.oemsupply.OemResultAckRepository oemResultAcks;
     private final com.cosmetic.scm.production.MfgIssueRepository mfgIssues;
+    private final com.cosmetic.scm.production.ConsignmentStock consignment;
     private final com.cosmetic.scm.approvedlist.ApprovedMaterialRepository approvedMaterials;
     private final com.cosmetic.scm.supplierfile.SupplierFiles supplierFiles;
     private final com.cosmetic.scm.supplierfile.SupplierChangeRepository supplierChanges;
@@ -753,6 +754,14 @@ public class GmpEvidenceService {
             } else if (!x.getFoundOn().isBefore(c.from())) {
                 details.add(line + "评估结论：" + x.getStatus().getLabel());
             }
+        }
+        // 停止委托以后受托厂手里还有我们的料，要清点后退回或销毁；看的是现在的库存
+        List<com.cosmetic.scm.oemsupervision.OemChange> stopped = oemChanges.findByStatusOrderById(com.cosmetic.scm.domain.OemChangeStatus.STOPPED).stream()
+                .filter(x -> !x.getFoundOn().isAfter(c.to())).toList();
+        if (!stopped.isEmpty()) {
+            Map<Long, Long> left = consignment.all().stream().collect(Collectors.groupingBy(com.cosmetic.scm.production.ConsignmentStock.Line::factoryId, Collectors.counting()));
+            stopped.stream().map(com.cosmetic.scm.oemsupervision.OemChange::getFactoryId).distinct().filter(left::containsKey).forEach(id -> problems.add(
+                    c.partners().get(id).getName() + "：已停止委托，寄存仓现在还有 " + left.get(id) + " 批物料没有退回或销毁"));
         }
         details.addAll(0, problems);
         return problems.isEmpty()

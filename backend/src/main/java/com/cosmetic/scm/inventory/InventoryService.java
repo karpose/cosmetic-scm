@@ -26,6 +26,7 @@ import com.cosmetic.scm.domain.ItemType;
 import com.cosmetic.scm.domain.SourceType;
 import com.cosmetic.scm.domain.TxnType;
 import com.cosmetic.scm.domain.WarehouseKind;
+import com.cosmetic.scm.domain.rules.ConsignmentRule;
 import com.cosmetic.scm.domain.rules.FefoAllocator;
 import com.cosmetic.scm.domain.rules.ShelfLife;
 import com.cosmetic.scm.master.Item;
@@ -214,15 +215,20 @@ public class InventoryService {
     @Transactional(propagation = Propagation.MANDATORY)
     public void consume(List<FefoAllocator.Pick> picks, TxnType type, String refNo) {
         for (FefoAllocator.Pick p : picks) {
-            // 锁住批次再判断状态：冻结和出库不会同时进行，冻结提交后这里一定能看到
-            Batch b = batch(p.batchId());
-            entityManager.flush();
-            entityManager.refresh(b, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-            if (b.getStatus() != BatchStatus.RELEASED) {
-                throw new BizException("批次 " + b.getBatchNo() + " 当前状态为" + b.getStatus().getLabel() + "，不能出库");
-            }
-            change(b, p.warehouseId(), p.qty().negate(), type, refNo);
+            change(lockReleased(p.batchId()), p.warehouseId(), p.qty().negate(), type, refNo);
         }
+    }
+
+    /** 锁住批次再判断状态：冻结和出库不会同时进行，冻结提交后这里一定能看到。用留厂余料发料时库存不动，也要这样核对。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Batch lockReleased(Long batchId) {
+        Batch b = batch(batchId);
+        entityManager.flush();
+        entityManager.refresh(b, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        if (b.getStatus() != BatchStatus.RELEASED) {
+            throw new BizException("批次 " + b.getBatchNo() + " 当前状态为" + b.getStatus().getLabel() + "，不能出库");
+        }
+        return b;
     }
 
     // ---------- 分配（只读） ----------
@@ -247,7 +253,29 @@ public class InventoryService {
         return allocateFrom(stocks.lockByItemWithStock(itemId, BigDecimal.ZERO), qty, warehouseIds, minRatio);
     }
 
+    /**
+     * 受托厂寄存仓里的余料（没有记在没完工委托单上的）按先到期先出分配。只分配、不扣库存：料本来就在厂里，记到新单子上就占用了。
+     * forUpdate 为真时先锁住这个物料的结存行再看占用，和同时发料的另一张单排队；预览传假。
+     */
+    @Transactional
+    public FefoAllocator.Result allocateLeftover(Long itemId, BigDecimal qty, Long oemWarehouseId, boolean forUpdate) {
+        List<Stock> rows = (forUpdate ? stocks.lockByItemWithStock(itemId, BigDecimal.ZERO) : stocks.findByItemIdAndQtyGreaterThan(itemId, BigDecimal.ZERO)).stream()
+                .filter(s -> s.getWarehouseId().equals(oemWarehouseId)).toList();
+        Map<Long, BigDecimal> free = new HashMap<>();
+        for (Stock s : rows) {
+            BigDecimal held = mfgIssues.heldInConsignment(s.getBatchId(), oemWarehouseId).stream()
+                    .map(com.cosmetic.scm.production.MfgIssueRepository.Held::getQty).reduce(BigDecimal.ZERO, BigDecimal::add);
+            free.put(s.getId(), ConsignmentRule.free(s.getQty(), held));
+        }
+        return allocateFrom(rows.stream().filter(s -> free.get(s.getId()).signum() > 0).toList(), qty, List.of(oemWarehouseId), 0, s -> free.get(s.getId()));
+    }
+
     private FefoAllocator.Result allocateFrom(List<Stock> all, BigDecimal qty, Collection<Long> warehouseIds, double minRatio) {
+        return allocateFrom(all, qty, warehouseIds, minRatio, Stock::getQty);
+    }
+
+    private FefoAllocator.Result allocateFrom(List<Stock> all, BigDecimal qty, Collection<Long> warehouseIds, double minRatio,
+                                              Function<Stock, BigDecimal> available) {
         // 退货隔离区的货等待质量处置，任何情况下都不参与分配
         Map<Long, Warehouse> wm = lookup.warehouseMap();
         List<Stock> rows = all.stream()
@@ -260,7 +288,7 @@ public class InventoryService {
         for (Stock s : rows) {
             Batch b = bm.get(s.getBatchId());
             if (b != null && b.getStatus() == BatchStatus.RELEASED) {
-                candidates.add(new FefoAllocator.Candidate(b.getId(), b.getBatchNo(), s.getWarehouseId(), s.getQty(),
+                candidates.add(new FefoAllocator.Candidate(b.getId(), b.getBatchNo(), s.getWarehouseId(), available.apply(s),
                         b.getMfgDate(), b.getExpDate()));
             }
         }
