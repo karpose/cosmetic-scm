@@ -15,5 +15,7 @@ public interface SupplierPaymentRepository extends JpaRepository<SupplierPayment
 
     List<SupplierPayment> findByStatementIdInOrderById(Collection<Long> statementIds);
 
+    List<SupplierPayment> findByPrepaymentIdInOrderById(Collection<Long> prepaymentIds);
+
     Optional<SupplierPayment> findByExtPaymentNo(String extPaymentNo);
 }

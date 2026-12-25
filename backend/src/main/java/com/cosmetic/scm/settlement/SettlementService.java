@@ -103,6 +103,8 @@ public class SettlementService {
     private final com.cosmetic.scm.security.UserRepository users;
     private final OemChargeRepository charges;
     private final FgBilling billing;
+    private final PrepaymentOffsets prepaid;
+    private final SupplierPrepaymentRepository prepayments;
 
     public record CreateReq(@NotNull(message = "请选择供应商") Long supplierId,
                             @NotNull(message = "请选择对账截止日期") LocalDate periodTo,
@@ -232,7 +234,7 @@ public class SettlementService {
                                 LocalDate confirmedOn, String confirmReference, boolean offlineConfirmAllowed,
                                 String invoiceNo, LocalDate invoiceDate, BigDecimal invoiceAmount,
                                 int invoiceReviewVersion, boolean invoiceCorrectionPending, List<InvoiceReturnView> invoiceReturns,
-                                String approvedBy, LocalDateTime approvedAt, BigDecimal paidAmount, BigDecimal unpaid,
+                                String approvedBy, LocalDateTime approvedAt, BigDecimal paidAmount, BigDecimal prepaidUsed, BigDecimal unpaid,
                                 com.cosmetic.scm.domain.FinanceSyncStatus financeSyncStatus, String financeSyncLabel,
                                 String extVoucherNo, LocalDateTime financeSyncedAt, String financeSyncNote,
                                 String createdBy, LocalDateTime createdAt, List<LineView> lines,
@@ -259,7 +261,7 @@ public class SettlementService {
     /** 应付几项只给采购侧价格岗位（{@link com.cosmetic.scm.security.PriceAccess}），应收几项只给 {@link #arAllowed()}，没权限的是 null。 */
     public record SettlementSummary(
             Integer apPendingApproveCount, Integer apDisputedCount, Integer apOverdueCount,
-            BigDecimal apOpenAmount, BigDecimal apOverdueAmount, Integer apPendingSyncCount,
+            BigDecimal apOpenAmount, BigDecimal apOverdueAmount, Integer apPendingSyncCount, BigDecimal apPrepaidBalance, Integer apPrepaidCount,
             Integer arOpenCount, Integer arOverdueCount, BigDecimal arOpenAmount, BigDecimal arOverdueAmount) {
     }
 
@@ -319,9 +321,11 @@ public class SettlementService {
             arOverdue = overdueA;
         }
         if (!apAllowed) {
-            return new SettlementSummary(null, null, null, null, null, null, arOpenCount, arOverdueCount, arOpen, arOverdue);
+            return new SettlementSummary(null, null, null, null, null, null, null, null, arOpenCount, arOverdueCount, arOpen, arOverdue);
         }
+        List<SupplierPrepayment> open = prepayments.findWithBalance();
         return new SettlementSummary(pendingApprove, disputed, apOverdueCount, apOpen, apOverdue, apPendingSync,
+                open.stream().map(SupplierPrepayment::balance).reduce(BigDecimal.ZERO, BigDecimal::add), open.size(),
                 arOpenCount, arOverdueCount, arOpen, arOverdue);
     }
 
@@ -642,8 +646,11 @@ public class SettlementService {
         st.setStatus(StatementStatus.APPROVED);
         st.setApprovedBy(signer.getUsername());
         st.setApprovedAt(time.now());
+        // 这几张单付过的预付款先抵掉，财务只付差额
+        String offset = prepaid.offsetOnApproval(st);
         statements.save(st);
-        audit.logMoney("审批对账单", st.getStatementNo(), name(st) + ", 合计 " + st.getTotalAmount().toPlainString());
+        audit.logMoney("审批对账单", st.getStatementNo(), name(st) + ", 合计 " + st.getTotalAmount().toPlainString()
+                + offset + (offset.isEmpty() ? "" : ", 还要付 " + st.outstandingAmount().toPlainString()));
         return views(List.of(st)).get(0);
     }
 
@@ -652,8 +659,11 @@ public class SettlementService {
     @com.cosmetic.scm.common.LocksFirst
     public StatementView withdrawApproval(Long id, WithdrawApprovalReq req) {
         SupplierStatement st = locked(id);
-        require(st, StatementStatus.APPROVED, "撤回审批");
-        if (st.getPaidAmount().signum() != 0) {
+        // 全部用预付款抵掉的已经是已结清，没有付过钱，也能撤回
+        if (st.getStatus() != StatementStatus.PAID) {
+            require(st, StatementStatus.APPROVED, "撤回审批");
+        }
+        if (prepaid.cashMoved(id)) {
             throw new BizException("对账单 " + st.getStatementNo() + " 已有收付款记录，不能撤回审批");
         }
         if (st.effectiveFinanceSyncStatus() == com.cosmetic.scm.domain.FinanceSyncStatus.SYNCED) {
@@ -665,9 +675,10 @@ public class SettlementService {
         st.setStatus(StatementStatus.INVOICED);
         st.setApprovedBy(null);
         st.setApprovedAt(null);
+        String released = prepaid.release(st);
         statements.save(st);
         audit.logMoney("撤回对账单审批", st.getStatementNo(), name(st) + ", 合计 " + st.getTotalAmount().toPlainString()
-                + ", 原审批人 " + approvedBy + ", 撤回人 " + signer.getUsername(), req.reason().trim());
+                + ", 原审批人 " + approvedBy + ", 撤回人 " + signer.getUsername() + released, req.reason().trim());
         return views(List.of(st)).get(0);
     }
 
@@ -931,7 +942,7 @@ public class SettlementService {
     }
 
     /** 生成对账单之后批次被冻结或判不合格，不能接着审批和付款：问题还没有结论，钱付出去就要不回来了。 */
-    private void requireStillReleased(SupplierStatement st) {
+    void requireStillReleased(SupplierStatement st) {
         // 冲减行、扣款行不算：退回去的、扣款的货本来就可能是不合格的
         // 已经全部退回供应商或受托厂、返工合格的不算：处置完了，要冲减的钱在下一张对账单冲减
         List<Long> ids = statementLines.findByStatementIdInOrderById(List.of(st.getId())).stream().filter(l -> l.getReturnId() == null && l.getChargeId() == null)
@@ -1132,7 +1143,7 @@ public class SettlementService {
         }
     }
 
-    private List<StatementView> views(List<SupplierStatement> list) {
+    List<StatementView> views(List<SupplierStatement> list) {
         if (list.isEmpty()) {
             return List.of();
         }
@@ -1170,7 +1181,7 @@ public class SettlementService {
         Map<Long, List<PaymentView>> pays = payments.findByStatementIdInOrderById(ids).stream().collect(Collectors.groupingBy(SupplierPayment::getStatementId,
                 Collectors.mapping(p -> new PaymentView(
                         p.getPaymentType() == null ? "PAY" : p.getPaymentType(),
-                        "REFUND".equals(p.getPaymentType()) ? "供应商退款" : "付款",
+                        paymentLabel(p),
                         p.getPayDate(), p.getAmount(), p.getReferenceNo(), p.getExtPaymentNo(), p.getCreatedBy(), p.getCreatedAt()), Collectors.toList())));
         // 一个单位只有一种类型（供应商或受托厂），两种门户账号合在一起查
         List<Long> waiting = list.stream().filter(s -> s.getStatus() == StatementStatus.SENT).map(SupplierStatement::getSupplierId).distinct().toList();
@@ -1196,7 +1207,7 @@ public class SettlementService {
                     s.getStatus() == StatementStatus.SENT && !withPortal.contains(s.getSupplierId()),
                     s.getInvoiceNo(), s.getInvoiceDate(), s.getInvoiceAmount(),
                     s.getInvoiceReviewVersion(), s.invoiceCorrectionPending(), corrections.getOrDefault(s.getId(), List.of()), s.getApprovedBy(), s.getApprovedAt(),
-                    s.getPaidAmount(), s.outstandingAmount(),
+                    s.getPaidAmount(), prepaidUsed(pays.get(s.getId())), s.outstandingAmount(),
                     syncStatus, syncStatus.getLabel(), s.getExtVoucherNo(), s.getFinanceSyncedAt(), s.getFinanceSyncNote(),
                     s.getCreatedBy(), s.getCreatedAt(),
                     sLines.stream().map(l -> {
@@ -1213,6 +1224,17 @@ public class SettlementService {
                     pays.getOrDefault(s.getId(), List.of()),
                     receiptDisputeFlags(sLines.stream().map(l -> bm.get(l.getBatchId())).filter(Objects::nonNull).toList(), pending));
         }).toList();
+    }
+
+    static String paymentLabel(SupplierPayment p) {
+        if (PrepaymentOffsets.TYPE.equals(p.getPaymentType())) {
+            return p.getAmount().signum() < 0 ? "撤回预付款抵扣" : "预付款抵扣";
+        }
+        return "REFUND".equals(p.getPaymentType()) ? "供应商退款" : "付款";
+    }
+
+    private static BigDecimal prepaidUsed(List<PaymentView> pays) {
+        return pays == null ? BigDecimal.ZERO : pays.stream().filter(p -> PrepaymentOffsets.TYPE.equals(p.paymentType())).map(PaymentView::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     private Map<Long, PoShipment> pendingReceiptShipments(Collection<Batch> included) {

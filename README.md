@@ -58,7 +58,7 @@
 | 质量体系 | `qms`、`staff`、`oemcontract`、`supplierfile`、`keymaterial` | 质量体系（偏差、CAPA、供应商审核、留样、关键原料目录和留样、设备校准）、GMP 自查、组织机构、人员健康和培训、质量安全负责人、委托合同、供应商合同和证照 |
 | 研发合规 | `plm` | 配方与备案、合规资料（法规目录、原料资料）、稳定性试验、新品立项、受控文件、变更控制、标签设计稿 |
 | 外部门户 | `oemportal`、`supplierportal`、`dealer` | 代工厂门户、供应商门户、经销商门户 |
-| 结算 | `settlement` | 对账结算（应付、委外、受托厂扣款、客户应收、账龄、进项台账） |
+| 结算 | `settlement` | 对账结算（应付、委外、受托厂扣款、预付款、客户应收、账龄、进项台账） |
 | 对接 | `integration` | 电商对接（订单、异常重试、对接日志、接入说明） |
 | 计划 | `planning` | 补货建议（MRP、需求预测、齐套预检） |
 | 一物一码 | `serial` | 一物一码、消费者验真页 `/v/码` |
@@ -131,7 +131,7 @@ npm run dev
 17. **新品立项**：用 `qa1` 打开“新品立项”，示例里面膜等 `admin` 批准，面霜在开发中，上市检查 11 项里还差几项，点“去处理”能跳到对应页面。
 18. **质量标准**：打开“质量标准”，示例里角鲨烷的标准已生效，面霜的待 `qso1` 签批。给精华液建一份标准并签批后，待放行的精华液批次要先由 `qa1` 在“质量放行 → 检验记录”录入结果，`qso1` 才能上市放行。角鲨烷的示例标准里“含量”可采用供方报告、还写了取样要求：用 `purchase1` 收一批角鲨烷，`qa1` 在“检验放行”里录入时勾“采用供方报告”，要填报告编号、上传报告扫描件，自检的“外观”要写取样情况。“导出检验结果”导出全部批次的检验结果。
 19. **稳定性试验**：用 `qa1` 打开“稳定性试验”，示例里面霜的 1 个月取样快到期了，总览也会提醒。录入结果；pH 超限时系统自动生成偏差。全部做完后写结论，由 `qso1` 签批。试验详情里点“打印报告”可以打印纸质报告。方案可以在“修改方案”里加时间点、加项目；录错的结果点“申请更正”，由另一位 QSO 批准。
-20. **询价和对账**：用 `purchase1` 在“询价比价”发起询价，`sup1` 在门户报价，开标后用 `admin` 比价定标（定标人不能是询价人），生成带价格的采购单。收货、放行后在“对账结算”生成对账单，`sup1` 确认并登记发票，`finance1` 审批和登记付款。默认规则见 `docs/SRM-默认规则.md`。
+20. **询价和对账**：用 `purchase1` 在“询价比价”发起询价，`sup1` 在门户报价，开标后用 `admin` 比价定标（定标人不能是询价人），生成带价格的采购单。收货、放行后在“对账结算”生成对账单，`sup1` 确认并登记发票，`finance1` 审批和登记付款。要先付定金的，`purchase1` 在“对账结算 → 预付款”申请，`finance1` 审批并登记付款，对账单审批时自动抵扣。默认规则见 `docs/SRM-默认规则.md`。
 21. **协议价和客户应收**：`purchase1` 在“采购入库 → 协议价”维护价格（询价定标时也可以把中标价存成协议价），下采购单单价留空时自动带入，偏离协议价会提示，下单价高于协议价的要另一人批准后供应商才看得到（用 `finance1` 在“采购入库”页批准）。`sales1` 在“销售出库 → 客户协议价”维护供货价，出库单价留空时自动带入；没填也没有协议价的出库行列在“销售出库 → 缺单价”（示例数据里京东、天猫各一行），补上单价后才进应收、占额度，没进应收单的可以在出库单上改价（要写原因）。客户在主数据里设了信用额度的，未结应收（含已出库还没对账的金额）加上本次出库超额就拦下。`sales1` 或 `finance1` 在“对账结算 → 客户应收对账”生成应收对账单（销售进这一页只看到客户应收的几个页签），`finance1` 登记销项发票，由另一位有财务权限的账号（如 `admin`）签批后登记回款；之后的客户退货在下一张应收单里自动冲减。“账龄分析”“应收催收看板”“进项发票台账”也在这一页。销售价格和应收只给管理员、销售、财务看。
 22. **供应商门户**：用 `sup1` 登录只能看到下给华澄的采购单。确认订单并回复交期（改交期要写原因），发送货通知，上传 COA。再用 `purchase1` 打开这张单收货，批号和日期已带入。准时率和综合评分在“质量体系 → 供应商审核”。
 23. **经销商门户**：用 `dealer1` 登录，可订数量已按该经销商的效期标准算好；下单后用 `sales1` 在“经销商订单”审核，通过即按先到期先出出库，经销商在“我的订单”里能看到发货批号。召回涉及该经销商时，门户会提示确认。门户里还能查本客户的应收对账单和回款进度。
@@ -340,7 +340,7 @@ backend/
     storage/           贮存区域和温湿度记录：范围、录入和记录仪导入、超限转偏差、漏记提醒
     supplierportal/    供应商门户：确认订单、回复交期、送货通知
     sourcing/          询价比价：封标、多轮议价、开标、定标生成采购单；供应商协议价；采购周期和起订量
-    settlement/        对账结算：采购和委外对账、受托厂扣款、发票、审批、付款登记；客户应收对账和回款；应付应收账龄
+    settlement/        对账结算：采购和委外对账、受托厂扣款、预付款、发票、审批、付款登记；客户应收对账和回款；应付应收账龄
     supplierreturn/    退货给供应商和换货、不合格成品退回受托厂：质量签批后扣库存，影响对账
     dealer/            经销商门户订货、品牌方审核、召回通知确认
     integration/       电商 ERP 对接（订单推送、取消、可售库存、异常重试）；财务系统凭证拉取和收付款回调；对接日志
@@ -455,6 +455,7 @@ scripts/               依赖漏洞扫描（dep-scan.py）、业务流程架构�
 | 合规资料、稳定性、质量标准、新品立项、受控文件、变更控制、标签设计稿、GMP 自查 | 各项谁能做见 `docs/PLM-默认规则.md` |
 | 查看 | 所有内部账号 |
 | 代工厂门户 `/api/portal/oem/**` | 仅 OEM_PORTAL，且只看所属受托厂的委托单和委外对账单 |
+| 预付款 `/api/prepayments` | 查看、申请、作废 ADMIN、PURCHASE、FINANCE；审批（需签批，不能是申请人）、登记付款、登记退回、手工抵扣 ADMIN、FINANCE |
 | 询价比价 `/api/rfqs`、对账结算 `/api/statements`、采购单价 | 仅 ADMIN、PURCHASE、FINANCE，其它岗位看不到价格（审计里的金额也遮盖）。例外：汇总 `/api/statements/summary` 销售也能取，只返回应收几项；账龄 `/api/statements/aging` 的应付给 ADMIN、PURCHASE、FINANCE，应收给 ADMIN、SALES、FINANCE |
 | 供应商门户 `/api/portal/supplier/**` | 仅 SUPPLIER_PORTAL，且只看本单位的采购单和本单位账号上传的文件 |
 | 经销商门户 `/api/portal/dealer/**` | 仅 DEALER，且只看所属客户的订单、召回通知和应收对账单 |
@@ -488,7 +489,7 @@ mvn test -Dgroups=mysql -Dscm.test.mysql=true   # 并发用例换到 MySQL 8 上
 - `DemandForecastTest`：移动平均、同比（增长率封顶）、季节指数（旺季、近期水平、最多看 3 年）。
 - `PasswordPolicyTest`、`ReplenishmentTest`、`OrderLotTest`、`SerialCodesTest`：密码复杂度、补货计算、起订量和倍数取整、防伪码生成与规范化规则。
 - 回归和边界：`TraceRecallDrillTest`（追溯和召回的标准答案）、`NumbersGroundTruthTest`（看板和补货的手算结果，关掉示例数据）、`InputBoundaryTest`、`AuditTrailTest`、`DeploymentSecretsCheckTest`。
-- 供应商协同和财务：`SrmControlGapsTest`、`SupplierPortalTest`、`SupplierNotifyTest`、`SourcingSettlementTest`、`SupplierReturnTest`、`SupplierReplacementTest`（供应商换货）、`SupplierPriceTest`、`SupplyTermTest`（采购周期和起订量）、`OutsourcingSettlementTest`、`ArSettlementTest`、`CustomerPriceCreditAndPlanningTest`、`AgingAndDealerPortalTest`、`FinanceIntegrationTest`、`SupplierPerformanceTest`。其中 `SourcingSettlementTest.pricesAndAmountsDoNotLeakToOtherInternalRoles` 扫一遍所有不带路径参数的 GET 接口，确认只读、质量、生产、销售账号看不到采购价格和金额。
+- 供应商协同和财务：`SrmControlGapsTest`、`SupplierPortalTest`、`SupplierNotifyTest`、`SourcingSettlementTest`、`SupplierReturnTest`、`SupplierReplacementTest`（供应商换货）、`SupplierPrepaymentTest`（预付款）、`SupplierPriceTest`、`SupplyTermTest`（采购周期和起订量）、`OutsourcingSettlementTest`、`ArSettlementTest`、`CustomerPriceCreditAndPlanningTest`、`AgingAndDealerPortalTest`、`FinanceIntegrationTest`、`SupplierPerformanceTest`。其中 `SourcingSettlementTest.pricesAndAmountsDoNotLeakToOtherInternalRoles` 扫一遍所有不带路径参数的 GET 接口，确认只读、质量、生产、销售账号看不到采购价格和金额。
 - 研发和质量体系：`ComplianceRegulatoryTest`、`ComplianceReleaseGateTest`、`StabilityStudyFlowTest`、`QualitySpecInspectionTest`、`NpdFlowTest`、`DocChangeControlTest`、`ChangeFormulaLinkTest`、`ChangeArtworkLinkTest`、`ArtworkFlowTest`、`GmpSelfCheckTest`、`PlmInsightsTest`；纯规则 `CasNumberTest`、`SpecLimitTest`、`SettlementRuleTest`、`SupplierScoreTest`、`GmpJudgementTest`。
 - 委托生产和 GMP 自查：`OemOrderIntegrityTest`（几个代采批号都能追溯、寄存仓损耗、整批报废、和申报不一致、加工费改价签批、准时率、冻结成品判不合格）、`OemCompletionRulesTest`、`OemMaterialTest`（来料签收和差异、余料留给下一张单、对账、退回和销毁、停止委托后的清点）、`ConsignmentRuleTest`、`OemOrderChangeTest`（委托单审批、变更留版本、受托厂接单和异议、分批完工、结束）、`OemOrderRuleTest`、`OemDeliveryTest`、`DeliveryRuleTest`（承诺交期和延期原因、受托厂邮件、受托厂评分）、`OemNonconformingTest`（不合格成品返工、退回受托厂、扣款、加工费协议价）、`StagedOutsourcingTest`、`BulkRuleTest`（分段委托、半成品使用期限）、`OemContractTest`、`ContractCoverageTest`（合同依据）、`LicenseScopeTest`（眼部、儿童护肤类许可标注）、`OemSupervisionTest`、`SupervisionRuleTest`、`OemSupplySpecTest`、`SupplySpecRuleTest`（委托方提供物料的验收标准）、`OemQsoIntegrationTest`（含开关打开后的 `OemQsoStrictTest`）、`OemQsoRuleTest`（受托方质量安全负责人审核和线下登记）、`QsoAppointmentTest`、`GmpEvidenceTest`（自查各项的系统核对）。
 - 贮存、运输、留样和召回演练：`StorageMonitorTest`、`StorageConditionTest`、`TransportRecordTest`、`TransportRuleTest`、`RetainSiteTest`、`RetainSiteRuleTest`、`RetainObservationTest`、`RetainObservationRuleTest`、`RecallDrillTest`、`RecallDrillRuleTest`；销售记录和补单价：`SalesRecordTest`、`SoLinePriceFillTest`。

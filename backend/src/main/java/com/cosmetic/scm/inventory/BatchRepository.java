@@ -20,6 +20,8 @@ public interface BatchRepository extends JpaRepository<Batch, Long> {
 
     List<Batch> findByPartnerIdAndSourceTypeOrderByIdDesc(Long partnerId, com.cosmetic.scm.domain.SourceType sourceType);
 
+    List<Batch> findBySourceNoIn(Collection<String> sourceNos);
+
     List<Batch> findByPartnerIdAndSourceTypeAndSourceNoInOrderByIdDesc(Long partnerId, SourceType sourceType, Collection<String> sourceNos);
 
     List<Batch> findByPoShipmentIdAndPartnerIdAndSourceTypeAndSourceNoOrderById(

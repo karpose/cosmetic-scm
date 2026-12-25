@@ -53,6 +53,7 @@ public class FinanceInsightsService {
     private final SoLineRepository soLines;
     private final BatchCostingService batchCosting;
     private final SupplierStatementRepository apRepo;
+    private final com.cosmetic.scm.settlement.SupplierPrepaymentRepository prepayments;
     private final CustomerStatementRepository arRepo;
     private final InvDocRepository invDocs;
     private final InvDocLineRepository invDocLines;
@@ -208,6 +209,13 @@ public class FinanceInsightsService {
                 // 红字供应商退款视为现金流入
                 sums.get(b)[0] = sums.get(b)[0].add(open.abs());
             }
+            counts.get(b)[1]++;
+        }
+
+        // 批准了还没付的预付款，按约定的付款日期算
+        for (var p : prepayments.findByStatusOrderById(com.cosmetic.scm.domain.PrepaymentStatus.APPROVED)) {
+            String b = bucketOf(p.getDueOn(), today);
+            sums.get(b)[1] = sums.get(b)[1].add(p.getAmount());
             counts.get(b)[1]++;
         }
 

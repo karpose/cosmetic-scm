@@ -511,4 +511,31 @@ class OemNonconformingTest {
         assertThat(ok(call("purchase1", url(id) + "/processing-fee", Map.of("processingUnitFee", 4.5, "reason", "加急"))).get("change").isNull()).as("往上改要签批").isFalse();
         assertThat(audits("带入加工费协议价")).contains("当前岗位不可见").doesNotContain("单位加工费 4.2");
     }
+
+    /** 委托单的预付款：按加工费合计封顶，放行结算时抵掉。 */
+    @Test
+    void aDepositOnAnOutsourcingOrderIsTakenOffItsStatement() throws Exception {
+        Case c = newCase(false);
+        long mo = ok(create(c, 100)).get("id").asLong();
+        Map<String, Object> deposit = Map.of("moId", mo, "amount", 300, "dueOn", today.toString(), "terms", "开工前付三成");
+        refused(call("purchase1", "/api/prepayments", deposit), "还没录加工费");
+        ok(call("purchase1", url(mo) + "/processing-fee", Map.of("processingUnitFee", 10, "processingTaxRate", 6)));
+        refused(call("purchase1", "/api/prepayments", with(deposit, "amount", 1001)), "最多还能预付 1000");
+        String pre = "/api/prepayments/" + ok(call("purchase1", "/api/prepayments", deposit)).get("id").asLong();
+        ok(call("finance1", pre + "/approve", Map.of("password", PWD)));
+        ok(call("finance1", pre + "/pay", Map.of("payDate", today.toString())));
+
+        ok(call("prod1", url(mo) + "/issue", Map.of()));
+        Batch b = output(ok(complete(mo, done(100, today, List.of(lot(c.sourced, "S-1", 5))))));
+        // 还没放行、没结算：不催着处理余额
+        assertThat(read("finance1", "/api/prepayments").get(0).get("leftOver").asBoolean()).isFalse();
+        ok(release(b, "RELEASED"));
+        JsonNode st = ok(statement(c));
+        String s = "/api/statements/" + st.get("id").asLong();
+        ok(call("purchase1", s + "/offline-confirm", Map.of("confirmedOn", today.toString(), "reference", "回签", "password", PWD)));
+        ok(call("purchase1", s + "/invoice", Map.of("invoiceNo", "PRE-1", "invoiceDate", today.toString(), "amount", st.get("totalAmount").decimalValue())));
+        JsonNode approved = ok(call("finance1", s + "/approve", Map.of("password", PWD)));
+        assertThat(approved.get("prepaidUsed").decimalValue()).isEqualByComparingTo("300");
+        assertThat(approved.get("unpaid").decimalValue()).isEqualByComparingTo(st.get("totalAmount").decimalValue().subtract(new BigDecimal("300")));
+    }
 }

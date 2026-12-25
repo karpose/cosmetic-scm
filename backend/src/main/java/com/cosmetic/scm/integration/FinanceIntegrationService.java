@@ -149,7 +149,7 @@ public class FinanceIntegrationService {
                                 Long supplierId, String supplierCode, String supplierName, String financeCode,
                                 String taxId, String bankName, String bankAccount,
                                 BigDecimal goodsAmount, BigDecimal taxAmount, BigDecimal adjustment, String adjustmentNote,
-                                BigDecimal totalAmount, BigDecimal paidAmount, BigDecimal unpaid,
+                                BigDecimal totalAmount, BigDecimal paidAmount, BigDecimal prepaidUsed, BigDecimal unpaid,
                                 List<TaxBreakdown> taxBreakdown, List<VoucherInvoice> invoices, List<VoucherLine> lines) {
     }
 
@@ -236,8 +236,8 @@ public class FinanceIntegrationService {
                 Optional<SupplierPayment> existing = payments.findByExtPaymentNo(extNo);
                 if (existing.isPresent()) {
                     SupplierPayment p = existing.get();
-                    if (!p.getStatementId().equals(st.getId())) {
-                        throw new BizException("外部付款单号 " + extNo + " 已关联其他对账单，不能重复使用");
+                    if (!st.getId().equals(p.getStatementId())) {
+                        throw new BizException("外部付款单号 " + extNo + " 已关联其他对账单或预付款，不能重复使用");
                     }
                     String recordedType = p.getPaymentType() == null ? "PAY" : p.getPaymentType();
                     BigDecimal recordedAmount = p.getAmount().abs();
@@ -294,6 +294,10 @@ public class FinanceIntegrationService {
                 .collect(Collectors.toMap(com.cosmetic.scm.settlement.OemCharge::getId, c -> c));
         Map<Long, com.cosmetic.scm.production.MfgOrder> chargeOrders = mfgOrders.findAllById(charges.values().stream().map(com.cosmetic.scm.settlement.OemCharge::getMoId).distinct().toList()).stream()
                 .collect(Collectors.toMap(com.cosmetic.scm.production.MfgOrder::getId, m -> m));
+        // 已付金额里有多少是预付款抵扣的：付款以前已经付过，财务系统不用再付
+        Map<Long, BigDecimal> prepaid = new HashMap<>();
+        payments.findByStatementIdInOrderById(ids).stream().filter(p -> p.getPrepaymentId() != null)
+                .forEach(p -> prepaid.merge(p.getStatementId(), p.getAmount(), BigDecimal::add));
         Map<Long, List<VoucherInvoice>> invMap = new HashMap<>();
         for (SupplierStatementInvoice inv : statementInvoices.findByStatementIdInOrderById(ids)) {
             if (inv.getInvoiceReturnId() != null) {
@@ -335,7 +339,7 @@ public class FinanceIntegrationService {
                     partner.getId(), partner.getCode(), partner.getName(), partner.getFinanceCode(),
                     partner.getTaxId(), partner.getBankName(), partner.getBankAccount(),
                     s.getGoodsAmount(), s.getTaxAmount(), s.getAdjustment(), s.getAdjustmentNote(),
-                    s.getTotalAmount(), s.getPaidAmount(), s.outstandingAmount(),
+                    s.getTotalAmount(), s.getPaidAmount(), prepaid.getOrDefault(s.getId(), BigDecimal.ZERO), s.outstandingAmount(),
                     taxBreakdown, invMap.getOrDefault(s.getId(), List.of()), vLines);
         }).toList();
     }
