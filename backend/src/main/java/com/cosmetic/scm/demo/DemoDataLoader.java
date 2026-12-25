@@ -248,6 +248,9 @@ public class DemoDataLoader implements ApplicationRunner {
         Item jar = as("admin", () -> pk("PK-JAR-003", "50g 面霜瓶", "3.50"));
         Item box4 = as("admin", () -> pk("PK-BOX-004", "面霜彩盒 v1", "1.50"));
         Item serum = as("admin", () -> fg("FG-SER-001", "烟酰胺精华液 30ml", "示例备案编号-0001", "30", "30mL", "199"));
+        // 精华液的料体：分段委托时一家配制、另一家灌装。使用期限和依据是假数据
+        as("admin", () -> master.createItem(new ItemReq("SF-SER-001", "烟酰胺精华液料体", ItemType.SF, "kg", null, null, false, null, null, null, true, null, null,
+                null, null, null, null, serum.getId(), 30, "料体存放验证报告 VR-01（示例）")));
         Item cream = as("admin", () -> fg("FG-CRM-002", "角鲨烷修护面霜 50g", "示例备案编号-0002", "50", null, "259"));
 
         PartnerView hc = as("admin", () -> partner("SUP-HC", "华澄化工原料（示例）", PartnerKind.SUPPLIER,
@@ -702,9 +705,9 @@ public class DemoDataLoader implements ApplicationRunner {
             as("admin", () -> equipment.create(new EquipmentService.EquipmentReq(e[0], e[1], e[2], true, 12, t.plusDays(Long.parseLong(e[3])))));
         }
         as("admin", () -> mes.saveRouting(cream.getId(), new MesService.RoutingReq(List.of(
-                new MesService.RoutingStepReq("称量投料", "按配方逐项称量，双人核对物料和批号", true, null, null, null, null),
-                new MesService.RoutingStepReq("乳化", "水相、油相分别升温后混合，均质 10 分钟", false, "乳化温度", new BigDecimal("70"), new BigDecimal("80"), "℃", true),
-                new MesService.RoutingStepReq("冷却", "搅拌冷却后加入防腐体系", false, "料体 pH", new BigDecimal("5.0"), new BigDecimal("7.0"), null),
+                new MesService.RoutingStepReq("称量投料", "按配方逐项称量，双人核对物料和批号", true, null, null, null, null, false, true),
+                new MesService.RoutingStepReq("乳化", "水相、油相分别升温后混合，均质 10 分钟", false, "乳化温度", new BigDecimal("70"), new BigDecimal("80"), "℃", true, true),
+                new MesService.RoutingStepReq("冷却", "搅拌冷却后加入防腐体系", false, "料体 pH", new BigDecimal("5.0"), new BigDecimal("7.0"), null, false, true),
                 new MesService.RoutingStepReq("灌装", "首件确认后连续灌装，每 30 分钟抽检装量", true, "装量", new BigDecimal("49"), new BigDecimal("52"), "g", true),
                 new MesService.RoutingStepReq("包装贴标", "核对批号和限用日期后贴标装盒", false, null, null, null, null)))));
         as("prod1", () -> production.create(new CreateMoReq(own.id(), cream.getId(), new BigDecimal("8000"), t.plusDays(7))));

@@ -82,6 +82,7 @@ public class OrderReadiness {
 
     private final MfgOrderRepository orders;
     private final MasterLookup lookup;
+    private final com.cosmetic.scm.master.ItemRepository itemRepo;
     private final ProductFilingRepository filings;
     private final FilingFactoryRepository filingFactories;
     private final RecallRepository recalls;
@@ -143,25 +144,33 @@ public class OrderReadiness {
 
     /** moId 为空是还没下的单。gate：最先会被拦住的一步。 */
     public record View(Long moId, String moNo, MoStatus status, String statusLabel, MoType moType, LocalDate plannedDate, Long fgItemId, String fgCode, String fgName,
-                       Long factoryId, String factoryName, List<Check> checks, long openCount, Gate gate, String gateLabel) {
+                       Long factoryId, String factoryName, String stageLabel, List<Check> checks, long openCount, Gate gate, String gateLabel) {
     }
 
     /** 下单之前看：选了生产方和成品就能查。 */
     @Transactional(readOnly = true)
-    public View preview(Long factoryId, Long fgItemId) {
+    public View preview(Long factoryId, Long fgItemId, com.cosmetic.scm.domain.MoStage stage) {
         Partner f = lookup.partner(factoryId);
         if (f.getKind() != PartnerKind.OEM && f.getKind() != PartnerKind.OWN_FACTORY) {
             throw new BizException(f.getName() + " 不是生产方，请选择受托生产企业或自有工厂");
         }
         Item fg = lookup.item(fgItemId);
-        if (fg.getItemType() != ItemType.FG) {
+        if (fg.getItemType() != ItemType.FG && fg.getItemType() != ItemType.SF) {
             throw new BizException(fg.getName() + " 不是成品");
         }
+        // 半成品看它所属的成品；没登记料体的先按成品列出来，提示补登记
+        boolean bulkOrder = fg.getItemType() == ItemType.SF || stage == com.cosmetic.scm.domain.MoStage.BULK;
+        Long productId = bulkOrder ? fg.productItemId() : fgItemId;
+        Item bulk = !bulkOrder && stage == com.cosmetic.scm.domain.MoStage.WHOLE ? null : fg.getItemType() == ItemType.SF ? fg
+                : itemRepo.findByBulkOfItemIdOrderById(fg.productItemId()).stream().filter(Item::isActive).findFirst().orElse(null);
         MfgOrder draft = new MfgOrder();
         draft.setMoType(f.getKind() == PartnerKind.OEM ? MoType.OEM : MoType.OWN);
         draft.setFactoryId(factoryId);
-        draft.setFgItemId(fgItemId);
-        draft.setFormulaVersionId(versions.findFirstByFgItemIdAndStatus(fgItemId, FormulaStatus.EFFECTIVE).map(FormulaVersion::getId).orElse(null));
+        draft.setProductId(productId);
+        draft.setFgItemId(bulkOrder && bulk != null ? bulk.getId() : productId);
+        draft.setStage(bulkOrder ? com.cosmetic.scm.domain.MoStage.BULK : stage);
+        draft.setBulkItemId(bulk == null ? null : bulk.getId());
+        draft.setFormulaVersionId(versions.findFirstByFgItemIdAndStatus(productId, FormulaStatus.EFFECTIVE).map(FormulaVersion::getId).orElse(null));
         return views(List.of(draft)).get(0);
     }
 
@@ -199,11 +208,14 @@ public class OrderReadiness {
     private Facts load(List<MfgOrder> list) {
         LocalDate today = time.today();
         Map<Long, Item> items = lookup.itemMap();
-        Set<Long> fgIds = list.stream().map(MfgOrder::getFgItemId).collect(Collectors.toSet());
+        Set<Long> fgIds = list.stream().map(MfgOrder::getProductId).collect(Collectors.toSet());
         Set<Long> oemIds = list.stream().filter(m -> m.getMoType() == MoType.OEM).map(MfgOrder::getFactoryId).collect(Collectors.toSet());
 
         Map<Long, String> recallStops = new HashMap<>();
-        recalls.findActiveStops(fgIds).forEach(r -> recallStops.putIfAbsent(r.getItemId(), r.getRecallNo()));
+        Set<Long> watched = new java.util.HashSet<>(fgIds);
+        Set<Long> bulkOf = list.stream().filter(MfgOrder::bulk).map(MfgOrder::getProductId).collect(Collectors.toSet());
+        items.values().stream().filter(i -> i.getMainItemId() != null && bulkOf.contains(i.getMainItemId())).forEach(i -> watched.add(i.getId()));
+        recalls.findActiveStops(watched).forEach(r -> recallStops.putIfAbsent(r.getItemId(), r.getRecallNo()));
         Map<Long, String> oemStops = new HashMap<>();
         oemChanges.findByStatusOrderById(OemChangeStatus.STOPPED).forEach(c -> oemStops.putIfAbsent(c.getFactoryId(), c.getChangeNo()));
         List<OemContract> signed = oemIds.isEmpty() ? List.of() : contracts.findByFactoryIdInAndStatusIn(oemIds, OemContractTerms.APPROVED);
@@ -229,7 +241,7 @@ public class OrderReadiness {
                 FilingFactories.load(filingFactories, registrations.values().stream().map(ProductRegistrations.Status::filingId).toList()), recallStops, oemStops,
                 OemContractTerms.terms(signed, contractProducts), signed.stream().collect(Collectors.toMap(OemContract::getId, Function.identity())),
                 OemContractTerms.bomLines(boms, bomLines, fgIds, items),
-                consistency.statuses(list.stream().map(m -> new ConsistencyChecks.Pair(m.getFgItemId(), m.getFactoryId())).collect(Collectors.toSet())),
+                consistency.statuses(list.stream().map(m -> new ConsistencyChecks.Pair(m.getProductId(), m.getFactoryId())).collect(Collectors.toSet())),
                 unconfirmed, materials, labels.current(fgIds),
                 factoryTests.products().stream().collect(Collectors.toMap(FactoryTests.ProductRow::itemId, Function.identity())),
                 complianceDocs.findByFgItemIdInAndStatusIn(fgIds.stream().flatMap(id -> Stream.of(id, items.get(id).productItemId())).collect(Collectors.toSet()), List.of(ComplianceDocStatus.APPROVED, ComplianceDocStatus.PENDING)).stream()
@@ -242,9 +254,14 @@ public class OrderReadiness {
     }
 
     private View view(MfgOrder m, Facts x) {
-        Item fg = x.items().get(m.getFgItemId());
+        // 备案、合同、一致性审核都看成品；只配制料体的单子做的是半成品
+        Item fg = x.items().get(m.getProductId());
+        Item made = x.items().get(m.getFgItemId());
         Partner f = x.partners().get(m.getFactoryId());
         Collector c = new Collector(m.getStatus());
+        if ((m.bulk() || m.filling()) && m.getBulkItemId() == null) {
+            c.bad("BULK_ITEM", "半成品（料体）", "这个产品还没有登记半成品，不能分段委托。请在物料里新增，写明所属成品、使用期限和依据", "主数据、质量", "/master?tab=items", Gate.ORDER);
+        }
         if (m.getMoType() == MoType.OEM && m.getId() != null) {
             order(c, m, x);
         }
@@ -258,17 +275,20 @@ public class OrderReadiness {
         if (m.getMoType() == MoType.OEM) {
             specAcks(c, m, x);
         }
-        label(c, fg, f, x);
-        release(c, m, fg, x);
+        // 标签上标的是灌装和包装的那家，放行、出厂检验也只针对成品
+        if (!m.bulk()) {
+            label(c, fg, f, x);
+            release(c, m, fg, x);
+        }
         if (m.getMoType() == MoType.OEM) {
             oversight(c, f, x);
-            if (m.getId() != null && x.reported().contains(m.getId())) {
+            if (m.getId() != null && !m.bulk() && x.reported().contains(m.getId())) {
                 reportFile(c, m, x);
             }
         }
         Gate first = c.out.stream().map(Check::gate).filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(null);
-        return new View(m.getId(), m.getMoNo(), m.getStatus(), m.getStatus() == null ? null : m.getStatus().getLabel(), m.getMoType(), m.getPlannedDate(), fg.getId(), fg.getCode(),
-                fg.getName(), f.getId(), f.getName(), c.out, c.out.stream().filter(k -> !k.ok()).count(), first, first == null ? null : first.getLabel());
+        return new View(m.getId(), m.getMoNo(), m.getStatus(), m.getStatus() == null ? null : m.getStatus().getLabel(), m.getMoType(), m.getPlannedDate(), made.getId(), made.getCode(),
+                made.getName(), f.getId(), f.getName(), m.getStage().getLabel(), c.out, c.out.stream().filter(k -> !k.ok()).count(), first, first == null ? null : first.getLabel());
     }
 
     /** 委托单自己的审批和受托厂接单。 */
@@ -302,7 +322,8 @@ public class OrderReadiness {
         if (oemStop != null) {
             c.bad("OEM_STOP", "停止委托", "经评估不再满足委托生产需要（" + oemStop + "），还没有恢复委托", "质量安全负责人", "/oem-supervision?tab=changes", Gate.ORDER, Gate.ISSUE);
         }
-        String recall = x.recallStops().get(fg.getId());
+        String recall = !m.bulk() ? x.recallStops().get(fg.getId()) : x.recallStops().entrySet().stream()
+                .filter(e -> x.items().get(e.getKey()).productItemId().equals(m.getProductId())).map(Map.Entry::getValue).findFirst().orElse(null);
         if (recall != null) {
             c.bad("RECALL_STOP", "召回停产", "正在召回（" + recall + "），还没有解除停产", "质量安全负责人", "/quality-events?tab=recalls", Gate.ORDER, Gate.ISSUE);
         }
@@ -347,14 +368,14 @@ public class OrderReadiness {
 
     private void contract(Collector c, MfgOrder m, Item fg, Partner f, Facts x) {
         // 已经下的单按下单那一刻核对，和总览、自查一致
-        var cover = ContractCoverage.covering(x.terms(), f.getId(), fg.getId(), m.getCreatedAt() == null ? x.now() : m.getCreatedAt());
+        var cover = ContractCoverage.covering(x.terms(), f.getId(), fg.getId(), m.getStage(), m.getCreatedAt() == null ? x.now() : m.getCreatedAt());
         String route = m.getId() == null ? "/oem-contracts" : "/oem-contracts?tab=orders";
         if (cover.isEmpty()) {
-            c.bad("CONTRACT", "委托生产合同", "没有覆盖这个成品的有效委托生产合同", "采购、质量安全负责人", route, requireContract ? new Gate[] {Gate.ORDER} : new Gate[0]);
+            c.bad("CONTRACT", "委托生产合同", "没有覆盖这个成品" + (m.getStage() == com.cosmetic.scm.domain.MoStage.WHOLE ? "" : "（" + m.getStage().getLabel() + "）") + "的有效委托生产合同", "采购、质量安全负责人", route, requireContract ? new Gate[] {Gate.ORDER} : new Gate[0]);
             return;
         }
         OemContract k = x.contracts().get(cover.get().id());
-        List<String> mismatches = ContractCoverage.supplyMismatches(fg.getName(), k.getRmSupply(), k.getPkSupply(), x.bom().getOrDefault(fg.getId(), List.of()));
+        List<String> mismatches = ContractCoverage.supplyMismatches(fg.getName(), k.getRmSupply(), k.getPkSupply(), m.getStage(), x.bom().getOrDefault(fg.getId(), List.of()));
         String basis = "依据委托生产合同 " + k.getContractNo() + "（" + k.getValidTo() + " 到期）";
         if (mismatches.isEmpty()) {
             c.ok("CONTRACT", "委托生产合同", basis);
@@ -364,7 +385,7 @@ public class OrderReadiness {
     }
 
     private void consistency(Collector c, MfgOrder m, Facts x) {
-        var s = x.consistency().get(new ConsistencyChecks.Pair(m.getFgItemId(), m.getFactoryId()));
+        var s = x.consistency().get(new ConsistencyChecks.Pair(m.getProductId(), m.getFactoryId()));
         String title = "生产一致性审核";
         String route = "/formulas?tab=consistency";
         String owner = "质量、主数据送审，质量安全负责人审核";

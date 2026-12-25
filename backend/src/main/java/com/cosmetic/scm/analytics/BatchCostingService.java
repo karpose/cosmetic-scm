@@ -86,27 +86,36 @@ public class BatchCostingService {
         Map<Long, Partner> partners = lookup.partnerMap();
         Map<Long, BigDecimal> stdCosts = master.unitCosts();
 
+        // 分段委托：料体批次先算出自己的单位成本（原料加配制费），灌装的成品按它算
+        Map<Long, BigDecimal> bulkUnit = new java.util.HashMap<>();
+        done.stream().filter(MfgOrder::bulk).forEach(m -> outputs.getOrDefault(m.getId(), List.of()).forEach(o -> {
+            BatchCostRow r = row(m, o, usedByBatch.getOrDefault(o.getBatchId(), List.of()), "-", items, partners, stdCosts, Map.of());
+            if (r.costComplete()) {
+                bulkUnit.put(o.getBatchId(), r.actualUnitCost());
+            }
+        }));
+
         List<BatchCostRow> rows = new ArrayList<>();
         for (MfgOrder m : done) {
             List<MoOutput> own = new ArrayList<>(outputs.getOrDefault(m.getId(), List.of()));
             java.util.Collections.reverse(own);
             for (MoOutput o : own) {
-                rows.add(row(m, o, usedByBatch.getOrDefault(o.getBatchId(), List.of()), batchNos.getOrDefault(o.getBatchId(), "-"), items, partners, stdCosts));
+                rows.add(row(m, o, usedByBatch.getOrDefault(o.getBatchId(), List.of()), batchNos.getOrDefault(o.getBatchId(), "-"), items, partners, stdCosts, bulkUnit));
             }
         }
         return rows;
     }
 
     private static BatchCostRow row(MfgOrder m, MoOutput o, List<BatchGenealogy> used, String outBatchNo, Map<Long, Item> items, Map<Long, Partner> partners,
-                                    Map<Long, BigDecimal> stdCosts) {
+                                    Map<Long, BigDecimal> stdCosts, Map<Long, BigDecimal> bulkUnit) {
         Item fg = items.get(m.getFgItemId());
         Partner f = partners.get(m.getFactoryId());
         BigDecimal matCost = BigDecimal.ZERO;
         boolean complete = true;
         for (BatchGenealogy g : used) {
             Item mat = items.get(g.getItemId());
-            // 返工用的是原来那批成品，按成品的估值算
-            BigDecimal cost = mat == null ? null : g.getItemId().equals(m.getFgItemId()) ? stdCosts.get(g.getItemId()) : mat.getStdCost();
+            // 返工用的是原来那批成品，按成品的估值算；料体按那一批的实际单位成本，期初的料体没有就按估值
+            BigDecimal cost = mat == null ? null : mat.getItemType() == com.cosmetic.scm.domain.ItemType.SF ? bulkUnit.getOrDefault(g.getParentBatchId(), stdCosts.get(g.getItemId())) : g.getItemId().equals(m.getFgItemId()) ? stdCosts.get(g.getItemId()) : mat.getStdCost();
             if (cost == null) {
                 complete = false;
             } else {

@@ -66,7 +66,7 @@ public class OrderApprovalService {
         String note = req.trimmedNote();
         if (req.approve()) {
             // 等审批期间受托厂、备案、召回的状态可能变了
-            production.requireOrderable(lookup.partner(mo.getFactoryId()), lookup.item(mo.getFgItemId()), "批准委托单");
+            production.requireOrderable(lookup.partner(mo.getFactoryId()), lookup.item(mo.getFgItemId()), mo.getStage(), "批准委托单");
             mo.setApprovalStatus(PoApproval.APPROVED);
         } else {
             if (note == null) {

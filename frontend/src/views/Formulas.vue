@@ -147,7 +147,7 @@
               <el-select aria-label="选择成品" id="rt-fg" v-model="rt.fgItemId" placeholder="选择成品" filterable style="width:min(320px, 100%)" @change="loadRouting">
                 <el-option v-for="f in rd.finished.value" :key="f.id" :value="f.id" :label="`${f.code} ${f.name}`" />
               </el-select>
-              <span class="muted small">自产工单发料时按这里生成批生产记录；之后修改不影响已发料的单子。委托生产不用这张表。</span>
+              <span class="muted small">自产工单发料时按这里生成批生产记录；之后修改不影响已发料的单子。委托生产不用这张表。分段生产的，勾上配制料体的工序，配制单和灌装单各取自己的几道。</span>
             </div>
           </template>
           <el-empty v-if="!rt.fgItemId" description="先选择一个成品" :image-size="60" />
@@ -159,6 +159,7 @@
                   <el-input v-model="s.name" :disabled="!canRoute" placeholder="工序名称" style="flex:1 1 180px" maxlength="100" />
                   <el-checkbox v-model="s.critical" :disabled="!canRoute">关键工序（须他人复核）</el-checkbox>
                   <el-checkbox v-model="s.requiresEquipment" :disabled="!canRoute">须记录设备</el-checkbox>
+                  <el-checkbox v-model="s.bulkStep" :disabled="!canRoute">配制料体的工序</el-checkbox>
                 </div>
                 <el-input v-model="s.instruction" :disabled="!canRoute" placeholder="操作要求（选填）" maxlength="500" />
                 <div class="srow">
@@ -562,7 +563,7 @@ async function withdraw(row) {
 }
 
 // ---------- 工艺路线 ----------
-const emptyStep = () => ({ name: '', instruction: '', critical: false, ipcName: '', ipcMin: undefined, ipcMax: undefined, ipcUnit: '', requiresEquipment: false })
+const emptyStep = () => ({ name: '', instruction: '', critical: false, ipcName: '', ipcMin: undefined, ipcMax: undefined, ipcUnit: '', requiresEquipment: false, bulkStep: false })
 const rt = reactive({ fgItemId: null, steps: [], saving: false })
 const routingReq = latestOnly()
 
@@ -580,7 +581,7 @@ function move(i, d) {
 async function saveRouting() {
   rt.saving = true
   try {
-    await http.put(`/mes/routings/${rt.fgItemId}`, { steps: rt.steps.map(({ name, instruction, critical, ipcName, ipcMin, ipcMax, ipcUnit, requiresEquipment }) => ({ name, instruction, critical, ipcName, ipcMin: ipcMin ?? null, ipcMax: ipcMax ?? null, ipcUnit, requiresEquipment })) })
+    await http.put(`/mes/routings/${rt.fgItemId}`, { steps: rt.steps.map(({ name, instruction, critical, ipcName, ipcMin, ipcMax, ipcUnit, requiresEquipment, bulkStep }) => ({ name, instruction, critical, ipcName, ipcMin: ipcMin ?? null, ipcMax: ipcMax ?? null, ipcUnit, requiresEquipment, bulkStep: !!bulkStep })) })
     ElMessage.success('工艺路线已保存，之后发料的工单按新路线')
     loadRouting()
   } finally {

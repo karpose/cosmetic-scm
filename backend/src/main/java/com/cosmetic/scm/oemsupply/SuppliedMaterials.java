@@ -54,7 +54,7 @@ public final class SuppliedMaterials {
                     .sorted(Comparator.comparing(FormulaLine::getLineNo))
                     .forEach(l -> byVersion.computeIfAbsent(l.getVersionId(), k -> new LinkedHashSet<>()).add(l.getItemId()));
         }
-        Set<Long> fgWithoutVersion = oem.stream().filter(m -> m.getFormulaVersionId() == null).map(MfgOrder::getFgItemId).collect(Collectors.toSet());
+        Set<Long> fgWithoutVersion = oem.stream().filter(m -> m.getFormulaVersionId() == null).map(MfgOrder::getProductId).collect(Collectors.toSet());
         Map<Long, Set<Long>> byFg = new HashMap<>();
         if (!fgWithoutVersion.isEmpty()) {
             Map<Long, Long> fgOfBom = boms.findByFgItemIdIn(fgWithoutVersion).stream().collect(Collectors.toMap(Bom::getId, Bom::getFgItemId));
@@ -66,10 +66,19 @@ public final class SuppliedMaterials {
                 }
             }
         }
+        // 分段委托的：配制只用原料，灌装用料体和包材
+        Set<Long> staged = oem.stream().filter(m -> m.bulk() || m.filling())
+                .flatMap(m -> (m.getFormulaVersionId() != null ? byVersion.getOrDefault(m.getFormulaVersionId(), Set.of()) : byFg.getOrDefault(m.getProductId(), Set.of())).stream())
+                .collect(Collectors.toSet());
+        Set<Long> raw = staged.isEmpty() ? Set.of() : Set.copyOf(bomLines.findRawIds(staged));
         Map<String, Need> out = new LinkedHashMap<>();
         for (MfgOrder m : oem) {
-            Set<Long> mats = m.getFormulaVersionId() != null ? byVersion.getOrDefault(m.getFormulaVersionId(), Set.of())
-                    : byFg.getOrDefault(m.getFgItemId(), Set.of());
+            Set<Long> all = m.getFormulaVersionId() != null ? byVersion.getOrDefault(m.getFormulaVersionId(), Set.of())
+                    : byFg.getOrDefault(m.getProductId(), Set.of());
+            List<Long> mats = new ArrayList<>(all.stream().filter(id -> m.bulk() ? raw.contains(id) : !m.filling() || !raw.contains(id)).toList());
+            if (m.filling()) {
+                mats.add(0, m.getBulkItemId());
+            }
             for (Long itemId : mats) {
                 out.computeIfAbsent(m.getFactoryId() + ":" + itemId, k -> new Need(m.getFactoryId(), itemId, new ArrayList<>())).orders().add(m);
             }

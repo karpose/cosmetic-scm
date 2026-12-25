@@ -126,7 +126,7 @@ public class TraceService {
         for (Batch b : batches.findByExtBatchNo(ext)) {
             Item i = im.get(b.getItemId());
             hits.add(new LotHit(b.getBatchNo(), i.getCode(), i.getName(), b.getStatus().getLabel(), b.getExtBatchNo(),
-                    i.getItemType() == ItemType.FG ? "受托厂成品批号" : "供应商批号"));
+                    i.getItemType() == ItemType.FG ? "受托厂成品批号" : i.getItemType() == ItemType.SF ? "受托厂料体批号" : "供应商批号"));
         }
         List<BatchGenealogy> used = genealogy.findByExtBatchNo(ext).stream().filter(g -> g.getParentBatchId() == null).toList();
         Map<Long, Batch> children = batches.findAllById(used.stream().map(BatchGenealogy::getChildBatchId).distinct().toList())
@@ -134,7 +134,7 @@ public class TraceService {
         for (BatchGenealogy g : used) {
             Batch c = children.get(g.getChildBatchId());
             hits.add(new LotHit(c.getBatchNo(), im.get(c.getItemId()).getCode(), im.get(c.getItemId()).getName(), c.getStatus().getLabel(),
-                    g.getExtBatchNo(), "受托厂代采 " + im.get(g.getItemId()).getName() + "，用于这个成品"));
+                    g.getExtBatchNo(), "受托厂代采 " + im.get(g.getItemId()).getName() + "，用于这个" + im.get(c.getItemId()).getItemType().getLabel()));
         }
         return hits;
     }
@@ -160,8 +160,8 @@ public class TraceService {
 
         // 向上：成品的物料批次
         List<UpstreamView> upstream = new ArrayList<>();
-        if (isFg) {
-            // 返工的成品，原来那批用的物料也列出来
+        if (isFg || item.getItemType() == ItemType.SF) {
+            // 返工的成品，原来那批用的物料也列出来；分段委托的，配制料体用的原料也列出来
             List<BatchGenealogy> gen = com.cosmetic.scm.inventory.Lineage.upstream(genealogy, b.getId());
             Map<Long, Batch> parents = batches.findAllById(gen.stream().map(BatchGenealogy::getParentBatchId)
                             .filter(java.util.Objects::nonNull).distinct().toList())
@@ -204,7 +204,29 @@ public class TraceService {
         }
         // 做出来的成品又返工过的，返工后的批次也算
         finishedIds.addAll(com.cosmetic.scm.inventory.Lineage.downstream(genealogy, isFg ? List.of(b.getId()) : finishedIds));
-        List<Batch> finished = batches.findAllById(finishedIds);
+        // 原料先做成料体再灌装成成品：料体列在下游生产单里，发给客户的只有成品
+        List<Batch> passed = batches.findAllById(finishedIds);
+        List<Batch> finished = passed.stream().filter(x -> im.get(x.getItemId()).getItemType() == ItemType.FG).toList();
+        finishedIds.retainAll(finished.stream().map(Batch::getId).collect(Collectors.toSet()));
+        // 用这批原料配的料体灌装了哪些单
+        List<Long> bulkIds = passed.stream().filter(x -> im.get(x.getItemId()).getItemType() == ItemType.SF).map(Batch::getId).toList();
+        if (!bulkIds.isEmpty()) {
+            for (Long bulkId : bulkIds) {
+                String bulkNo = passed.stream().filter(x -> x.getId().equals(bulkId)).findFirst().orElseThrow().getBatchNo();
+                Map<Long, BigDecimal> filled = issues.findByBatchId(bulkId).stream().filter(i -> !MfgIssueRepository.consumed(i)).collect(
+                        Collectors.groupingBy(MfgIssue::getMoId, java.util.TreeMap::new, Collectors.reducing(BigDecimal.ZERO, MfgIssue::getQty, BigDecimal::add)));
+                Map<Long, List<com.cosmetic.scm.production.MoOutput>> filledOut = filled.isEmpty() ? Map.of() : moOutputs.byOrder(filled.keySet());
+                for (MfgOrder m : mfgOrders.findAllById(filled.keySet())) {
+                    if (filled.get(m.getId()).signum() <= 0) {
+                        continue;
+                    }
+                    List<Long> made = filledOut.getOrDefault(m.getId(), List.of()).stream().map(com.cosmetic.scm.production.MoOutput::getBatchId).toList();
+                    downstream.add(new DownstreamMoView(m.getMoNo(), m.getMoType().getLabel() + "（用料体 " + bulkNo + "）", FormulaAccess.hidden() ? null : filled.get(m.getId()),
+                            made.isEmpty() ? null : passed.stream().filter(x -> made.contains(x.getId())).map(Batch::getBatchNo).collect(Collectors.joining("、")),
+                            im.get(m.getFgItemId()).getName(), m.getStatus().getLabel()));
+                }
+            }
+        }
         List<BatchView> finishedViews = inventory.toViews(finished);
 
         // 发往的客户
@@ -251,7 +273,7 @@ public class TraceService {
 
         // 冻结时受影响的批次：本批次（物料）+ 下游成品批次，排除已冻结或不合格的
         List<String> affected = new ArrayList<>();
-        List<Batch> candidates = new ArrayList<>(finished);
+        List<Batch> candidates = new ArrayList<>(passed);
         if (!isFg) {
             candidates.add(0, b);
         }

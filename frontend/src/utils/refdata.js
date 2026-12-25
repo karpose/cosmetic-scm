@@ -26,7 +26,9 @@ export function useRefData() {
     await (pending || load()).catch(() => {})
   }
 
-  const materials = computed(() => s.items.filter((i) => i.itemType !== 'FG' && i.active))
+  const materials = computed(() => s.items.filter((i) => (i.itemType === 'RM' || i.itemType === 'PK') && i.active))
+  // 半成品（料体）不采购、不进配方，只在分段委托里用
+  const bulks = computed(() => s.items.filter((i) => i.itemType === 'SF' && i.active))
   const finished = computed(() => s.items.filter((i) => i.itemType === 'FG' && i.active))
   // 注册备案、合规资料、年度报告按产品登记：同一产品的其他规格不列
   const products = computed(() => finished.value.filter((i) => !i.mainItemId))
@@ -41,5 +43,5 @@ export function useRefData() {
   const returnWarehouses = computed(() => s.warehouses.filter((w) => w.kind === 'RETURN'))
   const item = (id) => s.items.find((i) => i.id === id)
 
-  return { s, load, ready, materials, finished, products, suppliers, oems, settlementPartners, factories, customers, ownWarehouses, stockWarehouses, returnWarehouses, item }
+  return { s, load, ready, materials, bulks, finished, products, suppliers, oems, settlementPartners, factories, customers, ownWarehouses, stockWarehouses, returnWarehouses, item }
 }

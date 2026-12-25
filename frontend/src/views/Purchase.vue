@@ -350,13 +350,13 @@
       <div class="toolbar" style="margin-bottom:10px;justify-content:flex-end">
         <ExportButton report="supplier-prices" />
       </div>
-      <p class="muted small" style="margin-top:0">供应商的是物料单价，下采购单时带入；受托厂的是成品的单位加工费，下委托单时带入。</p>
+      <p class="muted small" style="margin-top:0">供应商的是物料单价，下采购单时带入；受托厂的是成品（或只配制料体时的半成品）的单位加工费，下委托单时带入。</p>
       <div v-if="canCreate" class="form-grid" style="margin-bottom:12px;align-items:end">
         <el-select v-model="pl.form.supplierId" aria-label="供应商或受托厂" placeholder="供应商或受托厂" filterable @change="pl.form.itemId = null">
           <el-option v-for="p in rd.settlementPartners.value" :key="p.id" :value="p.id" :label="p.kind === 'OEM' ? `【委外】${p.name}` : p.name" />
         </el-select>
         <el-select v-model="pl.form.itemId" :aria-label="plFactory ? '成品' : '物料'" :placeholder="plFactory ? '成品' : '物料'" filterable>
-          <el-option v-for="m in (plFactory ? rd.finished.value : rd.materials.value)" :key="m.id" :value="m.id" :label="`${m.code} ${m.name}`" />
+          <el-option v-for="m in (plFactory ? [...rd.finished.value, ...rd.bulks.value] : rd.materials.value)" :key="m.id" :value="m.id" :label="`${m.code} ${m.name}`" />
         </el-select>
         <el-input-number v-model="pl.form.unitPrice" :aria-label="plFactory ? '含税单位加工费' : '含税协议价'" :min="0" :precision="4" :controls="false" :placeholder="plFactory ? '含税单位加工费' : '含税协议价'" style="width:100%" />
         <el-input-number v-model="pl.form.taxRate" :min="0" :max="100" :precision="2" :controls="false" placeholder="税率 %" style="width:100%" />

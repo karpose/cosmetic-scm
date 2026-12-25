@@ -46,7 +46,16 @@ public final class MasterDtos {
             @Size(max = 40) String casNo,
             @Size(max = 30, message = "标签净含量最多 30 个字") String netLabel,
             Boolean eyeCare,
-            Boolean childCare) {
+            Boolean childCare,
+            Long bulkOfItemId,
+            @Min(value = 1, message = "使用期限至少 1 天") @Max(value = 3650, message = "使用期限最多 3650 天") Integer shelfDays,
+            @Size(max = 200, message = "使用期限的依据最多 200 字") String shelfBasis) {
+        public ItemReq(String code, String name, ItemType itemType, String unit, String inci, BigDecimal limitPct, boolean banned, Integer shelfMonths,
+                       String filingNo, BigDecimal netG, Boolean active, BigDecimal stdCost, BigDecimal listPrice, String casNo, String netLabel,
+                       Boolean eyeCare, Boolean childCare) {
+            this(code, name, itemType, unit, inci, limitPct, banned, shelfMonths, filingNo, netG, active, stdCost, listPrice, casNo, netLabel, eyeCare, childCare, null, null, null);
+        }
+
         public ItemReq(String code, String name, ItemType itemType, String unit, String inci, BigDecimal limitPct, boolean banned, Integer shelfMonths,
                        String filingNo, BigDecimal netG, Boolean active, BigDecimal stdCost, BigDecimal listPrice) {
             this(code, name, itemType, unit, inci, limitPct, banned, shelfMonths, filingNo, netG, active, stdCost, listPrice, null, null);

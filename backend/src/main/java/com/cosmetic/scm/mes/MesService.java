@@ -66,7 +66,13 @@ public class MesService {
                                  @Qty BigDecimal ipcMin,
                                  @Qty BigDecimal ipcMax,
                                  @Size(max = 20) String ipcUnit,
-                                 boolean requiresEquipment) {
+                                 boolean requiresEquipment,
+                                 boolean bulkStep) {
+
+        public RoutingStepReq(String name, String instruction, boolean critical, String ipcName, BigDecimal ipcMin, BigDecimal ipcMax, String ipcUnit,
+                              boolean requiresEquipment) {
+            this(name, instruction, critical, ipcName, ipcMin, ipcMax, ipcUnit, requiresEquipment, false);
+        }
 
         public RoutingStepReq(String name, String instruction, boolean critical, String ipcName, BigDecimal ipcMin, BigDecimal ipcMax, String ipcUnit) {
             this(name, instruction, critical, ipcName, ipcMin, ipcMax, ipcUnit, false);
@@ -77,7 +83,7 @@ public class MesService {
     }
 
     public record RoutingStepView(Long id, int stepNo, String name, String instruction, boolean critical, String ipcName,
-                                  BigDecimal ipcMin, BigDecimal ipcMax, String ipcUnit, boolean requiresEquipment) {
+                                  BigDecimal ipcMin, BigDecimal ipcMax, String ipcUnit, boolean requiresEquipment, boolean bulkStep) {
     }
 
     public record ClearanceReq(@NotNull ClearancePhase phase,
@@ -121,7 +127,7 @@ public class MesService {
     public List<RoutingStepView> routing(Long fgItemId) {
         return routing.findByFgItemIdOrderByStepNo(fgItemId).stream()
                 .map(r -> new RoutingStepView(r.getId(), r.getStepNo(), r.getName(), r.getInstruction(), r.isCritical(),
-                        r.getIpcName(), r.getIpcMin(), r.getIpcMax(), r.getIpcUnit(), r.isRequiresEquipment())).toList();
+                        r.getIpcName(), r.getIpcMin(), r.getIpcMax(), r.getIpcUnit(), r.isRequiresEquipment(), r.isBulkStep())).toList();
     }
 
     @Transactional
@@ -159,6 +165,7 @@ public class MesService {
             r.setIpcMax(s.ipcMax());
             r.setIpcUnit(blankToNull(s.ipcUnit()));
             r.setRequiresEquipment(s.requiresEquipment());
+            r.setBulkStep(s.bulkStep());
             routing.save(r);
         }
         audit.log("保存工艺路线", fg.getCode(), req.steps().size() + " 道工序：" + String.join(" → ", req.steps().stream().map(RoutingStepReq::name).toList()));
@@ -173,7 +180,16 @@ public class MesService {
         if (mo.getMoType() != MoType.OWN) {
             return;
         }
-        for (RoutingStep r : routing.findByFgItemIdOrderByStepNo(mo.getFgItemId())) {
+        List<RoutingStep> route = routing.findByFgItemIdOrderByStepNo(mo.getProductId());
+        if (mo.bulk() || mo.filling()) {
+            // 分段生产的只带自己这一段；没标出来就分不清，漏工序的批记录比没有更糟
+            boolean any = !route.isEmpty();
+            route = route.stream().filter(r -> r.isBulkStep() == mo.bulk()).toList();
+            if (any && (route.isEmpty() || mo.filling() && routing.findByFgItemIdOrderByStepNo(mo.getProductId()).size() == route.size())) {
+                throw new BizException(lookup.item(mo.getProductId()).getName() + " 的工艺路线没有分清哪些是配制工序，请先在“配方与备案 → 工艺路线”里勾选配制工序，再发料");
+            }
+        }
+        for (RoutingStep r : route) {
             BatchRecordStep s = new BatchRecordStep();
             s.setMoId(mo.getId());
             s.setStepNo(r.getStepNo());

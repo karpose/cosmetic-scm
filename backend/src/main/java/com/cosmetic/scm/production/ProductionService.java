@@ -26,6 +26,7 @@ import com.cosmetic.scm.common.DocNoService;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.BatchStatus;
 import com.cosmetic.scm.domain.ItemType;
+import com.cosmetic.scm.domain.MoStage;
 import com.cosmetic.scm.domain.MoStatus;
 import com.cosmetic.scm.domain.MoType;
 import com.cosmetic.scm.domain.OemReportStatus;
@@ -95,6 +96,7 @@ public class ProductionService {
     private final MfgIssueRepository issues;
     private final MasterService master;
     private final MasterLookup lookup;
+    private final com.cosmetic.scm.master.ItemRepository items;
     private final WarehouseRepository warehouses;
     private final InventoryService inventory;
     private final BatchRepository batches;
@@ -137,7 +139,12 @@ public class ProductionService {
     private boolean requireSpecAck;
 
     public record CreateMoReq(@NotNull Long factoryId, @NotNull Long fgItemId,
-                              @NotNull @Positive @Qty BigDecimal plannedQty, LocalDate plannedDate) {
+                              @NotNull @Positive @Qty BigDecimal plannedQty, LocalDate plannedDate,
+                              com.cosmetic.scm.domain.MoStage stage) {
+        /** 不写工序的是全部工序一起委托。 */
+        public CreateMoReq(Long factoryId, Long fgItemId, BigDecimal plannedQty, LocalDate plannedDate) {
+            this(factoryId, fgItemId, plannedQty, plannedDate, null);
+        }
     }
 
     public record ExtMaterialReq(@NotNull Long itemId,
@@ -288,7 +295,8 @@ public class ProductionService {
                          PoApproval approvalStatus, String approvalStatusLabel, String approvalReason, String approvedBy,
                          LocalDateTime approvedAt, String approvalNote, int revisionNo, LocalDateTime revisedAt,
                          com.cosmetic.scm.domain.rules.OemOrderRule.ReplyState replyState, String replyStateLabel, boolean changePending,
-                         List<OutputView> outputs, String finishNote, LocalDate firstPromisedDate, LocalDate promisedDate, ReworkView rework) {
+                         List<OutputView> outputs, String finishNote, LocalDate firstPromisedDate, LocalDate promisedDate, ReworkView rework,
+                         com.cosmetic.scm.domain.MoStage stage, String stageLabel, String unit, String productName, String bulkName) {
     }
 
     /** 一次完工入库的成品批次。 */
@@ -529,9 +537,9 @@ public class ProductionService {
             Partner f = pm.get(mo.getFactoryId());
             BigDecimal baseQty = mo.getStatus() == MoStatus.SCRAPPED ? BigDecimal.ZERO : (mo.getStatus() == MoStatus.COMPLETED && mo.getActualQty() != null && mo.getActualQty().signum() > 0)
                     ? mo.getActualQty() : mo.getPlannedQty();
-            List<BomLine> lines = mo.getFormulaVersionId() == null
-                    ? currentLines.computeIfAbsent(mo.getFgItemId(), master::bomLines)
-                    : versionLines.computeIfAbsent(mo.getFormulaVersionId(), master::versionLines);
+            List<BomLine> lines = OrderLines.of(mo, mo.getFormulaVersionId() == null
+                    ? currentLines.computeIfAbsent(mo.getProductId(), master::bomLines)
+                    : versionLines.computeIfAbsent(mo.getFormulaVersionId(), master::versionLines), im);
             for (BomLine l : lines) {
                 SupplyMode mode = mo.getMoType() == MoType.OWN ? SupplyMode.BRAND : l.getSupplyMode();
                 if (mode != SupplyMode.BRAND) {
@@ -574,24 +582,34 @@ public class ProductionService {
         if (factory.getKind() != PartnerKind.OEM && factory.getKind() != PartnerKind.OWN_FACTORY) {
             throw new BizException(factory.getName() + " 不是生产方，请选择受托生产企业或自有工厂");
         }
-        Item fg = lookup.item(req.fgItemId());
-        if (fg.getItemType() != ItemType.FG) {
-            throw new BizException(fg.getName() + " 不是成品");
+        Item chosen = lookup.item(req.fgItemId());
+        if (chosen.getItemType() != ItemType.FG && chosen.getItemType() != ItemType.SF) {
+            throw new BizException(chosen.getName() + " 不是成品");
         }
-        String filingNote = requireOrderable(factory, fg, "下生产单");
-        ContractBasis basis = contractBasis(factory, fg, "下委托单");
+        MoStage stage = req.stage() != null ? req.stage() : chosen.getItemType() == ItemType.SF ? MoStage.BULK : MoStage.WHOLE;
+        if (chosen.getItemType() == ItemType.SF && stage != MoStage.BULK) {
+            throw new BizException(chosen.getName() + " 是半成品，只能下“料体配制”的单子；要灌装的请选成品");
+        }
+        Item bulk = stage == MoStage.WHOLE ? null : bulkOf(chosen);
+        // 配制料体的单子做的是半成品，其他的是成品
+        Item fg = stage == MoStage.BULK ? bulk : chosen;
+        String filingNote = requireOrderable(factory, fg, stage, "下生产单");
+        ContractBasis basis = contractBasis(factory, fg, stage, "下委托单");
         MfgOrder mo = new MfgOrder();
         mo.setMoNo(docNo.next("MO", today));
         mo.setMoType(factory.getKind() == PartnerKind.OWN_FACTORY ? MoType.OWN : MoType.OEM);
         mo.setFactoryId(factory.getId());
         mo.setFgItemId(fg.getId());
+        mo.setStage(stage);
+        mo.setBulkItemId(bulk == null ? null : bulk.getId());
+        mo.setProductId(product(fg).getId());
         mo.setPlannedQty(req.plannedQty());
         mo.setPlannedDate(req.plannedDate() == null ? today : req.plannedDate());
-        mo.setFormulaVersionId(master.effectiveVersionId(fg.getId()));
+        mo.setFormulaVersionId(master.effectiveVersionId(mo.getProductId()));
         mo.setStatus(MoStatus.PLANNED);
         mo.setCreatedBy(currentUser.usernameOrSystem());
         mo.setCreatedAt(basis.at());
-        boolean approve = mo.getMoType() == MoType.OEM && OemOrderRule.needsApproval(mo.getPlannedQty(), rules.current().getOemApproveQty());
+        boolean approve = mo.getMoType() == MoType.OEM && OemOrderRule.needsApproval(pieces(fg, mo.getPlannedQty()), rules.current().getOemApproveQty());
         if (approve) {
             mo.setApprovalStatus(PoApproval.PENDING);
             mo.setApprovalReason(APPROVAL_REASON);
@@ -610,13 +628,18 @@ public class ProductionService {
             audit.logMoney("带入加工费协议价", mo.getMoNo(), factory.getName() + " · " + fg.getName() + "，单位加工费 " + plain(fee.getUnitPrice()) + "（税率 " + plain(fee.getTaxRate()) + "%）");
         }
         audit.log(mo.getMoType() == MoType.OWN ? "新建自产工单" : "新建委托单", mo.getMoNo(),
-                fg.getName() + " × " + plain(req.plannedQty()) + "，" + factory.getName() + basis.note() + filingNote + (approve ? "，" + APPROVAL_REASON + "，待审批" : ""));
+                fg.getName() + " × " + plain(req.plannedQty()) + (stage == MoStage.WHOLE ? "" : " " + fg.getUnit() + "（" + stage.getLabel() + "）") + "，" + factory.getName() + basis.note() + filingNote + (approve ? "，" + APPROVAL_REASON + "，待审批" : ""));
         return toView(mo, lookup.itemMap(), lookup.partnerMap());
     }
 
     /** 下单、加量和审批时都核对的前提，action 写进提示里。返回写进审计的备案说明。 */
-    String requireOrderable(Partner factory, Item fg, String action) {
+    String requireOrderable(Partner factory, Item made, MoStage stage, String action) {
         LocalDate today = time.today();
+        // 半成品没有自己的配方、备案和类别，都看它所属的成品
+        Item fg = product(made);
+        if (!made.isActive()) {
+            throw new BizException(made.getName() + " 已停用，不能" + action);
+        }
         requireUsable(factory, today, action.equals("下生产单") ? "下单" : action);
         if (master.bomLines(fg.getId()).isEmpty()) {
             throw new BizException(fg.getName() + " 没有生效配方，不能" + action + "。首版配方录入后要质量安全负责人签批才生效");
@@ -626,7 +649,7 @@ public class ProductionService {
         // 生产方要在注册备案填报的生产企业里（注册备案资料管理规定第三十八条）：特殊化妆品拦住，普通化妆品上市放行才拦
         String filingNote = com.cosmetic.scm.plm.FilingFactories.requireProducible(filings, filingFactories, fg, factory, today, action);
         // 召回停止生产（检查要点第 24 项）
-        com.cosmetic.scm.recall.RecallStops.requireNone(recalls, fg.getId(), fg.getName(), action);
+        com.cosmetic.scm.recall.RecallStops.requireNone(recalls, items, made, action);
         // 评估后停止委托的受托厂（检查要点第 10 项）
         com.cosmetic.scm.oemsupervision.OemStops.requireNone(oemChanges, factory, action.equals("下生产单") ? "下委托单" : action);
         // 眼部护肤类、儿童护肤类产品：生产企业的许可项目要标注具备相应生产条件（检查要点委托生产版第 2 项）
@@ -638,10 +661,31 @@ public class ProductionService {
         return filingNote;
     }
 
+    /** 注册备案、配方、合同看哪个成品：半成品看它所属的成品。 */
+    private Item product(Item made) {
+        return made.getBulkOfItemId() == null ? made : lookup.item(made.getBulkOfItemId());
+    }
+
+    /** 分段委托用哪个料体：选了半成品就是它，选成品的按产品找，几个规格共用主规格的。 */
+    private Item bulkOf(Item chosen) {
+        if (chosen.getItemType() == ItemType.SF) {
+            return chosen;
+        }
+        return items.findByBulkOfItemIdOrderById(chosen.productItemId()).stream().filter(Item::isActive).findFirst()
+                .orElseThrow(() -> new BizException(lookup.item(chosen.productItemId()).getName() + " 还没有登记半成品（料体），不能分段委托。请先在“主数据 → 物料”新增一个半成品，选好所属成品和使用期限"));
+    }
+
+    /** 审批线按成品件数设，配制料体的按能灌多少件折算。 */
+    BigDecimal pieces(Item made, BigDecimal qty) {
+        return made.getItemType() != ItemType.SF ? qty
+                : com.cosmetic.scm.domain.rules.BulkRule.pieces(qty, product(made).getNetG(), com.cosmetic.scm.domain.rules.BulkRule.grams(made.getUnit()).orElseThrow());
+    }
+
     private record ContractBasis(String note, LocalDateTime at) {
     }
 
-    private ContractBasis contractBasis(Partner factory, Item fg, String action) {
+    private ContractBasis contractBasis(Partner factory, Item made, MoStage stage, String action) {
+        Item fg = product(made);
         LocalDate today = time.today();
         // 委托生产合同（检查要点第 8 项）：按下单这一刻核对，默认只在审计和总览里提醒。
         // 先锁住候选合同（共享锁，和终止互斥），锁到以后再取下单时间，按整秒记，和事后读库的判断一致
@@ -652,11 +696,11 @@ public class ProductionService {
                     factory.getId(), fg.getId(), today);
             now = com.cosmetic.scm.oemcontract.OemContractTerms.stamp(time.now());
             var cover = com.cosmetic.scm.domain.rules.ContractCoverage.covering(
-                    com.cosmetic.scm.oemcontract.OemContractTerms.terms(candidates, oemContractProducts), factory.getId(), fg.getId(), now);
+                    com.cosmetic.scm.oemcontract.OemContractTerms.terms(candidates, oemContractProducts), factory.getId(), fg.getId(), stage, now);
             if (cover.isPresent()) {
                 contractNote = "，依据合同 " + cover.get().contractNo();
             } else if (requireContract) {
-                throw new BizException(factory.getName() + " 没有覆盖 " + fg.getName() + " 的有效委托生产合同，不能" + action + "。请先在“委托合同”登记合同并签批");
+                throw new BizException(factory.getName() + " 没有覆盖 " + fg.getName() + (stage == MoStage.WHOLE ? "" : "（" + stage.getLabel() + "）") + " 的有效委托生产合同，不能" + action + "。请先在“委托合同”登记合同并签批");
             } else {
                 contractNote = "，没有有效的委托生产合同";
             }
@@ -667,8 +711,8 @@ public class ProductionService {
     }
 
     /** 加量等于又下了一部分单：现在也要有有效的合同，规则和开关同下单。返回写进审计的说明。 */
-    String contractNote(Partner factory, Item fg, String action) {
-        return contractBasis(factory, fg, action).note();
+    String contractNote(Partner factory, Item made, MoStage stage, String action) {
+        return contractBasis(factory, made, stage, action).note();
     }
 
     /** 生产方要在合格名录内、许可证没过期：下单和首次发料都核对。 */
@@ -708,14 +752,14 @@ public class ProductionService {
             throw new BizException(mo.getMoNo() + " 还没有审批，批准后才能发料");
         }
         requireNoDispute(mo, "发料");
-        com.cosmetic.scm.recall.RecallStops.requireNone(recalls, mo.getFgItemId(), lookup.item(mo.getFgItemId()).getName(), "发料");
+        com.cosmetic.scm.recall.RecallStops.requireNone(recalls, items, lookup.item(mo.getFgItemId()), "发料");
         com.cosmetic.scm.oemsupervision.OemStops.requireNone(oemChanges, lookup.partner(mo.getFactoryId()), "发料");
         // 下单以后许可证过期、被移出名录、注册证过期的，同样不能开始生产
         requireUsable(lookup.partner(mo.getFactoryId()), time.today(), "发料");
-        com.cosmetic.scm.plm.ProductRegistrations.requireProducible(filings, lookup.item(mo.getFgItemId()), time.today(), "发料");
-        String filingNote = com.cosmetic.scm.plm.FilingFactories.requireProducible(filings, filingFactories, lookup.item(mo.getFgItemId()), lookup.partner(mo.getFactoryId()), time.today(), "发料");
+        com.cosmetic.scm.plm.ProductRegistrations.requireProducible(filings, lookup.item(mo.getProductId()), time.today(), "发料");
+        String filingNote = com.cosmetic.scm.plm.FilingFactories.requireProducible(filings, filingFactories, lookup.item(mo.getProductId()), lookup.partner(mo.getFactoryId()), time.today(), "发料");
         // 首次生产前的一致性审核（主体责任规定第十七条）：不一致的不能发料，没有有效审核的默认只写进审计和总览
-        String consistencyNote = consistency.requireForIssue(lookup.item(mo.getFgItemId()), lookup.partner(mo.getFactoryId()), mo.getMoNo());
+        String consistencyNote = consistency.requireForIssue(lookup.item(mo.getProductId()), lookup.partner(mo.getFactoryId()), mo.getMoNo());
         List<Requirement> reqs = requirements(mo);
         if (requireSpecAck && mo.getMoType() == MoType.OEM && !mo.rework()) {
             requireSpecAcks(mo, reqs);
@@ -759,7 +803,7 @@ public class ProductionService {
         if (mo.getStatus() != MoStatus.ISSUED) {
             throw new BizException(mo.getMoNo() + " 当前状态为" + mo.getStatus().getLabel() + "，只有已发料工单才能补料");
         }
-        com.cosmetic.scm.recall.RecallStops.requireNone(recalls, mo.getFgItemId(), lookup.item(mo.getFgItemId()).getName(), "补料");
+        com.cosmetic.scm.recall.RecallStops.requireNone(recalls, items, lookup.item(mo.getFgItemId()), "补料");
         if (mo.rework() && req.itemId().equals(mo.getFgItemId())) {
             throw new BizException("返工的数量按返工单批准的来，不能补；还有要返工的，另外下返工单");
         }
@@ -791,7 +835,7 @@ public class ProductionService {
             throw new BizException(mo.getMoNo() + " 是返工单，不能加量补发");
         }
         requireNoDispute(mo, "补发");
-        com.cosmetic.scm.recall.RecallStops.requireNone(recalls, mo.getFgItemId(), lookup.item(mo.getFgItemId()).getName(), "补发");
+        com.cosmetic.scm.recall.RecallStops.requireNone(recalls, items, lookup.item(mo.getFgItemId()), "补发");
         com.cosmetic.scm.oemsupervision.OemStops.requireNone(oemChanges, lookup.partner(mo.getFactoryId()), "补发");
         // 损耗掉的要另外补料，不能当成这里已经发够
         Map<Long, BigDecimal> sent = new LinkedHashMap<>();
@@ -1039,6 +1083,7 @@ public class ProductionService {
         }
         List<MfgIssue> rows = issues.findByMoIdOrderByIdAsc(mo.getId());
         Map<Long, Used> byBatch = more ? usedNow(rows, used) : usedUp(rows);
+        requireBulkInTime(mo, byBatch.values(), mfg);
         List<String> shortUse = requireMaterialUsed(reqs, byBatch.values(), req.actualQty(), more);
         if (!shortUse.isEmpty() && balanceNote == null) {
             throw new BizException((more ? "这一批的用料" : "净发料") + "少于理论用量的 95%：" + String.join("；", shortUse)
@@ -1051,9 +1096,10 @@ public class ProductionService {
         String batchNo = docNo.next(prefix, today);
         // 返工不能让产品变新：生产日期和有效期沿用原批次，返工日期另外记
         Batch source = mo.rework() ? inventory.batch(mo.getReworkOfBatchId()) : null;
-        Batch out = inventory.createBatch(batchNo, fg, source == null ? mfg : source.getMfgDate(),
-                source == null ? ShelfLife.expiryFrom(mfg, fg.getShelfMonths()) : source.getExpDate(),
-                BatchStatus.PENDING_RELEASE, SourceType.MO, mo.getMoNo(), factory.getId(),
+        // 料体按天算使用期限，和物料一样由质量部检验放行后才能发去灌装；成品等上市放行
+        LocalDate exp = source != null ? source.getExpDate() : mo.bulk() ? com.cosmetic.scm.domain.rules.BulkRule.useBy(mfg, fg.getShelfDays()) : ShelfLife.expiryFrom(mfg, fg.getShelfMonths());
+        Batch out = inventory.createBatch(batchNo, fg, source == null ? mfg : source.getMfgDate(), exp,
+                mo.bulk() ? BatchStatus.QUARANTINE : BatchStatus.PENDING_RELEASE, SourceType.MO, mo.getMoNo(), factory.getId(),
                 blankToNull(req.extBatchNo()), received);
         out.setOemReleased(mo.getMoType() == MoType.OEM);
         batches.save(out);
@@ -1249,8 +1295,44 @@ public class ProductionService {
         return new Supply(atFactory, a.picks(), a.shortQty());
     }
 
+    /** 灌装日期要在料体的使用期限内（GMP 第四十四条第二款：超过的按不合格品处理），没有开关。返工不重新灌装的不看。 */
+    private void requireBulkInTime(MfgOrder mo, java.util.Collection<Used> used, LocalDate filled) {
+        if (!mo.filling() || mo.rework()) {
+            return;
+        }
+        used.stream().filter(u -> u.itemId().equals(mo.getBulkItemId()) && u.qty().signum() > 0).map(u -> inventory.batch(u.batchId()))
+                .forEach(b -> com.cosmetic.scm.domain.rules.BulkRule.fillingProblem(b.getBatchNo(), filled, b.getMfgDate(), b.getExpDate()).ifPresent(p -> {
+                    throw new BizException(p);
+                }));
+    }
+
+    /**
+     * 配方改过以后，按旧配方配制的料体不能灌进按新配方备案的成品。原料一样（只改了包材）的可以用；期初导入的料体没有配方记录，不核对。
+     */
+    private void requireSameBulkFormula(MfgOrder mo, Long itemId, List<FefoAllocator.Pick> picks) {
+        if (!mo.filling() || !itemId.equals(mo.getBulkItemId()) || picks.isEmpty()) {
+            return;
+        }
+        Map<Long, Item> im = lookup.itemMap();
+        Map<Long, BigDecimal> now = com.cosmetic.scm.master.MasterService.rawQty(productLines(mo), im);
+        for (Long batchId : picks.stream().map(FefoAllocator.Pick::batchId).distinct().toList()) {
+            Batch b = inventory.batch(batchId);
+            MfgOrder made = b.getSourceType() != SourceType.MO ? null : orders.findByMoNo(b.getSourceNo()).orElse(null);
+            if (made == null || made.getFormulaVersionId() == null) {
+                continue;
+            }
+            List<com.cosmetic.scm.domain.rules.SpecFormula.Diff> diffs = com.cosmetic.scm.domain.rules.SpecFormula.diff(
+                    com.cosmetic.scm.master.MasterService.rawQty(productLines(made), im), im.get(made.getProductId()).getNetG(), now, im.get(mo.getProductId()).getNetG());
+            if (!diffs.isEmpty()) {
+                throw new BizException("料体批次 " + b.getBatchNo() + " 是按旧配方配制的，和 " + im.get(mo.getProductId()).getName() + " 现在的配方不同（"
+                        + diffs.stream().map(d -> im.get(d.itemId()).getName()).collect(Collectors.joining("、")) + "），不能灌装。请质量部门冻结这批料体再处理，用新配方的料体");
+            }
+        }
+    }
+
     /** 发料并记明细。受托厂手里的余料库存不动，只记到这张单上；从自有仓发的转入寄存仓，等受托厂签收。 */
     private List<String> ship(MfgOrder mo, Long itemId, Supply supply, Long oemWarehouseId, String type, String reason, LocalDateTime now) {
+        requireSameBulkFormula(mo, itemId, supply.all());
         List<String> detail = new ArrayList<>();
         for (FefoAllocator.Pick p : supply.atFactory()) {
             lockForIssue(mo, p.batchId());
@@ -1587,12 +1669,15 @@ public class ProductionService {
         return sum;
     }
 
+    /** 成品配方的全部行，没按工序拆。 */
+    private List<BomLine> productLines(MfgOrder mo) {
+        return mo.getFormulaVersionId() == null ? master.bomLines(mo.getProductId()) : master.versionLines(mo.getFormulaVersionId());
+    }
+
     private List<Requirement> formulaRequirements(MfgOrder mo) {
         Map<Long, Item> im = lookup.itemMap();
         List<Requirement> out = new ArrayList<>();
-        List<BomLine> lines = mo.getFormulaVersionId() == null ? master.bomLines(mo.getFgItemId())
-                : master.versionLines(mo.getFormulaVersionId());
-        for (BomLine l : lines) {
+        for (BomLine l : OrderLines.of(mo, productLines(mo), im)) {
             SupplyMode mode = mo.getMoType() == MoType.OWN ? SupplyMode.BRAND : l.getSupplyMode();
             BigDecimal qty = l.getQtyPer().multiply(mo.getPlannedQty()).setScale(4, RoundingMode.UP);
             out.add(new Requirement(l, im.get(l.getItemId()), mode, qty));
@@ -1666,7 +1751,8 @@ public class ProductionService {
                 m.getScrapReason(), m.getScrappedBy(), m.getScrappedAt(),
                 m.getApprovalStatus(), m.getApprovalStatus().getLabel(), m.getApprovalReason(), m.getApprovedBy(), m.getApprovedAt(), m.getApprovalNote(),
                 m.getRevisionNo(), m.getRevisedAt(), reply, reply == null ? null : reply.getLabel(), extra.changing().contains(m.getId()), outs, m.getFinishNote(),
-                m.getFirstPromisedDate(), m.getPromisedDate(), extra.rework(m));
+                m.getFirstPromisedDate(), m.getPromisedDate(), extra.rework(m),
+                m.getStage(), m.getStage().getLabel(), fg.getUnit(), im.get(m.getProductId()).getName(), m.getBulkItemId() == null ? null : im.get(m.getBulkItemId()).getName());
     }
 
     private static String issueTypeLabel(String type) {

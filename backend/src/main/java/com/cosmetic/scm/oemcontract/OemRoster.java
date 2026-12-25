@@ -34,10 +34,10 @@ public final class OemRoster {
         }
     }
 
-    public record Contract(String contractNo, String extNo, LocalDate validFrom, LocalDate validTo, String state) {
+    public record Contract(String contractNo, String extNo, LocalDate validFrom, LocalDate validTo, String state, String stageLabel) {
         public String description() {
             return state + "的合同 " + contractNo + (extNo == null || extNo.isBlank() ? "" : " / " + extNo)
-                    + "（" + validFrom + " 至 " + validTo + "）";
+                    + "（" + validFrom + " 至 " + validTo + ("全部工序".equals(stageLabel) ? "" : "，" + stageLabel) + "）";
         }
     }
 
@@ -70,10 +70,8 @@ public final class OemRoster {
         for (var term : OemContractTerms.terms(signed, products)) {
             String state = term.inForce(today) ? "执行中" : term.terminatedAt() != null ? "已终止"
                     : term.validFrom().isAfter(today) ? "未开始" : "已到期";
-            Contract contract = new Contract(term.contractNo(), byId.get(term.id()).getExtNo(), term.validFrom(), term.validTo(), state);
-            for (Long fg : term.products()) {
-                byPair.computeIfAbsent(new Key(term.factoryId(), fg), k -> new ArrayList<>()).add(contract);
-            }
+            term.products().forEach((fg, stage) -> byPair.computeIfAbsent(new Key(term.factoryId(), fg), k -> new ArrayList<>())
+                    .add(new Contract(term.contractNo(), byId.get(term.id()).getExtNo(), term.validFrom(), term.validTo(), state, stage.getLabel())));
         }
         Map<Key, OemOrderSummary> counts = new HashMap<>();
         for (var summary : orders.summarizeOemOrders()) {

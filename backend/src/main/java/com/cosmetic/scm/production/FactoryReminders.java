@@ -124,15 +124,16 @@ public class FactoryReminders implements PortalReminder {
     }
 
     private void stops(List<MfgOrder> open, List<Todo> out) {
-        List<Recall> active = recalls.findActiveStops(open.stream().map(MfgOrder::getFgItemId).distinct().toList());
+        List<Recall> active = recalls.findAllActiveStops();
         if (active.isEmpty()) {
             return;
         }
         Set<String> acked = stopAcks.findByRecallIdIn(active.stream().map(Recall::getId).toList()).stream()
                 .map((RecallStopAck a) -> a.getRecallId() + "/" + a.getMoId()).collect(Collectors.toSet());
+        Map<Long, com.cosmetic.scm.master.Item> im = lookup.itemMap();
         for (MfgOrder m : open) {
             for (Recall r : active) {
-                if (r.getItemId().equals(m.getFgItemId()) && !acked.contains(r.getId() + "/" + m.getId())) {
+                if (com.cosmetic.scm.recall.RecallStops.affects(im.get(r.getItemId()), m) && !acked.contains(r.getId() + "/" + m.getId())) {
                     out.add(todo("OEM_STOP", "停产通知待确认", "bad", "委托单", m.getMoNo(), "这个产品正在召回（" + r.getRecallNo() + "），请停止生产，并在门户确认收到"));
                 }
             }

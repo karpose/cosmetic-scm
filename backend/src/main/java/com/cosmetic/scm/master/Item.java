@@ -75,8 +75,17 @@ public class Item {
     @Column(insertable = false, updatable = false)
     private Long mainItemId;
 
-    /** 注册备案、合规资料、执行的标准登记在哪个成品上：有主规格的看主规格。 */
+    /** 半成品（料体）属于哪个成品的主规格，新增后不能改；其他类型为空。 */
+    private Long bulkOfItemId;
+
+    /** 半成品配制后多少天内要灌装完，由质量部定。 */
+    private Integer shelfDays;
+
+    /** 半成品使用期限的依据，如验证报告编号。 */
+    private String shelfBasis;
+
+    /** 注册备案、合规资料、执行的标准登记在哪个成品上：有主规格的看主规格，半成品看它所属的成品。 */
     public Long productItemId() {
-        return mainItemId == null ? id : mainItemId;
+        return bulkOfItemId != null ? bulkOfItemId : mainItemId == null ? id : mainItemId;
     }
 }

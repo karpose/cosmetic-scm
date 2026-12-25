@@ -180,7 +180,7 @@ public class QualitySpecService {
         long fgTotal = activeItems.stream().filter(i -> i.getItemType() == ItemType.FG).count();
         long fgCov = activeItems.stream().filter(i -> i.getItemType() == ItemType.FG && coveredIds.contains(i.getId())).count();
         long total = activeItems.size();
-        long covered = rmCov + pkCov + fgCov;
+        long covered = activeItems.stream().filter(i -> coveredIds.contains(i.getId())).count();
         Double covRate = total == 0 ? null : Math.round(covered * 1000.0 / total) / 10.0;
         long pending = specs.findByStatusOrderById(SpecStatus.PENDING).size();
         LocalDate since = time.today().minusDays(30);

@@ -256,8 +256,8 @@ public class ApprovedMaterialService {
         if (supplier.getKind() != PartnerKind.SUPPLIER) {
             return supplier.getName() + " 不是物料供应商";
         }
-        if (item.getItemType() == ItemType.FG) {
-            return item.getName() + " 是成品，名录只登记原料和包材";
+        if (item.getItemType() == ItemType.FG || item.getItemType() == ItemType.SF) {
+            return item.getName() + " 是" + item.getItemType().getLabel() + "，名录只登记原料和包材";
         }
         return item.isActive() ? null : item.getName() + " 已停用";
     }

@@ -331,8 +331,8 @@ public class RfqService {
         Set<Long> seen = new HashSet<>();
         for (RfqLineReq l : req.lines()) {
             Item item = lookup.item(l.itemId());
-            if (item.getItemType() == ItemType.FG) {
-                throw new BizException("只能询原料、包材或半成品加工，" + item.getName() + " 是产成品");
+            if (item.getItemType() == ItemType.FG || item.getItemType() == ItemType.SF) {
+                throw new BizException("只能询原料和包材，" + item.getName() + " 是" + item.getItemType().getLabel());
             }
             if (regulatory.isBanned(item)) {
                 throw new BizException(item.getName() + " 为禁用原料，不能询价");

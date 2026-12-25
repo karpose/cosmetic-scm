@@ -80,7 +80,7 @@
             <div class="toolbar">
               <router-link v-if="row.sourceType === 'PO' && Number(row.onHand) > 0" to="/supplier-returns" class="small">发起退供</router-link>
               <template v-if="row.outsourced && row.batchStatus === 'REJECTED' && Number(row.onHand) > 0">
-                <el-button v-if="canRework" size="small" @click="rework.open(row.batchId)">下返工单</el-button>
+                <el-button v-if="canRework && row.itemType !== 'SF'" size="small" @click="rework.open(row.batchId)">下返工单</el-button>
                 <router-link to="/supplier-returns" class="small">退回受托厂</router-link>
               </template>
               <router-link v-if="row.closureState !== 'CLOSED'" to="/qms" class="small">偏差管理</router-link>
@@ -93,11 +93,11 @@
 
     <template v-else>
     <el-card shadow="never" body-style="padding:0">
-      <template #header><b>物料待检</b> <span class="muted small">{{ q.quarantine.length }} 个批次</span></template>
-      <el-table :data="q.quarantine" empty-text="没有待检物料">
+      <template #header><b>物料和半成品待检</b> <span class="muted small">{{ q.quarantine.length }} 个批次</span></template>
+      <el-table :data="q.quarantine" empty-text="没有待检的物料和半成品">
         <el-table-column label="批号" width="150"><template #default="{ row }"><BatchNo :no="row.batchNo" /></template></el-table-column>
         <el-table-column prop="itemName" label="物料" min-width="130" />
-        <el-table-column label="供应商 / 来料批号" min-width="190"><template #default="{ row }">{{ row.partnerName }} <span class="mono muted small">{{ row.extBatchNo }}</span></template></el-table-column>
+        <el-table-column label="供应商或生产方 / 批号" min-width="190"><template #default="{ row }">{{ row.partnerName }} <span class="mono muted small">{{ row.extBatchNo }}</span></template></el-table-column>
         <el-table-column label="生产企业" min-width="170">
           <template #default="{ row }">
             <template v-if="sources[row.id]">
@@ -112,6 +112,19 @@
         <el-table-column label="生产 → 有效期" width="200"><template #default="{ row }"><span class="mono small">{{ fmtDate(row.mfgDate) }} → {{ fmtDate(row.expDate) }}</span></template></el-table-column>
         <el-table-column label="" width="110" fixed="right">
           <template #default="{ row }"><el-button size="small" type="primary" :disabled="!canQc" @click="openQc(row)">检验放行</el-button></template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
+    <el-card v-if="q.outdated.length" shadow="never" body-style="padding:0">
+      <template #header><b>过期未用完的物料和半成品</b> <span class="muted small">{{ q.outdated.length }} 个批次，不能再发料，按不合格品处理</span></template>
+      <el-table :data="q.outdated">
+        <el-table-column label="批号" width="150"><template #default="{ row }"><BatchNo :no="row.batchNo" /></template></el-table-column>
+        <el-table-column prop="itemName" label="物料 / 半成品" min-width="150" />
+        <el-table-column label="当前库存" width="130" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.onHand) }} {{ row.unit }}</span></template></el-table-column>
+        <el-table-column label="期限到" width="120"><template #default="{ row }"><span class="mono late">{{ fmtDate(row.expDate) }}</span></template></el-table-column>
+        <el-table-column label="" width="110" fixed="right">
+          <template #default="{ row }"><el-button size="small" :disabled="!canQc" @click="openQc(row, true)">判不合格</el-button></template>
         </el-table-column>
       </el-table>
     </el-card>
@@ -175,10 +188,11 @@
     </template>
 
     <!-- 物料检验 -->
-    <el-dialog v-model="qc.visible" :title="`${qc.frozen ? '冻结物料判不合格' : '物料检验放行'}：${qc.batch?.batchNo || ''}`" width="520px">
+    <el-dialog v-model="qc.visible" :title="`${qc.frozen ? (qc.batch?.status === 'FROZEN' ? '冻结物料判不合格' : '过期批次判不合格') : qc.batch?.itemType === 'SF' ? '半成品检验放行' : '物料检验放行'}：${qc.batch?.batchNo || ''}`" width="520px">
       <el-descriptions v-if="qc.batch" :column="1" size="small" border>
-        <el-descriptions-item label="物料">{{ qc.batch.itemName }}（{{ qc.batch.itemCode }}）</el-descriptions-item>
-        <el-descriptions-item label="供应商">{{ qc.batch.partnerName }} · 来料批号 {{ qc.batch.extBatchNo || '—' }}</el-descriptions-item>
+        <el-descriptions-item :label="qc.batch.itemType === 'SF' ? '半成品' : '物料'">{{ qc.batch.itemName }}（{{ qc.batch.itemCode }}）</el-descriptions-item>
+        <el-descriptions-item :label="qc.batch.itemType === 'SF' ? '配制方' : '供应商'">{{ qc.batch.partnerName }} · {{ qc.batch.itemType === 'SF' ? '配制批号' : '来料批号' }} {{ qc.batch.extBatchNo || '—' }}</el-descriptions-item>
+        <el-descriptions-item v-if="qc.batch.itemType === 'SF'" label="使用期限">{{ fmtDate(qc.batch.mfgDate) }} 配制，最晚 {{ fmtDate(qc.batch.expDate) }} 灌装</el-descriptions-item>
         <el-descriptions-item v-if="qcSource" label="生产企业">{{ qcSource.makerName || '没有登记' }}
           <el-button v-if="canMaker" text size="small" type="primary" @click="openMaker(qc.batch)">{{ qcSource.makerName ? '更正生产企业' : '登记生产企业' }}</el-button></el-descriptions-item>
         <el-descriptions-item label="数量">{{ fmtQty(qc.batch.qtyIn) }} {{ qc.batch.unit }}</el-descriptions-item>
@@ -199,7 +213,7 @@
         </div>
       </div>
       <AttachmentList v-if="qc.batch" :key="qc.attKey" style="margin-top:12px" owner-type="BATCH" :owner-id="qc.batch.id" :can-upload="auth.canAttach()"
-                      title="供应商 COA / 检验报告" empty-text="还没有上传 COA 或检验报告" />
+                      :title="qc.batch.itemType === 'SF' ? '检验报告' : '供应商 COA / 检验报告'" empty-text="还没有上传 COA 或检验报告" />
       <el-form label-position="top" style="margin-top:12px" @submit.prevent>
         <el-alert v-if="qc.batch?.itemType !== 'FG' && supplierNote && qc.decision === 'RELEASED'" type="warning" :closable="false" show-icon :title="supplierNote" style="margin-bottom:12px" />
         <el-alert v-if="qcSource?.text && qc.decision === 'RELEASED'" :type="qcSource.blocked ? 'error' : 'warning'" :closable="false" show-icon :title="qcSource.text + (qcSource.blocked ? '，不能放行（可以拒收）' : '，请核对后再放行')" style="margin-bottom:12px" />
@@ -373,7 +387,7 @@ watch(() => route.query.tab, value => {
   tab.value = ['ncr', 'corrections'].includes(value) ? value : 'queue'
 }, { immediate: true })
 const loading = ref(false)
-const q = reactive({ quarantine: [], pendingRelease: [], frozen: [], recent: [] })
+const q = reactive({ quarantine: [], pendingRelease: [], frozen: [], outdated: [], recent: [] })
 const ncr = ref([])
 const ncrKeyword = ref('')
 const ncrState = ref('')

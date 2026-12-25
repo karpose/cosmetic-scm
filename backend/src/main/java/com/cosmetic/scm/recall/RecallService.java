@@ -224,7 +224,7 @@ public class RecallService {
         }
         String stop = "";
         if (r.isStopProduction()) {
-            List<com.cosmetic.scm.production.MfgOrder> open = mfgOrders.findByFgItemIdInAndStatusInOrderByIdAsc(List.of(item.getId()), OPEN_MO);
+            List<com.cosmetic.scm.production.MfgOrder> open = RecallStops.openOrders(mfgOrders, List.of(item));
             stop = "，停止生产" + (open.isEmpty() ? "（没有在做的生产单）"
                     : "（在做的生产单 " + open.stream().map(com.cosmetic.scm.production.MfgOrder::getMoNo).collect(Collectors.joining("、")) + "）");
         }
@@ -319,7 +319,7 @@ public class RecallService {
         if (!r.stopActive()) {
             throw new BizException("召回 " + r.getRecallNo() + " 没有生效中的停产，不用登记停产通知");
         }
-        if (mo.getMoType() != com.cosmetic.scm.domain.MoType.OEM || !mo.getFgItemId().equals(r.getItemId()) || !OPEN_MO.contains(mo.getStatus())) {
+        if (mo.getMoType() != com.cosmetic.scm.domain.MoType.OEM || !RecallStops.affects(lookup.item(r.getItemId()), mo) || !OPEN_MO.contains(mo.getStatus())) {
             throw new BizException(mo.getMoNo() + " 不是这次召回要停产的委托单");
         }
         if (req.method() == com.cosmetic.scm.domain.StopNoticeMethod.PORTAL) {
@@ -410,8 +410,8 @@ public class RecallService {
         if (stops.isEmpty()) {
             return List.of();
         }
-        List<com.cosmetic.scm.production.MfgOrder> open = mfgOrders.findByFgItemIdInAndStatusInOrderByIdAsc(
-                stops.stream().map(Recall::getItemId).distinct().toList(), OPEN_MO).stream()
+        List<com.cosmetic.scm.production.MfgOrder> open = RecallStops.openOrders(mfgOrders,
+                stops.stream().map(Recall::getItemId).distinct().map(items::get).filter(java.util.Objects::nonNull).toList()).stream()
                 .filter(m -> m.getMoType() == com.cosmetic.scm.domain.MoType.OEM).toList();
         if (open.isEmpty()) {
             return List.of();
@@ -421,7 +421,7 @@ public class RecallService {
         List<PendingAck> out = new ArrayList<>();
         for (Recall r : stops) {
             for (com.cosmetic.scm.production.MfgOrder m : open) {
-                if (m.getFgItemId().equals(r.getItemId()) && !acked.contains(r.getId() + "/" + m.getId())) {
+                if (RecallStops.affects(items.get(r.getItemId()), m) && !acked.contains(r.getId() + "/" + m.getId())) {
                     Item i = items.get(m.getFgItemId());
                     Partner f = partners.get(m.getFactoryId());
                     out.add(new PendingAck(r, m, i == null ? "" : i.getName(), f == null ? "" : f.getName()));
@@ -472,9 +472,9 @@ public class RecallService {
                 .collect(Collectors.groupingBy(RecallReport::getRecallId));
         Map<Long, List<RecallStopAck>> am = stopAcks.findByRecallIdIn(ids).stream().collect(Collectors.groupingBy(RecallStopAck::getRecallId));
         List<Long> stopItems = list.stream().filter(Recall::stopActive).map(Recall::getItemId).distinct().toList();
-        Map<Long, List<com.cosmetic.scm.production.MfgOrder>> openMo = stopItems.isEmpty() ? Map.of()
-                : mfgOrders.findByFgItemIdInAndStatusInOrderByIdAsc(stopItems, OPEN_MO).stream()
-                        .collect(Collectors.groupingBy(com.cosmetic.scm.production.MfgOrder::getFgItemId));
+        List<com.cosmetic.scm.production.MfgOrder> stopped = RecallStops.openOrders(mfgOrders, stopItems.stream().map(im::get).toList());
+        Map<Long, List<com.cosmetic.scm.production.MfgOrder>> openMo = stopItems.stream()
+                .collect(Collectors.toMap(id -> id, id -> stopped.stream().filter(m -> RecallStops.affects(im.get(id), m)).toList()));
         Map<Long, com.cosmetic.scm.production.MfgOrder> ackedMo = am.isEmpty() ? Map.of()
                 : mfgOrders.findAllById(am.values().stream().flatMap(List::stream).map(RecallStopAck::getMoId).distinct().toList()).stream()
                         .collect(Collectors.toMap(com.cosmetic.scm.production.MfgOrder::getId, Function.identity()));

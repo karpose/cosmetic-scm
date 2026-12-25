@@ -43,7 +43,7 @@ public class OemContractReports {
         List<List<Object>> rows = new ArrayList<>();
         var clauses = OemContractService.CLAUSES;
         oemContracts.listAll().forEach(c -> rows.add(row(c.contractNo(), c.extNo(), c.factoryName(), c.title(), c.signedOn(), c.validFrom(), c.validTo(),
-                c.stateLabel(), c.products().stream().map(p -> p.code() + " " + p.name()).collect(java.util.stream.Collectors.joining("、")),
+                c.stateLabel(), c.products().stream().map(p -> p.code() + " " + p.label()).collect(java.util.stream.Collectors.joining("、")),
                 c.rmSupplyLabel(), c.pkSupplyLabel(), c.checked().stream().map(k -> clauses.getOrDefault(k, k)).collect(java.util.stream.Collectors.joining("、")),
                 c.otherTerms(), String.join("；", c.mismatches()), c.createdBy(), c.approvedBy(), c.approvedAt(), c.terminatedAt(), c.endReason(),
                 c.recordKeeperLabel(), c.missingClauses().stream().map(OemContractService.Option::label).collect(java.util.stream.Collectors.joining("、")),

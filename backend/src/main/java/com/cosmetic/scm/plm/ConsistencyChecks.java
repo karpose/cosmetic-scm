@@ -145,7 +145,7 @@ public class ConsistencyChecks {
      */
     public List<String> problems(List<MfgOrder> list, Map<Long, Item> items, Map<Long, Partner> partners, LocalDateTime start, LocalDateTime end, LocalDate asOf) {
         Set<Pair> pairs = list.stream().filter(m -> m.getIssuedAt() != null && m.getIssuedAt().isBefore(end))
-                .map(m -> new Pair(m.getFgItemId(), m.getFactoryId())).collect(Collectors.toSet());
+                .map(m -> new Pair(m.getProductId(), m.getFactoryId())).collect(Collectors.toSet());
         if (pairs.isEmpty()) {
             return List.of();
         }

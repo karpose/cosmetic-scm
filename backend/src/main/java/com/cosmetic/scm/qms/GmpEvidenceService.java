@@ -298,20 +298,20 @@ public class GmpEvidenceService {
         // 期间内委托生产的成品要有已完成的备案或注册（委托方是注册人或备案人）
         Set<Long> filed = filings.findByStatus(FilingStatus.FILED).stream().map(ProductFiling::getFgItemId).collect(Collectors.toSet());
         c.orders().stream()
-                .map(MfgOrder::getFgItemId).distinct().filter(fg -> !filed.contains(c.items().get(fg).productItemId()))
+                .map(MfgOrder::getProductId).distinct().filter(fg -> !filed.contains(c.items().get(fg).productItemId()))
                 .forEach(fg -> problems.add(name(c, fg) + "：委托生产了，但系统里没有已完成的备案或注册"));
         // 实际生产方要在现行注册备案填报的生产企业里（注册备案资料管理规定第三十八、四十一条）
-        var registrations = com.cosmetic.scm.plm.ProductRegistrations.of(filings, c.orders().stream().map(MfgOrder::getFgItemId).collect(Collectors.toSet()), c.today());
+        var registrations = com.cosmetic.scm.plm.ProductRegistrations.of(filings, c.orders().stream().map(MfgOrder::getProductId).collect(Collectors.toSet()), c.today());
         var listed = com.cosmetic.scm.plm.FilingFactories.load(filingFactories, registrations.values().stream().map(com.cosmetic.scm.plm.ProductRegistrations.Status::filingId).toList());
-        c.orders().stream().filter(m -> m.getStatus() != MoStatus.CANCELLED).filter(m -> com.cosmetic.scm.plm.FilingFactories.coverage(registrations.get(m.getFgItemId()), listed, m.getFactoryId())
+        c.orders().stream().filter(m -> m.getStatus() != MoStatus.CANCELLED).filter(m -> com.cosmetic.scm.plm.FilingFactories.coverage(registrations.get(m.getProductId()), listed, m.getFactoryId())
                         == com.cosmetic.scm.domain.rules.RegistrationRule.Coverage.NOT_COVERED)
-                .map(m -> name(c, m.getFgItemId()) + "：" + c.partners().get(m.getFactoryId()).getName() + " 不在现行注册备案填报的生产企业里").distinct().sorted().forEach(problems::add);
+                .map(m -> name(c, m.getProductId()) + "：" + c.partners().get(m.getFactoryId()).getName() + " 不在现行注册备案填报的生产企业里").distinct().sorted().forEach(problems::add);
         // 眼部护肤类、儿童护肤类成品：受托厂许可项目要标注具备相应生产条件（按现在的主数据核对期间内的委托单）
         Set<String> special = new java.util.TreeSet<>();
         Set<String> seen = new java.util.HashSet<>();
         c.orders().stream().filter(m -> m.getMoType() == MoType.OEM && m.getStatus() != MoStatus.CANCELLED).forEach(m -> {
             Partner p = c.partners().get(m.getFactoryId());
-            Item fg = c.items().get(m.getFgItemId());
+            Item fg = c.items().get(m.getProductId());
             if (p == null || fg == null || com.cosmetic.scm.domain.rules.LicenseScope.required(fg.isEyeCare(), fg.isChildCare()).isEmpty()) {
                 return;
             }
@@ -588,7 +588,7 @@ public class GmpEvidenceService {
         List<com.cosmetic.scm.domain.rules.ContractCoverage.Term> terms = com.cosmetic.scm.oemcontract.OemContractTerms.terms(signed, oemContractProducts);
         List<String> problems = new ArrayList<>();
         for (MfgOrder m : list) {
-            if (com.cosmetic.scm.domain.rules.ContractCoverage.covering(terms, m.getFactoryId(), m.getFgItemId(), m.getCreatedAt()).isEmpty()) {
+            if (com.cosmetic.scm.domain.rules.ContractCoverage.covering(terms, m.getFactoryId(), m.getProductId(), m.getStage(), m.getCreatedAt()).isEmpty()) {
                 Partner f = c.partners().get(m.getFactoryId());
                 problems.add(m.getMoNo() + "：" + name(c, m.getFgItemId()) + "（" + (f == null ? "" : f.getName()) + "）" + m.getCreatedAt().toLocalDate()
                         + " 下单时没有覆盖这个成品的有效委托生产合同");
@@ -599,12 +599,12 @@ public class GmpEvidenceService {
         List<com.cosmetic.scm.oemcontract.OemContract> inForce = signed.stream().filter(x -> termById.get(x.getId()).inForce(c.today()))
                 .sorted(Comparator.comparing(com.cosmetic.scm.oemcontract.OemContract::getContractNo)).toList();
         Map<Long, List<com.cosmetic.scm.domain.rules.ContractCoverage.Line>> bom = com.cosmetic.scm.oemcontract.OemContractTerms.bomLines(boms, bomLines,
-                inForce.stream().flatMap(x -> termById.get(x.getId()).products().stream()).collect(Collectors.toSet()), c.items());
+                inForce.stream().flatMap(x -> termById.get(x.getId()).products().keySet().stream()).collect(Collectors.toSet()), c.items());
         List<String> lines = new ArrayList<>();
         for (com.cosmetic.scm.oemcontract.OemContract x : inForce) {
-            Set<Long> products = termById.get(x.getId()).products();
-            for (Long fg : products) {
-                com.cosmetic.scm.domain.rules.ContractCoverage.supplyMismatches(name(c, fg), x.getRmSupply(), x.getPkSupply(), bom.getOrDefault(fg, List.of()))
+            Map<Long, com.cosmetic.scm.domain.MoStage> products = termById.get(x.getId()).products();
+            for (Long fg : products.keySet()) {
+                com.cosmetic.scm.domain.rules.ContractCoverage.supplyMismatches(name(c, fg), x.getRmSupply(), x.getPkSupply(), products.get(fg), bom.getOrDefault(fg, List.of()))
                         .forEach(s -> problems.add(x.getContractNo() + " " + s));
             }
             Partner f = c.partners().get(x.getFactoryId());
