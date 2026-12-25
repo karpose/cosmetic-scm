@@ -71,6 +71,7 @@ public class RfqService {
     private final RfqQuoteRepository quotes;
     private final PurchaseService purchase;
     private final SupplierPriceService supplierPrices;
+    private final SupplyTermService supplyTerms;
     private final PurchaseOrderRepository orders;
     private final PoLineRepository poLines;
     private final MasterLookup lookup;
@@ -515,6 +516,7 @@ public class RfqService {
                     supplierPrices.create(new SupplierPriceService.PriceReq(
                             e.getKey(), rl.getItemId(), q.getUnitPrice(), q.getTaxRate(),
                             today, q.getValidUntil(), "询价定标沉淀：" + r.getRfqNo()));
+                    supplyTerms.recordLead(e.getKey(), rl.getItemId(), q.getLeadDays(), "询价定标 " + r.getRfqNo());
                 }
             }
         }

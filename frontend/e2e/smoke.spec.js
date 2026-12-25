@@ -448,6 +448,71 @@ test('经营看板和补货建议能打开并算出结果', async ({ page }) => 
   await expect(page.locator('.el-table__row').filter({ hasText: '角鲨烷' }).first()).toBeVisible()
 })
 
+test('采购周期和起订量：登记、下单提醒，补货建议按起订量取整并算最快到货', async ({ page }) => {
+  const day = (n) => new Date(Date.now() + (n * 24 + 8) * 3600 * 1000).toISOString().slice(0, 10)
+  await login(page, 'purchase1')
+  await page.goto('/purchase?tab=terms')
+  const row = (name, partner) => page.locator('.el-table__row').filter({ hasText: name }).filter({ hasText: partner })
+  const bottle = row('30ml 滴管精华瓶', '明瓶包装')
+  await expect(bottle).toContainText('25 天')
+  await expect(bottle).toContainText('5,000 个')
+
+  // 没登记过的来源也列出来，登记后留在列表里
+  await page.getByRole('button', { name: '登记周期和起订量' }).click()
+  const pick = dialog(page, '登记周期和起订量')
+  await pick.locator('.el-form-item').filter({ hasText: '供应商或生产方' }).locator('.el-select').click()
+  await page.getByRole('option', { name: /明瓶包装/ }).click()
+  await pick.locator('.el-form-item').filter({ hasText: '物料' }).locator('.el-select').click()
+  await page.getByRole('option', { name: /精华彩盒/ }).click()
+  // 选到近一年有到货的来源，弹窗换成这个来源的实际到货情况
+  const dlg = dialog(page, '周期和起订量：精华彩盒')
+  await dlg.getByRole('button', { name: '保存登记' }).click()
+  await toast(page, '至少填一项')
+  await dlg.locator('#st-lead').fill('12')
+  await dlg.locator('#st-min').fill('2000')
+  await dlg.locator('#st-multiple').fill('400')
+  await dlg.getByRole('button', { name: '保存登记' }).click()
+  await toast(page, '周期和起订量已登记')
+  await expect(row('精华彩盒', '明瓶包装')).toContainText('2,000 个')
+
+  // 下单：不合起订量只提醒，期望到货日留空时按最长的周期填
+  await page.getByRole('button', { name: '新建采购单' }).click()
+  const po = dialog(page, '新建采购单')
+  await po.locator('.el-form-item').filter({ hasText: '供应商' }).first().locator('.el-select').click()
+  await page.getByRole('option', { name: /明瓶包装/ }).click()
+  await po.locator('.line-row .el-select').first().click()
+  await page.getByRole('option', { name: /精华彩盒/ }).click()
+  await po.locator('#po-qty-0').fill('500')
+  await page.keyboard.press('Tab')
+  await expect(po).toContainText('低于起订量 2,000 个，不是 400 个的整数倍')
+  await expect(po).toContainText(`采购周期 12 天，留空时按 ${day(12)} 算`)
+  await po.getByRole('button', { name: '取消' }).click()
+
+  // 生产部只能登记生产方的
+  await login(page, 'prod1')
+  await page.goto('/purchase?tab=terms')
+  await expect(row('烟酰胺精华液', '禾川').getByRole('button', { name: /修改/ })).toBeVisible()
+  await expect(row('30ml 滴管精华瓶', '明瓶包装').getByRole('button')).toHaveCount(0)
+
+  await page.goto('/planning')
+  const serum = page.locator('.el-table__row').filter({ hasText: '烟酰胺精华液' }).first()
+  await expect(serum).toContainText(/按登记|生产 20/)
+  if (await serum.locator('.el-checkbox.is-checked').count() === 0) await serum.locator('.el-checkbox').click()
+  await serum.locator('.el-input-number input').fill('20500')
+  await page.keyboard.press('Tab')
+  await expect(serum).toContainText('不是 1,000 瓶的整数倍')
+  await serum.locator('.el-input-number input').fill('30000')
+  await page.getByRole('button', { name: '计算物料需求' }).click()
+  const box = page.locator('.el-table__row').filter({ hasText: 'PK-BOX-002' })
+  await expect(box).toContainText(day(12))
+  const suggested = Number(await box.locator('.el-input-number input').inputValue())
+  expect(suggested).toBeGreaterThanOrEqual(2000)
+  expect(suggested % 400).toBe(0)
+  await box.locator('.el-input-number input').fill('100')
+  await page.keyboard.press('Tab')
+  await expect(box).toContainText('低于起订量 2,000 个')
+})
+
 test('消费者扫码无需登录，召回中的批次提示停止使用', async ({ page }) => {
   await login(page, 'qa1')
   // 示例数据给第一批精华液生成了码；前面的用例已对这批发起召回
@@ -4936,7 +5001,7 @@ test('无障碍：所有页面 axe 无违规，侧栏可以用键盘走', async 
   await page.evaluate(() => localStorage.clear())
   await audit('/login')
   await login(page, 'admin', 'Admin@123456')
-  const pages = ['/', '/analytics', '/planning', '/purchase', '/compliance', '/compliance?tab=evidence', '/compliance?tab=regulatory', '/compliance?tab=materials', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/supplier-files', '/supplier-files?tab=licenses', '/supplier-files?tab=changes', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
+  const pages = ['/', '/analytics', '/planning', '/purchase', '/purchase?tab=terms', '/compliance', '/compliance?tab=evidence', '/compliance?tab=regulatory', '/compliance?tab=materials', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/supplier-files', '/supplier-files?tab=licenses', '/supplier-files?tab=changes', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/sourcing', '/settlement', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
     '/dealer-orders', '/integration', '/trace', '/quality-events', '/quality-events?tab=staff', '/quality-events?tab=causeChecks', '/quality-events?tab=drills', '/qms', '/qms?tab=approved', '/qms?tab=keyMaterials', '/qms?tab=rawSamples', '/qms?tab=retainSites', '/purchase-rules', '/serials', '/audit', '/master', '/formulas', '/formulas?tab=standards', '/formulas?tab=products', '/golive', '/users', '/notifications']
   for (const p of pages) await audit(p)
   // 深色单独算一遍对比度，抽业务最常用的几页

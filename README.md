@@ -17,7 +17,7 @@
 | 质量体系 | 质量标准和批次检验（可采用供方报告）；偏差与 CAPA；供应商审核；留样台账；关键原料目录和原料留样；设备校准；投诉处理（指定处理人、调查、质量评价）、不良反应监测人员、监测记录和上报时限、有因启动自查，召回（向药监部门报告的登记、停止生产和受托厂确认停产通知）；召回演练（模拟召回，按出库列出要联系的对象，算用时和定位率，没达标转 CAPA）；销售退货质量处置；GMP 自查（检查要点委托生产版 24 项）；组织机构（法定代表人、授权委托书、部门和质量安全职责）；质量安全负责人任职和协助履职授权（法定代表人书面同意）、向法定代表人的书面报告、考核评估和每年 40 学时培训；从业人员健康检查、年度培训计划和培训档案；委托生产合同（质量协议）签批，委托单的合同依据；受托生产监督（驻厂、现场检查、调阅记录，问题转 CAPA，QSO 审核）；仓库和留样室的温湿度范围和记录（导入记录仪数据，超限转偏差）；留样地点和向药监部门的报告（按首次留样算 20 个工作日截止日）；留样定期观察（使用期限内异常转偏差） |
 | 研发和合规 | 配方版本和备案（签批生效、版本对比、原料反查）；产品和规格（几个净含量共用一个备案）；产品执行的标准；原料法规目录（只能导入，不内置）；原料资料（生产商、复配组分、安全信息文件）；产品合规资料；检验报告和功效宣称评价；稳定性试验；新品立项和上市检查；受控文件（已读确认、培训考核、纸质副本、制度覆盖）；变更控制；标签设计稿和印刷打样签样；PIF 产品信息档案 |
 | 自产执行 | 工艺路线；电子批生产记录（清场、按序执行工序、关键工序复核、过程检验超限自动生成偏差） |
-| 供应链协同 | 代工厂门户（进度、承诺交期、完工和出厂放行申报、委外对账、退回和扣款）；供应商门户（确认订单、交期、送货通知带 COA）；经销商订货门户；询价比价（封标、多轮议价）；退货给供应商；补货建议（需求预测、BOM 展开、齐套预检）；一物一码和消费者扫码验真 |
+| 供应链协同 | 代工厂门户（进度、承诺交期、完工和出厂放行申报、委外对账、退回和扣款）；供应商门户（确认订单、交期、送货通知带 COA）；经销商订货门户；询价比价（封标、多轮议价）；退货给供应商；补货建议（需求预测、采购周期和起订量、BOM 展开、齐套预检）；一物一码和消费者扫码验真 |
 | 结算和对接 | 采购和委外对账（三单匹配、多税率、红字冲减、发票退回）；供应商和客户协议价；客户应收和回款核销；客户信用额度；应付应收账龄；电商 ERP 订单接口；财务系统凭证和收付款回调接口 |
 | 分析和提醒 | 总览待办和每日提醒（邮件、企业微信，按岗位分发）；经营看板（库存金额、效期、呆滞、准时率、收率、放行周期）；供应商绩效；批次成本、毛利、现金流、盘点报废损益、库存 ABC；PQR 年度质量回顾；各模块闭环监控看板；全量 Excel 导出 |
 | 平台和安全 | 账号和角色、门户按单位隔离数据；关键签批再次输入密码；审计日志只增不改；登录锁定和密码策略；附件防篡改（SHA-256）；上线检查和签字确认表；HTTPS、自动备份、健康检查；计算机化系统验证文档包 |
@@ -49,7 +49,7 @@
 | 领域 | 后端包 | 主要页面 |
 | --- | --- | --- |
 | 主数据 | `master` | 主数据（物料、往来单位、仓库、BOM） |
-| 采购 | `purchase`、`sourcing`、`supplierreturn` | 采购入库（含供应商协议价和加工费协议价、催货看板）、询价比价、退供（含不合格成品退回受托厂） |
+| 采购 | `purchase`、`sourcing`、`supplierreturn` | 采购入库（含供应商协议价和加工费协议价、采购周期和起订量、催货看板）、询价比价、退供（含不合格成品退回受托厂） |
 | 库存 | `inventory` | 库存、库存作业（调拨、盘点、报废、期初导入）、扫码作业、批次标签 |
 | 生产 | `production`、`mes` | 生产与委托（受托厂物料、物料超耗）、配方与备案 → 工艺路线、批生产记录 |
 | 质量放行 | `quality` | 质量放行（检验录入、不合格品处置）、质量标准 |
@@ -137,7 +137,7 @@ npm run dev
 23. **经销商门户**：用 `dealer1` 登录，可订数量已按该经销商的效期标准算好；下单后用 `sales1` 在“经销商订单”审核，通过即按先到期先出出库，经销商在“我的订单”里能看到发货批号。召回涉及该经销商时，门户会提示确认。门户里还能查本客户的应收对账单和回款进度。
 24. **电商对接**：示例里天猫 ERP 推来一单面霜，当时没有面霜库存，在“电商对接”里显示“出库失败”和原因。走完第 2、3 步把面霜放行后点“重试出库”即可。接口说明在该页“接入说明”。失败和要重试的订单在“异常重试监控”页签汇总，可以在那里直接重试出库。
 25. **财务系统对接**：`.env` 设了 `SCM_FINANCE_API_KEYS` 和 `SCM_FINANCE_HMAC_SECRETS` 后，财务系统用自己的钥匙（请求头 `X-Api-Key`）加请求签名拉取已审批的应付、应收凭证，回写凭证号，按外部单号回调付款和回款（`/api/integration/finance/**`）。同一单号重复回调不会重复核销，内容不一致返回 409。同步状态在“对账结算”里可以筛选，失败的可以补录凭证号或重置后重拉。规则见 `docs/SRM-默认规则.md`。
-26. **补货建议**：用 `prod1` 打开“补货建议”，系统按近 90 天出库算日均需求和再订货点；勾选成品、填计划数量后点“计算物料需求”，会按 BOM 展开并扣掉在库、待检、在途和已计划占用，再一键生成生产单或按供应商生成采购单。
+26. **补货建议**：用 `prod1` 打开“补货建议”，系统按近 90 天出库算日均需求和再订货点；勾选成品、填计划数量后点“计算物料需求”，会按 BOM 展开并扣掉在库、待检、在途和已计划占用，再一键生成生产单或按供应商生成采购单。采购周期、起订量和订货倍数在“采购入库 → 周期和起订量”登记，示例里精华瓶 25 天、起订 5000 个，精华液的交付周期会算成生产加备料。
 27. **一物一码**：示例里第一批精华液已生成 20 个防伪码。在“一物一码”导出 CSV（交给印刷厂做二维码），把其中一个码打开 `http://localhost:5173/v/码` 就是消费者看到的扫码页；对这批发起召回后再扫，会提示“该批次已暂停销售”。
 28. **经营看板**：库存、临期、呆滞、退货隔离区的金额（按标准成本估值，成品没填时按 BOM 物料成本估算），以及效期分布、可售天数、生产方准时率与收率、放行周期、投诉趋势和追溯响应时间。另有供应商绩效台账、生产效率、效期风险和退货分析；批次实际成本、盘点和报废损益、库存 ABC 只给采购、财务、管理员看；毛利和现金流预测里有销售额和应收，只给财务、管理员看。
 29. **成本**：用 `admin` 在“主数据 → 物料”维护标准成本和成品指导价（CSV 导入也可以）；BOM 卡片显示每件物料成本。补货建议里能看到采购金额。批次实际成本按净领料量乘物料标准成本再加委外加工费算，仍是估值，不是账面成本。
@@ -339,7 +339,7 @@ backend/
     oemsupervision/    受托生产监督：驻厂、现场检查、调阅记录，问题转 CAPA，QSO 审核
     storage/           贮存区域和温湿度记录：范围、录入和记录仪导入、超限转偏差、漏记提醒
     supplierportal/    供应商门户：确认订单、回复交期、送货通知
-    sourcing/          询价比价：封标、多轮议价、开标、定标生成采购单；供应商协议价
+    sourcing/          询价比价：封标、多轮议价、开标、定标生成采购单；供应商协议价；采购周期和起订量
     settlement/        对账结算：采购和委外对账、受托厂扣款、发票、审批、付款登记；客户应收对账和回款；应付应收账龄
     supplierreturn/    退货给供应商、不合格成品退回受托厂：质量签批后扣库存，影响对账
     dealer/            经销商门户订货、品牌方审核、召回通知确认
@@ -446,6 +446,7 @@ scripts/               依赖漏洞扫描（dep-scan.py）、业务流程架构�
 | 凭回签单代供应商、受托厂确认对账 | ADMIN、PURCHASE（需签批，对方没有启用的门户账号时） |
 | 撤回对账单审批 | ADMIN、FINANCE（需签批，付款前） |
 | 供应商协议价 `/api/supplier-prices` | 查看 ADMIN、PURCHASE、FINANCE；维护 ADMIN、PURCHASE |
+| 采购周期和起订量 `/api/supply-terms` | 查看所有内部岗位；维护 ADMIN、PURCHASE，生产方的 PRODUCTION 也能维护 |
 | 客户协议价 `/api/customer-prices`、销售单价、缺单价和补单价（`/api/sales-orders/unpriced-lines`、`/api/sales-orders/customers/{id}/line-prices`） | 仅 ADMIN、SALES、FINANCE |
 | 客户应收 `/api/ar-statements` | 生成、查看 ADMIN、SALES、FINANCE；登记发票、审批（需签批，不能是制单人）、登记回款、作废 ADMIN、FINANCE |
 | 批次成本、盘点报废损益、库存 ABC | 仅 ADMIN、PURCHASE、FINANCE |
@@ -484,9 +485,9 @@ mvn test -Dgroups=mysql -Dscm.test.mysql=true   # 并发用例换到 MySQL 8 上
 - `TokenSecurityTest`：账号停用和角色调整立即生效；改密后旧令牌失效；管理员不能改自己的角色；伪造请求头绕不过扫码限流。
 - `QmsPlmMesReportTest` 还覆盖配方批量导入（按行报错、已有配方拒绝）和上线检查（缺配方、缺备案、没有质量安全负责人时提示）。
 - `DemandForecastTest`：移动平均、同比（增长率封顶）、季节指数（旺季、近期水平、最多看 3 年）。
-- `PasswordPolicyTest`、`ReplenishmentTest`、`SerialCodesTest`：密码复杂度、补货计算、防伪码生成与规范化规则。
+- `PasswordPolicyTest`、`ReplenishmentTest`、`OrderLotTest`、`SerialCodesTest`：密码复杂度、补货计算、起订量和倍数取整、防伪码生成与规范化规则。
 - 回归和边界：`TraceRecallDrillTest`（追溯和召回的标准答案）、`NumbersGroundTruthTest`（看板和补货的手算结果，关掉示例数据）、`InputBoundaryTest`、`AuditTrailTest`、`DeploymentSecretsCheckTest`。
-- 供应商协同和财务：`SrmControlGapsTest`、`SupplierPortalTest`、`SupplierNotifyTest`、`SourcingSettlementTest`、`SupplierReturnTest`、`SupplierPriceTest`、`OutsourcingSettlementTest`、`ArSettlementTest`、`CustomerPriceCreditAndPlanningTest`、`AgingAndDealerPortalTest`、`FinanceIntegrationTest`、`SupplierPerformanceTest`。其中 `SourcingSettlementTest.pricesAndAmountsDoNotLeakToOtherInternalRoles` 扫一遍所有不带路径参数的 GET 接口，确认只读、质量、生产、销售账号看不到采购价格和金额。
+- 供应商协同和财务：`SrmControlGapsTest`、`SupplierPortalTest`、`SupplierNotifyTest`、`SourcingSettlementTest`、`SupplierReturnTest`、`SupplierPriceTest`、`SupplyTermTest`（采购周期和起订量）、`OutsourcingSettlementTest`、`ArSettlementTest`、`CustomerPriceCreditAndPlanningTest`、`AgingAndDealerPortalTest`、`FinanceIntegrationTest`、`SupplierPerformanceTest`。其中 `SourcingSettlementTest.pricesAndAmountsDoNotLeakToOtherInternalRoles` 扫一遍所有不带路径参数的 GET 接口，确认只读、质量、生产、销售账号看不到采购价格和金额。
 - 研发和质量体系：`ComplianceRegulatoryTest`、`ComplianceReleaseGateTest`、`StabilityStudyFlowTest`、`QualitySpecInspectionTest`、`NpdFlowTest`、`DocChangeControlTest`、`ChangeFormulaLinkTest`、`ChangeArtworkLinkTest`、`ArtworkFlowTest`、`GmpSelfCheckTest`、`PlmInsightsTest`；纯规则 `CasNumberTest`、`SpecLimitTest`、`SettlementRuleTest`、`SupplierScoreTest`、`GmpJudgementTest`。
 - 委托生产和 GMP 自查：`OemOrderIntegrityTest`（几个代采批号都能追溯、寄存仓损耗、整批报废、和申报不一致、加工费改价签批、准时率、冻结成品判不合格）、`OemCompletionRulesTest`、`OemMaterialTest`（来料签收和差异、余料留给下一张单、对账、退回和销毁、停止委托后的清点）、`ConsignmentRuleTest`、`OemOrderChangeTest`（委托单审批、变更留版本、受托厂接单和异议、分批完工、结束）、`OemOrderRuleTest`、`OemDeliveryTest`、`DeliveryRuleTest`（承诺交期和延期原因、受托厂邮件、受托厂评分）、`OemNonconformingTest`（不合格成品返工、退回受托厂、扣款、加工费协议价）、`StagedOutsourcingTest`、`BulkRuleTest`（分段委托、半成品使用期限）、`OemContractTest`、`ContractCoverageTest`（合同依据）、`LicenseScopeTest`（眼部、儿童护肤类许可标注）、`OemSupervisionTest`、`SupervisionRuleTest`、`OemSupplySpecTest`、`SupplySpecRuleTest`（委托方提供物料的验收标准）、`OemQsoIntegrationTest`（含开关打开后的 `OemQsoStrictTest`）、`OemQsoRuleTest`（受托方质量安全负责人审核和线下登记）、`QsoAppointmentTest`、`GmpEvidenceTest`（自查各项的系统核对）。
 - 贮存、运输、留样和召回演练：`StorageMonitorTest`、`StorageConditionTest`、`TransportRecordTest`、`TransportRuleTest`、`RetainSiteTest`、`RetainSiteRuleTest`、`RetainObservationTest`、`RetainObservationRuleTest`、`RecallDrillTest`、`RecallDrillRuleTest`；销售记录和补单价：`SalesRecordTest`、`SoLinePriceFillTest`。

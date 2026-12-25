@@ -3,7 +3,7 @@
     <div class="page-head">
       <div>
         <h2>补货建议</h2>
-        <p>按近期出库算日均需求，用再订货点法给出成品建议生产 / 委托量；勾选后可按 BOM 展开算品牌供料的净采购量（扣在库、待检、在途和已计划未发料的占用）。生成的生产单、采购单都是草稿，走原有的全部校验。</p>
+        <p>按近期出库算日均需求，用再订货点法给出成品建议生产 / 委托量；勾选后可按 BOM 展开算品牌供料的净采购量（扣在库、待检、在途和已计划未发料的占用）。登记了<router-link to="/purchase?tab=terms" class="link">周期和起订量</router-link>的按登记的算。生成的生产单、采购单都是草稿，走原有的全部校验。</p>
       </div>
       <div class="toolbar">
         <ExportButton v-if="tab === 'kitting'" report="planning-kitting" label="导出齐套预检" />
@@ -30,7 +30,7 @@
       <div class="kpi-card">
         <div class="kpi-label">建议补产总量</div>
         <div class="kpi-val mono">{{ fmtQty(planSummary.totalSuggested) }}</div>
-        <div class="kpi-sub">按 100 件取整汇总</div>
+        <div class="kpi-sub">按起订量和倍数取整后汇总</div>
       </div>
     </div>
 
@@ -91,13 +91,13 @@
     <el-card shadow="never" body-style="padding:14px 18px">
       <div class="params">
         <label>观察近 <el-input-number v-model="p.windowDays" :min="7" :max="365" :controls="false" size="small" /> 天出库</label>
-        <label>交付周期 <el-input-number v-model="p.leadDays" :min="0" :max="180" :controls="false" size="small" /> 天</label>
+        <label>没登记周期的按 <el-input-number v-model="p.leadDays" :min="0" :max="180" :controls="false" size="small" /> 天</label>
         <label>安全库存 <el-input-number v-model="p.safetyDays" :min="0" :max="180" :controls="false" size="small" /> 天</label>
         <label>每次补够 <el-input-number v-model="p.coverDays" :min="0" :max="365" :controls="false" size="small" /> 天</label>
         <label><el-switch id="pl-forecast" v-model="p.useForecast" @change="load" /> 按未来 3 个月预测算日均</label>
         <el-button :loading="loader.loading.value" @click="load">重新计算</el-button>
       </div>
-      <p class="muted small formula">再订货点 = 日均 × 交付周期 + 日均 × 安全天数；预计可用（可售 + 待放行 + 在制）低于再订货点时，补到“再订货点 + 日均 × 补够天数”，按 100 件取整。</p>
+      <p class="muted small formula">再订货点 = 日均 × 交付周期 + 日均 × 安全天数；预计可用（可售 + 待放行 + 在制）低于再订货点时，补到“再订货点 + 日均 × 补够天数”，不足起订量的补到起订量，再按订货倍数取整（没登记倍数的按 100 件）。交付周期 = 生产方登记的周期，加上备料周期：现有和在途的品牌供料不够补一次时，不够的那几种里最长的采购周期。</p>
     </el-card>
 
     <el-card shadow="never" body-style="padding:0 0 8px">
@@ -130,7 +130,9 @@
         </el-table-column>
         <el-table-column label="待放行 / 在制" width="120" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.pendingRelease) }} / {{ fmtQty(row.wip) }}</span></template></el-table-column>
         <el-table-column label="可售天数" width="90" align="right"><template #default="{ row }"><span class="mono">{{ row.daysOfSupply ?? '—' }}</span></template></el-table-column>
-        <el-table-column label="再订货点" width="95" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.reorderPoint) }}</span></template></el-table-column>
+        <el-table-column label="再订货点 / 交付周期" width="150" align="right">
+          <template #default="{ row }"><span class="mono">{{ fmtQty(row.reorderPoint) }}</span><div class="muted small">{{ row.leadDays }} 天，{{ row.factoryLeadDays == null ? '没登记' : row.materialLeadDays ? `生产 ${row.factoryLeadDays} + 备料 ${row.materialLeadDays}` : '按登记' }}</div></template>
+        </el-table-column>
         <el-table-column label="判断" width="110">
           <template #default="{ row }">
             <el-tag v-if="row.belowReorderPoint" type="danger" size="small" disable-transitions><el-icon class="ti"><WarningFilled /></el-icon>需补货</el-tag>
@@ -141,8 +143,12 @@
         <el-table-column label="单位成本 / 指导价" width="130" align="right">
           <template #default="{ row }"><span class="mono">{{ fmtMoney(row.unitCost) }}</span><div v-if="row.listPrice" class="muted small mono">{{ fmtMoney(row.listPrice) }}</div></template>
         </el-table-column>
-        <el-table-column label="计划数量" width="130">
-          <template #default="{ row }"><el-input-number aria-label="建议生产数量" v-model="qty[row.itemId]" :min="0" :step="100" :precision="0" :controls="false" size="small" style="width:100%" /></template>
+        <el-table-column label="计划数量" width="150">
+          <template #default="{ row }">
+            <el-input-number aria-label="建议生产数量" v-model="qty[row.itemId]" :min="0" :step="100" :precision="0" :controls="false" size="small" style="width:100%" />
+            <div v-if="fgNote(row)" class="small warn">{{ fgNote(row) }}</div>
+            <div v-else-if="raised(row)" class="muted small">要补 {{ fmtQty(Math.ceil(row.need)) }}，按起订量和倍数取整，够卖 {{ row.coverAfterDays }} 天</div>
+          </template>
         </el-table-column>
         <el-table-column label="生产方" width="170">
           <template #default="{ row }">
@@ -178,12 +184,19 @@
             <span v-else class="mono">{{ fmtMoney(row.unitCost) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="采购数量" width="130">
-          <template #default="{ row }"><el-input-number aria-label="建议采购数量" v-model="buy[row.itemId]" :min="0" :precision="row.itemType === 'PK' ? 0 : 4" :controls="false" size="small" style="width:100%" /> <span class="muted small">{{ row.unit }}</span></template>
+        <el-table-column label="净需求" width="105" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.need) }}</span></template></el-table-column>
+        <el-table-column label="采购数量" width="150">
+          <template #default="{ row }">
+            <el-input-number aria-label="建议采购数量" v-model="buy[row.itemId]" :min="0" :precision="row.itemType === 'PK' ? 0 : 4" :controls="false" size="small" style="width:100%" /> <span class="muted small">{{ row.unit }}</span>
+            <div v-if="buyNote(row)" class="small warn">{{ buyNote(row) }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="最快到货" width="115">
+          <template #default="{ row }"><template v-if="arrivalOf(buyTerm(row))"><span class="mono">{{ arrivalOf(buyTerm(row)) }}</span><div class="muted small">周期 {{ buyTerm(row).leadDays }} 天</div></template><span v-else class="muted small">没登记周期</span></template>
         </el-table-column>
         <el-table-column label="供应商" width="190">
           <template #default="{ row }">
-            <el-select aria-label="供应商" v-model="supplier[row.itemId]" size="small" placeholder="选择供应商">
+            <el-select aria-label="供应商" v-model="supplier[row.itemId]" size="small" placeholder="选择供应商" @change="resize(row)">
               <el-option v-for="s in rd.suppliers.value" :key="s.id" :value="s.id" :label="s.name" :disabled="!s.usable" />
             </el-select>
             <div v-if="sources.note(supplier[row.itemId], row.itemId)" class="small warn">{{ sources.of(supplier[row.itemId], row.itemId).stateLabel }}{{ sources.of(supplier[row.itemId], row.itemId).blocked ? '，不能下单' : '' }}</div>
@@ -208,6 +221,7 @@ import { daysFromToday, fmtMoney, fmtQty } from '../utils/format'
 import { useLoader } from '../utils/loader'
 import { useRefData } from '../utils/refdata'
 import { useSourceCheck } from '../utils/sources'
+import { arrivalOf, lotNote, roundOrder, useSupplyTerms } from '../utils/supplyTerms'
 
 const auth = useAuth()
 const router = useRouter()
@@ -246,12 +260,24 @@ const loader = useLoader(async (fresh = false) => {
     qty[r.itemId] = Number(r.suggested)
     factory[r.itemId] = factory[r.itemId] ?? r.factoryId
   }
+  fgTerms.load(rows.value.map((r) => r.itemId))
   // 默认勾上需要补货的
   await nextTick()
   rows.value.filter((r) => r.belowReorderPoint).forEach((r) => fgTable.value?.toggleRowSelection(r, true))
 })
 // 用户主动点“重新计算”、切换开关时要最新结果；打开页面可以用服务端的短时缓存
 const load = () => loader.run(true)
+
+// 换了生产方的，按那一家登记的核对；后端按默认的生产方给建议
+const fgTerms = useSupplyTerms()
+const fgTerm = (row) => fgTerms.of(factory[row.itemId], row.itemId)
+const fgNote = (row) => lotNote(qty[row.itemId], fgTerm(row), row.unit)
+const raised = (row) => (row.minOrderQty != null || row.orderMultiple != null) && Number(row.suggested) > Number(row.need) && qty[row.itemId] === Number(row.suggested) && factory[row.itemId] === row.factoryId
+// 生成的单子计划哪天完工：换了生产方的用那一家的周期，备料周期不变
+const planDays = (row) => {
+  const lead = fgTerm(row)?.leadDays
+  return lead == null ? p.leadDays : lead + (row.materialLeadDays || 0)
+}
 
 const planLines = () => chosen.value.filter((r) => qty[r.itemId] > 0).map((r) => ({ fgItemId: r.itemId, qty: qty[r.itemId], factoryId: factory[r.itemId] }))
 
@@ -272,6 +298,12 @@ const supplierGroups = computed(() => [...new Set(toBuy.value.map((r) => supplie
 const sources = useSourceCheck()
 watch(() => (m.rows || []).map((r) => supplier[r.itemId]).join(), () => sources.check((m.rows || []).map((r) => supplier[r.itemId]), (m.rows || []).map((r) => r.itemId)))
 
+// 换了供应商，按那一家的起订量和倍数重新取整
+const buyTerms = useSupplyTerms()
+const buyTerm = (row) => buyTerms.of(supplier[row.itemId], row.itemId)
+const buyNote = (row) => lotNote(buy[row.itemId], buyTerm(row), row.unit)
+const resize = (row) => { buy[row.itemId] = roundOrder(row.need, buyTerm(row), row.itemType === 'PK' ? 1 : 0) }
+
 async function calcMaterials() {
   const lines = planLines()
   if (!lines.length) return ElMessage.warning('所选成品的计划数量都是 0')
@@ -282,6 +314,7 @@ async function calcMaterials() {
       buy[r.itemId] = Number(r.suggested)
       supplier[r.itemId] = r.supplierUsable ? r.supplierId : null
     }
+    await buyTerms.load(m.rows.map((r) => r.itemId))
   } finally {
     m.loading = false
   }
@@ -293,13 +326,14 @@ const creatingPo = ref(false)
 
 async function createMos() {
   const lines = planLines()
+  const days = Object.fromEntries(chosen.value.map((r) => [r.itemId, planDays(r)]))
   if (lines.some((l) => !l.factoryId)) return ElMessage.warning('请为每个勾选的成品选择生产方')
   if (!lines.length) return ElMessage.warning('所选成品的计划数量都是 0')
   creatingMo.value = true
   try {
     const nos = []
     for (const l of lines) {
-      const mo = await http.post('/mfg-orders', { factoryId: l.factoryId, fgItemId: l.fgItemId, plannedQty: l.qty, plannedDate: daysFromToday(p.leadDays) })
+      const mo = await http.post('/mfg-orders', { factoryId: l.factoryId, fgItemId: l.fgItemId, plannedQty: l.qty, plannedDate: daysFromToday(days[l.fgItemId]) })
       nos.push(mo.moNo)
     }
     ElMessage.success(`已生成 ${nos.join('、')}，到“生产与委托”里发料`)
@@ -335,6 +369,7 @@ onMounted(() => Promise.all([loader.run(false), loadKitting(), rd.load()]))
 </script>
 
 <style scoped>
+.link { color: var(--el-color-primary); }
 .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
 .kpi-card { background: var(--el-bg-color); border: 1px solid var(--el-border-color-light); border-radius: 8px; padding: 12px 14px; }
 .kpi-card.danger { border-color: var(--el-color-danger-light-5); background: var(--el-color-danger-light-9); }

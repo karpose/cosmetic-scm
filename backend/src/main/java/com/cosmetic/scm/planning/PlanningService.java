@@ -32,6 +32,7 @@ import com.cosmetic.scm.domain.PoStatus;
 import com.cosmetic.scm.domain.SupplyMode;
 import com.cosmetic.scm.domain.WarehouseKind;
 import com.cosmetic.scm.domain.rules.DemandForecast;
+import com.cosmetic.scm.domain.rules.OrderLot;
 import com.cosmetic.scm.domain.rules.Replenishment;
 import com.cosmetic.scm.domain.rules.ShelfLife;
 import com.cosmetic.scm.inventory.Batch;
@@ -61,6 +62,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 补货建议与需求预测（只读计算，不写库）。
+ * 登记了周期的（{@link com.cosmetic.scm.sourcing.SupplyTerms}），成品的交付周期 = 生产方的周期 + 备料周期，没登记的用页面上填的天数。
+ * 备料周期：按补一次的量，现有和在途的品牌供料不够的那几种里最长的采购周期。
  * 成品：按近 N 天出库算日均需求，用再订货点法给出建议生产 / 委托量（{@link Replenishment}）。
  * 物料：把计划生产量按 BOM 展开成品牌供料需求，加上已计划未发料的生产单需求，
  * 扣掉在库已放行、待检和未到货采购，得出净采购量，并带出上次采购的供应商。
@@ -89,6 +92,7 @@ public class PlanningService {
     private final MasterLookup lookup;
     private final com.cosmetic.scm.approvedlist.ApprovedSources approvedSources;
     private final com.cosmetic.scm.production.ConsignmentStock consignment;
+    private final com.cosmetic.scm.sourcing.SupplyTerms supplyTerms;
     private final TimeProvider time;
 
     /** useForecast：按未来 3 个月的预测算日均，而不是观察期的历史平均。 */
@@ -103,12 +107,18 @@ public class PlanningService {
     public record MonthQty(String month, BigDecimal qty) {
     }
 
+    /**
+     * leadDays：算再订货点用的天数；登记了生产方周期的是 factoryLeadDays + materialLeadDays，否则是页面上填的。
+     * need：按起订量和倍数取整之前要补的数量。coverAfterDays：按建议量补完以后够卖多少天。
+     */
     public record FgRow(Long itemId, String code, String name, String unit, BigDecimal shipped, List<MonthQty> monthly,
                         BigDecimal dailyDemand, BigDecimal available, BigDecimal nearExpiry, BigDecimal pendingRelease,
                         BigDecimal wip, BigDecimal projected, BigDecimal safetyStock, BigDecimal reorderPoint,
                         Integer daysOfSupply, boolean belowReorderPoint, BigDecimal suggested, Long factoryId,
                         String factoryName, BigDecimal unitCost, BigDecimal listPrice, List<MonthQty> forecast,
-                        String forecastMethod, BigDecimal forecastDaily) {
+                        String forecastMethod, BigDecimal forecastDaily,
+                        int leadDays, Integer factoryLeadDays, Integer materialLeadDays, BigDecimal need,
+                        BigDecimal minOrderQty, BigDecimal orderMultiple, Integer coverAfterDays) {
     }
 
     public record PlanLine(@NotNull Long fgItemId, @NotNull @Positive BigDecimal qty, Long factoryId) {
@@ -121,7 +131,8 @@ public class PlanningService {
                               BigDecimal openOrders, BigDecimal onHand, BigDecimal quarantine, BigDecimal onOrder,
                               BigDecimal suggested, Long supplierId, String supplierName, boolean supplierUsable,
                               List<String> usedBy, BigDecimal unitCost,
-                              BigDecimal contractPrice, BigDecimal contractTaxRate, String sourceNote) {
+                              BigDecimal contractPrice, BigDecimal contractTaxRate, String sourceNote,
+                              BigDecimal need, Integer leadDays, BigDecimal minOrderQty, BigDecimal orderMultiple) {
     }
 
     public record KittingShortage(Long itemId, String itemCode, String itemName, String unit,
@@ -216,19 +227,38 @@ public class PlanningService {
         Map<Long, Partner> pm = lookup.partnerMap();
         Map<Long, BigDecimal> cost = master.unitCosts();
 
+        List<Item> goods = lookup.itemMap().values().stream().filter(i -> i.getItemType() == ItemType.FG && i.isActive())
+                .sorted((a, b) -> a.getCode().compareTo(b.getCode())).toList();
+        var terms = supplyTerms.ofItems(goods.stream().map(Item::getId).toList());
+        // 没做过的成品，只有一家登记了周期或起订量的，就用那一家
+        for (Item fg : goods) {
+            List<com.cosmetic.scm.sourcing.SupplyTerm> of = terms.ofItem(fg.getId());
+            if (of.size() == 1) {
+                lastFactory.putIfAbsent(fg.getId(), of.get(0).getPartnerId());
+            }
+        }
+        MaterialLead materialLead = supplyTerms.anyLead() ? new MaterialLead(goods, pm) : null;
+
         List<FgRow> out = new ArrayList<>();
-        for (Item fg : lookup.itemMap().values().stream()
-                .filter(i -> i.getItemType() == ItemType.FG && i.isActive())
-                .sorted((a, b) -> a.getCode().compareTo(b.getCode())).toList()) {
+        for (Item fg : goods) {
             Long id = fg.getId();
             BigDecimal inPipe = pending.getOrDefault(id, BigDecimal.ZERO).add(wip.getOrDefault(id, BigDecimal.ZERO));
             DemandForecast.Result fc = DemandForecast.forecast(history(monthly.getOrDefault(id, Map.of()), thisMonth), FORECAST_MONTHS);
             BigDecimal fcDaily = fc.next().stream().reduce(BigDecimal.ZERO, BigDecimal::add)
                     .divide(BigDecimal.valueOf(daysIn(thisMonth, FORECAST_MONTHS)), 4, RoundingMode.HALF_UP);
+            Partner f = pm.get(lastFactory.get(id));
+            var term = f == null ? null : terms.of(f.getId(), id);
+            OrderLot lot = (term == null ? OrderLot.ANY : term.lot()).orMultiple(FG_LOT);
             // 没有历史时没有预测可用，仍按观察期（结果就是不建议补货）
-            Replenishment.Result r = params.useForecast() && fc.method() != DemandForecast.Method.NONE
-                    ? Replenishment.calcFromDaily(fcDaily, available.getOrDefault(id, BigDecimal.ZERO), inPipe, p, FG_LOT)
-                    : Replenishment.calc(shipped.getOrDefault(id, BigDecimal.ZERO).subtract(returned.getOrDefault(id, BigDecimal.ZERO)).max(BigDecimal.ZERO), available.getOrDefault(id, BigDecimal.ZERO), inPipe, p, FG_LOT);
+            BigDecimal net = shipped.getOrDefault(id, BigDecimal.ZERO).subtract(returned.getOrDefault(id, BigDecimal.ZERO)).max(BigDecimal.ZERO);
+            java.util.function.Function<Replenishment.Params, Replenishment.Result> calc = x -> params.useForecast() && fc.method() != DemandForecast.Method.NONE
+                    ? Replenishment.calcFromDaily(fcDaily, available.getOrDefault(id, BigDecimal.ZERO), inPipe, x, lot)
+                    : Replenishment.calc(net, available.getOrDefault(id, BigDecimal.ZERO), inPipe, x, lot);
+            Integer factoryLead = term == null ? null : term.getLeadDays();
+            Integer prepLead = factoryLead == null ? null
+                    : materialLead.of(fg, f, lot.roundUp(calc.apply(p).dailyDemand().multiply(BigDecimal.valueOf(Math.max(1, p.coverDays())))));
+            int leadDays = factoryLead == null ? p.leadDays() : factoryLead + (prepLead == null ? 0 : prepLead);
+            Replenishment.Result r = calc.apply(new Replenishment.Params(p.windowDays(), leadDays, p.safetyDays(), p.coverDays()));
             List<MonthQty> forecast = new ArrayList<>();
             for (int i = 0; i < fc.next().size(); i++) {
                 forecast.add(new MonthQty(thisMonth.plusMonths(i).toString(), fc.next().get(i)));
@@ -238,13 +268,16 @@ public class PlanningService {
                 YearMonth ym = thisMonth.minusMonths(i);
                 months.add(new MonthQty(ym.toString(), monthly.getOrDefault(id, Map.of()).getOrDefault(ym, BigDecimal.ZERO).max(BigDecimal.ZERO)));
             }
-            Partner f = pm.get(lastFactory.get(id));
+            Integer coverAfter = r.dailyDemand().signum() == 0 ? null
+                    : r.projected().add(r.suggested()).divide(r.dailyDemand(), 0, RoundingMode.DOWN).intValue();
             out.add(new FgRow(id, fg.getCode(), fg.getName(), fg.getUnit(), shipped.getOrDefault(id, BigDecimal.ZERO),
                     months, r.dailyDemand(), available.getOrDefault(id, BigDecimal.ZERO),
                     nearExpiry.getOrDefault(id, BigDecimal.ZERO), pending.getOrDefault(id, BigDecimal.ZERO),
                     wip.getOrDefault(id, BigDecimal.ZERO), r.projected(), r.safetyStock(), r.reorderPoint(),
                     r.daysOfSupply(), r.belowReorderPoint(), r.suggested(), f == null ? null : f.getId(),
-                    f == null ? null : f.getName(), cost.get(id), fg.getListPrice(), forecast, fc.method().getLabel(), fcDaily));
+                    f == null ? null : f.getName(), cost.get(id), fg.getListPrice(), forecast, fc.method().getLabel(), fcDaily,
+                    leadDays, factoryLead, prepLead, r.need(), term == null ? null : term.getMinOrderQty(),
+                    term == null ? null : term.getOrderMultiple(), coverAfter));
         }
         return out;
     }
@@ -294,6 +327,48 @@ public class PlanningService {
             }
         }
 
+        MaterialSupply supply = materialSupply(im);
+        boolean showPrice = com.cosmetic.scm.security.PriceAccess.allowed();
+        SupplierPicks picks = pickSuppliers(gross.keySet());
+        var terms = supplyTerms.ofItems(gross.keySet());
+
+        List<MaterialRow> out = new ArrayList<>();
+        for (Map.Entry<Long, BigDecimal> e : gross.entrySet()) {
+            Item m = im.get(e.getKey());
+            BigDecimal need = e.getValue().add(supply.openNeed().getOrDefault(m.getId(), BigDecimal.ZERO)).subtract(supply.have(m.getId())).max(BigDecimal.ZERO);
+            var cp = picks.contracts().get(m.getId());
+            Long sid = picks.supplierOf().get(m.getId());
+            var term = sid == null ? null : terms.of(sid, m.getId());
+            OrderLot lot = (term == null ? OrderLot.ANY : term.lot()).orMultiple(m.getItemType() == ItemType.PK ? BigDecimal.ONE : null);
+            Partner sup = sid == null ? null : pm.get(sid);
+            String sourceNote = sup == null ? null
+                    : picks.listed().text(picks.listed().order(sid, m.getId(), null), sup.getName(), m.getName(), sid, m.getId(), null);
+            out.add(new MaterialRow(m.getId(), m.getCode(), m.getName(), m.getUnit(), m.getItemType().name(), e.getValue(),
+                    supply.openNeed().getOrDefault(m.getId(), BigDecimal.ZERO), supply.onHand().getOrDefault(m.getId(), BigDecimal.ZERO),
+                    supply.quarantine().getOrDefault(m.getId(), BigDecimal.ZERO), supply.onOrder().getOrDefault(m.getId(), BigDecimal.ZERO),
+                    lot.roundUp(need), sup == null ? null : sup.getId(),
+                    sup == null ? null : sup.getName(), sup != null && picks.usable().getOrDefault(sup.getId(), false),
+                    usedBy.getOrDefault(m.getId(), List.of()), m.getStdCost(),
+                    showPrice && cp != null ? cp.getUnitPrice() : null,
+                    showPrice && cp != null ? cp.getTaxRate() : null, sourceNote,
+                    need, term == null ? null : term.getLeadDays(), term == null ? null : term.getMinOrderQty(), term == null ? null : term.getOrderMultiple()));
+        }
+        return out;
+    }
+
+    /** 品牌供料现有多少：已计划未发料的占用、自有仓已放行、待检和采购在途。 */
+    private record MaterialSupply(Map<Long, BigDecimal> openNeed, Map<Long, BigDecimal> onHand, Map<Long, BigDecimal> quarantine, Map<Long, BigDecimal> onOrder) {
+
+        BigDecimal have(Long itemId) {
+            return onHand.getOrDefault(itemId, BigDecimal.ZERO).add(quarantine.getOrDefault(itemId, BigDecimal.ZERO)).add(onOrder.getOrDefault(itemId, BigDecimal.ZERO));
+        }
+
+        BigDecimal free(Long itemId) {
+            return have(itemId).subtract(openNeed.getOrDefault(itemId, BigDecimal.ZERO));
+        }
+    }
+
+    private MaterialSupply materialSupply(Map<Long, Item> im) {
         // 已计划未发料的生产单还会占用品牌供料
         Map<Long, BigDecimal> openNeed = new HashMap<>();
         for (MfgOrder m : mfgOrders.findByStatusIn(List.of(MoStatus.PLANNED))) {
@@ -334,7 +409,15 @@ public class PlanningService {
         Map<Long, BigDecimal> onOrder = open.isEmpty() ? Map.of() : poLines.findByPoIdIn(ids(open)).stream()
                 .collect(Collectors.toMap(PoLine::getItemId, l -> l.getQty().subtract(l.getReceivedQty()).max(BigDecimal.ZERO),
                         BigDecimal::add));
+        return new MaterialSupply(openNeed, onHand, quarantine, onOrder);
+    }
 
+    /** 每种物料向谁买：有效协议价最低的 → 上次采购的 → 合格名录里的。 */
+    private record SupplierPicks(Map<Long, Long> supplierOf, Map<Long, com.cosmetic.scm.sourcing.SupplierPrice> contracts, Map<Long, Boolean> usable,
+                                 com.cosmetic.scm.approvedlist.ApprovedSources.Checker listed) {
+    }
+
+    private SupplierPicks pickSuppliers(Collection<Long> itemIds) {
         // 上次采购的供应商
         Map<Long, Long> lastSupplier = new HashMap<>();
         List<PurchaseOrder> recent = purchaseOrders.findTop300ByOrderByIdDesc();
@@ -349,11 +432,10 @@ public class PlanningService {
 
         // 联动当日有效协议价：优先推荐价格最低且资质可用的协议价供应商（仅价格权限角色可见协议单价）
         LocalDate today = time.today();
-        boolean showPrice = com.cosmetic.scm.security.PriceAccess.allowed();
         // 合格名录：不能下单的来源不推荐；名录里有这种物料的，只在名录内的供应商里选
         boolean requireListed = approvedSources.required();
-        var listed = approvedSources.ofItems(gross.keySet());
-        Map<Long, List<Long>> listedSuppliers = gross.keySet().stream().collect(Collectors.toMap(Function.identity(),
+        var listed = approvedSources.ofItems(itemIds);
+        Map<Long, List<Long>> listedSuppliers = itemIds.stream().collect(Collectors.toMap(Function.identity(),
                 id -> listed.suppliersOf(id).stream().filter(s -> usable.getOrDefault(s, false)).toList()));
         java.util.function.BiPredicate<Long, Long> pickable = (supplierId, itemId) -> {
             List<Long> in = listedSuppliers.getOrDefault(itemId, List.of());
@@ -368,33 +450,59 @@ public class PlanningService {
             bestContract.merge(sp.getItemId(), sp,
                     (a, b) -> b.getUnitPrice().compareTo(a.getUnitPrice()) < 0 ? b : a);
         }
-
-        List<MaterialRow> out = new ArrayList<>();
-        for (Map.Entry<Long, BigDecimal> e : gross.entrySet()) {
-            Item m = im.get(e.getKey());
-            BigDecimal need = e.getValue().add(openNeed.getOrDefault(m.getId(), BigDecimal.ZERO));
-            BigDecimal have = onHand.getOrDefault(m.getId(), BigDecimal.ZERO)
-                    .add(quarantine.getOrDefault(m.getId(), BigDecimal.ZERO))
-                    .add(onOrder.getOrDefault(m.getId(), BigDecimal.ZERO));
-            BigDecimal lot = m.getItemType() == ItemType.PK ? BigDecimal.ONE : null;
-            var cp = bestContract.get(m.getId());
-            Long last = lastSupplier.get(m.getId());
+        Map<Long, Long> supplierOf = new HashMap<>();
+        for (Long id : itemIds) {
+            var cp = bestContract.get(id);
+            Long last = lastSupplier.get(id);
             Long sid = cp != null ? cp.getSupplierId()
-                    : last != null && pickable.test(last, m.getId()) ? last
-                    : listedSuppliers.get(m.getId()).stream().findFirst().orElse(null);
-            Partner sup = sid == null ? null : pm.get(sid);
-            String sourceNote = sup == null ? null
-                    : listed.text(listed.order(sid, m.getId(), null), sup.getName(), m.getName(), sid, m.getId(), null);
-            out.add(new MaterialRow(m.getId(), m.getCode(), m.getName(), m.getUnit(), m.getItemType().name(), e.getValue(),
-                    openNeed.getOrDefault(m.getId(), BigDecimal.ZERO), onHand.getOrDefault(m.getId(), BigDecimal.ZERO),
-                    quarantine.getOrDefault(m.getId(), BigDecimal.ZERO), onOrder.getOrDefault(m.getId(), BigDecimal.ZERO),
-                    Replenishment.netRequirement(need, have, lot), sup == null ? null : sup.getId(),
-                    sup == null ? null : sup.getName(), sup != null && usable.getOrDefault(sup.getId(), false),
-                    usedBy.getOrDefault(m.getId(), List.of()), m.getStdCost(),
-                    showPrice && cp != null ? cp.getUnitPrice() : null,
-                    showPrice && cp != null ? cp.getTaxRate() : null, sourceNote));
+                    : last != null && pickable.test(last, id) ? last
+                    : listedSuppliers.get(id).stream().findFirst().orElse(null);
+            if (sid != null) {
+                supplierOf.put(id, sid);
+            }
         }
-        return out;
+        return new SupplierPicks(supplierOf, bestContract, usable, listed);
+    }
+
+    /** 成品的备料周期：按补一次的量，现有和在途不够的品牌供料里最长的采购周期。几个成品抢同一种料时不互相扣。 */
+    private final class MaterialLead {
+
+        private final Map<Long, List<BomLine>> boms;
+        private final MaterialSupply supply;
+        private final Map<Long, Integer> leads = new HashMap<>();
+
+        MaterialLead(List<Item> goods, Map<Long, Partner> pm) {
+            boms = goods.stream().collect(Collectors.toMap(Item::getId, g -> master.bomLines(g.getId())));
+            supply = materialSupply(lookup.itemMap());
+            List<Long> materials = boms.values().stream().flatMap(List::stream).map(BomLine::getItemId).distinct().toList();
+            SupplierPicks picks = pickSuppliers(materials);
+            var terms = supplyTerms.ofItems(materials);
+            picks.supplierOf().forEach((item, supplier) -> {
+                Integer lead = terms.lead(supplier, item);
+                if (lead != null) {
+                    leads.put(item, lead);
+                }
+            });
+        }
+
+        /** 都够或没登记时为 null。 */
+        Integer of(Item fg, Partner factory, BigDecimal qty) {
+            boolean own = factory.getKind() == PartnerKind.OWN_FACTORY;
+            return boms.get(fg.getId()).stream().filter(b -> own || b.getSupplyMode() == SupplyMode.BRAND)
+                    .filter(b -> leads.containsKey(b.getItemId()) && supply.free(b.getItemId()).compareTo(b.getQtyPer().multiply(qty)) < 0)
+                    .map(b -> leads.get(b.getItemId())).max(Integer::compare).orElse(null);
+        }
+    }
+
+    /** 现在下单最快哪天到货，赶不赶得上。没登记采购周期的不提示。 */
+    private static String arrivalHint(LocalDate today, Integer leadDays, LocalDate plannedDate, Integer factoryLead) {
+        if (leadDays == null) {
+            return "";
+        }
+        LocalDate arrival = today.plusDays(leadDays);
+        LocalDate needBy = plannedDate == null ? null : plannedDate.minusDays(factoryLead == null ? 0 : factoryLead);
+        return "，采购周期 " + leadDays + " 天，现在下单最快 " + arrival + " 到货"
+                + (needBy != null && arrival.isAfter(needBy) ? "，赶不上计划日期 " + plannedDate + (factoryLead == null ? "" : "（还要生产 " + factoryLead + " 天）") : "");
     }
 
     /** 待发料生产/委托单齐套预检：按计划日期先后模拟占用自有仓可用库存，缺口依次占用待检和在途，展示本行占用前的余量。 */
@@ -449,6 +557,16 @@ public class PlanningService {
         mfgOrders.findByStatusIn(List.of(MoStatus.PLANNED, MoStatus.ISSUED)).stream().filter(MfgOrder::bulk)
                 .forEach(m -> onOrderPool.merge(m.getFgItemId(), m.remainingQty(), BigDecimal::add));
 
+        // 要补采购的按登记的周期算最快哪天到货，和计划日期减去生产周期比
+        boolean leads = supplyTerms.anyLead();
+        var factoryTerms = supplyTerms.ofItems(leads ? planned.stream().map(MfgOrder::getFgItemId).distinct().toList() : List.of());
+        Map<Long, Integer> materialLeads = new HashMap<>();
+        if (leads) {
+            List<Long> materials = planned.stream().flatMap(m -> master.bomLines(m.getProductId()).stream()).map(BomLine::getItemId).distinct().toList();
+            var materialTerms = supplyTerms.ofItems(materials);
+            pickSuppliers(materials).supplierOf().forEach((item, supplier) -> materialLeads.put(item, materialTerms.lead(supplier, item)));
+        }
+
         List<KittingOrderRow> out = new ArrayList<>();
         for (MfgOrder mo : planned) {
             Item fg = im.get(mo.getFgItemId());
@@ -491,7 +609,8 @@ public class PlanningService {
                     } else if (qQty.add(oQty).compareTo(shortQty) >= 0) {
                         hint = bulk ? "配制中的料体可补足（跟进配制单）" : "在途采购可补足（跟进到货）";
                     } else {
-                        hint = bulk ? "料体不足，要再下配制单" : "库存与在途不足，需补采购";
+                        hint = bulk ? "料体不足，要再下配制单" : "库存与在途不足，需补采购"
+                                + arrivalHint(today, materialLeads.get(l.getItemId()), mo.getPlannedDate(), factoryTerms.lead(mo.getFactoryId(), mo.getFgItemId()));
                         needBulk |= bulk;
                         needPo |= !bulk;
                     }

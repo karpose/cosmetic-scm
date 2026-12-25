@@ -93,6 +93,7 @@ public class ProductionService {
 
     private final MfgOrderRepository orders;
     private final com.cosmetic.scm.sourcing.SupplierPriceRepository supplierPrices;
+    private final com.cosmetic.scm.sourcing.SupplyTerms supplyTerms;
     private final MfgIssueRepository issues;
     private final MasterService master;
     private final MasterLookup lookup;
@@ -596,6 +597,15 @@ public class ProductionService {
         Item fg = stage == MoStage.BULK ? bulk : chosen;
         String filingNote = requireOrderable(factory, fg, stage, "下生产单");
         ContractBasis basis = contractBasis(factory, fg, stage, "下委托单");
+        // 起订量、订货倍数和生产周期只提醒；没填计划日期的按登记的周期算
+        var terms = supplyTerms.of(factory.getId(), List.of(fg.getId()));
+        Integer lead = terms.lead(factory.getId(), fg.getId());
+        LocalDate plannedDate = req.plannedDate() != null ? req.plannedDate() : lead == null ? today : today.plusDays(lead);
+        List<String> reminders = new ArrayList<>(terms.problems(factory.getId(), fg.getId(), fg.getName(), req.plannedQty(), fg.getUnit()));
+        String early = com.cosmetic.scm.sourcing.SupplyTerms.tooEarly("计划日期", plannedDate, today, lead);
+        if (early != null) {
+            reminders.add(early);
+        }
         MfgOrder mo = new MfgOrder();
         mo.setMoNo(docNo.next("MO", today));
         mo.setMoType(factory.getKind() == PartnerKind.OWN_FACTORY ? MoType.OWN : MoType.OEM);
@@ -605,7 +615,7 @@ public class ProductionService {
         mo.setBulkItemId(bulk == null ? null : bulk.getId());
         mo.setProductId(product(fg).getId());
         mo.setPlannedQty(req.plannedQty());
-        mo.setPlannedDate(req.plannedDate() == null ? today : req.plannedDate());
+        mo.setPlannedDate(plannedDate);
         mo.setFormulaVersionId(master.effectiveVersionId(mo.getProductId()));
         mo.setStatus(MoStatus.PLANNED);
         mo.setCreatedBy(currentUser.usernameOrSystem());
@@ -629,7 +639,8 @@ public class ProductionService {
             audit.logMoney("带入加工费协议价", mo.getMoNo(), factory.getName() + " · " + fg.getName() + "，单位加工费 " + plain(fee.getUnitPrice()) + "（税率 " + plain(fee.getTaxRate()) + "%）");
         }
         audit.log(mo.getMoType() == MoType.OWN ? "新建自产工单" : "新建委托单", mo.getMoNo(),
-                fg.getName() + " × " + plain(req.plannedQty()) + (stage == MoStage.WHOLE ? "" : " " + fg.getUnit() + "（" + stage.getLabel() + "）") + "，" + factory.getName() + basis.note() + filingNote + (approve ? "，" + APPROVAL_REASON + "，待审批" : ""));
+                fg.getName() + " × " + plain(req.plannedQty()) + (stage == MoStage.WHOLE ? "" : " " + fg.getUnit() + "（" + stage.getLabel() + "）") + "，" + factory.getName() + basis.note() + filingNote + (approve ? "，" + APPROVAL_REASON + "，待审批" : "")
+                        + (reminders.isEmpty() ? "" : "。下单时提醒：" + String.join("；", reminders)));
         return toView(mo, lookup.itemMap(), lookup.partnerMap());
     }
 

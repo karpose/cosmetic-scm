@@ -231,6 +231,18 @@ const SPECS = {
       { header: '评价依据', key: 'basis', conv: text, example: '现场审核合格，样品检验合格' }
     ]
   },
+  supplyTerms: {
+    title: '采购周期和起订量', url: '/supply-terms/import', file: '采购周期导入模板.csv', codeKey: 'itemCode', required: ['partnerCode', 'itemCode'],
+    hint: '每行一个来源：供应商填原料、包材，生产方填成品、半成品。周期、起订量和订货倍数可以只填一部分；已经登记过的，留空的格保留原值，要清空请到页面上改。有一行不对就整份不导入。',
+    columns: [
+      { header: '单位编码', key: 'partnerCode', conv: text, example: 'SUP-EXAMPLE' },
+      { header: '物料编码', key: 'itemCode', conv: text, example: 'RM-EXAMPLE' },
+      { header: '周期（天）', key: 'leadDays', conv: int('周期'), example: '30' },
+      { header: '起订量', key: 'minOrderQty', conv: num('起订量'), example: '5000' },
+      { header: '订货倍数', key: 'orderMultiple', conv: num('订货倍数'), example: '500' },
+      { header: '备注', key: 'note', conv: text, example: '' }
+    ]
+  },
   regulated: {
     title: '法规目录', url: '/regulatory/import', file: '法规目录导入模板.csv', codeKey: 'inciName', required: ['catalog', 'inciName', 'source'], unit: '条法规目录',
     hint: '请按官方发布的版本填写，来源必填。全成或全不成；INCI 已存在的按修改处理。类别、上限和别名会影响校验，别名用分号分隔，不能和别的条目重复。施行日期填将来的，会另存一版：现行的照旧校验，到那天自动换成新的；已经施行的可以留空。下面的示例不是法规内容。',
