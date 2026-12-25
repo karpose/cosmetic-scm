@@ -8,6 +8,7 @@
       <div class="toolbar">
         <ExportButton v-if="tab === 'expedite'" report="purchase-expedite" label="导出催货清单" />
         <ExportButton v-else-if="tab === 'receipts'" report="receipt-checks" label="导出验收记录" />
+        <ExportButton v-else-if="tab === 'terms'" report="supply-terms" label="导出周期和起订量" />
         <ExportButton v-else report="purchases" />
         <el-button v-if="canSeePrice" @click="openPriceList">协议价</el-button>
         <el-button v-if="canCreate" type="primary" @click="openCreate">新建采购单</el-button>
@@ -76,9 +77,11 @@
       <el-tab-pane label="采购单列表" name="orders" />
       <el-tab-pane :label="`在途催货看板（${urgentExpediteCount} 项紧急）`" name="expedite" />
       <el-tab-pane label="来料验收" name="receipts" />
+      <el-tab-pane label="周期和起订量" name="terms" />
     </el-tabs>
 
     <ReceiptCheckPane v-if="tab === 'receipts'" ref="receiptPane" :narrow="narrow" />
+    <SupplyTermPane v-else-if="tab === 'terms'" :narrow="narrow" :rd="rd" />
     <el-card v-else-if="tab === 'expedite'" shadow="never" body-style="padding:0 0 8px">
       <template #header>
         <div class="filters">
@@ -203,6 +206,7 @@
         </el-form-item>
         <el-form-item label="期望到货日（选填，准时率按它算，直到供应商回复交期）">
           <el-date-picker id="po-expected" v-model="create.expectedDate" type="date" value-format="YYYY-MM-DD" style="width:100%" :disabled-date="(d) => d < startOfBusinessDay()" />
+          <p v-if="leadNote" class="small file-note" :class="leadNote.early ? 'warn' : 'muted'">{{ leadNote.text }}</p>
         </el-form-item>
         <el-form-item label="物料与数量">
           <div style="width:100%">
@@ -223,6 +227,7 @@
                 <datalist :id="`po-makers-${i}`"><option v-for="m in makersOf(l)" :key="m" :value="m" /></datalist>
                 <p v-if="noteOf(l)" class="small" :class="blockedOf(l) ? 'late' : 'warn'">{{ noteOf(l) }}{{ blockedOf(l) ? '，不能下单' : '' }}</p>
               </div>
+              <p v-if="lotNote(l.qty, termOf(l), rd.item(l.itemId)?.unit)" class="small warn term-note">{{ lotNote(l.qty, termOf(l), rd.item(l.itemId)?.unit) }}</p>
               <div v-if="l.contractPrice != null" class="small" style="grid-column:1 / -1">
                 <el-tag size="small" :type="l.unitPrice != null && Number(l.unitPrice) !== Number(l.contractPrice) ? 'warning' : 'success'" disable-transitions>
                   协议价 ¥{{ fmtQty(l.contractPrice) }}（税率 {{ fmtQty(l.contractTaxRate) }}%）{{ l.unitPrice != null && Number(l.unitPrice) !== Number(l.contractPrice) ? ' · 当前单价偏离协议价' : '' }}
@@ -403,10 +408,12 @@ import ListCapHint from '../components/ListCapHint.vue'
 import ListPager from '../components/ListPager.vue'
 import LoadError from '../components/LoadError.vue'
 import StatusTag from '../components/StatusTag.vue'
+import SupplyTermPane from '../components/SupplyTermPane.vue'
 import { useAuth } from '../stores/auth'
 import { useRefData } from '../utils/refdata'
+import { lotNote, useSupplyTerms } from '../utils/supplyTerms'
 import { textMatch, usePaged } from '../utils/table'
-import { fmtQty, fmtTime, startOfBusinessDay, today } from '../utils/format'
+import { daysFromToday, fmtQty, fmtTime, startOfBusinessDay, today } from '../utils/format'
 import { latestOnly } from '../utils/latest'
 import { checkItems, checkProblem, isBlank, newCheck } from '../utils/receiptCheck'
 import { makerKey, useSourceCheck } from '../utils/sources'
@@ -421,7 +428,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 const rd = useRefData()
 const tab = ref('orders')
 const receiptPane = ref(null)
-watch(() => route.query.tab, (v) => { if (['expedite', 'receipts'].includes(v)) tab.value = v }, { immediate: true })
+watch(() => route.query.tab, (v) => { if (['expedite', 'receipts', 'terms'].includes(v)) tab.value = v }, { immediate: true })
 const orders = ref([])
 const expedite = ref([])
 const expRisk = ref('')
@@ -500,7 +507,20 @@ const newPurchaseLine = () => ({ itemId: null, qty: null, unitPrice: undefined, 
 // 合格名录：选了供应商和物料就核对，提示名录内的生产企业
 const ordering = useSourceCheck()
 watch(() => [create.supplierId, ...create.lines.map((l) => l.itemId)].join(), () => {
-  if (create.visible) ordering.check([create.supplierId], create.lines.map((l) => l.itemId))
+  if (!create.visible) return
+  ordering.check([create.supplierId], create.lines.map((l) => l.itemId))
+  terms.load(create.lines.map((l) => l.itemId))
+})
+// 采购周期、起订量和订货倍数，只提醒；期望到货日留空时后端按最长的周期填
+const terms = useSupplyTerms()
+const termOf = (l) => terms.of(create.supplierId, l.itemId)
+const leadNote = computed(() => {
+  const leads = create.lines.map((l) => termOf(l)?.leadDays).filter((d) => d != null)
+  if (!leads.length) return null
+  const days = Math.max(...leads)
+  const earliest = daysFromToday(days)
+  const early = !!create.expectedDate && create.expectedDate < earliest
+  return { early, text: early ? `早于按采购周期 ${days} 天算的 ${earliest}，请和供应商确认能不能赶上` : `采购周期 ${days} 天，${create.expectedDate ? '来得及' : `留空时按 ${earliest} 算`}` }
 })
 const makersOf = (l) => ordering.makers(create.supplierId, l.itemId)
 const noteOf = (l) => ordering.note(create.supplierId, l.itemId, l.makerName)
@@ -796,6 +816,7 @@ async function deactivatePrice(row) {
 .price-row { grid-column: 1 / -1; display: grid; grid-template-columns: 2fr 1fr; gap: 8px; margin-bottom: 8px; }
 .maker-row { grid-column: 1 / -1; margin-bottom: 8px; }
 .maker-row p, .file-note { margin: 4px 0 0; }
+.term-note { grid-column: 1 / -1; margin: -4px 0 8px; }
 .file-note { width: 100%; line-height: 1.5; }
 .check-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin: 4px 0; }
 .check-head .el-button { margin-left: auto; }

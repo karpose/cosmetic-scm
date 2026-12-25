@@ -1029,11 +1029,12 @@ public class ReportService {
                 r.available(), r.nearExpiry(), r.pendingRelease(), r.wip(), r.projected(),
                 r.safetyStock(), r.reorderPoint(), r.daysOfSupply(),
                 r.belowReorderPoint() ? "是" : "否", r.suggested(), r.factoryName(),
-                showPrice ? r.unitCost() : null, showPrice ? r.listPrice() : null)));
+                showPrice ? r.unitCost() : null, showPrice ? r.listPrice() : null,
+                r.leadDays(), r.factoryLeadDays(), r.materialLeadDays(), r.minOrderQty(), r.orderMultiple(), r.need(), r.coverAfterDays())));
         return new Table("成品补货建议", List.of("成品编码", "成品名称", "单位", "近90天出库", "日均需求",
                 "可用库存", "其中临期", "待上市放行", "在制生产", "预计可用",
                 "安全库存", "再订货点", "可售天数", "低于再订货点", "建议补产", "建议生产方",
-                "单位成本(元)", "指导价(元)"), rows);
+                "单位成本(元)", "指导价(元)", "交付周期(天)", "其中生产(天)", "其中备料(天)", "起订量", "订货倍数", "取整前需补", "补后可售天数"), rows);
     }
 
     private Table planningKittingReport() {

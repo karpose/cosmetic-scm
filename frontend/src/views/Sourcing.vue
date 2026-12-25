@@ -234,7 +234,7 @@
         <el-form v-else label-position="top" @submit.prevent>
           <el-alert v-if="needReason" type="warning" :closable="false" show-icon title="有物料不足 3 家报价、没有选最低价，或有报价却不定标，要写明定标原因" />
           <el-form-item label="定标原因"><el-input id="aw-reason" v-model="aw.reason" type="textarea" :rows="2" maxlength="300" show-word-limit /></el-form-item>
-          <el-checkbox v-model="aw.saveToPriceList" style="margin-bottom:8px">同步将中标价沉淀为供应商协议价</el-checkbox>
+          <el-checkbox v-model="aw.saveToPriceList" style="margin-bottom:8px">同时把中标价存为协议价、交货天数存为采购周期</el-checkbox>
         <el-form-item label="签批密码"><el-input id="aw-password" v-model="aw.password" type="password" show-password autocomplete="current-password" /></el-form-item>
           <p v-if="aw.rfq.createdBy === auth.user?.username" class="late small">这张询价是您发起的，定标要由另一位有权限的同事签批。</p>
         </el-form>

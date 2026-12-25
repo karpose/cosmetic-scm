@@ -126,6 +126,7 @@ public class DemoDataLoader implements ApplicationRunner {
     private final com.cosmetic.scm.attachment.AttachmentService attachments;
     private final com.cosmetic.scm.plm.RawMaterialService rawMaterials;
     private final com.cosmetic.scm.approvedlist.ApprovedMaterialService approvedMaterials;
+    private final com.cosmetic.scm.sourcing.SupplyTermService supplyTerms;
     private final com.cosmetic.scm.keymaterial.KeyMaterialService keyMaterials;
     private final com.cosmetic.scm.keymaterial.RawSampleService rawSamples;
     private final QualityService quality;
@@ -711,6 +712,17 @@ public class DemoDataLoader implements ApplicationRunner {
                 new MesService.RoutingStepReq("灌装", "首件确认后连续灌装，每 30 分钟抽检装量", true, "装量", new BigDecimal("49"), new BigDecimal("52"), "g", true),
                 new MesService.RoutingStepReq("包装贴标", "核对批号和限用日期后贴标装盒", false, null, null, null, null)))));
         as("prod1", () -> production.create(new CreateMoReq(own.id(), cream.getId(), new BigDecimal("8000"), t.plusDays(7))));
+
+        // ---------- 采购周期和起订量：登记了三种料和禾川的精华液；其他来源最近做过、买过但没登记，列表里会列出来 ----------
+        term("purchase1", hc.id(), nia, 20, "5", "5", "整桶 5 kg（示例）");
+        term("purchase1", hc.id(), gly, 7, null, "25", null);
+        term("purchase1", mp.id(), btl, 25, "5000", "500", "整箱 500 个（示例）");
+        term("prod1", a3.id(), serum, 20, "3000", "1000", "含排产和灌装（示例）");
+    }
+
+    private void term(String user, Long partnerId, Item item, int leadDays, String min, String multiple, String note) {
+        as(user, () -> supplyTerms.save(partnerId, item.getId(), new com.cosmetic.scm.sourcing.SupplyTermService.TermReq(leadDays,
+                min == null ? null : new BigDecimal(min), multiple == null ? null : new BigDecimal(multiple), note)));
     }
 
     // ---------- 小工具 ----------

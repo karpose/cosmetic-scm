@@ -228,6 +228,7 @@
           <el-form-item :label="create.stage === 'BULK' ? `配制多少料体${createBulk ? `（${createBulk.unit}）` : ''}` : '计划数量'"><el-input-number id="mo-qty" v-model="create.plannedQty" :min="create.stage === 'BULK' ? 0.0001 : 1" :precision="create.stage === 'BULK' ? undefined : 0" :controls="false" style="width:100%" /></el-form-item>
           <el-form-item label="计划日期"><el-date-picker id="mo-date" v-model="create.plannedDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
         </div>
+        <p v-if="termNote" class="small" :class="termNote.warn ? 'late' : 'muted'" style="margin-top:0">{{ termNote.text }}</p>
         <p v-if="bulkHint" class="muted small" style="margin-top:0">{{ bulkHint }}</p>
         <ReadinessList v-if="ready" :view="ready" />
         <p v-if="readyFailed" class="muted small">投产准备没有查出来，保存时系统会再核对。</p>
@@ -534,6 +535,7 @@ import { extMaterials, extProblem, extRows, rescaleExt, sameExt } from '../utils
 import ListCapHint from '../components/ListCapHint.vue'
 import { useAuth } from '../stores/auth'
 import { useRefData } from '../utils/refdata'
+import { arrivalOf, lotNote, useSupplyTerms } from '../utils/supplyTerms'
 import { textMatch, usePaged } from '../utils/table'
 import { MO_STAGE, SHELF_FROM, fmtDate, fmtQty, fmtTime, today } from '../utils/format'
 import { latestOnly } from '../utils/latest'
@@ -603,7 +605,7 @@ const reworks = ref()
 const isReworked = (r) => detail.data?.mo.rework && r.itemId === detail.data.mo.fgItemId
 const feePane = ref()
 
-const create = reactive({ visible: false, saving: false, factoryId: null, fgItemId: null, stage: 'WHOLE', plannedQty: null, plannedDate: today() })
+const create = reactive({ visible: false, saving: false, factoryId: null, fgItemId: null, stage: 'WHOLE', plannedQty: null, plannedDate: today(), autoDate: today() })
 const detail = reactive({ visible: false, saving: false, mode: 'view', data: null, trail: null, ready: null, loadedAt: 0 })
 const sup = reactive({ visible: false, saving: false, moId: null, moNo: '', items: [], itemId: null, qty: null, reason: '' })
 const ret = reactive({ visible: false, saving: false, moId: null, moNo: '', picks: [], pickKey: '', batchId: null, warehouseId: null, maxQty: null, qty: null, reason: '', oemWarehouseName: '', keep: false })
@@ -630,6 +632,22 @@ const bulkHint = computed(() => {
 })
 const factory = computed(() => rd.s.partners.find((p) => p.id === create.factoryId))
 const factoryMarks = computed(() => [factory.value?.licenseEyeCare && '眼部护肤类', factory.value?.licenseChildCare && '儿童护肤类'].filter(Boolean).join('、'))
+// 生产方登记的周期和起订量，只提醒。没动过计划日期时跟着周期走
+const terms = useSupplyTerms()
+const madeItem = computed(() => (create.stage === 'BULK' ? createBulk.value : createFg.value))
+const term = computed(() => terms.of(create.factoryId, madeItem.value?.id))
+watch(() => create.visible && madeItem.value?.id, (id) => { if (id) terms.load([id]) })
+watch(() => arrivalOf(term.value), (d) => {
+  if (create.visible && create.plannedDate === create.autoDate) create.plannedDate = create.autoDate = d || today()
+})
+const termNote = computed(() => {
+  if (!term.value) return null
+  const lot = lotNote(create.plannedQty, term.value, madeItem.value?.unit)
+  const earliest = arrivalOf(term.value)
+  const early = earliest && create.plannedDate && create.plannedDate < earliest
+  const parts = [lot && `数量${lot}`, early ? `计划日期早于按生产周期 ${term.value.leadDays} 天算的 ${earliest}` : earliest && `生产周期 ${term.value.leadDays} 天，最快 ${earliest} 完工入库`].filter(Boolean)
+  return parts.length ? { warn: !!(lot || early), text: parts.join('；') } : null
+})
 // 投产准备：选了生产方和成品就把下单、发料、放行各步会核对的前提一次列出来，不能下单的不让保存
 const ready = ref(null)
 const readyLoading = ref(false)
@@ -726,7 +744,7 @@ async function load() {
 }
 
 function openCreate() {
-  Object.assign(create, { visible: true, factoryId: null, fgItemId: null, stage: 'WHOLE', plannedQty: null, plannedDate: today() })
+  Object.assign(create, { visible: true, factoryId: null, fgItemId: null, stage: 'WHOLE', plannedQty: null, plannedDate: today(), autoDate: today() })
 }
 
 async function submitCreate() {

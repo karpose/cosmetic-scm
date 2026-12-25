@@ -73,6 +73,7 @@ public class PurchaseService {
     private final com.cosmetic.scm.sourcing.SupplierPriceService supplierPrices;
     private final com.cosmetic.scm.approvedlist.ApprovedSources approvedSources;
     private final com.cosmetic.scm.supplierfile.SupplierFiles supplierFiles;
+    private final com.cosmetic.scm.sourcing.SupplyTerms supplyTerms;
     private final PoApprovals approvals;
     private final PoChangeRepository poChanges;
     private final PurchaseRuleRepository rules;
@@ -352,7 +353,19 @@ public class PurchaseService {
             }
         }
         var listed = approvedSources.ofSuppliers(List.of(supplier.getId()));
-        List<String> notListed = requireOrderable(supplier, req.lines(), listed);
+        List<String> reminders = new ArrayList<>(requireOrderable(supplier, req.lines(), listed));
+        // 起订量、订货倍数和采购周期只提醒；没填期望到货日的按最长的周期算
+        var terms = supplyTerms.of(supplier.getId(), seen);
+        Integer lead = seen.stream().map(id -> terms.lead(supplier.getId(), id)).filter(java.util.Objects::nonNull).max(Integer::compare).orElse(null);
+        req.lines().forEach(l -> {
+            Item item = lookup.item(l.itemId());
+            reminders.addAll(terms.problems(supplier.getId(), item.getId(), item.getName(), l.qty(), item.getUnit()));
+        });
+        LocalDate expected = req.expectedDate() != null || lead == null ? req.expectedDate() : today.plusDays(lead);
+        String early = com.cosmetic.scm.sourcing.SupplyTerms.tooEarly("期望到货日", expected, today, lead);
+        if (early != null) {
+            reminders.add(early);
+        }
 
         PurchaseOrder po = new PurchaseOrder();
         po.setPoNo(docNo.next("PO", today));
@@ -361,7 +374,7 @@ public class PurchaseService {
         po.setStatus(PoStatus.OPEN);
         po.setCreatedBy(currentUser.usernameOrSystem());
         po.setCreatedAt(time.now());
-        po.setExpectedDate(req.expectedDate());
+        po.setExpectedDate(expected);
         orders.save(po);
         int no = 1;
         List<String> deviations = new ArrayList<>();
@@ -384,7 +397,7 @@ public class PurchaseService {
         }
         audit.log("新建采购单", po.getPoNo(), supplier.getName() + "，" + req.lines().size() + " 行"
                 + (approval.isEmpty() ? "" : "，待审批：" + po.getApprovalReason())
-                + (notListed.isEmpty() ? "" : "。下单时提醒：" + String.join("；", notListed)));
+                + (reminders.isEmpty() ? "" : "。下单时提醒：" + String.join("；", reminders)));
         if (!deviations.isEmpty()) {
             audit.logMoney("采购单偏离协议价", po.getPoNo(), supplier.getName() + "：" + String.join("；", deviations));
         }
