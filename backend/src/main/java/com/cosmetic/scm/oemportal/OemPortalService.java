@@ -18,12 +18,14 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 
+import com.cosmetic.scm.domain.DelayCause;
 import com.cosmetic.scm.domain.FactoryReply;
 import com.cosmetic.scm.domain.PoChangeStatus;
 import com.cosmetic.scm.domain.rules.OemOrderRule.ReplyState;
 import com.cosmetic.scm.production.FactoryReplyService;
 import com.cosmetic.scm.production.MoChange;
 import com.cosmetic.scm.production.MoFactoryReply;
+import com.cosmetic.scm.production.PromiseDates;
 import com.cosmetic.scm.domain.rules.ExtLots;
 import com.cosmetic.scm.domain.rules.OemQsoRule;
 import com.cosmetic.scm.oemqso.OemQsoRepository;
@@ -71,7 +73,12 @@ public class OemPortalService {
     private final TimeProvider time;
     private final CurrentUser currentUser;
 
-    public record ProgressReq(@NotNull OemStage stage, LocalDate promiseDate, @Size(max = 300) String note) {
+    /** 承诺交期晚于计划，或者比上次承诺晚的，要选 delayCause 并写 note。 */
+    public record ProgressReq(@NotNull OemStage stage, LocalDate promiseDate, @Size(max = 300) String note, DelayCause delayCause) {
+
+        public ProgressReq(OemStage stage, LocalDate promiseDate, String note) {
+            this(stage, promiseDate, note, null);
+        }
     }
 
     public record MaterialReq(@NotNull Long itemId,
@@ -123,7 +130,7 @@ public class OemPortalService {
     }
 
     public record ProgressView(Long id, OemStage stage, String stageLabel, LocalDate promiseDate, String note,
-                               String createdBy, LocalDateTime createdAt) {
+                               String createdBy, LocalDateTime createdAt, String delayCauseLabel, boolean offline, String factoryPerson) {
     }
 
     public record MaterialView(Long itemId, String itemName, String unit, String extBatchNo, BigDecimal qty) {
@@ -144,7 +151,7 @@ public class OemPortalService {
     /** 门户看到的委托单：只有本厂需要的信息。 */
     public record OemOrderView(Long id, String moNo, String fgCode, String fgName, BigDecimal plannedQty,
                                LocalDate plannedDate, LocalDate issuedOn, MoStatus status, String statusLabel, String outBatchNo,
-                               OemStage stage, String stageLabel, LocalDate promiseDate,
+                               OemStage stage, String stageLabel, LocalDate promiseDate, LocalDate firstPromiseDate, boolean promisePassed,
                                List<RequirementView> requirements, List<ProgressView> progress,
                                List<ReportView> reports, List<RecallStopView> recallStops,
                                BigDecimal doneQty, int revisionNo, ReplyState replyState, String replyStateLabel,
@@ -160,7 +167,8 @@ public class OemPortalService {
                                    String handledNote, LocalDateTime handledAt) {
     }
 
-    public record OrderReplyReq(@NotNull(message = "请选择接单或提出异议") FactoryReply reply, @Size(max = 300) String note) {
+    public record OrderReplyReq(@NotNull(message = "请选择接单或提出异议") FactoryReply reply, @Size(max = 300) String note,
+                                LocalDate promiseDate, DelayCause delayCause) {
     }
 
     /** 召回停产通知（检查要点第 24 项）：这张单的成品正在召回、已停止生产，受托厂要确认收到。 */
@@ -189,18 +197,17 @@ public class OemPortalService {
                 .collect(Collectors.groupingBy(MoFactoryReply::getMoId));
         Map<Long, List<MoChange>> changeMap = ids.isEmpty() ? Map.of() : orderChanges.findByMoIdInAndStatusOrderById(ids, PoChangeStatus.APPLIED).stream()
                 .filter(c -> c.getRevisionNo() > 1).collect(Collectors.groupingBy(MoChange::getMoId));
+        LocalDate today = time.today();
         List<OemOrderView> out = new ArrayList<>();
         for (MfgOrder m : list) {
             ProductionService.MoDetail d = production.detail(m.getId());
             List<ProgressView> pv = pm.getOrDefault(m.getId(), List.of());
             ProgressView lastStage = pv.stream().filter(p -> p.stage() != OemStage.NOTE).reduce((a, b) -> b).orElse(null);
-            LocalDate promise = pv.stream().map(ProgressView::promiseDate).filter(java.util.Objects::nonNull)
-                    .reduce((a, b) -> b).orElse(null);
             List<MoFactoryReply> rs = replyMap.getOrDefault(m.getId(), List.of());
             out.add(new OemOrderView(m.getId(), m.getMoNo(), d.mo().fgCode(), d.mo().fgName(), m.getPlannedQty(),
                     m.getPlannedDate(), d.mo().issuedOn(), m.getStatus(), m.getStatus().getLabel(), d.mo().outBatchNo(),
                     lastStage == null ? null : lastStage.stage(), lastStage == null ? "待接单" : lastStage.stageLabel(),
-                    promise, d.requirements().stream().map(r -> r.forFactory(m.getStatus() == MoStatus.PLANNED)).toList(), pv, rm.getOrDefault(m.getId(), List.of()), sm.getOrDefault(m.getId(), List.of()),
+                    m.getPromisedDate(), m.getFirstPromisedDate(), m.getPromisedDate() != null && m.getPromisedDate().isBefore(today), d.requirements().stream().map(r -> r.forFactory(m.getStatus() == MoStatus.PLANNED)).toList(), pv, rm.getOrDefault(m.getId(), List.of()), sm.getOrDefault(m.getId(), List.of()),
                     m.getActualQty(), m.getRevisionNo(), d.mo().replyState(), d.mo().replyStateLabel(),
                     changeMap.getOrDefault(m.getId(), List.of()).stream().map(c -> new RevisionView(c.getRevisionNo(), c.text(),
                             c.getDecidedAt() == null ? c.getRequestedAt() : c.getDecidedAt())).toList(),
@@ -219,9 +226,6 @@ public class OemPortalService {
         if (req.stage() == OemStage.NOTE && (req.note() == null || req.note().isBlank())) {
             throw new BizException("请填写备注内容");
         }
-        if (req.promiseDate() != null && req.promiseDate().isBefore(time.today())) {
-            throw new BizException("承诺交期不能早于今天");
-        }
         // 发料前的核对（召回停产、停止委托、注册证、生产一致性）都在品牌方发料时做，没发料就开工等于绕过去
         if (mo.getStatus() == MoStatus.PLANNED && (req.stage() == OemStage.PRODUCING || req.stage() == OemStage.TESTING)) {
             throw new BizException("品牌方还没有发料，不能回传“" + req.stage().getLabel() + "”。可以先回传“已排产”和承诺交期");
@@ -231,23 +235,35 @@ public class OemPortalService {
                 throw new BizException("这个产品正在召回（" + r.getRecallNo() + "），品牌方已通知停止生产，不能回传“生产中”。恢复生产要等品牌方解除停产");
             });
         }
+        MoFactoryReply last = factoryReplies.findFirstByMoIdOrderByIdDesc(mo.getId()).orElse(null);
+        ReplyState state = MoFactoryReply.state(mo, last);
         OemProgress p = new OemProgress();
         p.setMoId(mo.getId());
         p.setStage(req.stage());
-        p.setPromiseDate(req.promiseDate());
         p.setNote(blankToNull(req.note()));
+        requireForward(mo, state, p);
+        String promise = PromiseDates.apply(mo, p, req.promiseDate(), req.delayCause(), time.today());
+        orders.save(mo);
         p.setCreatedBy(currentUser.usernameOrSystem());
         p.setCreatedAt(time.now());
         progress.save(p);
         // 回传“已接单”就是确认现在这一版；没改过的单子，直接回传排产、生产也说明已经接单
-        MoFactoryReply last = factoryReplies.findFirstByMoIdOrderByIdDesc(mo.getId()).orElse(null);
-        ReplyState state = MoFactoryReply.state(mo, last);
         if (state != ReplyState.CONFIRMED && (req.stage() == OemStage.CONFIRMED || (req.stage() != OemStage.NOTE && last == null && mo.getRevisionNo() == 1))) {
             factoryReplies.save(MoFactoryReply.of(mo, FactoryReply.CONFIRMED, p.getNote(), p.getCreatedBy(), p.getCreatedAt()));
         }
-        audit.log("受托厂回传进度", mo.getMoNo(), req.stage().getLabel()
-                + (req.promiseDate() == null ? "" : "，承诺交期 " + req.promiseDate()), p.getNote());
+        audit.log("受托厂回传进度", mo.getMoNo(), req.stage().getLabel() + promise, p.getNote());
         return single(mo);
+    }
+
+    /** 进度往回退要写说明。分批完工后做下一批的、品牌方改单后重新接单的不算往回退。 */
+    private void requireForward(MfgOrder mo, ReplyState state, OemProgress p) {
+        if (p.getStage() == OemStage.NOTE || p.getNote() != null || mo.partlyDone() || (p.getStage() == OemStage.CONFIRMED && state != ReplyState.CONFIRMED)) {
+            return;
+        }
+        progress.findByMoIdInOrderByIdAsc(List.of(mo.getId())).stream().map(OemProgress::getStage).filter(s -> s != OemStage.NOTE)
+                .reduce((a, b) -> b).filter(before -> before.compareTo(p.getStage()) > 0).ifPresent(before -> {
+                    throw new BizException("上次回传的是“" + before.getLabel() + "”，改回“" + p.getStage().getLabel() + "”请在说明里写清原因");
+                });
     }
 
     /** 对委托单现在这一版接单，或者提出异议。提了异议的，品牌方处理以前不会发料。 */
@@ -262,16 +278,22 @@ public class OemPortalService {
         }
         MoFactoryReply r = MoFactoryReply.of(mo, req.reply(), note, currentUser.usernameOrSystem(), time.now());
         factoryReplies.save(r);
-        if (req.reply() == FactoryReply.CONFIRMED && progress.findByMoIdInOrderByIdAsc(List.of(moId)).stream().noneMatch(p -> p.getStage() != OemStage.NOTE)) {
+        String promise = "";
+        if (req.reply() == FactoryReply.CONFIRMED) {
+            boolean first = progress.findByMoIdInOrderByIdAsc(List.of(moId)).stream().noneMatch(p -> p.getStage() != OemStage.NOTE);
             OemProgress p = new OemProgress();
             p.setMoId(moId);
-            p.setStage(OemStage.CONFIRMED);
+            p.setStage(first ? OemStage.CONFIRMED : OemStage.NOTE);
             p.setNote(note);
             p.setCreatedBy(r.getCreatedBy());
             p.setCreatedAt(r.getCreatedAt());
-            progress.save(p);
+            promise = PromiseDates.apply(mo, p, req.promiseDate(), req.delayCause(), time.today());
+            orders.save(mo);
+            if (first || !promise.isEmpty()) {
+                progress.save(p);
+            }
         }
-        audit.log(req.reply() == FactoryReply.CONFIRMED ? "受托厂确认委托单" : "受托厂提出异议", mo.getMoNo(), "第 " + mo.getRevisionNo() + " 版", note);
+        audit.log(req.reply() == FactoryReply.CONFIRMED ? "受托厂确认委托单" : "受托厂提出异议", mo.getMoNo(), "第 " + mo.getRevisionNo() + " 版" + promise, note);
         return single(mo);
     }
 
@@ -467,7 +489,8 @@ public class OemPortalService {
         }
         return progress.findByMoIdInOrderByIdAsc(moIds).stream().collect(Collectors.groupingBy(OemProgress::getMoId,
                 Collectors.mapping(p -> new ProgressView(p.getId(), p.getStage(), p.getStage().getLabel(), p.getPromiseDate(),
-                        p.getNote(), p.getCreatedBy(), p.getCreatedAt()), Collectors.toList())));
+                        p.getNote(), p.getCreatedBy(), p.getCreatedAt(), p.getDelayCause() == null ? null : p.getDelayCause().getLabel(),
+                        p.isOffline(), p.getFactoryPerson()), Collectors.toList())));
     }
 
     private Map<Long, List<ReportView>> reportsOf(List<Long> moIds, Long factoryId) {

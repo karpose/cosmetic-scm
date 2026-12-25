@@ -24,4 +24,6 @@ public interface OemReportRepository extends JpaRepository<OemReport, Long> {
     long countByStatus(OemReportStatus status);
 
     List<OemReport> findByStatus(OemReportStatus status);
+
+    List<OemReport> findByStatusAndReviewedAtGreaterThanEqualAndReviewedAtLessThan(OemReportStatus status, java.time.LocalDateTime from, java.time.LocalDateTime to);
 }

@@ -82,6 +82,8 @@ public interface MfgOrderRepository extends JpaRepository<MfgOrder, Long> {
 
     List<MfgOrder> findByMoTypeAndCompletedAtGreaterThanEqualAndCompletedAtLessThan(MoType moType, java.time.LocalDateTime from, java.time.LocalDateTime to);
 
+    List<MfgOrder> findByMoTypeAndScrappedAtGreaterThanEqualAndScrappedAtLessThan(MoType moType, java.time.LocalDateTime from, java.time.LocalDateTime to);
+
     List<MfgOrder> findByMoNoIn(Collection<String> moNos);
 
     /** 召回停产：这些成品还没完成的生产单。 */

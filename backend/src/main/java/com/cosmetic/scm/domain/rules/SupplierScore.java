@@ -29,32 +29,43 @@ public final class SupplierScore {
      * @return 没有任何数据时返回 null
      */
     public static Result of(long received, long rejected, long dueTotal, long onTime, AuditLevel audit) {
-        double points = 0;
-        double weight = 0;
-        if (received > 0) {
-            points += QUALITY_WEIGHT * clamp(1d - (double) rejected / received);
-            weight += QUALITY_WEIGHT;
-        }
-        if (dueTotal > 0) {
-            points += DELIVERY_WEIGHT * clamp((double) onTime / dueTotal);
-            weight += DELIVERY_WEIGHT;
-        }
-        if (audit != null) {
-            points += AUDIT_WEIGHT * switch (audit) {
-                case PASS -> 1d;
-                case CONDITIONAL -> 0.6d;
-                case FAIL -> 0d;
-            };
-            weight += AUDIT_WEIGHT;
-        }
-        if (weight == 0) {
-            return null;
-        }
-        int score = (int) Math.round(points * 100 / weight);
-        return new Result(score, score >= 90 ? "A" : score >= 75 ? "B" : score >= 60 ? "C" : "D");
+        Points p = new Points();
+        p.add(QUALITY_WEIGHT, received - rejected, received);
+        p.add(DELIVERY_WEIGHT, onTime, dueTotal);
+        p.add(AUDIT_WEIGHT, audit);
+        return p.result();
     }
 
-    private static double clamp(double v) {
-        return Math.max(0d, Math.min(1d, v));
+    /** 逐项累加，没有数据的项不计，最后按比例折算成 100 分。受托厂评分也用它。 */
+    static final class Points {
+
+        private double points;
+        private double weight;
+
+        void add(double w, long good, long total) {
+            if (total > 0) {
+                points += w * Math.max(0d, Math.min(1d, (double) good / total));
+                weight += w;
+            }
+        }
+
+        void add(double w, AuditLevel audit) {
+            if (audit != null) {
+                points += w * switch (audit) {
+                    case PASS -> 1d;
+                    case CONDITIONAL -> 0.6d;
+                    case FAIL -> 0d;
+                };
+                weight += w;
+            }
+        }
+
+        Result result() {
+            if (weight == 0) {
+                return null;
+            }
+            int score = (int) Math.round(points * 100 / weight);
+            return new Result(score, score >= 90 ? "A" : score >= 75 ? "B" : score >= 60 ? "C" : "D");
+        }
     }
 }

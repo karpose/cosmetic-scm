@@ -143,11 +143,12 @@
             <div class="mono muted small">{{ o.moNo }}</div>
             <h3>{{ o.fgName }} <span class="mono">× {{ fmtQty(o.plannedQty) }}</span></h3>
             <div v-if="o.doneQty && !isClosed(o)" class="small">已完工入库 <b class="mono">{{ fmtQty(o.doneQty) }}</b>，还有后续批次</div>
-            <div class="muted small">第 {{ o.revisionNo }} 版 · 计划完工 {{ o.plannedDate || '—' }}<template v-if="o.promiseDate"> · 本厂承诺交期 <b>{{ o.promiseDate }}</b></template></div>
+            <div class="muted small">第 {{ o.revisionNo }} 版 · 计划完工 {{ o.plannedDate || '—' }}<template v-if="o.promiseDate"> · 本厂承诺交期 <b>{{ o.promiseDate }}</b><template v-if="o.firstPromiseDate !== o.promiseDate">（第一次承诺 {{ o.firstPromiseDate }}）</template></template></div>
           </div>
           <div class="tags">
             <StatusTag :status="o.status" :label="o.status === 'PLANNED' ? '待品牌方发料' : o.statusLabel" />
             <el-tag v-if="!isClosed(o) && o.replyState !== 'CONFIRMED'" :type="o.replyState === 'DISPUTED' ? 'danger' : 'warning'" size="small" disable-transitions>{{ o.replyStateLabel }}</el-tag>
+            <el-tag v-if="!isClosed(o) && o.promisePassed && !latestSubmitted(o)" type="danger" size="small" disable-transitions>承诺交期已过</el-tag>
             <el-tag v-if="o.stage" type="info" size="small" disable-transitions>{{ o.stageLabel }}</el-tag>
             <StatusTag v-if="latestReport(o)" :status="latestReport(o).status" :label="`申报${latestReport(o).statusLabel}`" />
           </div>
@@ -195,7 +196,7 @@
             <h4>进度</h4>
             <el-timeline v-if="o.progress.length" class="tl">
               <el-timeline-item v-for="p in o.progress.slice(-4)" :key="p.id" :timestamp="fmtTime(p.createdAt)" placement="top">
-                <b>{{ p.stageLabel }}</b><span v-if="p.promiseDate" class="muted small"> · 交期 {{ p.promiseDate }}</span>
+                <b>{{ p.stageLabel }}</b><span v-if="p.promiseDate" class="muted small"> · 交期 {{ p.promiseDate }}</span><span v-if="p.delayCauseLabel" class="muted small"> · 延期：{{ p.delayCauseLabel }}</span><span v-if="p.offline" class="muted small"> · 品牌方登记（{{ p.factoryPerson }}）</span>
                 <div v-if="p.note" class="small">{{ p.note }}</div>
               </el-timeline-item>
             </el-timeline>
@@ -225,20 +226,21 @@
     </div>
 
     <!-- 回传进度 -->
-    <el-dialog v-model="pg.visible" :title="`回传进度：${pg.order?.moNo || ''}`" width="480px">
+    <el-dialog v-model="pg.visible" :title="pg.confirming ? `确认 ${pg.order?.moNo} 第 ${pg.order?.revisionNo} 版` : `回传进度：${pg.order?.moNo || ''}`" width="480px">
+      <p v-if="pg.confirming" class="small" style="margin-top:0">{{ pg.order.fgName }}，计划 {{ fmtQty(pg.order.plannedQty) }}，{{ pg.order.plannedDate }} 完工。</p>
       <el-form label-position="top" @submit.prevent>
-        <el-form-item label="当前进度">
+        <el-form-item v-if="!pg.confirming" label="当前进度">
           <el-radio-group v-model="pg.stage">
             <el-radio-button v-for="(v, k) in OEM_STAGES" :key="k" :value="k" :disabled="waitingIssue && NEEDS_ISSUE.has(k)">{{ v }}</el-radio-button>
           </el-radio-group>
           <div v-if="waitingIssue" class="muted small">品牌方还没有发料，生产中和检验中要等发料后才能回传。</div>
         </el-form-item>
-        <el-form-item label="承诺交期（可选）"><el-date-picker v-model="pg.promiseDate" type="date" value-format="YYYY-MM-DD" :disabled-date="(d) => d < startOfToday" style="width:100%" /></el-form-item>
-        <el-form-item :label="pg.stage === 'NOTE' ? '备注' : '说明（可选）'"><el-input v-model="pg.note" type="textarea" :rows="2" maxlength="300" placeholder="如：排在 3 号灌装线，预计周四开始灌装" /></el-form-item>
+        <PromiseFields v-model:date="pg.promiseDate" v-model:cause="pg.delayCause" id-prefix="pg" :planned="pg.order?.plannedDate" :current="pg.order?.promiseDate" />
+        <el-form-item :label="noteLabel"><el-input id="pg-note" v-model="pg.note" type="textarea" :rows="2" maxlength="300" placeholder="如：排在 3 号灌装线，预计周四开始灌装" /></el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="pg.visible = false">取消</el-button>
-        <el-button type="primary" :loading="pg.saving" @click="submitProgress">回传给品牌方</el-button>
+        <el-button type="primary" :loading="pg.saving" @click="submitProgress">{{ pg.confirming ? '确认接单' : '回传给品牌方' }}</el-button>
       </template>
     </el-dialog>
 
@@ -317,6 +319,8 @@ import { leftoverRows, leftovers } from '../utils/leftovers'
 import { missingUsed, suggestUsed, usedRows } from '../utils/batchUse'
 import StatusTag from '../components/StatusTag.vue'
 import AttachmentList from '../components/AttachmentList.vue'
+import PromiseFields from '../components/PromiseFields.vue'
+import { needsDelayReason, promiseProblem } from '../utils/promise'
 import { useAuth } from '../stores/auth'
 import { fmtMoney, OEM_STAGES, fmtQty, fmtTime, startOfBusinessDay, today } from '../utils/format'
 import { useLoader } from '../utils/loader'
@@ -411,13 +415,7 @@ async function reply(o, body, done) {
     replying.value = null
   }
 }
-async function confirmOrder(o) {
-  if (!o.progress.length) return openProgress(o)
-  try {
-    await ElMessageBox.confirm(`${o.fgName}，计划 ${fmtQty(o.plannedQty)}，${o.plannedDate} 完工。`, `确认 ${o.moNo} 第 ${o.revisionNo} 版`, { confirmButtonText: '确认接单', cancelButtonText: '取消' })
-  } catch { return }
-  await reply(o, { reply: 'CONFIRMED' }, `已确认 ${o.moNo} 第 ${o.revisionNo} 版`)
-}
+const confirmOrder = (o) => openProgress(o, o.progress.length > 0)
 async function disputeOrder(o) {
   let note
   try {
@@ -428,23 +426,41 @@ async function disputeOrder(o) {
   await reply(o, { reply: 'DISPUTED', note }, '异议已提交，等品牌方处理')
 }
 const canReport = (o) => o.status === 'ISSUED' && latestReport(o)?.status !== 'SUBMITTED'
-const startOfToday = startOfBusinessDay()
 
 // ---------- 回传进度 ----------
-const pg = reactive({ visible: false, saving: false, order: null, stage: 'CONFIRMED', promiseDate: null, note: '' })
+const pg = reactive({ visible: false, saving: false, order: null, confirming: false, stage: 'CONFIRMED', promiseDate: null, delayCause: null, note: '' })
 const NEXT = { CONFIRMED: 'SCHEDULED', SCHEDULED: 'PRODUCING', PRODUCING: 'TESTING', TESTING: 'TESTING' }
 const NEEDS_ISSUE = new Set(['PRODUCING', 'TESTING'])
 const waitingIssue = computed(() => pg.order?.status === 'PLANNED')
 
-function openProgress(o) {
+const pgLate = computed(() => needsDelayReason(pg.order?.plannedDate, pg.order?.promiseDate, pg.promiseDate))
+const STAGE_ORDER = ['CONFIRMED', 'SCHEDULED', 'PRODUCING', 'TESTING']
+// 分批完工后做下一批的不算往回退
+const pgBack = computed(() => !pg.confirming && !!pg.order?.stage && !pg.order.doneQty && pg.stage !== 'NOTE' && STAGE_ORDER.indexOf(pg.stage) < STAGE_ORDER.indexOf(pg.order.stage)
+  && !(pg.stage === 'CONFIRMED' && toConfirm(pg.order)))
+const noteLabel = computed(() => (!pg.confirming && pg.stage === 'NOTE' ? '备注' : pgLate.value ? '说明（写清延期的情况）' : pgBack.value ? '说明（写清为什么改回这一步）' : '说明（可选）'))
+
+/** confirming：品牌方改过单或答复了异议，只确认现在这一版，不动进度。还没承诺过交期的带出计划日期。 */
+function openProgress(o, confirming = false) {
   const next = o.stage ? NEXT[o.stage] : 'CONFIRMED'
-  Object.assign(pg, { visible: true, saving: false, order: o, stage: o.status === 'PLANNED' && NEEDS_ISSUE.has(next) ? o.stage : next, promiseDate: o.promiseDate, note: '' })
+  const promiseDate = o.promiseDate || (toConfirm(o) && o.plannedDate >= today() ? o.plannedDate : null)
+  Object.assign(pg, { visible: true, saving: false, order: o, confirming, delayCause: null, stage: o.status === 'PLANNED' && NEEDS_ISSUE.has(next) ? o.stage : next, promiseDate, note: '' })
 }
 
 async function submitProgress() {
+  const o = pg.order
+  const problem = promiseProblem({ planned: o.plannedDate, current: o.promiseDate, next: pg.promiseDate, cause: pg.delayCause, note: pg.note })
+  if (problem) return ElMessage.warning(problem)
+  if (pgBack.value && !pg.note.trim()) return ElMessage.warning('进度往回改，请在说明里写清原因')
+  const body = { promiseDate: pg.promiseDate, delayCause: pgLate.value ? pg.delayCause : null, note: pg.note }
   pg.saving = true
   try {
-    await http.post(`/portal/oem/orders/${pg.order.id}/progress`, { stage: pg.stage, promiseDate: pg.promiseDate, note: pg.note })
+    if (pg.confirming) {
+      await reply(o, { reply: 'CONFIRMED', ...body }, `已确认 ${o.moNo} 第 ${o.revisionNo} 版`)
+      pg.visible = false
+      return
+    }
+    await http.post(`/portal/oem/orders/${o.id}/progress`, { stage: pg.stage, ...body })
     ElMessage.success('已回传给品牌方')
     pg.visible = false
     load()

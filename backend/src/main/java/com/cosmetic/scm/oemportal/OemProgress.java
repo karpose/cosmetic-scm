@@ -3,6 +3,7 @@ package com.cosmetic.scm.oemportal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
+import com.cosmetic.scm.domain.DelayCause;
 import com.cosmetic.scm.domain.OemStage;
 
 import jakarta.persistence.Entity;
@@ -33,9 +34,19 @@ public class OemProgress {
     @Enumerated(EnumType.STRING)
     private OemStage stage;
 
+    /** 这次新承诺或改过的交期，没变的为空。 */
     private LocalDate promiseDate;
 
+    /** 交期晚于计划、或者比上次承诺晚的原因，具体情况写在 note 里。 */
+    @Enumerated(EnumType.STRING)
+    private DelayCause delayCause;
+
     private String note;
+
+    /** 受托厂不用门户，由品牌方登记的。 */
+    private boolean offline;
+
+    private String factoryPerson;
 
     private String createdBy;
 

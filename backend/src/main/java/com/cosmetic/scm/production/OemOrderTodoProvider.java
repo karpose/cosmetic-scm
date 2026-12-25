@@ -15,16 +15,22 @@ import com.cosmetic.scm.dashboard.DashboardService.Todo;
 import com.cosmetic.scm.dashboard.TodoProvider;
 import com.cosmetic.scm.domain.MoStatus;
 import com.cosmetic.scm.domain.MoType;
+import com.cosmetic.scm.domain.OemReportStatus;
 import com.cosmetic.scm.domain.PoApproval;
 import com.cosmetic.scm.domain.PoChangeStatus;
 import com.cosmetic.scm.domain.Role;
+import com.cosmetic.scm.domain.rules.DeliveryRule;
 import com.cosmetic.scm.domain.rules.OemOrderRule;
 import com.cosmetic.scm.master.MasterLookup;
+import com.cosmetic.scm.oemportal.OemProgress;
+import com.cosmetic.scm.oemportal.OemProgressRepository;
+import com.cosmetic.scm.oemportal.OemReport;
+import com.cosmetic.scm.oemportal.OemReportRepository;
 
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
-/** 总览待办：等审批的委托单和变更、受托厂提了异议没处理的、下单几天还没接单的。 */
+/** 总览待办：等审批的委托单和变更、受托厂提了异议没处理的、下单几天还没接单的，承诺的交期没回复、已过或晚于计划的，申报退回后没重报的。 */
 @Component
 @Order(916)
 @RequiredArgsConstructor
@@ -34,12 +40,16 @@ public class OemOrderTodoProvider implements TodoProvider {
             "MO_APPROVAL", Set.of(Role.PRODUCTION),
             "MO_CHANGE", Set.of(Role.PRODUCTION),
             "MO_FACTORY_DISPUTE", Set.of(Role.PRODUCTION),
-            "MO_FACTORY_REPLY", Set.of(Role.PRODUCTION));
+            "MO_FACTORY_REPLY", Set.of(Role.PRODUCTION),
+            "MO_FACTORY_PROMISE", Set.of(Role.PRODUCTION),
+            "OEM_REPORT_RETURNED", Set.of(Role.PRODUCTION));
     private static final String ROUTE = "/production?tab=orders";
 
     private final MfgOrderRepository orders;
     private final MoChangeRepository changes;
     private final MoFactoryReplyRepository replies;
+    private final OemReportRepository reports;
+    private final OemProgressRepository progress;
     private final MasterLookup lookup;
     private final TimeProvider time;
 
@@ -56,7 +66,12 @@ public class OemOrderTodoProvider implements TodoProvider {
                     c.text() + "，申请人 " + c.getRequestedBy(), ROUTE));
         });
         List<MfgOrder> sent = open.stream().filter(m -> m.getMoType() == MoType.OEM && m.visibleToFactory()).toList();
-        Map<Long, MoFactoryReply> latest = replies.latest(sent.stream().map(MfgOrder::getId).toList());
+        List<Long> sentIds = sent.stream().map(MfgOrder::getId).toList();
+        Map<Long, MoFactoryReply> latest = replies.latest(sentIds);
+        Map<Long, OemReport> lastReport = sentIds.isEmpty() ? Map.of()
+                : reports.findByMoIdInOrderByIdAsc(sentIds).stream().collect(Collectors.toMap(OemReport::getMoId, Function.identity(), (a, b) -> b));
+        Map<Long, OemProgress> delayed = sentIds.isEmpty() ? Map.of() : progress.findByMoIdInOrderByIdAsc(sentIds).stream()
+                .filter(p -> p.getDelayCause() != null).collect(Collectors.toMap(OemProgress::getMoId, Function.identity(), (a, b) -> b));
         LocalDate today = time.today();
         for (MfgOrder m : sent) {
             MoFactoryReply last = latest.get(m.getId());
@@ -71,8 +86,50 @@ public class OemOrderTodoProvider implements TodoProvider {
                             (m.getRevisionNo() > 1 ? "第 " + m.getRevisionNo() + " 版" : "") + since + " 起等受托厂确认；不用门户的请登记线下确认", ROUTE));
                 }
             }
+            OemReport report = lastReport.get(m.getId());
+            if (report != null && report.getStatus() == OemReportStatus.RETURNED && OemOrderRule.replyOverdue(report.getReviewedAt().toLocalDate(), today)) {
+                out.add(new Todo("OEM_REPORT_RETURNED", "申报退回后还没重报", "warn", title, m.getMoNo(), report.getReviewedAt().toLocalDate() + " 退回：" + report.getReviewNote(), ROUTE));
+            }
+            // 已经申报、等品牌方确认入库的不再催交期
+            if (report == null || report.getStatus() != OemReportStatus.SUBMITTED) {
+                promise(m, state == OemOrderRule.ReplyState.CONFIRMED ? last.getCreatedAt().toLocalDate() : null, delayed.get(m.getId()), title, today, out);
+            }
         }
         return out;
+    }
+
+    private static void promise(MfgOrder m, LocalDate confirmedOn, OemProgress delay, String title, LocalDate today, List<Todo> out) {
+        String label;
+        String level;
+        String detail;
+        switch (DeliveryRule.promise(m.getPlannedDate(), m.getPromisedDate(), today)) {
+            case MISSING -> {
+                if (confirmedOn == null || !OemOrderRule.replyOverdue(confirmedOn, today)) {
+                    return;
+                }
+                label = "受托厂还没回复交期";
+                level = "warn";
+                detail = confirmedOn + " 接单，计划 " + m.getPlannedDate() + "；不用门户的请登记它答复的交期";
+            }
+            case PASSED -> {
+                if (DeliveryRule.daysLate(m.getPlannedDate(), today) > 0) {
+                    return; // 计划日期也过了的，已经在“待完工”里提醒
+                }
+                label = "受托厂承诺的交期已过";
+                level = "bad";
+                detail = "承诺 " + m.getPromisedDate() + "，计划 " + m.getPlannedDate() + "，还没完工";
+            }
+            case LATE -> {
+                label = "受托厂交期晚于计划";
+                level = DeliveryRule.onTime(m.getPlannedDate(), m.getPromisedDate()) ? "warn" : "bad";
+                detail = "计划 " + m.getPlannedDate() + "，承诺 " + m.getPromisedDate() + "，晚 " + DeliveryRule.daysLate(m.getPlannedDate(), m.getPromisedDate()) + " 天"
+                        + (delay == null ? "" : "；" + delay.getDelayCause().getLabel() + "：" + delay.getNote());
+            }
+            default -> {
+                return;
+            }
+        }
+        out.add(new Todo("MO_FACTORY_PROMISE", label, level, title, m.getMoNo(), detail, ROUTE));
     }
 
     @Override

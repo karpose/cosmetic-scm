@@ -6,6 +6,8 @@
       <div v-if="oem && mo.approvalStatus !== 'PENDING' && isOpen" class="state">
         <span>现在第 {{ mo.revisionNo }} 版</span>
         <el-tag size="small" :type="STATE_TAG[mo.replyState]" disable-transitions>{{ mo.replyStateLabel }}</el-tag>
+        <span v-if="mo.promisedDate" class="muted">承诺交期 <b class="mono">{{ mo.promisedDate }}</b><template v-if="mo.firstPromisedDate !== mo.promisedDate">（第一次承诺 <span class="mono">{{ mo.firstPromisedDate }}</span>）</template></span>
+        <span v-else class="muted">受托厂还没回复交期</span>
       </div>
       <el-alert v-if="mo.approvalStatus === 'PENDING'" type="warning" :closable="false" show-icon :title="`等另一位生产或管理员审批（${mo.approvalReason}）。批准前不能发料，受托厂也看不到`" />
       <el-alert v-if="mo.changePending" type="warning" :closable="false" show-icon title="有变更在等审批，批准前照原来的内容执行" />
@@ -16,6 +18,7 @@
       <div v-if="canEdit && isOpen" class="toolbar">
         <el-button size="small" :disabled="mo.changePending" @click="openChange">变更数量或日期</el-button>
         <el-button v-if="oem && mo.approvalStatus !== 'PENDING' && mo.replyState !== 'CONFIRMED'" size="small" @click="openOffline">登记线下接单</el-button>
+        <el-button v-if="oem && mo.approvalStatus !== 'PENDING'" size="small" @click="openPromise">登记承诺交期</el-button>
       </div>
 
       <el-table v-if="changes.length" :data="changes" size="small" scrollbar-tabindex="0">
@@ -58,6 +61,19 @@
         <el-button type="primary" :loading="off.saving" @click="submitOffline">登记答复</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="pr.visible" :title="`登记承诺交期：${mo.moNo}`" width="480px" append-to-body :close-on-click-modal="false">
+      <p class="muted small" style="margin-top:0">受托厂不用门户时，按电话或邮件里的答复登记。第一次承诺的日期以后不能改，绩效按它看承诺有没有兑现。</p>
+      <el-form label-position="top" @submit.prevent>
+        <PromiseFields v-model:date="pr.promiseDate" v-model:cause="pr.delayCause" id-prefix="pr" :planned="mo.plannedDate" :current="mo.promisedDate" />
+        <el-form-item label="受托厂答复人"><el-input id="pr-person" v-model="pr.factoryPerson" maxlength="64" /></el-form-item>
+        <el-form-item label="说明"><el-input id="pr-note" v-model="pr.note" type="textarea" :rows="2" maxlength="300" placeholder="如：12 月 3 日邮件答复，灌装线检修，晚 5 天" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="pr.visible = false">取消</el-button>
+        <el-button type="primary" :loading="pr.saving" @click="submitPromise">登记交期</el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
@@ -66,6 +82,8 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
 import LoadError from './LoadError.vue'
+import PromiseFields from './PromiseFields.vue'
+import { needsDelayReason, promiseProblem } from '../utils/promise'
 import { fmtQty, fmtTime } from '../utils/format'
 
 /** 生产单的变更记录和受托厂的接单、异议。changed 后由页面重新载入单据。 */
@@ -144,6 +162,30 @@ async function submitOffline() {
   }
 }
 
+const pr = reactive({ visible: false, saving: false, promiseDate: null, delayCause: null, factoryPerson: '', note: '' })
+function openPromise() {
+  Object.assign(pr, { visible: true, saving: false, promiseDate: null, delayCause: null, factoryPerson: '', note: '' })
+}
+async function submitPromise() {
+  const { promiseDate, factoryPerson, note } = pr
+  const { plannedDate: planned, promisedDate: current } = props.mo
+  if (!promiseDate) return ElMessage.warning('请选择承诺交期')
+  const problem = promiseProblem({ planned, current, next: promiseDate, cause: pr.delayCause, note })
+  if (problem) return ElMessage.warning(problem)
+  if (!factoryPerson.trim() || !note.trim()) return ElMessage.warning('请填写受托厂答复人和说明')
+  pr.saving = true
+  try {
+    await http.post(`/mfg-orders/${props.mo.id}/factory-promise`, {
+      promiseDate, factoryPerson, note, delayCause: needsDelayReason(planned, current, promiseDate) ? pr.delayCause : null
+    })
+    ElMessage.success('受托厂的承诺交期已登记')
+    pr.visible = false
+    emit('changed')
+  } finally {
+    pr.saving = false
+  }
+}
+
 async function answer() {
   let note
   try {
@@ -163,7 +205,7 @@ async function answer() {
 <style scoped>
 section { display: grid; gap: 8px; }
 .sec { margin: 20px 0 0; font-size: 14px; }
-.state { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.state { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
 .reply { line-height: 1.6; }
 p { margin: 0; }
 </style>
