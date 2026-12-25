@@ -40,6 +40,12 @@ public class OemPortalController {
         return portal.myOrders();
     }
 
+    /** 接单或提出异议。 */
+    @PostMapping("/orders/{id}/reply")
+    public OemOrderView reply(@PathVariable Long id, @Valid @RequestBody OemPortalService.OrderReplyReq req) {
+        return portal.replyOrder(id, req);
+    }
+
     @PostMapping("/orders/{id}/progress")
     public OemOrderView progress(@PathVariable Long id, @Valid @RequestBody ProgressReq req) {
         return portal.addProgress(id, req);

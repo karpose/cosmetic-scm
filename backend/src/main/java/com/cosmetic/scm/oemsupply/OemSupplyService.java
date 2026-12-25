@@ -168,7 +168,7 @@ public class OemSupplyService {
     @Transactional(readOnly = true)
     public List<PortalRow> mine() {
         Long factoryId = currentUser.portalPartnerId();
-        return portalRows(factoryId, orders.findByFactoryIdAndMoTypeAndStatusIn(factoryId, MoType.OEM, OPEN));
+        return portalRows(factoryId, visible(orders.findByFactoryIdAndMoTypeAndStatusIn(factoryId, MoType.OEM, OPEN)));
     }
 
     /**
@@ -180,7 +180,7 @@ public class OemSupplyService {
         QualitySpec s = specs.lockById(specId).orElseThrow(() -> BizException.notFound("物料验收标准"));
         AppUser u = currentUser.get();
         Long factoryId = currentUser.portalPartnerId();
-        List<MfgOrder> mine = orders.findByFactoryIdAndMoTypeAndStatusIn(factoryId, MoType.OEM, OPEN);
+        List<MfgOrder> mine = visible(orders.findByFactoryIdAndMoTypeAndStatusIn(factoryId, MoType.OEM, OPEN));
         boolean needed = SuppliedMaterials.of(mine, formulaLines, boms, bomLines).stream().anyMatch(n -> n.itemId().equals(s.getItemId()));
         if (!needed) {
             throw BizException.notFound("物料验收标准");
@@ -198,8 +198,13 @@ public class OemSupplyService {
 
     // ---------- 组装 ----------
 
+    /** 待审批的委托单受托厂还看不到，也先不催确认。 */
+    private static List<MfgOrder> visible(List<MfgOrder> list) {
+        return list.stream().filter(MfgOrder::visibleToFactory).toList();
+    }
+
     private List<MfgOrder> openOrders() {
-        return orders.findByMoTypeAndStatusIn(MoType.OEM, OPEN);
+        return visible(orders.findByMoTypeAndStatusIn(MoType.OEM, OPEN));
     }
 
     private OemSpecAck save(Partner f, QualitySpec s, SpecAckMethod method, String receiver, String note) {

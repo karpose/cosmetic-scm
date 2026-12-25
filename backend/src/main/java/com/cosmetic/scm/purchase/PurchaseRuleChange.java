@@ -39,6 +39,9 @@ public class PurchaseRuleChange {
     /** 关键原料没有留样的能不能检验放行。 */
     public static final String RAW_SAMPLE = "RAW_SAMPLE";
 
+    /** 委托单的审批线。 */
+    public static final String OEM_APPROVAL = "OEM_APPROVAL";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;

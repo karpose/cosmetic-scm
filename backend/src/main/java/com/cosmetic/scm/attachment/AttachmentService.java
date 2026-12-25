@@ -411,7 +411,7 @@ public class AttachmentService {
 
     private MfgOrder requireOwnMo(Long moId) {
         Long factoryId = currentUser.portalPartnerId();
-        return mfgOrders.findById(moId).filter(m -> m.getMoType() == MoType.OEM && factoryId.equals(m.getFactoryId()))
+        return mfgOrders.findById(moId).filter(m -> m.getMoType() == MoType.OEM && factoryId.equals(m.getFactoryId()) && m.visibleToFactory())
                 .orElseThrow(() -> BizException.notFound("委托单"));
     }
 

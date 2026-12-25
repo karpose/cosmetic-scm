@@ -16,6 +16,11 @@ public interface OemReportRepository extends JpaRepository<OemReport, Long> {
 
     List<OemReport> findByMoIdInAndStatus(Collection<Long> ids, OemReportStatus status);
 
+    /** 最近一次申报：分批完工的有好几份，以前退回过、后来重报的不算。 */
+    Optional<OemReport> findFirstByMoIdOrderByIdDesc(Long moId);
+
+    Optional<OemReport> findFirstByBatchIdAndStatus(Long batchId, OemReportStatus status);
+
     long countByStatus(OemReportStatus status);
 
     List<OemReport> findByStatus(OemReportStatus status);

@@ -63,9 +63,6 @@ public interface MfgOrderRepository extends JpaRepository<MfgOrder, Long> {
 
     List<MfgOrder> findByFactoryIdAndMoTypeOrderByIdDesc(Long factoryId, MoType moType);
 
-    List<MfgOrder> findByFactoryIdAndMoTypeAndStatusAndCompletedAtLessThanOrderById(Long factoryId, MoType moType,
-                                                                                     MoStatus status, java.time.LocalDateTime before);
-
     /** 状态流转前先锁行：并发时第二个请求排队，读到新状态后按业务规则拒绝。只在写事务里用。 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select x from MfgOrder x where x.id = :id")
@@ -87,11 +84,10 @@ public interface MfgOrderRepository extends JpaRepository<MfgOrder, Long> {
 
     List<MfgOrder> findByMoNoIn(Collection<String> moNos);
 
-    List<MfgOrder> findByFgItemIdAndStatusAndCompletedAtGreaterThanEqualAndCompletedAtLessThanOrderByIdDesc(
-            Long fgItemId, MoStatus status, java.time.LocalDateTime from, java.time.LocalDateTime to);
-
     /** 召回停产：这些成品还没完成的生产单。 */
     List<MfgOrder> findByFgItemIdInAndStatusInOrderByIdAsc(Collection<Long> fgItemIds, Collection<MoStatus> statuses);
 
     List<MfgOrder> findByStatusInOrderByIdDesc(Collection<MoStatus> statuses);
+
+    List<MfgOrder> findByApprovalStatusAndStatusOrderById(com.cosmetic.scm.domain.PoApproval approvalStatus, MoStatus status);
 }

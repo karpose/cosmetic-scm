@@ -690,7 +690,10 @@ public class QualityService {
      * 没有设计稿的包材照旧。返回写进放行记录的核对说明。
      */
     private void requireNoOpenDeviation(Batch b) {
-        List<String> open = deviations.findByBatchIdAndStatus(b.getId(), CaseStatus.OPEN).stream()
+        // 分批完工的单子，生产过程中的偏差挂在当时的批次上，同一张单的其他批次也要等它关闭
+        java.util.stream.Stream<Deviation> ofOrder = b.getSourceType() != SourceType.MO ? java.util.stream.Stream.empty()
+                : mfgOrders.findByMoNo(b.getSourceNo()).stream().flatMap(m -> deviations.findByMoId(m.getId()).stream()).filter(d -> d.getStatus() == CaseStatus.OPEN);
+        List<String> open = java.util.stream.Stream.concat(deviations.findByBatchIdAndStatus(b.getId(), CaseStatus.OPEN).stream(), ofOrder).distinct()
                 .filter(x -> x.getLevel() != DeviationLevel.MINOR).map(Deviation::getDeviationNo).toList();
         if (!open.isEmpty()) {
             throw new BizException("批次 " + b.getBatchNo() + " 有未关闭的偏差：" + String.join("、", open) + "，关闭后才能放行");

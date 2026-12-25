@@ -57,6 +57,9 @@ public class PurchaseRule {
     /** 达到这个数要财务或管理员审批，空的是不分档。 */
     private BigDecimal seniorFrom;
 
+    /** 委托单计划数量达到多少要另一个人审批，空的是不审批。 */
+    private BigDecimal oemApproveQty;
+
     public BigDecimal overReceiptPct(ItemType type) {
         return type == ItemType.PK ? overReceiptPkPct : overReceiptRmPct;
     }

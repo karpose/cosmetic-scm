@@ -77,6 +77,12 @@ public class PurchaseRuleController {
         return rules.setContract(req);
     }
 
+    @PostMapping("/oem-approval")
+    @PreAuthorize("hasRole('ADMIN')")
+    public PurchaseRuleService.RulesView setOemApproval(@Valid @RequestBody PurchaseRuleService.OemApprovalReq req) {
+        return rules.setOemApproval(req);
+    }
+
     @PostMapping("/over-receipt")
     @PreAuthorize("hasAnyRole('ADMIN','FINANCE')")
     public PurchaseRuleService.RulesView setOverReceipt(@Valid @RequestBody PurchaseRuleService.OverReceiptReq req) {

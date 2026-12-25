@@ -61,6 +61,7 @@ public class TraceService {
     private final GenealogyRepository genealogy;
     private final MfgIssueRepository issues;
     private final MfgOrderRepository mfgOrders;
+    private final com.cosmetic.scm.production.MoOutputRepository moOutputs;
     private final SoAllocationRepository allocations;
     private final SalesOrderRepository salesOrders;
     private final SalesReturnRepository returns;
@@ -182,23 +183,22 @@ public class TraceService {
             finishedIds.add(b.getId());
         } else {
             List<MfgIssue> used = issues.findByBatchId(b.getId());
-            Map<Long, BigDecimal> usedByMo = used.stream().collect(
+            Map<Long, BigDecimal> usedByMo = used.stream().filter(i -> !MfgIssueRepository.consumed(i)).collect(
                     Collectors.groupingBy(MfgIssue::getMoId, Collectors.reducing(BigDecimal.ZERO, MfgIssue::getQty, BigDecimal::add)));
             List<MfgOrder> mos = mfgOrders.findAllById(usedByMo.keySet());
-            Map<Long, Batch> outs = batches.findAllById(mos.stream().map(MfgOrder::getOutBatchId)
-                            .filter(java.util.Objects::nonNull).toList())
-                    .stream().collect(Collectors.toMap(Batch::getId, Function.identity()));
+            // 分批完工的单子有几个成品批次，谱系里用到这批料的才算
+            Map<Long, List<com.cosmetic.scm.production.MoOutput>> outputs = moOutputs.byOrder(usedByMo.keySet());
+            Set<Long> children = genealogy.findByParentBatchId(b.getId()).stream().map(BatchGenealogy::getChildBatchId).collect(Collectors.toSet());
+            Map<Long, Batch> outs = batches.findAllById(children).stream().collect(Collectors.toMap(Batch::getId, Function.identity()));
             for (MfgOrder m : mos) {
                 BigDecimal netUsed = usedByMo.get(m.getId());
                 if (netUsed == null || netUsed.signum() <= 0) {
                     continue;
                 }
-                Batch out = m.getOutBatchId() == null ? null : outs.get(m.getOutBatchId());
-                if (out != null) {
-                    finishedIds.add(out.getId());
-                }
+                List<Batch> made = outputs.getOrDefault(m.getId(), List.of()).stream().map(o -> outs.get(o.getBatchId())).filter(java.util.Objects::nonNull).toList();
+                made.forEach(o -> finishedIds.add(o.getId()));
                 downstream.add(new DownstreamMoView(m.getMoNo(), m.getMoType().getLabel(), FormulaAccess.hidden() ? null : netUsed,
-                        out == null ? null : out.getBatchNo(), im.get(m.getFgItemId()).getName(), m.getStatus().getLabel()));
+                        made.isEmpty() ? null : made.stream().map(Batch::getBatchNo).collect(Collectors.joining("、")), im.get(m.getFgItemId()).getName(), m.getStatus().getLabel()));
             }
         }
         List<Batch> finished = batches.findAllById(finishedIds);

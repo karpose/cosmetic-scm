@@ -15,6 +15,13 @@ import com.cosmetic.scm.demo.DemoDataLoader;
 import com.cosmetic.scm.domain.ItemType;
 import com.cosmetic.scm.domain.MoStatus;
 import com.cosmetic.scm.domain.MoType;
+import com.cosmetic.scm.domain.SupplyMode;
+import com.cosmetic.scm.domain.SourceType;
+import com.cosmetic.scm.domain.BatchStatus;
+import com.cosmetic.scm.inventory.Batch;
+import com.cosmetic.scm.inventory.BatchGenealogy;
+import com.cosmetic.scm.inventory.BatchRepository;
+import com.cosmetic.scm.inventory.GenealogyRepository;
 import com.cosmetic.scm.master.Item;
 import com.cosmetic.scm.master.MasterDtos;
 import com.cosmetic.scm.master.MasterService;
@@ -22,6 +29,8 @@ import com.cosmetic.scm.production.MfgIssue;
 import com.cosmetic.scm.production.MfgIssueRepository;
 import com.cosmetic.scm.production.MfgOrder;
 import com.cosmetic.scm.production.MfgOrderRepository;
+import com.cosmetic.scm.production.MoOutput;
+import com.cosmetic.scm.production.MoOutputRepository;
 import com.cosmetic.scm.support.BusinessTime;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -51,6 +60,9 @@ class V66BatchCostAnomalyTest {
     @Autowired MasterService master;
     @Autowired MfgOrderRepository mfgOrders;
     @Autowired MfgIssueRepository mfgIssues;
+    @Autowired MoOutputRepository moOutputs;
+    @Autowired BatchRepository batches;
+    @Autowired GenealogyRepository genealogy;
 
     private <T> T as(String user, Supplier<T> s) {
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(user, null, List.of()));
@@ -65,6 +77,36 @@ class V66BatchCostAnomalyTest {
         return json.readTree(mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("username", u, "password", PWD))))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("token").asText();
+    }
+
+    /** 完工一批：产出批次和这批用掉的原料。 */
+    private void output(MfgOrder mo, long rmId, Long usedBatchId, String usedQty) {
+        Batch b = new Batch();
+        b.setBatchNo("B-" + mo.getMoNo());
+        b.setItemId(mo.getFgItemId());
+        b.setSourceType(SourceType.MO);
+        b.setSourceNo(mo.getMoNo());
+        b.setPartnerId(mo.getFactoryId());
+        b.setStatus(BatchStatus.PENDING_RELEASE);
+        b.setQtyIn(mo.getActualQty());
+        b.setCreatedAt(mo.getCompletedAt());
+        b = batches.save(b);
+        BatchGenealogy g = new BatchGenealogy();
+        g.setChildBatchId(b.getId());
+        g.setParentBatchId(usedBatchId);
+        g.setItemId(rmId);
+        g.setQty(new BigDecimal(usedQty));
+        g.setSupplyMode(SupplyMode.BRAND);
+        genealogy.save(g);
+        MoOutput o = new MoOutput();
+        o.setMoId(mo.getId());
+        o.setSeqNo(1);
+        o.setBatchId(b.getId());
+        o.setActualQty(mo.getActualQty());
+        o.setReceivedQty(mo.getActualQty());
+        o.setCreatedBy("prod1");
+        o.setCreatedAt(mo.getCompletedAt());
+        moOutputs.save(o);
     }
 
     @Test
@@ -98,16 +140,7 @@ class V66BatchCostAnomalyTest {
         overrunMo.setCompletedAt(now);
         overrunMo = mfgOrders.save(overrunMo);
 
-        MfgIssue overIss = new MfgIssue();
-        overIss.setMoId(overrunMo.getId());
-        overIss.setBatchId(sampleIss.getBatchId());
-        overIss.setWarehouseId(sampleIss.getWarehouseId());
-        overIss.setItemId(ids[0]);
-        overIss.setQty(new BigDecimal("100"));
-        overIss.setIssueType("INITIAL");
-        overIss.setCreatedBy("prod1");
-        overIss.setCreatedAt(now.minusHours(1));
-        mfgIssues.save(overIss);
+        output(overrunMo, ids[0], sampleIss.getBatchId(), "100");
 
         // 2) 节约批次：计划 100 实际 100，领料成本 800 -> 单位成本 8.0，偏差 -20.0%，节约 200 元
         MfgOrder savingMo = new MfgOrder();
@@ -124,16 +157,7 @@ class V66BatchCostAnomalyTest {
         savingMo.setCompletedAt(now);
         savingMo = mfgOrders.save(savingMo);
 
-        MfgIssue saveIss = new MfgIssue();
-        saveIss.setMoId(savingMo.getId());
-        saveIss.setBatchId(sampleIss.getBatchId());
-        saveIss.setWarehouseId(sampleIss.getWarehouseId());
-        saveIss.setItemId(ids[0]);
-        saveIss.setQty(new BigDecimal("80"));
-        saveIss.setIssueType("INITIAL");
-        saveIss.setCreatedBy("prod1");
-        saveIss.setCreatedAt(now.minusHours(1));
-        mfgIssues.save(saveIss);
+        output(savingMo, ids[0], sampleIss.getBatchId(), "80");
 
         String finToken = login("finance1");
         JsonNode rows = json.readTree(mvc.perform(get("/api/analytics/batch-costs")

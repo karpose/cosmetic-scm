@@ -16,7 +16,7 @@ import com.cosmetic.scm.security.Capability;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** 受托厂物料的导出报表：签收记录、对账记录、余料处理。数量能推出用量，按配方权限导。 */
+/** 委托生产的导出报表：受托厂物料的签收、对账、余料处理（数量能推出用量，按配方权限导）和生产单变更。 */
 @Configuration(proxyBeanMethods = false)
 @RequiredArgsConstructor
 public class OemMaterialReports {
@@ -24,6 +24,7 @@ public class OemMaterialReports {
     private final OemReceiptService receipts;
     private final OemCountService counts;
     private final OemDisposalService disposals;
+    private final OrderChangeService changes;
     private final TimeProvider time;
 
     @Bean
@@ -58,6 +59,15 @@ public class OemMaterialReports {
                 from, to, (p, rows) -> disposals.between(p.from(), p.to()).forEach(d -> d.lines().forEach(l -> rows.add(Arrays.asList(d.handledOn(), d.disposalNo(),
                         d.kindLabel(), d.factoryName(), d.warehouseName(), d.toWarehouseName(), l.batchNo(), l.itemCode(), l.itemName(), l.unit(), l.qty(), d.reason(),
                         d.methodNote(), d.witness(), d.signedByName(), d.toWarehouseName() != null ? "不需要" : d.proofMissing() ? "没有上传" : "已上传", d.invDocNo(), d.createdBy()))))));
+    }
+
+    @Bean
+    ReportDefinition orderChangesExport() {
+        return ReportDefinition.of("mo-changes", (from, to) -> table("生产单变更",
+                List.of("申请时间", "生产单", "受托生产企业", "成品", "原数量", "新数量", "原计划日期", "新计划日期", "变更原因", "申请人", "状态", "版本", "审批人", "审批时间", "审批说明"),
+                from, to, (p, rows) -> changes.between(p.from(), p.to()).forEach(c -> rows.add(Arrays.asList(c.requestedAt(), c.moNo(), c.factoryName(), c.fgName(),
+                        c.oldQty(), c.newQty(), c.oldDate(), c.newDate(), c.reason(), c.requestedBy(), c.statusLabel(), c.revisionNo(), c.decidedBy(), c.decidedAt(),
+                        c.decisionNote())))));
     }
 
     private record Period(LocalDate from, LocalDate to) {

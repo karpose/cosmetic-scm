@@ -18,6 +18,11 @@ public interface MfgIssueRepository extends JpaRepository<MfgIssue, Long> {
 
     List<MfgIssue> findByBatchId(Long batchId);
 
+    /** 每条发料明细都要想清楚算不算 USE：它只表示已经分批核销到成品批次，料确实发过、用过。 */
+    static boolean consumed(MfgIssue i) {
+        return ProductionService.USE.equals(i.getIssueType());
+    }
+
     interface Held {
         Long getMoId();
         String getMoNo();

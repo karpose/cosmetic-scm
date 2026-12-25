@@ -59,7 +59,7 @@ public final class OemQsoTerms {
         if (byNo.isEmpty()) return Map.of();
         var terms = load(records, byNo.values().stream().map(MfgOrder::getFactoryId).collect(Collectors.toSet()));
         var accepted = reports.findByMoIdInAndStatus(byNo.values().stream().map(MfgOrder::getId).toList(),
-                OemReportStatus.ACCEPTED).stream().collect(Collectors.toMap(OemReport::getMoId, r -> r));
+                OemReportStatus.ACCEPTED).stream().filter(r -> r.getBatchId() != null).collect(Collectors.toMap(OemReport::getBatchId, r -> r, (a, b) -> b));
         var oemBatchIds = batches.stream().filter(b -> b.getSourceType() == SourceType.MO && byNo.containsKey(b.getSourceNo()))
                 .map(Batch::getId).toList();
         var offline = offlines.findByBatchIdInAndVoidedFalse(oemBatchIds).stream()
@@ -68,7 +68,7 @@ public final class OemQsoTerms {
         for (Batch b : batches) {
             MfgOrder mo = byNo.get(b.getSourceNo());
             if (mo != null && b.getSourceType() == SourceType.MO) {
-                result.put(b.getId(), review(terms.getOrDefault(mo.getFactoryId(), List.of()), accepted.get(mo.getId()),
+                result.put(b.getId(), review(terms.getOrDefault(mo.getFactoryId(), List.of()), accepted.get(b.getId()),
                         offline.get(b.getId())));
             }
         }

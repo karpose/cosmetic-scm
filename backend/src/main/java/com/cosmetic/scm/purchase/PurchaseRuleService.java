@@ -12,12 +12,14 @@ import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.LocksFirst;
+import com.cosmetic.scm.common.Qty;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.AuditResult;
 import com.cosmetic.scm.domain.RaiseFreeMode;
@@ -97,6 +99,12 @@ public class PurchaseRuleService {
                                  @NotBlank(message = "请输入签批密码") String password) {
     }
 
+    /** 计划数量留空就是委托单不审批；填 0 是每张都审批。 */
+    public record OemApprovalReq(@PositiveOrZero(message = "审批线不能为负") @Qty BigDecimal approveQty,
+                                 @NotBlank(message = "请填写修改原因") @Size(max = 300) String reason,
+                                 @NotBlank(message = "请输入签批密码") String password) {
+    }
+
     public record ChangeView(String before, String after, String reason, String changedBy, LocalDateTime changedAt) {
     }
 
@@ -108,7 +116,8 @@ public class PurchaseRuleService {
                             boolean requireReceiptCheck, List<ChangeView> receiptCheckChanges,
                             BigDecimal overReceiptRmPct, BigDecimal overReceiptPkPct, String overReceiptText, List<ChangeView> overReceiptChanges,
                             boolean requireContract, List<ChangeView> contractChanges,
-                            boolean requireRawSample, List<ChangeView> rawSampleChanges) {
+                            boolean requireRawSample, List<ChangeView> rawSampleChanges,
+                            BigDecimal oemApproveQty, String oemApprovalText, List<ChangeView> oemApprovalChanges) {
     }
 
     /** 改规则以后名录状态会变的单位。 */
@@ -128,7 +137,8 @@ public class PurchaseRuleService {
                 r.isRequireReceiptCheck(), history(PurchaseRuleChange.RECEIPT_CHECK),
                 r.getOverReceiptRmPct(), r.getOverReceiptPkPct(), overReceiptText(r), history(PurchaseRuleChange.OVER_RECEIPT),
                 r.isRequireContract(), history(PurchaseRuleChange.CONTRACT),
-                r.isRequireRawSample(), history(PurchaseRuleChange.RAW_SAMPLE));
+                r.isRequireRawSample(), history(PurchaseRuleChange.RAW_SAMPLE),
+                r.getOemApproveQty(), oemApprovalText(r), history(PurchaseRuleChange.OEM_APPROVAL));
     }
 
     /** 预览：改成 qualifies 以后哪些单位会列入或移出名录。 */
@@ -310,6 +320,29 @@ public class PurchaseRuleService {
         record(PurchaseRuleChange.OVER_RECEIPT, before, overReceiptText(r), reason, signer);
         audit.log("修改采购规则", "允许超收的比例", before + " → " + overReceiptText(r) + "，签批人 " + signer.getDisplayName(), reason);
         return view();
+    }
+
+    /** 委托单按计划数量审批。只影响之后的下单和变更，已经在等审批的照旧要批。 */
+    @Transactional
+    @LocksFirst
+    public RulesView setOemApproval(OemApprovalReq req) {
+        PurchaseRule r = rules.lockCurrent();
+        AppUser signer = signature.verify(req.password());
+        if (same(r.getOemApproveQty(), req.approveQty())) {
+            throw new BizException("审批线没有变化");
+        }
+        String before = oemApprovalText(r);
+        r.setOemApproveQty(req.approveQty());
+        rules.save(r);
+        String reason = req.reason().trim();
+        record(PurchaseRuleChange.OEM_APPROVAL, before, oemApprovalText(r), reason, signer);
+        audit.log("修改采购规则", "委托单审批线", before + " → " + oemApprovalText(r) + "，签批人 " + signer.getDisplayName(), reason);
+        return view();
+    }
+
+    private static String oemApprovalText(PurchaseRule r) {
+        BigDecimal q = r.getOemApproveQty();
+        return q == null ? "不审批" : q.signum() == 0 ? "每张委托单都要审批" : "计划数量 " + q.stripTrailingZeros().toPlainString() + " 起要审批";
     }
 
     private static String contractText(boolean required) {

@@ -49,6 +49,16 @@ class OemCompletionRulesTest {
     }
 
     @Test
+    void laterBatchesAndMaterialUsedAreCompared() {
+        Facts more = new Facts(BigDecimal.TEN, DAY, "F-1", List.of(), Map.of(), true, Map.of("R-1", new BigDecimal("3.0")));
+        assertThat(ReportDiff.between(more, new Facts(BigDecimal.TEN, DAY, "F-1", List.of(), Map.of(), true, Map.of("R-1", new BigDecimal("3"))), NEEDED)).isEmpty();
+        assertThat(ReportDiff.between(more, new Facts(BigDecimal.TEN, DAY, "F-1", List.of(), Map.of(), true, Map.of("R-1", new BigDecimal("4"))), NEEDED))
+                .containsExactly("本批用料申报 R-1×3，登记 R-1×4");
+        // 有没有后续批次都不一样时，只写这一处
+        assertThat(ReportDiff.between(more, new Facts(BigDecimal.TEN, DAY, "F-1", List.of()), NEEDED)).containsExactly("后续批次申报还有，登记没有了");
+    }
+
+    @Test
     void threeDaysOfGrace() {
         assertThat(DeliveryRule.onTime(DAY, DAY.plusDays(3))).isTrue();
         assertThat(DeliveryRule.onTime(DAY, DAY.plusDays(4))).isFalse();

@@ -11,7 +11,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-/** 申报里品牌供料的余料：完工后留在寄存仓的批次和数量。 */
+/** 申报里品牌供料的批次和数量：完工后留在寄存仓的余料，或者分批完工时这一批用掉的。 */
 @Entity
 @Table(name = "oem_report_leftover")
 @Getter
@@ -28,4 +28,10 @@ public class OemReportLeftover {
     private Long batchId;
 
     private BigDecimal qty;
+
+    public static final String LEFT = "LEFT";
+
+    public static final String USED = "USED";
+
+    private String kind = LEFT;
 }

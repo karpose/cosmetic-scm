@@ -40,6 +40,8 @@ import com.cosmetic.scm.plm.FormulaVersionRepository;
 import com.cosmetic.scm.plm.StabilityService;
 import com.cosmetic.scm.production.MfgOrder;
 import com.cosmetic.scm.production.MfgOrderRepository;
+import com.cosmetic.scm.production.MoOutput;
+import com.cosmetic.scm.production.MoOutputRepository;
 import com.cosmetic.scm.qms.DeviationService;
 import com.cosmetic.scm.qms.SupplierAuditService;
 import com.cosmetic.scm.recall.RecallService;
@@ -65,6 +67,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class QualityGovernanceService {
 
     private final MfgOrderRepository mfgOrders;
+    private final MoOutputRepository moOutputs;
     private final BatchRepository batches;
     private final DeviationService deviations;
     private final ComplaintService complaints;
@@ -82,6 +85,10 @@ public class QualityGovernanceService {
     private final TimeProvider time;
 
     // ---------- 1. 产品年度质量回顾 (PQR) ----------
+
+    private static BigDecimal yieldOf(BigDecimal actual, BigDecimal planned) {
+        return planned.signum() > 0 ? actual.multiply(BigDecimal.valueOf(100)).divide(planned, 1, RoundingMode.HALF_UP) : null;
+    }
 
     public record PqrBatchRow(String moNo, String moTypeLabel, String factoryName, String outBatchNo,
                               BigDecimal plannedQty, BigDecimal actualQty, BigDecimal yieldPct,
@@ -113,32 +120,31 @@ public class QualityGovernanceService {
         LocalDateTime endBefore = end.plusDays(1).atStartOfDay();
 
         Map<Long, Partner> partners = lookup.partnerMap();
-        List<MfgOrder> mos = mfgOrders.findByFgItemIdAndStatusAndCompletedAtGreaterThanEqualAndCompletedAtLessThanOrderByIdDesc(
-                fgItemId, MoStatus.COMPLETED, startAt, endBefore);
-        List<Long> outIds = mos.stream().map(MfgOrder::getOutBatchId).filter(java.util.Objects::nonNull).distinct().toList();
-        Map<Long, String> outBatchNos = outIds.isEmpty() ? Map.of()
-                : batches.findAllById(outIds).stream().collect(Collectors.toMap(Batch::getId, Batch::getBatchNo));
+        // 一批一行：分批完工的单子有几个成品批次。收率按整张单算，没结束的单子不算
+        List<MoOutput> outs = moOutputs.findByFg(fgItemId, startAt, endBefore);
+        Map<Long, MfgOrder> mos = mfgOrders.findAllById(outs.stream().map(MoOutput::getMoId).distinct().toList()).stream()
+                .collect(Collectors.toMap(MfgOrder::getId, m -> m));
+        Map<Long, String> outBatchNos = batches.findAllById(outs.stream().map(MoOutput::getBatchId).toList()).stream()
+                .collect(Collectors.toMap(Batch::getId, Batch::getBatchNo));
 
-        BigDecimal plannedSum = BigDecimal.ZERO;
         BigDecimal actualSum = BigDecimal.ZERO;
         List<PqrBatchRow> batchRows = new ArrayList<>();
         Set<String> moNos = new HashSet<>();
         Set<String> batchNoSet = new HashSet<>();
-        for (MfgOrder m : mos) {
+        for (MoOutput o : outs) {
+            MfgOrder m = mos.get(o.getMoId());
             moNos.add(m.getMoNo());
-            String bno = m.getOutBatchId() == null ? "-" : outBatchNos.getOrDefault(m.getOutBatchId(), "-");
-            if (!"-".equals(bno)) batchNoSet.add(bno);
-            BigDecimal pl = m.getPlannedQty() == null ? BigDecimal.ZERO : m.getPlannedQty();
-            BigDecimal ac = m.getActualQty() == null ? BigDecimal.ZERO : m.getActualQty();
-            plannedSum = plannedSum.add(pl);
-            actualSum = actualSum.add(ac);
-            BigDecimal y = pl.signum() > 0 ? ac.multiply(BigDecimal.valueOf(100)).divide(pl, 1, RoundingMode.HALF_UP) : null;
+            String bno = outBatchNos.getOrDefault(o.getBatchId(), "-");
+            batchNoSet.add(bno);
+            actualSum = actualSum.add(o.getActualQty());
             Partner f = partners.get(m.getFactoryId());
             batchRows.add(new PqrBatchRow(m.getMoNo(), m.getMoType().getLabel(), f == null ? "-" : f.getName(),
-                    bno, pl, ac, y, m.getCompletedAt()));
+                    bno, m.getPlannedQty(), o.getActualQty(), m.getStatus() == MoStatus.COMPLETED ? yieldOf(m.getActualQty(), m.getPlannedQty()) : null, o.getCreatedAt()));
         }
-        BigDecimal avgYield = plannedSum.signum() > 0
-                ? actualSum.multiply(BigDecimal.valueOf(100)).divide(plannedSum, 1, RoundingMode.HALF_UP) : null;
+        BigDecimal plannedSum = mos.values().stream().map(MfgOrder::getPlannedQty).reduce(BigDecimal.ZERO, BigDecimal::add);
+        List<MfgOrder> closed = mos.values().stream().filter(m -> m.getStatus() == MoStatus.COMPLETED).toList();
+        BigDecimal avgYield = yieldOf(closed.stream().map(MfgOrder::getActualQty).reduce(BigDecimal.ZERO, BigDecimal::add),
+                closed.stream().map(MfgOrder::getPlannedQty).reduce(BigDecimal.ZERO, BigDecimal::add));
 
         int fgTotal = 0, fgRel = 0, fgRej = 0;
         for (Batch b : batches.findByItemIdAndCreatedAtGreaterThanEqualAndCreatedAtLessThan(fgItemId, startAt, endBefore)) {

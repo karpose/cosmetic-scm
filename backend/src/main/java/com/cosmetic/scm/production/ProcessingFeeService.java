@@ -202,9 +202,9 @@ public class ProcessingFeeService {
         }
     }
 
-    /** 加工费按入库数量计，没完工的按计划数量估。 */
+    /** 加工费按入库数量计，没完工的（包括分批完工没结束的）按计划数量估。 */
     private static BigDecimal quantity(MfgOrder mo) {
-        return mo.getReceivedQty() == null ? mo.getPlannedQty() : mo.getReceivedQty();
+        return mo.getStatus() != MoStatus.COMPLETED || mo.getReceivedQty() == null ? mo.getPlannedQty() : mo.getReceivedQty();
     }
 
     private MoView view(Long moId) {

@@ -90,6 +90,7 @@ public class SettlementService {
     private final PurchaseOrderRepository orders;
     private final PoLineRepository poLines;
     private final com.cosmetic.scm.production.MfgOrderRepository mfgOrders;
+    private final com.cosmetic.scm.production.MoOutputRepository moOutputs;
     private final com.cosmetic.scm.production.ProductionService production;
     private final PoShipmentRepository shipments;
     private final PartnerRepository partners;
@@ -1021,40 +1022,36 @@ public class SettlementService {
         return new Unbilled(priced, missing);
     }
 
-    /** 委外加工费可结算单据：受托生产单已完工、产出成品批次已上市放行、尚未进入有效对账单。 */
+    /** 委外加工费可结算的成品批次：委托单完工入库、已上市放行、尚未进入有效对账单。分批完工的单子，放行一批结算一批，不用等整张单结束。 */
     private Unbilled unbilledOutsourcing(Long factoryId, LocalDate periodTo) {
-        LocalDateTime before = periodTo.plusDays(1).atStartOfDay();
-        List<com.cosmetic.scm.production.MfgOrder> mos = mfgOrders
-                .findByFactoryIdAndMoTypeAndStatusAndCompletedAtLessThanOrderById(
-                        factoryId, com.cosmetic.scm.domain.MoType.OEM, com.cosmetic.scm.domain.MoStatus.COMPLETED, before);
-        if (mos.isEmpty()) {
+        List<com.cosmetic.scm.production.MoOutput> outs = moOutputs.findByFactoryBefore(factoryId, periodTo.plusDays(1).atStartOfDay());
+        if (outs.isEmpty()) {
             return new Unbilled(List.of(), List.of());
         }
-        Set<Long> billedMos = Set.copyOf(statementLines.billedMfgOrderIds(
-                mos.stream().map(com.cosmetic.scm.production.MfgOrder::getId).toList(), StatementStatus.CANCELLED));
+        List<Long> batchIds = outs.stream().map(com.cosmetic.scm.production.MoOutput::getBatchId).toList();
+        Set<Long> billed = Set.copyOf(statementLines.billedBatchIds(batchIds, StatementStatus.CANCELLED));
         Map<Long, Batch> bm = new HashMap<>();
-        batches.findAllById(mos.stream().map(com.cosmetic.scm.production.MfgOrder::getOutBatchId)
-                .filter(Objects::nonNull).toList()).forEach(b -> bm.put(b.getId(), b));
+        batches.findAllById(batchIds).forEach(b -> bm.put(b.getId(), b));
+        Map<Long, com.cosmetic.scm.production.MfgOrder> mos = new HashMap<>();
+        mfgOrders.findAllById(outs.stream().map(com.cosmetic.scm.production.MoOutput::getMoId).distinct().toList()).forEach(m -> mos.put(m.getId(), m));
         Map<Long, Item> items = lookup.itemMap();
         List<Priced> priced = new ArrayList<>();
         List<MissingPrice> missing = new ArrayList<>();
-        for (com.cosmetic.scm.production.MfgOrder mo : mos) {
-            if (billedMos.contains(mo.getId()) || mo.getOutBatchId() == null || mo.getActualQty() == null || mo.getActualQty().signum() <= 0) {
+        for (com.cosmetic.scm.production.MoOutput o : outs) {
+            Batch b = bm.get(o.getBatchId());
+            if (billed.contains(o.getBatchId()) || b == null || b.getStatus() != BatchStatus.RELEASED || o.getReceivedQty().signum() <= 0) {
                 continue;
             }
-            Batch outBatch = bm.get(mo.getOutBatchId());
-            if (outBatch == null || outBatch.getStatus() != BatchStatus.RELEASED) {
-                continue;
-            }
+            com.cosmetic.scm.production.MfgOrder mo = mos.get(o.getMoId());
             if (mo.getProcessingUnitFee() == null) {
-                missing.add(new MissingPrice(outBatch.getBatchNo(), mo.getMoNo(), items.get(mo.getFgItemId()).getName()));
+                missing.add(new MissingPrice(b.getBatchNo(), mo.getMoNo(), items.get(mo.getFgItemId()).getName()));
                 continue;
             }
             BigDecimal rate = mo.getProcessingTaxRate() == null ? BigDecimal.ZERO : mo.getProcessingTaxRate();
-            // 加工费按入库数量计：受托厂自己的留样不发给品牌方，不计加工费（V61 以前的单入库数量等于实际产量）
-            BigDecimal qty = mo.getReceivedQty();
+            // 加工费按入库数量计：受托厂自己的留样不发给品牌方，不计加工费
+            BigDecimal qty = o.getReceivedQty();
             BigDecimal amount = qty.multiply(mo.getProcessingUnitFee()).setScale(2, RoundingMode.HALF_UP);
-            priced.add(new Priced(outBatch, null, mo.getId(), mo.getMoNo(), qty,
+            priced.add(new Priced(b, null, mo.getId(), mo.getMoNo(), qty,
                     mo.getProcessingUnitFee(), rate, amount, SettlementRule.taxIn(amount, rate), null, List.of()));
         }
         return new Unbilled(priced, missing);
