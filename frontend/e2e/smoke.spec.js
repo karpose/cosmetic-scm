@@ -6644,18 +6644,20 @@ test('预付款：采购申请、财务签批付款，对账单审批时自动�
     return r.json()
   }, [url, body])
 
-  // 明瓶包装没有门户账号，对账单可以凭回签单确认；这里下单 1000 元
+  // 用新建的供应商：前面的用例给示例供应商开过门户账号，开了就不能凭回签单确认对账。这里下单 1000 元
+  await login(page, 'admin', 'Admin@123456')
+  const supplierId = (await post('/partners', { code: 'SUP-PP-E2E', name: '预付款供应商', kind: 'SUPPLIER' })).id
+  await qualify(page, supplierId)
   await login(page, 'purchase1')
-  const mp = (await api(page, '/partners')).find((p) => p.code === 'SUP-MP').id
   const item = (await api(page, '/items')).find((i) => i.code === 'RM-GLY-002').id
   const wh = (await api(page, '/warehouses')).find((w) => w.code === 'WH-MAIN').id
-  const po = await post('/purchase-orders', { supplierId: mp, lines: [{ itemId: item, qty: 100, unitPrice: 10, taxRate: 13 }] })
+  const po = await post('/purchase-orders', { supplierId, lines: [{ itemId: item, qty: 100, unitPrice: 10, taxRate: 13 }] })
 
   await page.goto('/settlement?tab=prepayments')
   await page.getByRole('button', { name: '申请预付款' }).click()
   const cr = dialog(page, '申请预付款')
   await cr.locator('.el-select').first().click()
-  await option('明瓶').click()
+  await option('预付款供应商').click()
   await cr.locator('.el-select').nth(1).click()
   await option(po.poNo).click()
   await expect(cr).toContainText('最多还能预付')
@@ -6693,7 +6695,7 @@ test('预付款：采购申请、财务签批付款，对账单审批时自动�
   await post(`/quality/batches/${batch.id}/material-decision`, { decision: 'RELEASED', reportNo: 'COA-PP-E2E', note: '合格', password: DEMO })
   await login(page, 'purchase1')
   const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })
-  const st = await post('/statements', { supplierId: mp, periodTo: today })
+  const st = await post('/statements', { supplierId, periodTo: today })
   await post(`/statements/${st.id}/offline-confirm`, { confirmedOn: today, reference: '回签', password: DEMO })
   await post(`/statements/${st.id}/invoice`, { invoiceNo: 'PP-E2E-1', invoiceDate: today, amount: st.totalAmount })
 
