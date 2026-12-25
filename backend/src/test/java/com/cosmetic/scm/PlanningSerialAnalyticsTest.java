@@ -72,10 +72,10 @@ class PlanningSerialAnalyticsTest {
         List<PlanningService.MaterialRow> rows = planning.materials(new PlanningService.MaterialReq(
                 List.of(new PlanningService.PlanLine(cream, new BigDecimal("8000"), own))));
         PlanningService.MaterialRow squ = rows.stream().filter(r -> r.code().equals("RM-SQU-005")).findFirst().orElseThrow();
-        // 新计划 40 kg + 已计划未发料的面霜单 40 kg，在库 60 kg → 还差 20 kg
+        // 新计划 40 kg + 已计划未发料的面霜单 40 kg，在库 59.9 kg（收 60 kg，关键原料留样取走 0.1 kg）→ 还差 20.1 kg
         assertThat(squ.gross()).isEqualByComparingTo("40");
         assertThat(squ.openOrders()).isEqualByComparingTo("40");
-        assertThat(squ.suggested()).isEqualByComparingTo("20");
+        assertThat(squ.suggested()).isEqualByComparingTo("20.1");
         assertThat(squ.supplierName()).contains("华澄");
         assertThat(rows).noneMatch(r -> r.suggested().signum() < 0);
     }
