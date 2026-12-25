@@ -287,7 +287,7 @@ public class ProductionService {
                          PoApproval approvalStatus, String approvalStatusLabel, String approvalReason, String approvedBy,
                          LocalDateTime approvedAt, String approvalNote, int revisionNo, LocalDateTime revisedAt,
                          com.cosmetic.scm.domain.rules.OemOrderRule.ReplyState replyState, String replyStateLabel, boolean changePending,
-                         List<OutputView> outputs, String finishNote) {
+                         List<OutputView> outputs, String finishNote, LocalDate firstPromisedDate, LocalDate promisedDate) {
     }
 
     /** 一次完工入库的成品批次。 */
@@ -471,6 +471,12 @@ public class ProductionService {
                 .toList();
         long overuse = all.stream().filter(r -> "OVERUSE".equals(r.state())).count();
         return new MaterialVarianceView(rows, mos.size(), recent.size(), overuse);
+    }
+
+    /** 指定生产单的超耗明细，不带金额。受托厂评分用。 */
+    @Transactional(readOnly = true)
+    public List<MaterialVarianceRow> varianceOf(List<MfgOrder> mos) {
+        return computeMaterialVariance(mos, false, false);
     }
 
     /** 供委外对账单预览调用：返回指定已完工委外工单中存在品牌供料超耗（netIssued > standard）的明细及超耗金额。 */
@@ -1534,7 +1540,8 @@ public class ProductionService {
                 m.getIssuedAt() == null ? null : m.getIssuedAt().toLocalDate(), m.getMfgDateNote(),
                 m.getScrapReason(), m.getScrappedBy(), m.getScrappedAt(),
                 m.getApprovalStatus(), m.getApprovalStatus().getLabel(), m.getApprovalReason(), m.getApprovedBy(), m.getApprovedAt(), m.getApprovalNote(),
-                m.getRevisionNo(), m.getRevisedAt(), reply, reply == null ? null : reply.getLabel(), extra.changing().contains(m.getId()), outs, m.getFinishNote());
+                m.getRevisionNo(), m.getRevisedAt(), reply, reply == null ? null : reply.getLabel(), extra.changing().contains(m.getId()), outs, m.getFinishNote(),
+                m.getFirstPromisedDate(), m.getPromisedDate());
     }
 
     private static String issueTypeLabel(String type) {

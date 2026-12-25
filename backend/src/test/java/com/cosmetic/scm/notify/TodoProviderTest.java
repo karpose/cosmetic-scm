@@ -88,6 +88,8 @@ class TodoProviderTest {
         assertRoles("MO_CHANGE", Role.PRODUCTION);
         assertRoles("MO_FACTORY_DISPUTE", Role.PRODUCTION);
         assertRoles("MO_FACTORY_REPLY", Role.PRODUCTION);
+        assertRoles("MO_FACTORY_PROMISE", Role.PRODUCTION);
+        assertRoles("OEM_REPORT_RETURNED", Role.PRODUCTION);
         assertRoles("OEM_RECEIPT_MISSING", Role.PRODUCTION, Role.WAREHOUSE);
         assertRoles("OEM_RECEIPT_DIFF", Role.QA, Role.QSO);
         assertRoles("OEM_COUNT_DUE", Role.WAREHOUSE, Role.QA);

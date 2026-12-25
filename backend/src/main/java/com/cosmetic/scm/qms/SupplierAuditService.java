@@ -194,7 +194,8 @@ public class SupplierAuditService {
         Object[] d = st.delivery().get(p.getId());
         long dueTotal = d == null ? 0 : ((Number) d[1]).longValue();
         long onTime = d == null ? 0 : ((Number) d[2]).longValue();
-        SupplierScore.Result score = SupplierScore.of(received, rejected, dueTotal, onTime,
+        // 受托厂按成品、交期和用料另算（production/FactoryPerformance），这里只有审核结论，算出来会误导
+        SupplierScore.Result score = p.getKind() == PartnerKind.OEM ? null : SupplierScore.of(received, rejected, dueTotal, onTime,
                 last == null ? null : SupplierScore.AuditLevel.valueOf(last.getResult().name()));
         LocalDate licExp = p.getLicenseExpiry();
         Long licDays = licExp == null ? null : ChronoUnit.DAYS.between(st.today(), licExp);

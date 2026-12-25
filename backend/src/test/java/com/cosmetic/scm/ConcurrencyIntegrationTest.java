@@ -1206,7 +1206,7 @@ class ConcurrencyIntegrationTest {
                 return factoryReplies.registerOffline(id[0], new com.cosmetic.scm.production.FactoryReplyService.OfflineReq(confirmed, "王厂长", "电话确认"));
             }
             SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken("oem-capr", null, List.of()));
-            return oemPortal.replyOrder(id[0], new com.cosmetic.scm.oemportal.OemPortalService.OrderReplyReq(confirmed, null));
+            return oemPortal.replyOrder(id[0], new com.cosmetic.scm.oemportal.OemPortalService.OrderReplyReq(confirmed, null, null, null));
         })).isEqualTo(1);
     }
 

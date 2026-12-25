@@ -206,7 +206,7 @@
             <el-table-column label="合格名录" width="95"><template #default="{ row }"><el-tag :type="row.qualified ? 'success' : 'danger'" size="small" disable-transitions>{{ row.qualified ? '在名录' : '不在名录' }}</el-tag></template></el-table-column>
             <el-table-column label="准时（按时 / 到期）" width="140" align="right"><template #default="{ row }"><span v-if="row.dueTotal" class="mono">{{ row.onTime }} / {{ row.dueTotal }}</span><span v-else class="muted">—</span></template></el-table-column>
             <el-table-column width="110" align="center">
-              <template #header><el-tooltip content="质量 50、交货 30、审核 20，没有数据的项不计。只作参考，不影响下单" placement="top"><span>综合评分</span></el-tooltip></template>
+              <template #header><el-tooltip content="质量 50、交货 30、审核 20，没有数据的项不计。只作参考，不影响下单。受托厂的评分在“经营看板 → 受托厂绩效考核台账”" placement="top"><span>综合评分</span></el-tooltip></template>
               <template #default="{ row }"><template v-if="row.grade"><el-tag :type="GRADE_TAG[row.grade]" size="small" disable-transitions>{{ row.grade }}</el-tag> <span class="mono small">{{ row.score }}</span></template><span v-else class="muted">—</span></template>
             </el-table-column>
             <el-table-column label="资质证照" width="150">

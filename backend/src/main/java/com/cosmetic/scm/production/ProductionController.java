@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -33,6 +34,7 @@ public class ProductionController {
     private final OrderChangeService orderChanges;
     private final FactoryReplyService replies;
     private final OrderPrintService prints;
+    private final FactoryPerformance performance;
     private final com.cosmetic.scm.security.SignatureService signature;
 
     @GetMapping
@@ -130,6 +132,18 @@ public class ProductionController {
     @PreAuthorize("hasAnyRole('ADMIN','PRODUCTION')")
     public List<FactoryReplyService.ReplyView> registerFactoryReply(@PathVariable Long id, @Valid @RequestBody FactoryReplyService.OfflineReq req) {
         return replies.registerOffline(id, req);
+    }
+
+    @PostMapping("/{id}/factory-promise")
+    @PreAuthorize("hasAnyRole('ADMIN','PRODUCTION')")
+    public void registerFactoryPromise(@PathVariable Long id, @Valid @RequestBody FactoryReplyService.PromiseReq req) {
+        replies.registerPromise(id, req);
+    }
+
+    /** 受托厂绩效。只有数量、比例和评分，没有金额，也看不出配方用量。 */
+    @GetMapping("/factory-performance")
+    public List<FactoryPerformance.Row> factoryPerformance(@RequestParam(required = false) java.time.LocalDate from, @RequestParam(required = false) java.time.LocalDate to) {
+        return performance.report(from, to);
     }
 
     @PostMapping("/{id}/factory-replies/answer")

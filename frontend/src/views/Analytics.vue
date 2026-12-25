@@ -216,6 +216,8 @@
         </el-table>
       </el-card>
 
+      <FactoryPerformance />
+
       <!-- 生产批次实际成本核算与异常监控（仅价格权限角色可见） -->
       <el-card v-if="canPrice" shadow="never" body-style="padding:0 0 8px">
         <template #header>
@@ -354,6 +356,7 @@ import { CircleCheckFilled, WarningFilled } from '@element-plus/icons-vue'
 import http from '../api'
 import BatchNo from '../components/BatchNo.vue'
 import ExportButton from '../components/ExportButton.vue'
+import FactoryPerformance from '../components/FactoryPerformance.vue'
 import LoadError from '../components/LoadError.vue'
 import ShelfBar from '../components/ShelfBar.vue'
 import { useAuth } from '../stores/auth'

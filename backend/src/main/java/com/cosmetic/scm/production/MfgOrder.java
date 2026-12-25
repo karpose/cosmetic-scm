@@ -123,6 +123,11 @@ public class MfgOrder {
     /** 分批完工后不再生产、提前结束时的说明。 */
     private String finishNote;
 
+    /** 受托厂第一次承诺的交期，写入后不再改；之后改过的看 promisedDate。 */
+    private LocalDate firstPromisedDate;
+
+    private LocalDate promisedDate;
+
     /** 受托厂能看到的：不用审批的和已经批准的。 */
     public boolean visibleToFactory() {
         return approvalStatus == PoApproval.NONE || approvalStatus == PoApproval.APPROVED;

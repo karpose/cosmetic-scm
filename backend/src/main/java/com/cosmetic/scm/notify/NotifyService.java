@@ -75,6 +75,7 @@ public class NotifyService {
     private final com.cosmetic.scm.sourcing.RfqService rfqs;
     private final com.cosmetic.scm.settlement.SupplierStatementRepository statements;
     private final SupplierReturnRepository supplierReturns;
+    private final List<PortalReminder> portalReminders;
 
     @Value("${scm.notify.enabled:false}")
     private boolean enabled;
@@ -102,7 +103,7 @@ public class NotifyService {
 
     /** 不返回 webhook 地址和 SMTP 密码。 */
     public record Status(boolean enabled, String cron, boolean mailConfigured, List<String> mailTo, boolean wecomConfigured,
-                         Digest preview, List<PersonView> people, List<PersonView> suppliers, List<LogView> logs) {
+                         Digest preview, List<PersonView> people, List<PersonView> suppliers, List<PersonView> factories, List<LogView> logs) {
     }
 
     public record SendResult(int sent, int failed, int items) {
@@ -148,14 +149,17 @@ public class NotifyService {
         List<PersonView> people = personal(preview.items()).entrySet().stream()
                 .map(e -> new PersonView(e.getKey().getDisplayName(), e.getKey().getEmail(),
                         e.getKey().getRoles().stream().map(r -> r.getLabel()).sorted().toList(), e.getValue().size())).toList();
-        List<PersonView> suppliers = supplierDigests().entrySet().stream()
-                .map(e -> new PersonView(e.getKey().getDisplayName(), e.getKey().getEmail(), List.of(Role.SUPPLIER_PORTAL.getLabel()), e.getValue().items().size())).toList();
-        return new Status(enabled, cron, mailConfigured(), recipients(), !wecomWebhook.isBlank(), preview, people, suppliers,
+        return new Status(enabled, cron, mailConfigured(), recipients(), !wecomWebhook.isBlank(), preview, people, outside(supplierDigests()), outside(reminderDigests()),
                 logs.findTop50ByOrderByIdDesc().stream().map(l -> new LogView(l.getId(), l.getChannel(), l.getRecipient(), l.getSubject(),
                         l.getItemCount(), l.isSuccess(), l.getError(), l.getTriggered(), l.getSentAt())).toList());
     }
 
-    /** 定时任务：今天没事就不打扰。供应商的提醒单独判断：内部没有待办时，供应商可能还有单子没确认。 */
+    private static List<PersonView> outside(Map<AppUser, Digest> digests) {
+        return digests.entrySet().stream().map(e -> new PersonView(e.getKey().getDisplayName(), e.getKey().getEmail(),
+                e.getKey().getRoles().stream().map(Role::getLabel).sorted().toList(), e.getValue().items().size())).toList();
+    }
+
+    /** 定时任务：今天没事就不打扰。供应商和受托厂的提醒单独判断：内部没有待办时，他们可能还有单子没确认。 */
     @Transactional
     public void sendScheduled() {
         Digest d = digest();
@@ -164,30 +168,45 @@ public class NotifyService {
         } else {
             deliver(d, "schedule");
         }
-        for (Map.Entry<AppUser, Digest> e : supplierDigests().entrySet()) {
+        Map<AppUser, Digest> outside = new java.util.LinkedHashMap<>(supplierDigests());
+        outside.putAll(reminderDigests());
+        for (Map.Entry<AppUser, Digest> e : outside.entrySet()) {
             String to = e.getKey().getEmail();
             attempt("MAIL", to, e.getValue(), "schedule", () -> sendMail(e.getValue(), List.of(to)));
         }
     }
 
+    /** 供应商账号各自要收的提醒。 */
+    private Map<AppUser, Digest> supplierDigests() {
+        return portalDigests(Role.SUPPLIER_PORTAL, "采购协同提醒", "供应商门户", this::supplierItems);
+    }
+
+    /** 各模块给门户账号的提醒，现在只有受托厂。 */
+    private Map<AppUser, Digest> reminderDigests() {
+        Map<AppUser, Digest> out = new java.util.LinkedHashMap<>();
+        portalReminders.forEach(r -> out.putAll(portalDigests(r.role(), r.subject(), r.portal(), r::items)));
+        return out;
+    }
+
     /**
-     * 供应商账号各自要收的提醒，内容只有本单位的事。门户没有内部待办，这里单独算。
+     * 一种门户账号各自要收的提醒，内容只有本单位的事。门户没有内部待办，这里单独算。
      * 同一单位多个账号各收一份，所以按单位缓存。
      */
-    private Map<AppUser, Digest> supplierDigests() {
+    private Map<AppUser, Digest> portalDigests(Role role, String subject, String portal, java.util.function.Function<Long, List<Todo>> itemsOf) {
         if (smtpHost.isBlank()) {
             return Map.of();
         }
         Map<Long, List<Todo>> byPartner = new java.util.HashMap<>();
         Map<AppUser, Digest> out = new java.util.LinkedHashMap<>();
         for (AppUser u : users.findAll()) {
-            if (!u.isEnabled() || u.getEmail() == null || u.getPartnerId() == null || !u.getRoles().contains(Role.SUPPLIER_PORTAL)) {
+            if (!u.isEnabled() || u.getEmail() == null || u.getPartnerId() == null || !u.getRoles().contains(role)) {
                 continue;
             }
-            List<Todo> items = byPartner.computeIfAbsent(u.getPartnerId(), this::supplierItems);
+            List<Todo> items = byPartner.computeIfAbsent(u.getPartnerId(), id -> itemsOf.apply(id).stream()
+                    .sorted(Comparator.comparingInt(t -> "bad".equals(t.level()) ? 0 : 1)).toList());
             if (!items.isEmpty()) {
                 long bad = items.stream().filter(t -> "bad".equals(t.level())).count();
-                out.put(u, new Digest("采购协同提醒 " + time.today() + "：" + items.size() + " 项" + (bad > 0 ? "（其中 " + bad + " 项紧急）" : "") + "，请登录供应商门户处理", items));
+                out.put(u, new Digest(subject + " " + time.today() + "：" + items.size() + " 项" + (bad > 0 ? "（其中 " + bad + " 项紧急）" : "") + "，请登录" + portal + "处理", items));
             }
         }
         return out;
@@ -231,11 +250,10 @@ public class NotifyService {
             items.add(new Todo("SUP_RETURN_RECEIPT", "退货待签收", "warn", "退供单", r.getReturnNo(),
                     r.getCarrier() + " " + r.getTrackingNo() + "，收到后请在供应商门户的「退货」确认", "/portal/supplier"));
         }
-        items.sort(Comparator.comparingInt(t -> "bad".equals(t.level()) ? 0 : 1));
         return items;
     }
 
-    /** 管理员手工发送一次，用来验证配置。不发给供应商：点一下测试不该打扰外部单位。 */
+    /** 管理员手工发送一次，用来验证配置。不发给供应商和受托厂：点一下测试不该打扰外部单位。 */
     @Transactional
     public SendResult sendNow() {
         if (!mailConfigured() && wecomWebhook.isBlank()) {

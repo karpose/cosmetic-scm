@@ -25,6 +25,7 @@ public class OemMaterialReports {
     private final OemCountService counts;
     private final OemDisposalService disposals;
     private final OrderChangeService changes;
+    private final FactoryPerformance performance;
     private final TimeProvider time;
 
     @Bean
@@ -68,6 +69,16 @@ public class OemMaterialReports {
                 from, to, (p, rows) -> changes.between(p.from(), p.to()).forEach(c -> rows.add(Arrays.asList(c.requestedAt(), c.moNo(), c.factoryName(), c.fgName(),
                         c.oldQty(), c.newQty(), c.oldDate(), c.newDate(), c.reason(), c.requestedBy(), c.statusLabel(), c.revisionNo(), c.decidedBy(), c.decidedAt(),
                         c.decisionNote())))));
+    }
+
+    @Bean
+    ReportDefinition factoryPerformanceExport() {
+        return ReportDefinition.of("factory-performance", (from, to) -> new ReportTable("受托厂绩效考核",
+                List.of("编码", "受托生产企业", "合格名录", "综合得分", "等级", "已判定成品批次", "不合格批次（含整批报废）", "其中整批报废", "合格率%", "到期委托单", "准时", "超期没完工", "准时率%",
+                        "核对用料的委托单", "超耗", "超耗率%", "有承诺交期的", "按第一次承诺交付", "延期次数", "申报被退回", "平均收率%", "最近审核", "审核结论"),
+                performance.report(from, to).stream().map(r -> Arrays.<Object>asList(r.code(), r.name(), r.qualified() ? "在名录" : "不在名录", r.score(), r.grade(), r.judged(),
+                        r.failed(), r.scrapped(), r.passRatePct(), r.due(), r.onTime(), r.overdueOpen(), r.onTimeRatePct(), r.measured(), r.overused(), r.overuseRatePct(),
+                        r.promised(), r.promiseKept(), r.delays(), r.returnedReports(), r.avgYieldPct(), r.lastAuditDate(), r.lastAuditLabel())).toList()));
     }
 
     private record Period(LocalDate from, LocalDate to) {

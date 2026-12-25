@@ -25,9 +25,9 @@
           <div class="kpi-sub">已配置邮箱且有对应岗位待办</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">待提醒供应商</div>
-          <div class="kpi-val mono">{{ s.suppliers.length }} <span class="kpi-unit">家</span></div>
-          <div class="kpi-sub">仅定时任务自动发送给供应商</div>
+          <div class="kpi-label">待提醒供应商和受托厂账号</div>
+          <div class="kpi-val mono">{{ s.suppliers.length + s.factories.length }} <span class="kpi-unit">个</span></div>
+          <div class="kpi-sub">供应商 {{ s.suppliers.length }} · 受托厂 {{ s.factories.length }}，仅定时发送</div>
         </div>
         <div class="kpi-card" :class="{ danger: failCount > 0 }">
           <div class="kpi-label">近 {{ s.logs.length }} 次发送成功率</div>
@@ -76,6 +76,15 @@
       <el-card shadow="never" body-style="padding:0 0 8px">
         <template #header><b>供应商提醒</b> <span class="muted small">定时任务按时发给这些供应商账号，内容只有本单位的待确认采购单、3 天内的交期和资质到期。“立即发送一次”不会发给供应商</span></template>
         <el-table scrollbar-tabindex="0" :data="s.suppliers" empty-text="没有。供应商账号没填邮箱、没有相关事项，或邮件服务未配置">
+          <el-table-column prop="displayName" label="账号" min-width="180" />
+          <el-table-column prop="email" label="邮箱" min-width="220" />
+          <el-table-column prop="itemCount" label="事项" width="90" align="right" />
+        </el-table>
+      </el-card>
+
+      <el-card shadow="never" body-style="padding:0 0 8px">
+        <template #header><b>受托厂提醒</b> <span class="muted small">定时任务按时发给这些受托厂账号：待接单、待回复和到期的交期、被退回的申报、停产通知、来料签收、验收标准和结果、盘点、对账单。只写单号和要办的事，不写金额。“立即发送一次”不会发给受托厂</span></template>
+        <el-table scrollbar-tabindex="0" :data="s.factories" empty-text="没有。受托厂账号没填邮箱、没有相关事项，或邮件服务未配置">
           <el-table-column prop="displayName" label="账号" min-width="180" />
           <el-table-column prop="email" label="邮箱" min-width="220" />
           <el-table-column prop="itemCount" label="事项" width="90" align="right" />

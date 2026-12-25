@@ -164,7 +164,7 @@
         <el-table-column prop="factoryName" label="生产方" min-width="120" />
         <el-table-column prop="fgName" label="成品" min-width="150" />
         <el-table-column label="计划数量" width="90" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.plannedQty) }}</span><div v-if="partlyDone(row)" class="muted small">已完工 <span class="mono">{{ fmtQty(row.actualQty) }}</span></div></template></el-table-column>
-        <el-table-column label="计划日期" width="120"><template #default="{ row }"><span class="mono">{{ row.plannedDate }}</span><div v-if="row.revisionNo > 1" class="muted small">第 {{ row.revisionNo }} 版</div></template></el-table-column>
+        <el-table-column label="计划日期" width="120"><template #default="{ row }"><span class="mono">{{ row.plannedDate }}</span><div v-if="row.revisionNo > 1" class="muted small">第 {{ row.revisionNo }} 版</div><div v-if="promiseLate(row)" class="small late">承诺 {{ row.promisedDate }}</div></template></el-table-column>
         <el-table-column label="状态" width="100"><template #default="{ row }"><el-tag v-if="row.approvalStatus === 'PENDING'" size="small" type="warning" disable-transitions>待审批</el-tag><StatusTag v-else :status="row.status" :label="row.statusLabel" /><div v-if="row.changePending" class="muted small">变更待审批</div><div v-if="row.cancelReason" class="muted small" :title="`${row.cancelledBy} 于 ${fmtTime(row.cancelledAt)}`">{{ row.cancelReason }}</div><div v-if="row.scrapReason" class="muted small" :title="`${row.scrappedBy} 于 ${fmtTime(row.scrappedAt)}`">{{ row.scrapReason }}</div></template></el-table-column>
         <el-table-column label="受托厂协同" width="130">
           <template #default="{ row }">
@@ -332,14 +332,14 @@
                         :notice="detail.data.mo.moType === 'OEM' ? '受托厂能在门户里看到这里的所有附件。内部调查、成本这类文件请不要传到这里，可以传到对应批次上。' : ''"
                         :title="detail.data.mo.moType === 'OEM' ? '受托厂出厂报告、批生产记录等（受托厂可在门户上传）' : '批生产记录、检验报告等'" />
         <template v-if="detail.data.mo.moType === 'OEM' && detail.trail">
-          <h4 class="sec">受托厂门户回传</h4>
+          <h4 class="sec">受托厂进度和交期</h4>
           <el-timeline v-if="detail.trail.progress.length" class="tl">
             <el-timeline-item v-for="p in detail.trail.progress" :key="p.id" :timestamp="`${fmtTime(p.createdAt)} · ${p.createdBy}`" placement="top">
-              <b>{{ p.stageLabel }}</b><span v-if="p.promiseDate" class="muted small"> · 承诺交期 {{ p.promiseDate }}</span>
+              <b>{{ p.stageLabel }}</b><span v-if="p.promiseDate" class="muted small"> · 承诺交期 {{ p.promiseDate }}</span><span v-if="p.delayCauseLabel" class="muted small"> · 延期：{{ p.delayCauseLabel }}</span><span v-if="p.offline" class="muted small"> · 受托厂 {{ p.factoryPerson }}，品牌方登记</span>
               <div v-if="p.note" class="small">{{ p.note }}</div>
             </el-timeline-item>
           </el-timeline>
-          <p v-else class="muted small">受托厂还没有在门户里回传进度。</p>
+          <p v-else class="muted small">受托厂还没有回传进度。</p>
           <div v-for="r in detail.trail.reports" :key="r.id" class="report glass">
             <div class="report-h">
               <b>完工申报{{ r.moreBatches ? '（还有后续批次）' : '' }}</b> <StatusTag :status="r.status" :label="r.statusLabel" />
@@ -757,6 +757,9 @@ function onDecided() {
   if (detail.visible && detail.data) openDetail(detail.data.mo, detail.mode)
 }
 
+// 没完工的委托单，承诺的交期晚于计划或者已经过了
+const promiseLate = (mo) => open(mo) && !!mo.promisedDate && (mo.promisedDate > mo.plannedDate || mo.promisedDate < today())
+
 // 没批准和取消的委托单不能给受托厂，不打印
 const printable = (mo) => mo.moType === 'OEM' && mo.approvalStatus !== 'PENDING' && mo.status !== 'CANCELLED'
 const printOrder = (mo) => window.open(`/mo-print?id=${mo.id}`, '_blank')
@@ -997,6 +1000,7 @@ onMounted(() => Promise.all([load(), rd.load()]))
 </script>
 
 <style scoped>
+.late { color: var(--el-color-danger); }
 .expand { padding: 4px 16px; }
 .cap-hint { margin: 8px 16px 0; }
 .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }

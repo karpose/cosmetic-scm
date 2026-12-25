@@ -41,7 +41,7 @@ public class OemMaterialTodoProvider implements TodoProvider {
     public List<Todo> todos() {
         List<Todo> todos = new ArrayList<>();
         for (OemReceiptService.ReceiptView r : receipts.openProblems()) {
-            todos.add(new Todo("OEM_RECEIPT_DIFF", "受托厂签收有差异", "danger", r.moNo(), r.batchNo(),
+            todos.add(new Todo("OEM_RECEIPT_DIFF", "受托厂签收有差异", "bad", r.moNo(), r.batchNo(),
                     r.factoryName() + " 签收 " + r.itemName() + " 时报了差异，处理后委托单才能完工", PATH));
         }
         for (OemCountService.CountView c : counts.pending()) {
@@ -55,7 +55,7 @@ public class OemMaterialTodoProvider implements TodoProvider {
                         list.get(0).factoryName() + "，" + list.get(0).sentOn() + " 发料", PATH)));
         for (OemMaterialService.SiteView s : materials.sites()) {
             if (s.stoppedBy() != null && s.batchCount() > 0) {
-                todos.add(new Todo("OEM_STOPPED_MATERIAL", "停止委托的受托厂还有物料", "danger", s.factoryName(), s.stoppedBy(),
+                todos.add(new Todo("OEM_STOPPED_MATERIAL", "停止委托的受托厂还有物料", "bad", s.factoryName(), s.stoppedBy(),
                         s.warehouseName() + " 还有 " + s.batchCount() + " 批，要清点后退回或销毁", PATH));
             } else if (s.countDue()) {
                 todos.add(new Todo("OEM_COUNT_DUE", "寄存物料该对账了", "warn", s.factoryName(), s.warehouseName(),

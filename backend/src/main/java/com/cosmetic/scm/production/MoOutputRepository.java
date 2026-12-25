@@ -36,6 +36,15 @@ public interface MoOutputRepository extends JpaRepository<MoOutput, Long> {
               and exists (select 1 from MfgOrder m where m.id = o.moId and m.factoryId = :factoryId and m.moType = com.cosmetic.scm.domain.MoType.OEM) order by o.id""")
     List<MoOutput> findByFactoryBefore(@Param("factoryId") Long factoryId, @Param("before") LocalDateTime before);
 
+    /** 一段时间内委托生产完工入库的各批，按受托厂和批次现在的状态计数。 */
+    @Query("""
+            select m.factoryId, b.status, count(o) from MoOutput o
+            join MfgOrder m on m.id = o.moId
+            join Batch b on b.id = o.batchId
+            where m.moType = com.cosmetic.scm.domain.MoType.OEM and o.createdAt >= :from and o.createdAt < :to
+            group by m.factoryId, b.status""")
+    List<Object[]> countByFactoryAndStatus(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select o from MoOutput o where o.id = :id")
     Optional<MoOutput> lockById(@Param("id") Long id);
