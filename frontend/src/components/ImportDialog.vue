@@ -76,6 +76,9 @@ import { ElMessage } from 'element-plus'
 import http, { LONG_TIMEOUT } from '../api'
 import { ITEM_TYPE, PARTNER_KIND } from '../utils/format'
 
+// 半成品要写明所属成品、使用期限和依据，数量也少，只在页面上新增
+const { SF: _bulk, ...IMPORT_TYPE } = ITEM_TYPE
+
 const visible = defineModel({ type: Boolean, default: false })
 // url、title：同一种模板用在不同对象上时（如某个贮存区域的温湿度记录）由页面给出
 const props = defineProps({ kind: { type: String, required: true }, url: { type: String, default: '' }, title: { type: String, default: '' } })
@@ -152,7 +155,7 @@ const SPECS = {
     columns: [
       { header: '编码', key: 'code', conv: text, example: 'RM-GLY-010' },
       { header: '名称', key: 'name', conv: text, example: '甘油' },
-      { header: '类型', key: 'itemType', conv: enumOf('类型', ITEM_TYPE, true), show: (v) => ITEM_TYPE[v], example: '原料' },
+      { header: '类型', key: 'itemType', conv: enumOf('类型', IMPORT_TYPE, true), show: (v) => ITEM_TYPE[v], example: '原料' },
       { header: '单位', key: 'unit', conv: text, example: 'kg' },
       { header: 'INCI 名称', key: 'inci', conv: text, example: 'Glycerin' },
       { header: '限用浓度上限（%）', key: 'limitPct', conv: num('限用浓度上限'), example: '' },

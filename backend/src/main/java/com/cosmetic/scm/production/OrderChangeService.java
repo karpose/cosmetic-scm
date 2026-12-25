@@ -113,7 +113,7 @@ public class OrderChangeService {
         // 待审批的委托单直接改，审批人批的是改完以后的内容
         boolean draft = mo.getApprovalStatus() == PoApproval.PENDING;
         if (!draft && mo.getMoType() == MoType.OEM
-                && OemOrderRule.increaseNeedsApproval(c.getOldQty(), c.getNewQty(), rules.current().getOemApproveQty())) {
+                && OemOrderRule.increaseNeedsApproval(pieces(mo, c.getOldQty()), pieces(mo, c.getNewQty()), rules.current().getOemApproveQty())) {
             c.setStatus(PoChangeStatus.PENDING);
             changes.save(c);
             audit.log("申请生产单变更", mo.getMoNo(), c.text() + note, c.getReason());
@@ -197,7 +197,11 @@ public class OrderChangeService {
         }
         var factory = lookup.partner(mo.getFactoryId());
         var fg = lookup.item(mo.getFgItemId());
-        return production.requireOrderable(factory, fg, "加量") + production.contractNote(factory, fg, "加量");
+        return production.requireOrderable(factory, fg, mo.getStage(), "加量") + production.contractNote(factory, fg, mo.getStage(), "加量");
+    }
+
+    private java.math.BigDecimal pieces(MfgOrder mo, java.math.BigDecimal qty) {
+        return production.pieces(lookup.item(mo.getFgItemId()), qty);
     }
 
     private void apply(MfgOrder mo, MoChange c) {

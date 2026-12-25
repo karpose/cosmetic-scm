@@ -41,6 +41,9 @@ public class RoutingStep {
 
     private String ipcUnit;
 
+    /** 配制料体的工序。自有工厂只做配制或只做灌装时，批记录只带自己这一段。 */
+    private boolean bulkStep;
+
     /** 执行时必须选择设备（校准有效、未停用）。 */
     private boolean requiresEquipment;
 }

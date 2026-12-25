@@ -375,7 +375,7 @@ public class FormulaService {
         List<String> moved = new ArrayList<>();
         for (MfgOrder m : orders.findByStatusIn(List.of(MoStatus.PLANNED))) {
             // 返工单按原来那批的配方，不跟着换
-            if (m.getFgItemId().equals(v.getFgItemId()) && !m.rework()) {
+            if (m.getProductId().equals(v.getFgItemId()) && !m.rework()) {
                 m.setFormulaVersionId(v.getId());
                 orders.save(m);
                 moved.add(m.getMoNo());

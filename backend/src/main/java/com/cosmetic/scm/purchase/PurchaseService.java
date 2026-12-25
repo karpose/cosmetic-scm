@@ -401,8 +401,8 @@ public class PurchaseService {
     }
 
     private void requireMaterial(Item item) {
-        if (item.getItemType() == ItemType.FG) {
-            throw new BizException("采购单只能采购原料和包材，" + item.getName() + " 是成品");
+        if (item.getItemType() == ItemType.FG || item.getItemType() == ItemType.SF) {
+            throw new BizException("采购单只能采购原料和包材，" + item.getName() + " 是" + item.getItemType().getLabel());
         }
         if (regulatory.isBanned(item)) {
             throw new BizException(item.getName() + " 为禁用原料，物料审查不通过，不能采购");

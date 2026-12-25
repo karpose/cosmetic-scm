@@ -24,11 +24,11 @@ public interface MfgOrderRepository extends JpaRepository<MfgOrder, Long> {
     }
 
     @Query("""
-            select m.factoryId as factoryId, m.fgItemId as fgItemId,
+            select m.factoryId as factoryId, m.productId as fgItemId,
                    min(m.createdAt) as firstOrderAt, max(m.createdAt) as lastOrderAt, count(m) as orderCount
             from MfgOrder m
             where m.moType = com.cosmetic.scm.domain.MoType.OEM and m.status <> com.cosmetic.scm.domain.MoStatus.CANCELLED
-            group by m.factoryId, m.fgItemId
+            group by m.factoryId, m.productId
             """)
     List<OemOrderSummary> summarizeOemOrders();
 
@@ -41,15 +41,15 @@ public interface MfgOrderRepository extends JpaRepository<MfgOrder, Long> {
 
     /** 每个成品 × 生产方：首次投产（发料）时间和没完工的单数，自产和委托都算，取消的不算。 */
     @Query("""
-            select m.factoryId as factoryId, m.fgItemId as fgItemId, min(m.issuedAt) as firstIssuedAt,
+            select m.factoryId as factoryId, m.productId as fgItemId, min(m.issuedAt) as firstIssuedAt,
                    sum(case when m.status in (com.cosmetic.scm.domain.MoStatus.PLANNED, com.cosmetic.scm.domain.MoStatus.ISSUED) then 1L else 0L end) as openCount
             from MfgOrder m
             where m.status <> com.cosmetic.scm.domain.MoStatus.CANCELLED
-            group by m.factoryId, m.fgItemId
+            group by m.factoryId, m.productId
             """)
     List<ProductionPair> summarizeProduction();
 
-    boolean existsByFgItemIdAndFactoryIdAndStatusIn(Long fgItemId, Long factoryId, Collection<MoStatus> statuses);
+    boolean existsByProductIdAndFactoryIdAndStatusIn(Long productId, Long factoryId, Collection<MoStatus> statuses);
 
     List<MfgOrder> findTop300ByOrderByIdDesc();
 
@@ -85,6 +85,17 @@ public interface MfgOrderRepository extends JpaRepository<MfgOrder, Long> {
     List<MfgOrder> findByMoTypeAndScrappedAtGreaterThanEqualAndScrappedAtLessThan(MoType moType, java.time.LocalDateTime from, java.time.LocalDateTime to);
 
     List<MfgOrder> findByMoNoIn(Collection<String> moNos);
+
+    /** 分段生产、还没完工的单子：料体用量按成品净含量折算，这时不能改净含量。 */
+    @Query("""
+            select count(m) > 0 from MfgOrder m
+            where m.productId = :productId and m.stage <> com.cosmetic.scm.domain.MoStage.WHOLE
+              and m.status in (com.cosmetic.scm.domain.MoStatus.PLANNED, com.cosmetic.scm.domain.MoStatus.ISSUED)
+            """)
+    boolean existsStagedOpen(@Param("productId") Long productId);
+
+    /** 这些产品还没完成的生产单，配制料体的也算。 */
+    List<MfgOrder> findByProductIdInAndStatusInOrderByIdAsc(Collection<Long> productIds, Collection<MoStatus> statuses);
 
     /** 召回停产：这些成品还没完成的生产单。 */
     List<MfgOrder> findByFgItemIdInAndStatusInOrderByIdAsc(Collection<Long> fgItemIds, Collection<MoStatus> statuses);

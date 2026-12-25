@@ -122,8 +122,8 @@ public class ReworkService {
         }
         Partner factory = lookup.partner(b.getPartnerId());
         Item fg = lookup.item(b.getItemId());
-        String note = production.requireOrderable(factory, fg, "下返工单") + production.contractNote(factory, fg, "下返工单");
         MfgOrder source = orders.findByMoNo(b.getSourceNo()).orElseThrow(() -> BizException.notFound("委托单"));
+        String note = production.requireOrderable(factory, fg, source.getStage(), "下返工单") + production.contractNote(factory, fg, source.getStage(), "下返工单");
         MfgOrder mo = new MfgOrder();
         mo.setMoNo(docNo.next("MO", today));
         mo.setMoType(MoType.OEM);
@@ -132,6 +132,8 @@ public class ReworkService {
         mo.setPlannedQty(req.qty());
         mo.setPlannedDate(req.plannedDate() == null ? today : req.plannedDate());
         mo.setFormulaVersionId(source.getFormulaVersionId());
+        mo.setStage(source.getStage());
+        mo.setBulkItemId(source.getBulkItemId());
         mo.setStatus(MoStatus.PLANNED);
         mo.setCreatedBy(currentUser.usernameOrSystem());
         mo.setCreatedAt(com.cosmetic.scm.oemcontract.OemContractTerms.stamp(time.now()));
@@ -172,7 +174,7 @@ public class ReworkService {
                 throw new BizException(problem);
             }
             requireAvailable(b, mo.getPlannedQty(), mo.getId());
-            production.requireOrderable(lookup.partner(mo.getFactoryId()), lookup.item(mo.getFgItemId()), "批准返工单");
+            production.requireOrderable(lookup.partner(mo.getFactoryId()), lookup.item(mo.getFgItemId()), mo.getStage(), "批准返工单");
             mo.setApprovalStatus(PoApproval.APPROVED);
         } else {
             if (note == null) {
@@ -200,6 +202,9 @@ public class ReworkService {
     /** 这批能不能返工，不能的返回原因。 */
     private String problem(Batch b) {
         Partner f = b.getPartnerId() == null ? null : lookup.partner(b.getPartnerId());
+        if (lookup.item(b.getItemId()).getItemType() == com.cosmetic.scm.domain.ItemType.SF) {
+            return "批次 " + b.getBatchNo() + " 是半成品，不能下返工单，请退回受托厂或报废";
+        }
         if (b.getSourceType() != SourceType.MO || f == null || f.getKind() != PartnerKind.OEM) {
             return "批次 " + b.getBatchNo() + " 不是委托生产的成品，不能下返工单";
         }

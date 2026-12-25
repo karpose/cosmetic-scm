@@ -72,18 +72,18 @@ public final class OemContractTerms {
 
     /** 在 at 这一刻覆盖“受托厂 + 成品”的合同。只查期限内的几行。 */
     public static Optional<Term> covering(OemContractRepository contracts, OemContractProductRepository products, Long factoryId, Long fgItemId,
-                                          LocalDateTime at) {
+                                          com.cosmetic.scm.domain.MoStage stage, LocalDateTime at) {
         List<OemContract> list = contracts.findInTerm(factoryId, fgItemId, at.toLocalDate(), APPROVED);
-        return ContractCoverage.covering(terms(list, products), factoryId, fgItemId, at);
+        return ContractCoverage.covering(terms(list, products), factoryId, fgItemId, stage, at);
     }
 
     public static List<Term> terms(List<OemContract> list, OemContractProductRepository products) {
         if (list.isEmpty()) {
             return List.of();
         }
-        Map<Long, Set<Long>> byContract = products.findByContractIdIn(list.stream().map(OemContract::getId).toList()).stream()
-                .collect(Collectors.groupingBy(OemContractProduct::getContractId, Collectors.mapping(OemContractProduct::getFgItemId, Collectors.toSet())));
-        return list.stream().map(c -> term(c, byContract.getOrDefault(c.getId(), Set.of()))).toList();
+        Map<Long, Map<Long, com.cosmetic.scm.domain.MoStage>> byContract = products.findByContractIdIn(list.stream().map(OemContract::getId).toList()).stream()
+                .collect(Collectors.groupingBy(OemContractProduct::getContractId, Collectors.toMap(OemContractProduct::getFgItemId, OemContractProduct::getStage)));
+        return list.stream().map(c -> term(c, byContract.getOrDefault(c.getId(), Map.of()))).toList();
     }
 
     /** 成品现行 BOM 的行，按成品分组（一次查完）。 */
@@ -105,7 +105,7 @@ public final class OemContractTerms {
         return out;
     }
 
-    public static Term term(OemContract c, Set<Long> products) {
+    public static Term term(OemContract c, Map<Long, com.cosmetic.scm.domain.MoStage> products) {
         return new Term(c.getId(), c.getContractNo(), c.getFactoryId(), products, APPROVED.contains(c.getStatus()), c.getValidFrom(), c.getValidTo(),
                 c.getStatus() == ContractStatus.TERMINATED ? c.getTerminatedAt() : null);
     }

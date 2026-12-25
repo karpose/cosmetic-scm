@@ -42,6 +42,9 @@ public class PurchaseRuleChange {
     /** 委托单的审批线。 */
     public static final String OEM_APPROVAL = "OEM_APPROVAL";
 
+    /** 分段委托的成品有效期从哪天算。 */
+    public static final String SHELF_FROM = "SHELF_FROM";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;

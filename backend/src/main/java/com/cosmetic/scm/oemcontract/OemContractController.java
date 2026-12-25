@@ -45,8 +45,9 @@ public class OemContractController {
     }
 
     @GetMapping("/check")
-    public OemContractService.CheckView check(@RequestParam Long factoryId, @RequestParam Long fgItemId) {
-        return service.check(factoryId, fgItemId);
+    public OemContractService.CheckView check(@RequestParam Long factoryId, @RequestParam Long fgItemId,
+                                               @RequestParam(defaultValue = "WHOLE") com.cosmetic.scm.domain.MoStage stage) {
+        return service.check(factoryId, fgItemId, stage);
     }
 
     @PostMapping

@@ -49,7 +49,8 @@ public class OrderPrintService {
                             Integer formulaVersionNo, String specText, String contractNo, String createdBy, String approvedBy, LocalDateTime approvedAt,
                             List<PrintMaterial> materials, boolean materialsHidden,
                             BigDecimal processingUnitFee, BigDecimal processingTaxRate, BigDecimal processingAmount,
-                            ProductionService.ReworkView rework) {
+                            ProductionService.ReworkView rework,
+                            com.cosmetic.scm.domain.MoStage stage, String stageLabel, String productName, Integer shelfDays, Integer shelfMonths, com.cosmetic.scm.domain.ShelfFrom shelfFrom) {
     }
 
     @Transactional(readOnly = true)
@@ -70,16 +71,16 @@ public class OrderPrintService {
         boolean hidden = FormulaAccess.hidden();
         boolean price = PriceAccess.allowed();
         BigDecimal fee = price ? mo.getProcessingUnitFee() : null;
-        String contract = OemContractTerms.covering(contracts, contractProducts, f.getId(), fg.getId(), mo.getCreatedAt())
+        String contract = OemContractTerms.covering(contracts, contractProducts, f.getId(), mo.getProductId(), mo.getStage(), mo.getCreatedAt())
                 .map(ContractCoverage.Term::id).flatMap(contracts::findById).map(c -> c.getContractNo()).orElse(null);
         return new PrintView(mo.getMoNo(), mo.getRevisionNo(), mo.getCreatedAt().toLocalDate(), mo.getRevisedAt(), mo.getPlannedDate(),
-                f.getName(), f.getContact(), f.getAddress(), f.getLicenseNo(), fg.getCode(), fg.getName(), fg.getNetG(), fg.getFilingNo(),
+                f.getName(), f.getContact(), f.getAddress(), f.getLicenseNo(), fg.getCode(), fg.getName(), fg.getNetG(), lookup.item(mo.getProductId()).getFilingNo(),
                 mo.getPlannedQty(), fg.getUnit(), d.formulaVersionNo(),
                 specs.findByItemIdInAndStatusIn(List.of(fg.getId()), List.of(SpecStatus.EFFECTIVE)).stream().findFirst()
                         .map(s -> s.getSpecNo() + " 第 " + s.getVersionNo() + " 版").orElse(null),
                 contract, mo.getCreatedBy(), mo.getApprovedBy(), mo.getApprovedAt(),
                 hidden ? List.of() : d.requirements().stream().map(r -> new PrintMaterial(r.itemCode(), r.itemName(), r.supplyLabel(), r.requiredQty(), r.unit())).toList(),
                 hidden, fee, fee == null ? null : mo.getProcessingTaxRate(),
-                fee == null ? null : fee.multiply(mo.getPlannedQty()).setScale(2, RoundingMode.HALF_UP), d.mo().rework());
+                fee == null ? null : fee.multiply(mo.getPlannedQty()).setScale(2, RoundingMode.HALF_UP), d.mo().rework(), mo.getStage(), mo.getStage().getLabel(), lookup.item(mo.getProductId()).getName(), fg.getShelfDays(), fg.getShelfMonths(), d.mo().shelfFrom());
     }
 }

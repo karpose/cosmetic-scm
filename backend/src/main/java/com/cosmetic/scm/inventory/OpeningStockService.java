@@ -177,7 +177,7 @@ public class OpeningStockService {
         if (r.mfgDate().isAfter(today)) {
             return "生产日期不能晚于今天";
         }
-        LocalDate exp = r.expDate() != null ? r.expDate() : ShelfLife.expiryFrom(r.mfgDate(), item.getShelfMonths());
+        LocalDate exp = r.expDate() != null ? r.expDate() : item.getItemType() == ItemType.SF ? com.cosmetic.scm.domain.rules.BulkRule.useBy(r.mfgDate(), item.getShelfDays()) : ShelfLife.expiryFrom(r.mfgDate(), item.getShelfMonths());
         if (exp == null) {
             return item.getName() + " 没有维护保质期，请填写有效期";
         }

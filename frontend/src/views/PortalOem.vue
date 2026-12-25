@@ -90,7 +90,7 @@
             <div>
               <div class="mono muted small">{{ r.itemCode }} · {{ r.itemTypeLabel }} · 委托单 {{ r.moNos.join('、') }}</div>
               <h3>{{ r.itemName }}</h3>
-              <div class="small">批号 <span class="mono">{{ r.batchNo }}</span><template v-if="r.extBatchNo">（原厂批号 <span class="mono">{{ r.extBatchNo }}</span>）</template> · {{ fmtQty(r.qty) }} {{ r.unit }}<template v-if="r.expDate"> · 有效期至 {{ r.expDate }}</template></div>
+              <div class="small">批号 <span class="mono">{{ r.batchNo }}</span><template v-if="r.extBatchNo">（原厂批号 <span class="mono">{{ r.extBatchNo }}</span>）</template> · {{ fmtQty(r.qty) }} {{ r.unit }}<template v-if="r.itemTypeLabel === '半成品'"> · 配制日期 {{ r.mfgDate }} · 使用期限至 {{ r.expDate }}</template><template v-else-if="r.expDate"> · 有效期至 {{ r.expDate }}</template></div>
               <div class="small">{{ r.releasedOn ? `${r.releasedOn} 检验合格放行，报告 ${r.reportNo || '—'}` : '没有放行记录，请联系品牌方质量部' }}</div>
             </div>
             <div class="tags"><el-tag :type="r.acked ? 'success' : 'warning'" size="small" disable-transitions>{{ r.acked ? '已确认' : '待确认' }}</el-tag></div>
@@ -143,7 +143,8 @@
         <header class="oh">
           <div>
             <div class="mono muted small">{{ o.moNo }}</div>
-            <h3>{{ o.fgName }} <span class="mono">× {{ fmtQty(o.plannedQty) }}</span></h3>
+            <h3>{{ o.fgName }} <span class="mono">× {{ fmtQty(o.plannedQty) }}{{ o.workStage === 'BULK' ? ` ${o.unit}` : '' }}</span></h3>
+            <div v-if="o.workStage !== 'WHOLE'" class="small">本厂做：<b>{{ o.workLabel }}</b><template v-if="o.workStage === 'BULK'">，用于 {{ o.productName }}</template></div>
             <div v-if="o.doneQty && !isClosed(o)" class="small">已完工入库 <b class="mono">{{ fmtQty(o.doneQty) }}</b>，还有后续批次</div>
             <div class="muted small">第 {{ o.revisionNo }} 版 · 计划完工 {{ o.plannedDate || '—' }}<template v-if="o.promiseDate"> · 本厂承诺交期 <b>{{ o.promiseDate }}</b><template v-if="o.firstPromiseDate !== o.promiseDate">（第一次承诺 {{ o.firstPromiseDate }}）</template></template></div>
           </div>
@@ -235,7 +236,7 @@
 
     <!-- 回传进度 -->
     <el-dialog v-model="pg.visible" :title="pg.confirming ? `确认 ${pg.order?.moNo} 第 ${pg.order?.revisionNo} 版` : `回传进度：${pg.order?.moNo || ''}`" width="480px">
-      <p v-if="pg.confirming" class="small" style="margin-top:0">{{ pg.order.fgName }}，计划 {{ fmtQty(pg.order.plannedQty) }}，{{ pg.order.plannedDate }} 完工。</p>
+      <p v-if="pg.confirming" class="small" style="margin-top:0">{{ pg.order.fgName }}，计划 {{ fmtQty(pg.order.plannedQty) }}{{ pg.order.workStage === 'BULK' ? ` ${pg.order.unit}` : '' }}，{{ pg.order.plannedDate }} 完工。</p>
       <el-form label-position="top" @submit.prevent>
         <el-form-item v-if="!pg.confirming" label="当前进度">
           <el-radio-group v-model="pg.stage">
@@ -273,12 +274,13 @@
                   title="这张单还没有上传出厂检验报告" description="品牌方上市放行时要看报告文件。完工入库后本单不能再上传，请先取消，在单子的“附件”里上传报告后再申报。" />
         <el-checkbox id="rp-more" v-model="rp.more" style="margin-bottom:8px">这张单还有后续批次，这次只申报先完工的一批</el-checkbox>
         <div class="form-grid">
-          <el-form-item label="本厂留样数量" required>
-            <el-input-number id="rp-retain" placeholder="留在本厂，不随货发出" v-model="rp.oemRetainQty" :min="1" :precision="0" :controls="false" style="width:100%" />
+          <el-form-item :label="rpBulk ? `本厂留样数量（${rp.order.unit}）` : '本厂留样数量'" required>
+            <el-input-number id="rp-retain" placeholder="留在本厂，不随货发出" v-model="rp.oemRetainQty" :min="rpBulk ? 0.0001 : 1" :precision="rpBulk ? undefined : 0" :controls="false" style="width:100%" />
+            <div v-if="rpBulk" class="muted small">料体留样要密封，标签写产品名称、企业名称、规格、贮存条件和使用期限。</div>
           </el-form-item>
-          <el-form-item :label="`${rp.more || rp.before ? '这一批的' : ''}实际产量（计划 ${fmtQty(rp.order?.plannedQty)}${rp.before ? `，已完工 ${fmtQty(rp.before)}` : ''}）`"><el-input-number v-model="rp.actualQty" :min="1" :precision="0" :controls="false" style="width:100%" /></el-form-item>
-          <el-form-item :label="rp.order?.rework ? '返工日期' : '生产日期'"><el-date-picker v-model="rp.mfgDate" type="date" value-format="YYYY-MM-DD" :disabled-date="(d) => d > startOfBusinessDay()" style="width:100%" /></el-form-item>
-          <el-form-item label="本厂成品批号"><el-input v-model="rp.extBatchNo" maxlength="60" /></el-form-item>
+          <el-form-item :label="`${rp.more || rp.before ? '这一批的' : ''}实际产量（计划 ${fmtQty(rp.order?.plannedQty)}${rpBulk ? ` ${rp.order.unit}` : ''}${rp.before ? `，已完工 ${fmtQty(rp.before)}` : ''}）`"><el-input-number v-model="rp.actualQty" :min="rpBulk ? 0.0001 : 1" :precision="rpBulk ? undefined : 0" :controls="false" style="width:100%" /></el-form-item>
+          <el-form-item :label="rp.order?.rework ? '返工日期' : rpBulk ? '配制日期' : rp.order?.workStage === 'FILLING' ? '灌装日期' : '生产日期'"><el-date-picker v-model="rp.mfgDate" type="date" value-format="YYYY-MM-DD" :disabled-date="(d) => d > startOfBusinessDay()" style="width:100%" /><div v-if="rp.order?.shelfFrom" class="muted small">成品有效期从{{ SHELF_FROM[rp.order.shelfFrom] }}算，标签照此标注</div></el-form-item>
+          <el-form-item :label="rpBulk ? '本厂料体批号' : '本厂成品批号'"><el-input v-model="rp.extBatchNo" maxlength="60" /></el-form-item>
           <el-form-item label="出厂检验报告编号"><el-input v-model="rp.releaseReportNo" maxlength="60" /></el-form-item>
           <el-form-item label="质量放行人"><el-input v-model="rp.releasedBy" maxlength="64" placeholder="本厂质量负责人姓名" /></el-form-item>
         </div>
@@ -332,7 +334,7 @@ import AttachmentList from '../components/AttachmentList.vue'
 import PromiseFields from '../components/PromiseFields.vue'
 import { needsDelayReason, promiseProblem } from '../utils/promise'
 import { useAuth } from '../stores/auth'
-import { fmtMoney, OEM_STAGES, fmtQty, fmtTime, startOfBusinessDay, today } from '../utils/format'
+import { MO_STAGE, SHELF_FROM, fmtMoney, OEM_STAGES, fmtQty, fmtTime, startOfBusinessDay, today } from '../utils/format'
 import { useLoader } from '../utils/loader'
 
 const auth = useAuth()
@@ -498,6 +500,8 @@ watch(() => [rp.more, rp.actualQty], () => {
   if (rp.more || rp.before) rescaleExt(rp.materials, rp.order.requirements, share)
 })
 
+// 只配制料体的，产量和留样按重量填
+const rpBulk = computed(() => rp.order?.workStage === 'BULK')
 const rpEarly = computed(() => !!rp.order?.issuedOn && !!rp.mfgDate && rp.mfgDate < rp.order.issuedOn)
 
 const prefill = latestOnly()

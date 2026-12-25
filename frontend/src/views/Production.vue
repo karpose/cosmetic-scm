@@ -64,7 +64,7 @@
         <el-table-column label="生产单" min-width="170">
           <template #default="{ row }">
             <span class="mono">{{ row.moNo }}</span>
-            <div class="muted small">{{ row.fgName }}<template v-if="narrow"> · {{ row.factoryName }}</template></div>
+            <div class="muted small">{{ row.fgName }}<template v-if="row.stageLabel !== MO_STAGE.WHOLE">（{{ row.stageLabel }}）</template><template v-if="narrow"> · {{ row.factoryName }}</template></div>
             <div v-if="narrow" class="small">{{ openText(row) }}</div>
           </template>
         </el-table-column>
@@ -164,8 +164,8 @@
           <template #default="{ row }"><el-tag size="small" :type="row.moType === 'OEM' ? 'primary' : 'info'" disable-transitions>{{ row.moTypeLabel }}</el-tag></template>
         </el-table-column>
         <el-table-column prop="factoryName" label="生产方" min-width="120" />
-        <el-table-column label="成品" min-width="150"><template #default="{ row }">{{ row.fgName }}<div v-if="row.rework" class="small"><el-tag size="small" type="warning" disable-transitions>返工</el-tag> <span class="mono muted">{{ row.rework.batchNo }}</span></div></template></el-table-column>
-        <el-table-column label="计划数量" width="90" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.plannedQty) }}</span><div v-if="partlyDone(row)" class="muted small">已完工 <span class="mono">{{ fmtQty(row.actualQty) }}</span></div></template></el-table-column>
+        <el-table-column label="成品 / 半成品" min-width="150"><template #default="{ row }">{{ row.fgName }}<div v-if="row.stage !== 'WHOLE'" class="small"><el-tag size="small" type="info" disable-transitions>{{ row.stageLabel }}</el-tag></div><div v-if="row.rework" class="small"><el-tag size="small" type="warning" disable-transitions>返工</el-tag> <span class="mono muted">{{ row.rework.batchNo }}</span></div></template></el-table-column>
+        <el-table-column label="计划数量" width="90" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.plannedQty) }}{{ row.stage === 'BULK' ? ` ${row.unit}` : '' }}</span><div v-if="partlyDone(row)" class="muted small">已完工 <span class="mono">{{ fmtQty(row.actualQty) }}</span></div></template></el-table-column>
         <el-table-column label="计划日期" width="120"><template #default="{ row }"><span class="mono">{{ row.plannedDate }}</span><div v-if="row.revisionNo > 1" class="muted small">第 {{ row.revisionNo }} 版</div><div v-if="promiseLate(row)" class="small late">承诺 {{ row.promisedDate }}</div></template></el-table-column>
         <el-table-column label="状态" width="100"><template #default="{ row }"><el-tag v-if="row.approvalStatus === 'PENDING'" size="small" type="warning" disable-transitions>待审批</el-tag><StatusTag v-else :status="row.status" :label="row.statusLabel" /><div v-if="row.changePending" class="muted small">变更待审批</div><div v-if="row.cancelReason" class="muted small" :title="`${row.cancelledBy} 于 ${fmtTime(row.cancelledAt)}`">{{ row.cancelReason }}</div><div v-if="row.scrapReason" class="muted small" :title="`${row.scrappedBy} 于 ${fmtTime(row.scrappedAt)}`">{{ row.scrapReason }}</div></template></el-table-column>
         <el-table-column label="受托厂协同" width="130">
@@ -214,15 +214,21 @@
           </el-select>
           <div v-if="factory" class="muted small">许可证：{{ factory.licenseNo || '—' }}{{ factory.licenseScope ? `；许可项目：${factory.licenseScope}` : '' }}{{ factoryMarks ? `；标注具备${factoryMarks}生产条件` : '' }}。请确认成品类别在许可范围内。</div>
         </el-form-item>
+        <el-form-item label="做哪些工序">
+          <el-radio-group id="mo-stage" v-model="create.stage"><el-radio v-for="(v, k) in MO_STAGE" :key="k" :value="k">{{ v }}</el-radio></el-radio-group>
+          <div v-if="create.stage === 'BULK'" class="muted small">只配制料体。做好的料体是半成品，检验放行后发给灌装的那家。</div>
+          <div v-else-if="create.stage === 'FILLING'" class="muted small">用检验放行的料体灌装和包装，发料时发料体和包材。</div>
+        </el-form-item>
         <div class="form-grid">
           <el-form-item label="成品">
             <el-select id="mo-fg" v-model="create.fgItemId" placeholder="选择成品" style="width:100%">
               <el-option v-for="f in rd.finished.value" :key="f.id" :value="f.id" :label="`${f.code} ${f.name}`" />
             </el-select>
           </el-form-item>
-          <el-form-item label="计划数量"><el-input-number id="mo-qty" v-model="create.plannedQty" :min="1" :precision="0" :controls="false" style="width:100%" /></el-form-item>
+          <el-form-item :label="create.stage === 'BULK' ? `配制多少料体${createBulk ? `（${createBulk.unit}）` : ''}` : '计划数量'"><el-input-number id="mo-qty" v-model="create.plannedQty" :min="create.stage === 'BULK' ? 0.0001 : 1" :precision="create.stage === 'BULK' ? undefined : 0" :controls="false" style="width:100%" /></el-form-item>
           <el-form-item label="计划日期"><el-date-picker id="mo-date" v-model="create.plannedDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
         </div>
+        <p v-if="bulkHint" class="muted small" style="margin-top:0">{{ bulkHint }}</p>
         <ReadinessList v-if="ready" :view="ready" />
         <p v-if="readyFailed" class="muted small">投产准备没有查出来，保存时系统会再核对。</p>
       </el-form>
@@ -233,11 +239,12 @@
     </el-dialog>
 
     <!-- 明细 / 发料预览 -->
-    <el-drawer v-model="detail.visible" :title="detail.data ? `${detail.data.mo.moNo} · ${detail.data.mo.fgName} × ${fmtQty(detail.data.mo.plannedQty)}` : '明细'" size="min(800px, 100%)">
+    <el-drawer v-model="detail.visible" :title="detail.data ? `${detail.data.mo.moNo} · ${detail.data.mo.fgName} × ${fmtQty(detail.data.mo.plannedQty)}${bulkOrder ? ` ${detail.data.mo.unit}` : ''}` : '明细'" size="min(800px, 100%)">
       <template v-if="detail.data">
         <el-descriptions :column="2" size="small" border>
           <el-descriptions-item label="生产方">{{ detail.data.mo.factoryName }}（{{ detail.data.mo.moTypeLabel }}）</el-descriptions-item>
           <el-descriptions-item label="状态">{{ detail.data.mo.statusLabel }}</el-descriptions-item>
+          <el-descriptions-item v-if="detail.data.mo.stage !== 'WHOLE'" label="委托的工序">{{ detail.data.mo.stageLabel }}（{{ bulkOrder ? `用于 ${detail.data.mo.productName}` : `用料体 ${detail.data.mo.bulkName}` }}）</el-descriptions-item>
           <el-descriptions-item label="配方版本">V{{ detail.data.formulaVersionNo ?? '—' }}</el-descriptions-item>
           <el-descriptions-item v-if="detail.data.mo.rework && detail.data.mo.outputs.length === 1" label="返工日期">{{ detail.data.mo.outputs[0].reworkDate }}</el-descriptions-item>
           <el-descriptions-item v-if="detail.data.oemWarehouseName" label="委外寄存仓">{{ detail.data.oemWarehouseName }}</el-descriptions-item>
@@ -440,11 +447,11 @@
       <el-form label-position="top" @submit.prevent>
         <el-checkbox v-if="done.mo?.moType === 'OEM'" id="cp-more" v-model="done.more" style="margin-bottom:8px">这张单还有后续批次（分批完工）</el-checkbox>
         <div class="form-grid">
-          <el-form-item :label="`${done.more || done.before ? '这一批的' : ''}实际产量（计划 ${fmtQty(done.mo?.plannedQty)}${done.before ? `，已完工 ${fmtQty(done.before)}` : ''}）`"><el-input-number id="cp-qty" v-model="done.actualQty" :min="1" :precision="0" :controls="false" style="width:100%" /></el-form-item>
+          <el-form-item :label="`${done.more || done.before ? '这一批的' : ''}实际产量（计划 ${fmtQty(done.mo?.plannedQty)}${doneBulk ? ` ${done.mo.unit}` : ''}${done.before ? `，已完工 ${fmtQty(done.before)}` : ''}）`"><el-input-number id="cp-qty" v-model="done.actualQty" :min="doneBulk ? 0.0001 : 1" :precision="doneBulk ? undefined : 0" :controls="false" style="width:100%" /></el-form-item>
           <el-form-item label="入库数量">
             <el-input-number id="cp-received" v-model="receivedQty" :controls="false" placeholder="留空按实际产量入库" style="width:100%" />
           </el-form-item>
-          <el-form-item :label="done.mo?.rework ? '返工日期' : '生产日期'"><el-date-picker id="cp-mfg" v-model="done.mfgDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
+          <el-form-item :label="done.mo?.rework ? '返工日期' : doneBulk ? '配制日期' : done.mo?.stage === 'FILLING' ? '灌装日期' : '生产日期'"><el-date-picker id="cp-mfg" v-model="done.mfgDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /><div v-if="done.mo?.shelfFrom" class="muted small">成品有效期从{{ SHELF_FROM[done.mo.shelfFrom] }}算</div></el-form-item>
           <el-form-item :label="done.mo?.moType === 'OEM' ? '受托厂批号' : '车间批号'"><el-input id="cp-ext" maxlength="60" v-model="done.extBatchNo" placeholder="选填" /></el-form-item>
           <el-form-item label="入库仓">
             <el-select id="cp-wh" v-model="done.warehouseId" style="width:100%">
@@ -528,7 +535,7 @@ import ListCapHint from '../components/ListCapHint.vue'
 import { useAuth } from '../stores/auth'
 import { useRefData } from '../utils/refdata'
 import { textMatch, usePaged } from '../utils/table'
-import { fmtDate, fmtQty, fmtTime, today } from '../utils/format'
+import { MO_STAGE, SHELF_FROM, fmtDate, fmtQty, fmtTime, today } from '../utils/format'
 import { latestOnly } from '../utils/latest'
 
 const auth = useAuth()
@@ -596,7 +603,7 @@ const reworks = ref()
 const isReworked = (r) => detail.data?.mo.rework && r.itemId === detail.data.mo.fgItemId
 const feePane = ref()
 
-const create = reactive({ visible: false, saving: false, factoryId: null, fgItemId: null, plannedQty: null, plannedDate: today() })
+const create = reactive({ visible: false, saving: false, factoryId: null, fgItemId: null, stage: 'WHOLE', plannedQty: null, plannedDate: today() })
 const detail = reactive({ visible: false, saving: false, mode: 'view', data: null, trail: null, ready: null, loadedAt: 0 })
 const sup = reactive({ visible: false, saving: false, moId: null, moNo: '', items: [], itemId: null, qty: null, reason: '' })
 const ret = reactive({ visible: false, saving: false, moId: null, moNo: '', picks: [], pickKey: '', batchId: null, warehouseId: null, maxQty: null, qty: null, reason: '', oemWarehouseName: '', keep: false })
@@ -607,6 +614,20 @@ const done = reactive({
   warehouseId: null, oemReleased: false, balanceNote: '', ext: [], left: [], used: [], requirements: [], before: 0, more: false, problems: [], returned: false, diffNote: '', mfgDateNote: ''
 })
 
+const bulkOrder = computed(() => detail.data?.mo.stage === 'BULK')
+const doneBulk = computed(() => done.mo?.stage === 'BULK')
+// 选的成品用哪个料体：几个规格共用主规格的
+const createFg = computed(() => rd.item(create.fgItemId))
+const createBulk = computed(() => createFg.value && rd.bulks.value.find((b) => b.bulkOfItemId === (createFg.value.mainItemId || createFg.value.id)))
+// 料体和件数按净含量折算，写出来免得算错
+const bulkHint = computed(() => {
+  const net = Number(createFg.value?.netG)
+  if (create.stage === 'WHOLE' || !createBulk.value || !(create.plannedQty > 0) || !(net > 0)) return ''
+  const grams = /^(kg|千克|公斤)$/i.test(createBulk.value.unit) ? 1000 : 1
+  return create.stage === 'BULK'
+    ? `按净含量 ${fmtQty(net)} g 算，能灌 ${createFg.value.name} 约 ${fmtQty(Math.floor(create.plannedQty * grams / net + 1e-9))} 件。`
+    : `按净含量 ${fmtQty(net)} g 算，要用 ${createBulk.value.name} ${fmtQty(create.plannedQty * net / grams)} ${createBulk.value.unit}。`
+})
 const factory = computed(() => rd.s.partners.find((p) => p.id === create.factoryId))
 const factoryMarks = computed(() => [factory.value?.licenseEyeCare && '眼部护肤类', factory.value?.licenseChildCare && '儿童护肤类'].filter(Boolean).join('、'))
 // 投产准备：选了生产方和成品就把下单、发料、放行各步会核对的前提一次列出来，不能下单的不让保存
@@ -614,7 +635,7 @@ const ready = ref(null)
 const readyLoading = ref(false)
 const readyFailed = ref(false)
 const readyReq = latestOnly()
-watch(() => [create.visible, create.factoryId, create.fgItemId], async ([visible, factoryId, fgItemId]) => {
+watch(() => [create.visible, create.factoryId, create.fgItemId, create.stage], async ([visible, factoryId, fgItemId, stage]) => {
   const current = readyReq()
   ready.value = null
   readyFailed.value = false
@@ -622,7 +643,7 @@ watch(() => [create.visible, create.factoryId, create.fgItemId], async ([visible
   if (!visible || !factoryId || !fgItemId) return
   readyLoading.value = true
   try {
-    const r = await http.get('/mfg-orders/readiness', { params: { factoryId, fgItemId }, silent: true })
+    const r = await http.get('/mfg-orders/readiness', { params: { factoryId, fgItemId, stage }, silent: true })
     if (current()) ready.value = r
   } catch {
     // 核对失败不挡下单，后端保存时还会再核对
@@ -705,7 +726,7 @@ async function load() {
 }
 
 function openCreate() {
-  Object.assign(create, { visible: true, factoryId: null, fgItemId: null, plannedQty: null, plannedDate: today() })
+  Object.assign(create, { visible: true, factoryId: null, fgItemId: null, stage: 'WHOLE', plannedQty: null, plannedDate: today() })
 }
 
 async function submitCreate() {
@@ -713,7 +734,7 @@ async function submitCreate() {
   create.saving = true
   try {
     const mo = await http.post('/mfg-orders', {
-      factoryId: create.factoryId, fgItemId: create.fgItemId, plannedQty: create.plannedQty, plannedDate: create.plannedDate
+      factoryId: create.factoryId, fgItemId: create.fgItemId, stage: create.stage, plannedQty: create.plannedQty, plannedDate: create.plannedDate
     })
     if (mo.approvalStatus === 'PENDING') ElMessage.warning(`${mo.moNo} 已保存，等另一位同事审批后受托厂才能看到`)
     else ElMessage.success(`已保存 ${mo.moNo}`)
@@ -946,8 +967,8 @@ async function openComplete(row) {
   const used = usedRows(d.requirements, rep?.used)
   Object.assign(done, {
     visible: true, mo: d.mo, report: rep, before, more, used, requirements: d.requirements,
-    receivedQty: rep?.oemRetainQty == null ? undefined : Number(rep.actualQty) - rep.oemRetainQty,
-    receivedNote: rep?.oemRetainQty == null ? '' : `受托厂留样 ${rep.oemRetainQty}`,
+    receivedQty: rep?.oemRetainQty == null ? undefined : Number((rep.actualQty - rep.oemRetainQty).toFixed(4)),
+    receivedNote: rep?.oemRetainQty == null ? '' : `受托厂留样 ${fmtQty(rep.oemRetainQty)}${d.mo.stage === 'BULK' ? ` ${d.mo.unit}` : ''}`,
     actualQty: qty, mfgDate: rep?.mfgDate || today(), extBatchNo: rep?.extBatchNo || '',
     warehouseId: own?.id || null, oemReleased: !!rep, balanceNote: rep?.balanceNote || '',
     ext: extRows(d.requirements, rep?.materials, share), left: d.oemWarehouseName ? leftoverRows(d.requirements, rep?.leftovers) : [], diffNote: '', mfgDateNote: rep?.mfgDateNote || '',
@@ -974,7 +995,7 @@ async function submitComplete() {
       extMaterials: extMaterials(done.ext), diffNote: reportDiffs.value.length ? done.diffNote : null, mfgDateNote: earlyMfg.value ? done.mfgDateNote : null,
       moreBatches: done.more, leftovers: done.more ? [] : leftovers(done.left), used: done.more ? leftovers(done.used) : []
     })
-    ElMessage.success(`成品批次 ${mo.outputs[mo.outputs.length - 1].batchNo} 已入库，待上市放行`)
+    ElMessage.success(`${doneBulk.value ? '半成品' : '成品'}批次 ${mo.outputs[mo.outputs.length - 1].batchNo} 已入库，${doneBulk.value ? '待检验放行' : '待上市放行'}`)
     done.visible = false
     load()
   } finally {

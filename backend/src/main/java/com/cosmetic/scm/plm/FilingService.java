@@ -358,7 +358,7 @@ public class FilingService {
         List<Long> product = new ArrayList<>(items.findSpecIds(fgItemId));
         product.add(fgItemId);
         if (req.kind() == FilingCancelKind.VOLUNTARY) {
-            List<String> open = orders.findByFgItemIdInAndStatusInOrderByIdAsc(product, List.of(MoStatus.PLANNED, MoStatus.ISSUED)).stream().map(MfgOrder::getMoNo).toList();
+            List<String> open = orders.findByProductIdInAndStatusInOrderByIdAsc(product, List.of(MoStatus.PLANNED, MoStatus.ISSUED)).stream().map(MfgOrder::getMoNo).toList();
             if (!open.isEmpty()) {
                 throw new BizException("还有没完工的生产单 " + String.join("、", open) + "，不能按不再生产注销。请先完工或取消");
             }

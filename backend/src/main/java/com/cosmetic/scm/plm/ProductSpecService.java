@@ -112,6 +112,10 @@ public class ProductSpecService {
         if (spec.isActive() && !main.isActive()) {
             throw new BizException("主规格 " + main.getName() + " 已停用，不能关联启用的规格。请先启用主规格，或者选启用的规格作主规格");
         }
+        // 几个规格灌装的是同一种料体，半成品只建在主规格上
+        items.findByBulkOfItemIdOrderById(spec.getId()).stream().filter(Item::isActive).findFirst().ifPresent(b -> {
+            throw new BizException(spec.getName() + " 登记了半成品 " + b.getName() + "，关联以后共用主规格的半成品，请先停用它");
+        });
         requireSame(main, spec);
         requireFiling(main, spec);
         // 关联以后只看主规格的标准，这一版就没有地方签批了
@@ -189,7 +193,7 @@ public class ProductSpecService {
         if (!mainId.equals(spec.getMainItemId())) {
             throw new BizException(spec.getName() + " 没有关联到这个主规格");
         }
-        List<String> open = orders.findByFgItemIdInAndStatusInOrderByIdAsc(List.of(specId), List.of(MoStatus.PLANNED, MoStatus.ISSUED)).stream().map(MfgOrder::getMoNo).toList();
+        List<String> open = orders.findByProductIdInAndStatusInOrderByIdAsc(List.of(specId), List.of(MoStatus.PLANNED, MoStatus.ISSUED)).stream().map(MfgOrder::getMoNo).toList();
         if (!open.isEmpty()) {
             throw new BizException(spec.getName() + " 还有没完工的生产单 " + String.join("、", open) + "，解除后没有注册备案，不能放行。请先完工或取消");
         }

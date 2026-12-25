@@ -112,7 +112,7 @@ public class OemSupplyService {
 
     @Transactional(readOnly = true)
     public Overview overview() {
-        List<Row> rows = rows(openOrders());
+        List<Row> rows = rows(openOrders(), com.cosmetic.scm.security.FormulaAccess.hidden());
         Set<Long> factories = rows.stream().map(Row::factoryId).collect(Collectors.toSet());
         long noSpec = rows.stream().filter(r -> r.state() == SupplySpecRule.State.NO_SPEC).count();
         long awaiting = rows.stream().filter(r -> r.state().awaitingAck()).count();
@@ -124,12 +124,12 @@ public class OemSupplyService {
     /** 总览待办：在做的委托单里有现行标准、受托厂还没确认这一版的。没有标准的不进待办（在页面和自查第 12 项里列出）。 */
     @Transactional(readOnly = true)
     public List<Row> awaitingAck() {
-        return rows(openOrders()).stream().filter(r -> r.state().awaitingAck()).toList();
+        return rows(openOrders(), com.cosmetic.scm.security.FormulaAccess.hidden()).stream().filter(r -> r.state().awaitingAck()).toList();
     }
 
     @Transactional(readOnly = true)
     public List<ExportRow> exportRows() {
-        return rows(openOrders()).stream().map(r -> new ExportRow(r.factoryName(), r.itemCode(), r.itemName(), r.itemTypeLabel(), nz(r.inci()), nz(r.casNo()),
+        return rows(openOrders(), com.cosmetic.scm.security.FormulaAccess.hidden()).stream().map(r -> new ExportRow(r.factoryName(), r.itemCode(), r.itemName(), r.itemTypeLabel(), nz(r.inci()), nz(r.casNo()),
                 r.specNo() == null ? "" : r.specNo(), r.specVersion() == null ? "" : "V" + r.specVersion(), r.stateLabel()
                         + (r.compositionMissing() ? "；原料没有登记 INCI 名称" : ""),
                 r.lastAck() == null ? "" : "V" + r.lastAck().specVersion() + " " + r.lastAck().methodLabel() + "，" + r.lastAck().receiver() + "，" + r.lastAck().createdAt().toLocalDate(),
@@ -233,7 +233,8 @@ public class OemSupplyService {
         }
     }
 
-    private List<Row> rows(List<MfgOrder> mos) {
+    /** hideBulk：料体的成分等于配方里有哪些原料，看不了配方的内部岗位不显示；受托厂要看（检查要点第 12 项）。 */
+    private List<Row> rows(List<MfgOrder> mos, boolean hideBulk) {
         List<SuppliedMaterials.Need> needs = SuppliedMaterials.of(mos, formulaLines, boms, bomLines);
         if (needs.isEmpty()) {
             return List.of();
@@ -246,6 +247,7 @@ public class OemSupplyService {
                 .collect(Collectors.groupingBy(a -> SuppliedMaterials.key(a.getFactoryId(), a.getItemId())));
         Map<Long, Item> im = lookup.itemMap();
         Map<Long, Partner> pm = lookup.partnerMap();
+        Map<Long, String> bulkInci = bulkComposition(needs, im);
         // 上次确认可能是已被替代的版本。
         Map<Long, QualitySpec> specById = versions.stream().collect(Collectors.toMap(QualitySpec::getId, s -> s));
         List<Row> out = new ArrayList<>();
@@ -255,12 +257,14 @@ public class OemSupplyService {
             if (i == null || f == null) {
                 continue;
             }
+            boolean bulk = i.getItemType() == ItemType.SF;
+            String inci = bulk ? bulkInci.get(i.getId()) : i.getInci();
             QualitySpec s = current.get(n.itemId());
             List<OemSpecAck> got = byPair.getOrDefault(SuppliedMaterials.key(n.factoryId(), n.itemId()), List.of());
             SupplySpecRule.State st = SupplySpecRule.state(s == null ? null : s.getVersionNo(), got.stream().map(OemSpecAck::getSpecVersion).toList());
             OemSpecAck last = got.stream().max(Comparator.comparing(OemSpecAck::getSpecVersion).thenComparing(OemSpecAck::getId)).orElse(null);
-            out.add(new Row(f.getId(), f.getCode(), f.getName(), i.getId(), i.getCode(), i.getName(), i.getItemType().getLabel(), i.getInci(), i.getCasNo(),
-                    SupplySpecRule.compositionMissing(i.getItemType() == ItemType.RM, i.getInci()), s == null ? null : s.getId(), s == null ? null : s.getSpecNo(),
+            out.add(new Row(f.getId(), f.getCode(), f.getName(), i.getId(), i.getCode(), i.getName(), i.getItemType().getLabel(), bulk && hideBulk ? null : inci, i.getCasNo(),
+                    SupplySpecRule.compositionMissing(bulk || i.getItemType() == ItemType.RM, inci), s == null ? null : s.getId(), s == null ? null : s.getSpecNo(),
                     s == null ? null : s.getVersionNo(), st, st.getLabel(), last == null ? null : ackView(last, im, pm, specById),
                     n.orders().stream().map(MfgOrder::getMoNo).toList()));
         }
@@ -268,8 +272,28 @@ public class OemSupplyService {
         return out;
     }
 
+    /**
+     * 提供给灌装厂的料体的成分（检查要点第 12 项“所提供原料或半成品的成分”）：成品现行配方里各原料的 INCI 名称，按名称排，不带比例。
+     * 有原料没登记 INCI 的不写，按缺成分提醒。
+     */
+    private Map<Long, String> bulkComposition(List<SuppliedMaterials.Need> needs, Map<Long, Item> im) {
+        Map<Long, String> out = new java.util.HashMap<>();
+        for (SuppliedMaterials.Need n : needs) {
+            Item i = im.get(n.itemId());
+            if (i == null || i.getItemType() != ItemType.SF || out.containsKey(i.getId())) {
+                continue;
+            }
+            List<Item> raw = boms.findByFgItemId(i.getBulkOfItemId()).map(b -> bomLines.findByBomIdOrderByLineNo(b.getId())).orElse(List.of()).stream()
+                    .map(l -> im.get(l.getItemId())).filter(m -> m.getItemType() == ItemType.RM).toList();
+            if (!raw.isEmpty() && raw.stream().noneMatch(m -> m.getInci() == null || m.getInci().isBlank())) {
+                out.put(i.getId(), raw.stream().map(m -> m.getInci().trim()).distinct().sorted().collect(Collectors.joining("、")));
+            }
+        }
+        return out;
+    }
+
     private List<PortalRow> portalRows(Long factoryId, List<MfgOrder> mine) {
-        List<Row> rows = rows(mine).stream().filter(r -> r.factoryId().equals(factoryId)).toList();
+        List<Row> rows = rows(mine, false).stream().filter(r -> r.factoryId().equals(factoryId)).toList();
         Set<Long> specIds = rows.stream().map(Row::specId).filter(java.util.Objects::nonNull).collect(Collectors.toSet());
         Map<Long, QualitySpec> specMap = specIds.isEmpty() ? Map.of() : specs.findAllById(specIds).stream().collect(Collectors.toMap(QualitySpec::getId, s -> s));
         Map<Long, List<QualitySpecLine>> lines = specIds.isEmpty() ? Map.of()

@@ -164,6 +164,7 @@ public class QualityService {
     }
 
     public record QueueView(List<BatchView> quarantine, List<BatchView> pendingRelease, List<BatchView> frozen,
+                            List<BatchView> outdated,
                             List<DecisionView> recent) {
     }
 
@@ -189,6 +190,7 @@ public class QualityService {
                 inventory.toViews(batches.findByStatusInOrderByIdDesc(List.of(BatchStatus.QUARANTINE))),
                 inventory.toViews(batches.findByStatusInOrderByIdDesc(List.of(BatchStatus.PENDING_RELEASE))),
                 inventory.toViews(batches.findByStatusInOrderByIdDesc(List.of(BatchStatus.FROZEN))),
+                inventory.toViews(batches.findExpiredMaterialsInStock(BatchStatus.RELEASED, time.today())),
                 toViews(decisions.findTop50ByOrderByIdDesc()));
     }
 
@@ -244,7 +246,8 @@ public class QualityService {
             List<String> reworkNos = reworks.getOrDefault(v.id(), List.of()).stream().map(com.cosmetic.scm.production.MfgOrder::getMoNo).toList();
             boolean outsourced = v.sourceType() == SourceType.MO && outsourcedNos.contains(v.sourceNo());
             // 委托生产的不合格成品可以退回受托厂或下返工单
-            String finish = v.sourceType() == SourceType.PO ? "退供或报废清零" : outsourced ? "退回受托厂、返工或报废清零" : "报废清零";
+            String finish = v.sourceType() == SourceType.PO ? "退供或报废清零" : outsourced && ItemType.SF.name().equals(v.itemType()) ? "退回受托厂或报废清零"
+                    : outsourced ? "退回受托厂、返工或报废清零" : "报废清零";
             String state;
             String stateLabel;
             String action;
@@ -304,7 +307,9 @@ public class QualityService {
         if (frozen && req.decision() == Decision.RELEASED) {
             throw new BizException("批次 " + b.getBatchNo() + " 已冻结，要继续使用请由质量安全负责人解冻");
         }
-        if (!frozen && b.getStatus() != BatchStatus.QUARANTINE) {
+        // 超过使用期限的物料、没来得及灌装的料体按不合格品处理（GMP 第三十二条、第四十四条第二款），已放行的可以直接判
+        boolean outdated = b.getStatus() == BatchStatus.RELEASED && req.decision() == Decision.REJECTED && ShelfLife.isExpired(b.getExpDate(), time.today());
+        if (!frozen && !outdated && b.getStatus() != BatchStatus.QUARANTINE) {
             throw new BizException("批次 " + b.getBatchNo() + " 当前为" + b.getStatus().getLabel() + "，不是待检状态");
         }
         if (req.decision() == Decision.RELEASED && regulatory.isBanned(item)) {
@@ -325,6 +330,9 @@ public class QualityService {
                 throw new BizException(m);
             });
             requireNoOpenDeviation(b);
+            if (item.getItemType() == ItemType.SF) {
+                requireMaterialsUsable(b);
+            }
             var printCheck = artworkProofs.checkForRelease(b, item, req.artworkConfirmed());
             if (printCheck != null) {
                 artworkCheck = printCheck.text();
@@ -341,7 +349,7 @@ public class QualityService {
         d.setReceiptStatus(receipt == null ? null : receipt.name());
         d.setReceiptNote(receipt == ReceiptCheckRule.Status.ISSUE ? req.receiptNote().trim() : null);
         decisions.save(d);
-        audit.log(req.decision() == Decision.RELEASED ? "物料检验放行" : frozen ? "冻结物料判不合格" : "物料检验拒收", b.getBatchNo(),
+        audit.log(req.decision() == Decision.RELEASED ? "物料检验放行" : frozen ? "冻结物料判不合格" : outdated ? "过期物料判不合格" : "物料检验拒收", b.getBatchNo(),
                 item.getName() + "，报告 " + req.reportNo().trim() + (artworkCheck == null ? "" : "，" + artworkCheck)
                         + (source == null || source.text() == null ? "" : "。放行时提醒：" + source.text())
                         + (receipt == ReceiptCheckRule.Status.MISSING ? "。没有来料验收记录" : "")
@@ -480,6 +488,9 @@ public class QualityService {
             requireNoOpenDeviation(b);
             requireReworkCauseClosed(b);
             requireMaterialsUsable(b);
+            // 分段委托的：料体批次后来发现的重大偏差没关，成品也不能放行
+            List<Batch> bulks = bulkBatches(b);
+            bulks.forEach(this::requireNoOpenDeviation);
             // 只看现行的那条：注册证续期后，旧证的到期日不再有效
             var filed = filings.findByFgItemIdInAndStatusIn(List.of(item.productItemId()), List.of(FilingStatus.FILED, FilingStatus.CANCELLED));
             if (!filed.isEmpty() && filed.stream().allMatch(f -> f.getStatus() == FilingStatus.CANCELLED)) {
@@ -492,6 +503,13 @@ public class QualityService {
                     });
             if (b.getSourceType() == SourceType.MO && b.getPartnerId() != null) {
                 filingNote = com.cosmetic.scm.plm.FilingFactories.requireReleasable(filings, filingFactories, item, lookup.partner(b.getPartnerId()), b);
+            }
+            // 配制料体的那家同样要在注册备案填报的生产企业里，按料体的配制日期核对
+            for (Batch bulk : bulks) {
+                if (bulk.getSourceType() == SourceType.MO && bulk.getPartnerId() != null) {
+                    String note = com.cosmetic.scm.plm.FilingFactories.requireReleasable(filings, filingFactories, item, lookup.partner(bulk.getPartnerId()), bulk);
+                    filingNote = filingNote.isEmpty() ? note : filingNote;
+                }
             }
             if (req.reportNo() == null || req.reportNo().isBlank()) {
                 throw new BizException("请填写出厂检验报告编号");
@@ -627,8 +645,21 @@ public class QualityService {
     }
 
     private List<String> factoryProblems(Batch b) {
+        List<String> out = new ArrayList<>(problemsOf(b));
+        bulkBatches(b).forEach(bulk -> problemsOf(bulk).forEach(p -> out.add("配制料体 " + bulk.getBatchNo() + " 的" + p)));
+        return out;
+    }
+
+    private List<String> problemsOf(Batch b) {
         return b.getSourceType() != SourceType.MO || b.getPartnerId() == null ? List.of()
                 : com.cosmetic.scm.oemsupervision.OemStops.problems(oemChanges, lookup.partner(b.getPartnerId()), time.today());
+    }
+
+    /** 这批成品灌装用的料体批次，返工过的沿谱系往上找；没有分段委托的为空。 */
+    private List<Batch> bulkBatches(Batch fg) {
+        List<Long> parents = com.cosmetic.scm.inventory.Lineage.upstream(genealogy, fg.getId()).stream()
+                .map(com.cosmetic.scm.inventory.BatchGenealogy::getParentBatchId).filter(java.util.Objects::nonNull).distinct().toList();
+        return batches.findAllById(parents).stream().filter(p -> lookup.item(p.getItemId()).getItemType() == ItemType.SF).toList();
     }
 
     /** 成品批次标签标注的生产企业核对，放行弹窗用。期初导入的批次没有。 */

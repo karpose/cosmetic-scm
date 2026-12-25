@@ -19,11 +19,12 @@
       <p v-if="doc.revisionNo > 1" class="rev">这是第 {{ doc.revisionNo }} 版（{{ doc.revisedAt.slice(0, 10) }}），以前各版作废。</p>
       <table class="meta">
         <tbody>
-          <tr><th>产品</th><td>{{ doc.fgName }}<div class="mono sub">{{ doc.fgCode }}</div></td><th>计划数量</th><td class="mono"><b>{{ fmtQty(doc.plannedQty) }}</b> {{ doc.unit }}</td></tr>
-          <tr><th>净含量</th><td class="mono">{{ doc.netContent == null ? '—' : `${fmtQty(doc.netContent)} g` }}</td><th>注册证 / 备案编号</th><td class="mono">{{ doc.filingNo || '—' }}</td></tr>
-          <tr><th>配方版本</th><td class="mono">{{ doc.formulaVersionNo == null ? '—' : `V${doc.formulaVersionNo}` }}</td><th>质量标准</th><td>{{ doc.specText || '—' }}</td></tr>
-          <tr><th>依据合同</th><td class="mono" :colspan="doc.processingUnitFee == null ? 3 : 1">{{ doc.contractNo || '—' }}</td>
-            <template v-if="doc.processingUnitFee != null"><th>加工费</th><td class="mono">{{ fmtQty(doc.processingUnitFee) }} 元 / {{ doc.unit }}（含税，税率 {{ fmtQty(doc.processingTaxRate) }}%），按计划数量合计 {{ fmtMoney(doc.processingAmount) }}</td></template></tr>
+          <tr><th>{{ bulk ? '半成品' : '产品' }}</th><td>{{ doc.fgName }}<div class="mono sub">{{ doc.fgCode }}<template v-if="bulk"> · 用于 {{ doc.productName }}</template></div></td><th>计划数量</th><td class="mono"><b>{{ fmtQty(doc.plannedQty) }}</b> {{ doc.unit }}</td></tr>
+          <tr><th>委托的工序</th><td>{{ doc.stageLabel }}</td><th>{{ bulk ? '使用期限' : '净含量' }}</th><td class="mono">{{ bulk ? `配制后 ${doc.shelfDays} 天内灌装` : doc.netContent == null ? '—' : `${fmtQty(doc.netContent)} g` }}</td></tr>
+          <tr v-if="doc.shelfFrom"><th>成品有效期</th><td colspan="3">从{{ SHELF_FROM[doc.shelfFrom] }}算{{ doc.shelfMonths ? `，${doc.shelfMonths} 个月` : '' }}；标签照此标注</td></tr>
+          <tr><th>注册证 / 备案编号</th><td class="mono">{{ doc.filingNo || '—' }}</td><th>配方版本</th><td class="mono">{{ doc.formulaVersionNo == null ? '—' : `V${doc.formulaVersionNo}` }}</td></tr>
+          <tr><th>质量标准</th><td>{{ doc.specText || '—' }}</td><th>依据合同</th><td class="mono">{{ doc.contractNo || '—' }}</td></tr>
+          <tr v-if="doc.processingUnitFee != null"><th>加工费</th><td class="mono" colspan="3">{{ fmtQty(doc.processingUnitFee) }} 元 / {{ doc.unit }}（含税，税率 {{ fmtQty(doc.processingTaxRate) }}%），按计划数量合计 {{ fmtMoney(doc.processingAmount) }}</td></tr>
         </tbody>
       </table>
       <table v-if="doc.rework" class="meta">
@@ -61,11 +62,13 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { Printer } from '@element-plus/icons-vue'
 import http from '../api'
-import { fmtMoney, fmtQty } from '../utils/format'
+import { SHELF_FROM, fmtMoney, fmtQty } from '../utils/format'
 
 const route = useRoute()
 const doc = ref(null)
 const title = computed(() => (doc.value?.rework ? '委托返工单' : '委托生产单'))
+// 只配制料体的单子做的是半成品
+const bulk = computed(() => doc.value?.stage === 'BULK')
 const error = ref('')
 const printedAt = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).slice(0, 16)
 

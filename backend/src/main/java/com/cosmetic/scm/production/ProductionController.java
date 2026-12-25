@@ -46,8 +46,9 @@ public class ProductionController {
     /** 下单之前：这个成品在这家生产方还差什么。 */
     @GetMapping("/readiness")
     public OrderReadiness.View readiness(@org.springframework.web.bind.annotation.RequestParam Long factoryId,
-                                         @org.springframework.web.bind.annotation.RequestParam Long fgItemId) {
-        return readiness.preview(factoryId, fgItemId);
+                                         @org.springframework.web.bind.annotation.RequestParam Long fgItemId,
+                                         @org.springframework.web.bind.annotation.RequestParam(defaultValue = "WHOLE") com.cosmetic.scm.domain.MoStage stage) {
+        return readiness.preview(factoryId, fgItemId, stage);
     }
 
     /** 没完工的生产单各差什么。 */

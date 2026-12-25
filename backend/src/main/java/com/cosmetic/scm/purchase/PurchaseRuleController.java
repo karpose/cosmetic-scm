@@ -71,6 +71,12 @@ public class PurchaseRuleController {
         return rules.setRawSample(req);
     }
 
+    @PostMapping("/shelf-from")
+    @PreAuthorize("hasRole('QSO')")
+    public PurchaseRuleService.RulesView setShelfFrom(@Valid @RequestBody PurchaseRuleService.ShelfFromReq req) {
+        return rules.setShelfFrom(req);
+    }
+
     @PostMapping("/contract")
     @PreAuthorize("hasRole('QSO')")
     public PurchaseRuleService.RulesView setContract(@Valid @RequestBody PurchaseRuleService.ContractReq req) {

@@ -1883,7 +1883,7 @@ test('采购规则：质量安全负责人改有条件合格能否下单，财�
   await toast(page, '审核结论已签批')
   // 质量检验能看，不能改；看不到免签额度
   await page.goto('/purchase-rules')
-  await expect(page.getByText('由质量安全负责人修改')).toHaveCount(5)
+  await expect(page.getByText('由质量安全负责人修改')).toHaveCount(6)
   await expect(page.getByRole('button', { name: '改为可以下单' })).toHaveCount(0)
   await expect(page.getByText('采购改价的免签额度')).toHaveCount(0)
 
@@ -6283,4 +6283,178 @@ test('不合格成品：加工费协议价带入、返工、退回受托厂销�
   await expect(pf).toContainText('销毁证明.pdf')
   await pf.locator('.el-dialog__headerbtn').click()
   await expect(row(batchNo)).not.toContainText('缺销毁证明')
+})
+
+test('分段委托：料体配制单、半成品检验放行、灌装单用料体、合同写明工序', async ({ page }) => {
+  test.setTimeout(180_000)
+  const axe = async (el) => {
+    await sleep(300)
+    await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+    return el.evaluate(async (e) => (await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((v) => `${v.id}：${v.nodes[0].target[0]}`))
+  }
+  const option = (text) => page.locator('.el-select-dropdown__item:visible').filter({ hasText: text }).first()
+  const row = (text) => page.locator('main .el-table__row').filter({ hasText: text }).first()
+  const drawer = page.locator('.el-drawer:visible')
+  // 工序、数量填好后保存，返回单号
+  const create = async (stage, qty, hint) => {
+    await page.goto('/production')
+    await page.getByRole('button', { name: '新建生产 / 委托单' }).click()
+    const d = dialog(page, '新建生产 / 委托单')
+    await d.locator('.el-form-item').filter({ has: page.locator('#mo-factory') }).locator('.el-select').click()
+    await option('禾川生物').click()
+    await d.locator('#mo-stage').getByText(stage, { exact: true }).click()
+    await d.locator('.el-form-item').filter({ has: page.locator('#mo-fg') }).locator('.el-select').click()
+    await option('FG-SER-001').click()
+    await d.locator('#mo-qty').fill(qty)
+    await d.locator('#mo-qty').press('Tab')
+    await expect(d).toContainText(hint)
+    await expect(d.getByText('已就绪')).toBeVisible()
+    expect(await axe(d)).toEqual([])
+    const [res] = await Promise.all([
+      page.waitForResponse((r) => r.url().endsWith('/api/mfg-orders') && r.request().method() === 'POST'),
+      d.getByRole('button', { name: '保存' }).click()
+    ])
+    const mo = await res.json()
+    expect(mo.moNo, mo.message).toBeTruthy()
+    return mo
+  }
+  // 发料成功后抽屉自己会关，等它关掉再打开明细看
+  const issue = async (no) => {
+    await row(no).getByRole('button', { name: '发料' }).click()
+    await drawer.getByRole('button', { name: '确认发料' }).click()
+    await toast(page, '发料')
+    await expect(drawer).toBeHidden()
+    await row(no).getByRole('button', { name: '明细' }).click()
+  }
+
+  // 半成品在物料里登记：属于哪个成品、使用期限和依据
+  await login(page, 'admin', 'Admin@123456')
+  await page.goto('/master')
+  await page.getByPlaceholder('搜索编码、名称、INCI、CAS、备案编号').fill('SF-SER-001')
+  await expect(row('SF-SER-001')).toContainText('配制后 30 天内灌装')
+  await page.getByRole('button', { name: '新增物料' }).click()
+  const it = dialog(page, '新增物料')
+  await it.locator('#it-code').fill('SF-CRM-E2E')
+  await it.locator('#it-name').fill('面霜料体（E2E）')
+  await it.locator('.el-form-item').filter({ has: page.locator('#it-type') }).locator('.el-select').click()
+  await option('半成品（料体）').click()
+  await it.locator('.el-form-item').filter({ has: page.locator('#it-bulk-of') }).locator('.el-select').click()
+  await option('FG-CRM-002').click()
+  await it.locator('#it-days').fill('45')
+  await it.getByRole('button', { name: '保存' }).click()
+  await toast(page, '使用期限（天）和依据')
+  await it.locator('#it-basis').fill('存放验证报告 E2E-01')
+  expect(await axe(it)).toEqual([])
+  await it.getByRole('button', { name: '保存' }).click()
+  await toast(page, '已保存')
+
+  // 配制单：按 kg 下单，只发原料
+  await login(page, 'prod1')
+  const bulk = await create('料体配制', '0.3', '约 10 件')
+  await expect(row(bulk.moNo)).toContainText('料体配制')
+  await expect(row(bulk.moNo)).toContainText('0.3 kg')
+  await issue(bulk.moNo)
+  await expect(drawer).toContainText('用于 烟酰胺精华液 30ml')
+  await expect(drawer).not.toContainText('精华瓶')
+  await page.goto(`/mo-print?id=${bulk.id}`)
+  await expect(page.locator('article')).toContainText('配制后 30 天内灌装')
+
+  // 受托厂看到只做配制，料体也要留样，按重量填
+  await login(page, 'oem1')
+  const card = page.locator('section.order').filter({ hasText: bulk.moNo })
+  await expect(card).toContainText('本厂做：料体配制')
+  await expect(card).toContainText('× 0.3 kg')
+  await card.getByRole('button', { name: '申报完工与出厂放行' }).click()
+  const rp = dialog(page, `完工与出厂放行申报：${bulk.moNo}`)
+  await expect(rp.getByText('配制日期')).toBeVisible()
+  await rp.locator('#rp-retain').fill('0.02')
+  await rp.locator('.el-form-item').filter({ hasText: '本厂料体批号' }).locator('input').fill('HC-BULK-01')
+  await rp.locator('.el-form-item').filter({ hasText: '出厂检验报告编号' }).locator('input').fill('FR-BULK-01')
+  await rp.getByPlaceholder('本厂质量负责人姓名').fill('李四')
+  for (const lot of await rp.locator('[id^=rp-xb]').all()) await lot.fill('EXT-BULK')
+  await rp.getByText('本厂质量安全负责人已审核批准生产和质量记录').click()
+  await rp.getByText('本厂已完成出厂检验并合格').click()
+  expect(await axe(rp)).toEqual([])
+  await rp.getByRole('button', { name: '提交申报' }).click()
+  await toast(page, '申报已提交')
+
+  // 完工后是待检的半成品
+  await login(page, 'prod1')
+  await page.goto('/production')
+  await row(bulk.moNo).getByRole('button', { name: '完工入库' }).click()
+  const done = dialog(page, `完工入库：${bulk.moNo}`)
+  await expect(done.getByText('配制日期')).toBeVisible()
+  await expect(done.locator('#cp-qty')).toHaveValue('0.3')
+  await expect(done.locator('#cp-received')).toHaveValue('0.28')
+  await expect(done.locator('#cp-received-note')).toHaveValue('受托厂留样 0.02 kg')
+  expect(await axe(done)).toEqual([])
+  await done.getByRole('button', { name: '确认入库' }).click()
+  await toast(page, '待检验放行')
+  const batchNo = (await api(page, `/mfg-orders/${bulk.id}`)).mo.outBatchNo
+
+  // 质检按半成品放行
+  await login(page, 'qa1')
+  await page.goto('/quality')
+  await row(batchNo).getByRole('button', { name: '检验放行' }).click()
+  const qc = dialog(page, `半成品检验放行：${batchNo}`)
+  await expect(qc).toContainText('最晚')
+  await qc.locator('#qc-report').fill('BULK-E2E')
+  await qc.locator('#qc-note').fill('外观、pH、黏度合格')
+  await qc.locator('#qc-password').fill(DEMO)
+  expect(await axe(qc)).toEqual([])
+  await qc.getByRole('button', { name: '签批', exact: true }).click()
+  await toast(page, '已放行')
+
+  // 灌装单：发料体和包材
+  await login(page, 'prod1')
+  const fill = await create('灌装和包装', '9', '要用 烟酰胺精华液料体 0.27 kg')
+  await issue(fill.moNo)
+  await expect(drawer).toContainText('用料体 烟酰胺精华液料体')
+  await expect(drawer).toContainText(batchNo)
+  expect(await axe(drawer)).toEqual([])
+  await login(page, 'oem1')
+  await page.getByRole('tab', { name: /物料验收标准/ }).click()
+  await expect(page.locator('main')).toContainText('烟酰胺精华液料体')
+
+  // 追溯：半成品是配制出来的，去向是灌装单
+  await login(page, 'qa1')
+  await page.goto(`/trace?no=${batchNo}`)
+  await expect(page.locator('main')).toContainText('生产方')
+  await expect(page.locator('main')).toContainText(fill.moNo)
+
+  // 合同按成品写明委托的工序
+  await login(page, 'purchase1')
+  await page.goto('/oem-contracts')
+  await page.getByRole('button', { name: '登记合同' }).click()
+  const ed = dialog(page, '登记委托生产合同')
+  await ed.locator('.el-form-item').filter({ hasText: '委托生产的成品' }).locator('.el-select').first().click()
+  await option('FG-CRM-002').click()
+  await ed.locator('#oc-title').click()
+  await ed.locator('.stage-row .el-select').click()
+  await option('灌装和包装').click()
+  expect(await axe(ed)).toEqual([])
+  await ed.getByRole('button', { name: '保存草稿' }).click()
+  await toast(page, '已登记')
+  await expect(page.getByRole('dialog', { name: /^委托生产合同 HT/ })).toContainText('（灌装和包装）')
+
+  // 成品有效期从哪天算：质量安全负责人改，已经发料的灌装单不变
+  await login(page, 'qso1')
+  await page.goto('/purchase-rules')
+  const shelf = page.locator('.el-card').filter({ hasText: '分段委托的成品有效期从哪天算' })
+  await expect(shelf).toContainText('现在：从料体配制日期算')
+  const sign = async (button, title, reason) => {
+    await shelf.getByRole('button', { name: button }).click()
+    const d = dialog(page, title)
+    await d.locator('#sf-reason').fill(reason)
+    await d.locator('#sf-password').fill(DEMO)
+    expect(await axe(d)).toEqual([])
+    await d.getByRole('button', { name: '签批修改' }).click()
+    await expect(d).toBeHidden()
+  }
+  await sign('改为从灌装日期算', '改为：成品有效期从灌装日期算', '试验用了放满期限的料体')
+  await expect(shelf).toContainText('现在：从灌装日期算')
+  await expect(shelf).toContainText('料体配制日期 → 灌装日期')
+  expect((await api(page, `/mfg-orders/${fill.id}`)).mo.shelfFrom).toBe('BULK')
+  await sign('改为从配制日期算', '改为：成品有效期从料体配制日期算', '改回默认')
+  await expect(shelf).toContainText('现在：从料体配制日期算')
 })

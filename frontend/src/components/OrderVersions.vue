@@ -39,7 +39,7 @@
     <el-dialog v-model="ch.visible" :title="`变更：${mo.moNo}`" width="480px" append-to-body :close-on-click-modal="false">
       <p class="muted small" style="margin-top:0">{{ mo.rework ? '返工单只能改日期。数量按质量部门批准的来，要改的取消后重新下单。' : changeHint }}</p>
       <el-form label-position="top" @submit.prevent>
-        <el-form-item :label="`计划数量（现在 ${fmtQty(mo.plannedQty)}${mo.actualQty ? `，已完工 ${fmtQty(mo.actualQty)}` : ''}）`"><el-input-number id="mc-qty" v-model="ch.plannedQty" :disabled="!!mo.rework" :min="1" :precision="0" :controls="false" style="width:100%" /></el-form-item>
+        <el-form-item :label="`计划数量（现在 ${fmtQty(mo.plannedQty)}${mo.stage === 'BULK' ? ` ${mo.unit}` : ''}${mo.actualQty ? `，已完工 ${fmtQty(mo.actualQty)}` : ''}）`"><el-input-number id="mc-qty" v-model="ch.plannedQty" :disabled="!!mo.rework" :min="mo.stage === 'BULK' ? 0.0001 : 1" :precision="mo.stage === 'BULK' ? undefined : 0" :controls="false" style="width:100%" /></el-form-item>
         <el-form-item label="计划日期"><el-date-picker id="mc-date" v-model="ch.plannedDate" type="date" value-format="YYYY-MM-DD" :clearable="false" style="width:100%" /></el-form-item>
         <el-form-item label="变更原因"><el-input id="mc-reason" v-model="ch.reason" type="textarea" :rows="2" maxlength="300" placeholder="如：大促备货，加量 200 瓶" /></el-form-item>
       </el-form>

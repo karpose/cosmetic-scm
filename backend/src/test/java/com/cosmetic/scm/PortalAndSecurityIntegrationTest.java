@@ -199,7 +199,7 @@ class PortalAndSecurityIntegrationTest {
         oemPortal.submitReport(mo.id(), ok);
         assertThatThrownBy(() -> oemPortal.submitReport(mo.id(), ok)).hasMessageContaining("重复");
 
-        assertThat(oemPortal.trail(mo.id()).reports().get(0).oemRetainQty()).isEqualTo(2);
+        assertThat(oemPortal.trail(mo.id()).reports().get(0).oemRetainQty()).isEqualByComparingTo("2");
         var completed = production.complete(mo.id(), new ProductionService.CompleteReq(new BigDecimal("2990"), time.today(),
                 "HC-A-04", mainWarehouseId(), true, null, mats.stream()
                 .map(m -> new ProductionService.ExtMaterialReq(m.itemId(), m.extBatchNo(), m.qty())).toList()));

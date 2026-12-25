@@ -30,6 +30,9 @@ public interface ItemRepository extends JpaRepository<Item, Long> {
 
     List<Item> findByMainItemIdIsNotNull();
 
+    /** 这个成品（主规格）的半成品，启用的最多一个。 */
+    List<Item> findByBulkOfItemIdOrderById(Long productId);
+
     @org.springframework.data.jpa.repository.Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Item x set x.mainItemId = :mainId, x.filingNo = :filingNo where x.id = :id")
     void setMainItem(@Param("id") Long id, @Param("mainId") Long mainId, @Param("filingNo") String filingNo);

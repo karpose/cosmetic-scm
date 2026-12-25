@@ -14,6 +14,9 @@ import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.dashboard.DashboardService.Todo;
 import com.cosmetic.scm.dashboard.TodoProvider;
 import com.cosmetic.scm.domain.MoStatus;
+import com.cosmetic.scm.domain.BatchStatus;
+import com.cosmetic.scm.domain.ItemType;
+import com.cosmetic.scm.inventory.Batch;
 import com.cosmetic.scm.domain.MoType;
 import com.cosmetic.scm.domain.OemReportStatus;
 import com.cosmetic.scm.domain.PoApproval;
@@ -30,7 +33,7 @@ import com.cosmetic.scm.oemportal.OemReportRepository;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
-/** 总览待办：等审批的委托单、返工单和变更、受托厂提了异议没处理的、下单几天还没接单的，承诺的交期没回复、已过或晚于计划的，申报退回后没重报的。 */
+/** 总览待办：等审批的委托单、返工单和变更、受托厂提了异议没处理的、下单几天还没接单的，做好的料体快到使用期限还没灌装的，承诺的交期没回复、已过或晚于计划的，申报退回后没重报的。 */
 @Component
 @Order(916)
 @RequiredArgsConstructor
@@ -43,7 +46,10 @@ public class OemOrderTodoProvider implements TodoProvider {
             "MO_FACTORY_DISPUTE", Set.of(Role.PRODUCTION),
             "MO_FACTORY_REPLY", Set.of(Role.PRODUCTION),
             "MO_FACTORY_PROMISE", Set.of(Role.PRODUCTION),
-            "OEM_REPORT_RETURNED", Set.of(Role.PRODUCTION));
+            "OEM_REPORT_RETURNED", Set.of(Role.PRODUCTION),
+            "BULK_USE_BY", Set.of(Role.PRODUCTION, Role.QA));
+    /** 料体离使用期限还有这么多天就提醒安排灌装。 */
+    private static final int USE_BY_DAYS = 7;
     private static final String ROUTE = "/production?tab=orders";
 
     private final MfgOrderRepository orders;
@@ -51,6 +57,7 @@ public class OemOrderTodoProvider implements TodoProvider {
     private final MoFactoryReplyRepository replies;
     private final OemReportRepository reports;
     private final OemProgressRepository progress;
+    private final com.cosmetic.scm.inventory.BatchRepository batches;
     private final MasterLookup lookup;
     private final TimeProvider time;
 
@@ -77,6 +84,7 @@ public class OemOrderTodoProvider implements TodoProvider {
         Map<Long, OemProgress> delayed = sentIds.isEmpty() ? Map.of() : progress.findByMoIdInOrderByIdAsc(sentIds).stream()
                 .filter(p -> p.getDelayCause() != null).collect(Collectors.toMap(OemProgress::getMoId, Function.identity(), (a, b) -> b));
         LocalDate today = time.today();
+        bulkUseBy(today, out);
         for (MfgOrder m : sent) {
             MoFactoryReply last = latest.get(m.getId());
             OemOrderRule.ReplyState state = MoFactoryReply.state(m, last);
@@ -134,6 +142,21 @@ public class OemOrderTodoProvider implements TodoProvider {
             }
         }
         out.add(new Todo("MO_FACTORY_PROMISE", label, level, title, m.getMoNo(), detail, ROUTE));
+    }
+
+    /** 料体过了使用期限没灌装的要按不合格品处理（GMP 第四十四条第二款），已过期的在“物料已过期”里。 */
+    private void bulkUseBy(LocalDate today, List<Todo> out) {
+        for (BatchStatus st : List.of(BatchStatus.RELEASED, BatchStatus.QUARANTINE)) {
+            for (Batch b : batches.findInStockByStatusAndItemType(st, ItemType.SF)) {
+                if (b.getExpDate() == null || b.getExpDate().isAfter(today.plusDays(USE_BY_DAYS)) || st == BatchStatus.RELEASED && b.getExpDate().isBefore(today)) {
+                    continue;
+                }
+                boolean expired = b.getExpDate().isBefore(today);
+                out.add(new Todo("BULK_USE_BY", expired ? "料体已过使用期限" : "料体快到使用期限", expired ? "bad" : "warn", lookup.item(b.getItemId()).getName(), b.getBatchNo(),
+                        "使用期限到 " + b.getExpDate() + "，" + (expired ? "请质量部门判不合格" : st == BatchStatus.QUARANTINE ? "还没检验放行" : "请安排灌装") + "；过期没灌装的要按不合格品处理",
+                        expired || st == BatchStatus.QUARANTINE ? "/quality" : ROUTE));
+            }
+        }
     }
 
     @Override

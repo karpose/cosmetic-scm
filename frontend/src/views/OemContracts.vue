@@ -99,6 +99,15 @@
             <el-option v-for="f in rd.finished.value" :key="f.id" :value="f.id" :label="`${f.code} ${f.name}`" />
           </el-select>
         </el-form-item>
+        <el-form-item v-if="ed.productIds.length" label="分别委托哪些工序">
+          <div class="stages">
+            <div v-for="id in ed.productIds" :key="id" class="stage-row">
+              <span>{{ rd.item(id)?.name }}</span>
+              <el-select v-model="ed.stages[id]" :aria-label="`${rd.item(id)?.name} 委托的工序`"><el-option v-for="(v, k) in MO_STAGE" :key="k" :value="k" :label="v" /></el-select>
+            </div>
+            <p class="muted small">一家配制料体、另一家灌装的，两份合同各写自己做的工序。</p>
+          </div>
+        </el-form-item>
         <div class="form-row">
           <el-form-item label="原料由谁采购">
             <el-select id="oc-rm" v-model="ed.rmSupply" placeholder="请选择" style="width:100%">
@@ -133,7 +142,7 @@
           {{ dt.row.factoryName }} · {{ dt.row.title }}<template v-if="dt.row.extNo">（{{ dt.row.extNo }}）</template>
         </p>
         <p class="small"><b>期限：</b>{{ dt.row.validFrom }} 至 {{ dt.row.validTo }}，{{ dt.row.signedOn }} 签订<template v-if="dt.row.daysLeft != null">，还有 {{ dt.row.daysLeft }} 天到期</template></p>
-        <p class="small"><b>成品：</b>{{ dt.row.products.map((p) => `${p.code} ${p.name}`).join('、') || '—' }}</p>
+        <p class="small"><b>成品：</b>{{ dt.row.products.map((p) => `${p.code} ${p.name}${p.stage === 'WHOLE' ? '' : `（${p.stageLabel}）`}`).join('、') || '—' }}</p>
         <p class="small"><b>采购分工：</b>原料{{ dt.row.rmSupplyLabel }}，包材{{ dt.row.pkSupplyLabel }}<template v-if="dt.row.recordKeeperLabel">；物料进货查验记录{{ dt.row.recordKeeperLabel }}</template></p>
         <p v-if="dt.row.otherTerms" class="small"><b>其他约定：</b>{{ dt.row.otherTerms }}</p>
         <el-alert v-if="dt.row.mismatches.length" type="warning" :closable="false" show-icon title="合同约定的物料采购分工和成品现行 BOM 不一致" style="margin-bottom:8px">
@@ -202,7 +211,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
@@ -214,7 +223,7 @@ import StatusTag from '../components/StatusTag.vue'
 import { useAuth } from '../stores/auth'
 import { useRefData } from '../utils/refdata'
 import { useLoader } from '../utils/loader'
-import { fmtTime, today } from '../utils/format'
+import { MO_STAGE, fmtTime, today } from '../utils/format'
 
 const STATE_TAG = { DRAFT: 'info', PENDING: 'warning', NOT_STARTED: 'primary', IN_EFFECT: 'success', EXPIRED: 'info', TERMINATED: 'info', VOID: 'info' }
 
@@ -246,7 +255,8 @@ onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 const clauseLabel = (code) => data.value?.clauses.find((c) => c.code === code)?.label || code
 
 // 登记、修改
-const ed = reactive({ visible: false, saving: false, id: null, no: '', factoryId: null, extNo: '', title: '', signedOn: '', validFrom: '', validTo: '', productIds: [], rmSupply: '', pkSupply: '', recordKeeper: '', otherTerms: '' })
+const ed = reactive({ visible: false, saving: false, id: null, no: '', factoryId: null, extNo: '', title: '', signedOn: '', validFrom: '', validTo: '', productIds: [], stages: {}, rmSupply: '', pkSupply: '', recordKeeper: '', otherTerms: '' })
+watch(() => ed.productIds, (ids) => ids.forEach((id) => { ed.stages[id] ||= 'WHOLE' }))
 async function openCreate() {
   await rd.ready()
   const d = new Date(`${today()}T00:00:00`)
@@ -255,12 +265,12 @@ async function openCreate() {
   const to = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   const oems = rd.oems.value
   Object.assign(ed, { visible: true, saving: false, id: null, no: '', factoryId: oems.length === 1 ? oems[0].id : null, extNo: '', title: '委托加工合同及质量协议',
-    signedOn: today(), validFrom: today(), validTo: to, productIds: [], rmSupply: 'MIXED', pkSupply: 'MIXED', recordKeeper: '', otherTerms: '' })
+    signedOn: today(), validFrom: today(), validTo: to, productIds: [], stages: {}, rmSupply: 'MIXED', pkSupply: 'MIXED', recordKeeper: '', otherTerms: '' })
 }
 async function openEdit(row) {
   await rd.ready()
   Object.assign(ed, { visible: true, saving: false, id: row.id, no: row.contractNo, factoryId: row.factoryId, extNo: row.extNo || '', title: row.title,
-    signedOn: row.signedOn, validFrom: row.validFrom, validTo: row.validTo, productIds: row.products.map((p) => p.id), rmSupply: row.rmSupply,
+    signedOn: row.signedOn, validFrom: row.validFrom, validTo: row.validTo, productIds: row.products.map((p) => p.id), stages: Object.fromEntries(row.products.map((p) => [p.id, p.stage])), rmSupply: row.rmSupply,
     pkSupply: row.pkSupply, recordKeeper: row.recordKeeper || '', otherTerms: row.otherTerms || '' })
 }
 async function submitEdit() {
@@ -269,7 +279,7 @@ async function submitEdit() {
   if (!ed.rmSupply || !ed.pkSupply) return ElMessage.warning('请选择原料、包材分别由谁采购')
   ed.saving = true
   const body = { factoryId: ed.factoryId, extNo: ed.extNo, title: ed.title, signedOn: ed.signedOn, validFrom: ed.validFrom, validTo: ed.validTo,
-    productIds: ed.productIds, rmSupply: ed.rmSupply, pkSupply: ed.pkSupply, recordKeeper: ed.recordKeeper || null, otherTerms: ed.otherTerms }
+    productIds: ed.productIds, stages: Object.fromEntries(ed.productIds.map((id) => [id, ed.stages[id] || 'WHOLE'])), rmSupply: ed.rmSupply, pkSupply: ed.pkSupply, recordKeeper: ed.recordKeeper || null, otherTerms: ed.otherTerms }
   try {
     const c = ed.id ? await http.put(`/oem-contracts/${ed.id}`, body) : await http.post('/oem-contracts', body)
     ElMessage.success(ed.id ? `合同 ${c.contractNo} 已修改` : `合同 ${c.contractNo} 已登记，请上传扫描件后提交签批`)
@@ -362,6 +372,9 @@ async function voidDraft(row) {
 .summary-line { margin: 0 0 8px; line-height: 1.8; }
 .form-row { display: flex; flex-wrap: wrap; gap: 0 12px; }
 .form-row > * { flex: 1 1 160px; }
+.stages { width: 100%; line-height: 1.5; }
+.stages p { margin: 4px 0 0; }
+.stage-row { display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: 8px; align-items: center; margin-bottom: 8px; }
 .warn { color: var(--el-color-danger); }
 .clauses { margin: 4px 0 12px; padding-left: 20px; }
 .clause-group { display: flex; flex-direction: column; align-items: flex-start; }

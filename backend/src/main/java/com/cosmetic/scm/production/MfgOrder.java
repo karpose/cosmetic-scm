@@ -14,6 +14,7 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -38,7 +39,22 @@ public class MfgOrder {
 
     private Long factoryId;
 
+    /** 做出来的是什么：成品，配制料体的单子是半成品。 */
     private Long fgItemId;
+
+    /** 做哪一段工序；分段委托的配制和灌装各是一张单。 */
+    @Enumerated(EnumType.STRING)
+    private com.cosmetic.scm.domain.MoStage stage = com.cosmetic.scm.domain.MoStage.WHOLE;
+
+    /** 注册备案、一致性审核、委托合同看哪个成品：配制料体的单子是它所属的成品，其他单子就是 fgItemId。 */
+    private Long productId;
+
+    /** 分段生产的半成品：配制单产出它，灌装单领用它；全部工序一起做的为空。 */
+    private Long bulkItemId;
+
+    /** 灌装单发料时记下的成品有效期起算规则；没发料的、不是灌装的、返工的为空。 */
+    @Enumerated(EnumType.STRING)
+    private com.cosmetic.scm.domain.ShelfFrom shelfFrom;
 
     private BigDecimal plannedQty;
 
@@ -139,6 +155,23 @@ public class MfgOrder {
     private String reworkPlan;
 
     private String reworkDocNo;
+
+    @PrePersist
+    void fillProduct() {
+        if (productId == null) {
+            productId = fgItemId;
+        }
+    }
+
+    /** 只配制料体，产出是半成品。 */
+    public boolean bulk() {
+        return stage == com.cosmetic.scm.domain.MoStage.BULK;
+    }
+
+    /** 只灌装和包装，料体是另一张单做的。 */
+    public boolean filling() {
+        return stage == com.cosmetic.scm.domain.MoStage.FILLING;
+    }
 
     public boolean rework() {
         return reworkOfBatchId != null;

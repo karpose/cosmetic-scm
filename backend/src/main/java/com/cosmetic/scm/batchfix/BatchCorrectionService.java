@@ -14,13 +14,20 @@ import com.cosmetic.scm.common.FieldDiff;
 import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.CaseStatus;
+import com.cosmetic.scm.domain.ItemType;
 import com.cosmetic.scm.domain.RetainStatus;
+import com.cosmetic.scm.domain.ShelfFrom;
+import com.cosmetic.scm.domain.SourceType;
+import com.cosmetic.scm.domain.rules.BulkRule;
 import com.cosmetic.scm.domain.rules.KeyMaterialRule;
 import com.cosmetic.scm.domain.rules.ShelfLife;
 import com.cosmetic.scm.inventory.Batch;
 import com.cosmetic.scm.inventory.BatchRepository;
+import com.cosmetic.scm.master.Item;
 import com.cosmetic.scm.master.ItemRepository;
 import com.cosmetic.scm.keymaterial.RawSampleRepository;
+import com.cosmetic.scm.production.MfgOrder;
+import com.cosmetic.scm.production.MfgOrderRepository;
 import com.cosmetic.scm.qms.RetainSampleRepository;
 import com.cosmetic.scm.recall.RecallRepository;
 import com.cosmetic.scm.security.CurrentUser;
@@ -38,6 +45,7 @@ public class BatchCorrectionService {
     private final BatchRepository batches;
     private final BatchCorrectionRepository corrections;
     private final ItemRepository items;
+    private final MfgOrderRepository orders;
     private final RecallRepository recalls;
     private final RetainSampleRepository samples;
     private final RawSampleRepository rawSamples;
@@ -64,7 +72,7 @@ public class BatchCorrectionService {
     public Impact impact(Long batchId, LocalDate mfgDate, LocalDate expDate) {
         Batch b = batches.findById(batchId).orElseThrow(() -> BizException.notFound("批次"));
         LocalDate suggested = mfgDate == null || mfgDate.equals(b.getMfgDate()) ? null
-                : items.findById(b.getItemId()).map(i -> ShelfLife.expiryFrom(mfgDate, i.getShelfMonths())).orElse(null);
+                : items.findById(b.getItemId()).map(i -> suggestedExpiry(b, i, mfgDate)).orElse(null);
         var shipments = corrections.shipments(batchId);
         LocalDate today = time.today();
         Double ratio = ShelfLife.remainingRatio(mfgDate == null ? b.getMfgDate() : mfgDate, expDate, today);
@@ -75,6 +83,22 @@ public class BatchCorrectionService {
         return new Impact(b.getBatchNo(), b.getExtBatchNo(), b.getMfgDate(), b.getExpDate(), b.getStatus().getLabel(),
                 recalls.existsByBatchIdAndStatus(batchId, CaseStatus.OPEN), suggested, warning, shipments,
                 corrections.production(batchId), corrections.holdings(batchId));
+    }
+
+    /** 料体按使用期限的天数算；有效期从料体配制日期算的成品，改灌装日期不影响有效期，不给建议。 */
+    private LocalDate suggestedExpiry(Batch b, Item item, LocalDate mfgDate) {
+        if (item.getItemType() == ItemType.SF) {
+            return item.getShelfDays() == null ? null : BulkRule.useBy(mfgDate, item.getShelfDays());
+        }
+        MfgOrder mo = madeBy(b);
+        while (mo != null && mo.rework()) {
+            mo = batches.findById(mo.getReworkOfBatchId()).map(this::madeBy).orElse(null);
+        }
+        return mo != null && mo.getShelfFrom() == ShelfFrom.BULK ? null : ShelfLife.expiryFrom(mfgDate, item.getShelfMonths());
+    }
+
+    private MfgOrder madeBy(Batch b) {
+        return b.getSourceType() == SourceType.MO ? orders.findByMoNo(b.getSourceNo()).orElse(null) : null;
     }
 
     @LocksFirst

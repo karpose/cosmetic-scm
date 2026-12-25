@@ -262,7 +262,7 @@ import { useLoader } from '../utils/loader'
 import { useRefData } from '../utils/refdata'
 import { textMatch, usePaged } from '../utils/table'
 
-const TYPE = { RM: '原料', PK: '包材', FG: '成品' }
+const TYPE = { RM: '原料', PK: '包材', SF: '半成品', FG: '成品' }
 const ACK_TAG = { ACKED: 'success', UNACKED: 'warning', OUTDATED: 'warning', NO_SPEC: 'danger' }
 const auth = useAuth()
 const rd = useRefData()

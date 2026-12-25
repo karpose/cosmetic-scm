@@ -108,11 +108,11 @@ public class SupplierPriceService {
             throw new BizException(s.getName() + " 不是物料供应商或受托生产企业");
         }
         Item item = lookup.item(req.itemId());
-        if (!factory && item.getItemType() == ItemType.FG) {
-            throw new BizException("供应商协议价仅适用于原料、包材或半成品，" + item.getName() + " 是成品");
+        if (!factory && (item.getItemType() == ItemType.FG || item.getItemType() == ItemType.SF)) {
+            throw new BizException("供应商协议价仅适用于原料和包材，" + item.getName() + " 是" + item.getItemType().getLabel());
         }
-        if (factory && item.getItemType() != ItemType.FG) {
-            throw new BizException("受托厂的协议价是成品的单位加工费，" + item.getName() + " 不是成品");
+        if (factory && item.getItemType() != ItemType.FG && item.getItemType() != ItemType.SF) {
+            throw new BizException("受托厂的协议价是成品或半成品的单位加工费，" + item.getName() + " 是" + item.getItemType().getLabel());
         }
         if (req.validTo() != null && req.validTo().isBefore(req.validFrom())) {
             throw new BizException("失效日期不能早于生效日期");

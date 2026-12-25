@@ -46,6 +46,7 @@ import com.cosmetic.scm.master.Partner;
 import com.cosmetic.scm.master.Warehouse;
 import com.cosmetic.scm.production.MfgOrder;
 import com.cosmetic.scm.production.MfgOrderRepository;
+import com.cosmetic.scm.production.OrderLines;
 import com.cosmetic.scm.purchase.PoLine;
 import com.cosmetic.scm.purchase.PoLineRepository;
 import com.cosmetic.scm.purchase.PurchaseOrder;
@@ -203,11 +204,14 @@ public class PlanningService {
         }
 
         // 在制：已计划、已发料的生产 / 委托单；默认生产方取最近一次的
-        Map<Long, BigDecimal> wip = mfgOrders.findByStatusIn(List.of(MoStatus.PLANNED, MoStatus.ISSUED)).stream()
+        Map<Long, BigDecimal> wip = mfgOrders.findByStatusIn(List.of(MoStatus.PLANNED, MoStatus.ISSUED)).stream().filter(m -> !m.bulk())
                 .collect(Collectors.toMap(MfgOrder::getFgItemId, MfgOrder::remainingQty, BigDecimal::add));
         Map<Long, Long> lastFactory = new HashMap<>();
         for (MfgOrder m : mfgOrders.findTop300ByOrderByIdDesc()) {
-            lastFactory.putIfAbsent(m.getFgItemId(), m.getFactoryId());
+            // 分段委托的两家都不做全部工序，不能当默认的生产方
+            if (!m.bulk() && !m.filling()) {
+                lastFactory.putIfAbsent(m.getFgItemId(), m.getFactoryId());
+            }
         }
         Map<Long, Partner> pm = lookup.partnerMap();
         Map<Long, BigDecimal> cost = master.unitCosts();
@@ -296,7 +300,7 @@ public class PlanningService {
             if (m.rework()) {
                 continue; // 返工用的是原来那批成品，不按配方备料
             }
-            for (BomLine b : master.bomLines(m.getFgItemId())) {
+            for (BomLine b : OrderLines.of(m, master.bomLines(m.getProductId()), im)) {
                 if (m.getMoType() == MoType.OWN || b.getSupplyMode() == SupplyMode.BRAND) {
                     openNeed.merge(b.getItemId(), b.getQtyPer().multiply(m.getPlannedQty()).setScale(4, RoundingMode.UP),
                             BigDecimal::add);
@@ -441,15 +445,20 @@ public class PlanningService {
             }
         }
 
+        // 料体不采购，在途的是还没做完的配制单
+        mfgOrders.findByStatusIn(List.of(MoStatus.PLANNED, MoStatus.ISSUED)).stream().filter(MfgOrder::bulk)
+                .forEach(m -> onOrderPool.merge(m.getFgItemId(), m.remainingQty(), BigDecimal::add));
+
         List<KittingOrderRow> out = new ArrayList<>();
         for (MfgOrder mo : planned) {
             Item fg = im.get(mo.getFgItemId());
             Partner f = pm.get(mo.getFactoryId());
-            List<BomLine> bom = mo.getFormulaVersionId() == null ? master.bomLines(mo.getFgItemId())
-                    : master.versionLines(mo.getFormulaVersionId());
+            List<BomLine> bom = OrderLines.of(mo, mo.getFormulaVersionId() == null ? master.bomLines(mo.getProductId())
+                    : master.versionLines(mo.getFormulaVersionId()), im);
             int totalBrand = 0;
             int ready = 0;
             boolean needPo = false;
+            boolean needBulk = false;
             List<KittingShortage> shortages = new ArrayList<>();
             for (BomLine l : bom) {
                 SupplyMode mode = mo.getMoType() == MoType.OWN ? SupplyMode.BRAND : l.getSupplyMode();
@@ -476,13 +485,15 @@ public class PlanningService {
                     quarantinePool.put(l.getItemId(), qQty.subtract(useQuarantine));
                     onOrderPool.put(l.getItemId(), oQty.subtract(useOnOrder));
                     String hint;
+                    boolean bulk = l.getItemId().equals(mo.getBulkItemId());
                     if (qQty.compareTo(shortQty) >= 0) {
                         hint = "待检库存可补足（催检放行）";
                     } else if (qQty.add(oQty).compareTo(shortQty) >= 0) {
-                        hint = "在途采购可补足（跟进到货）";
+                        hint = bulk ? "配制中的料体可补足（跟进配制单）" : "在途采购可补足（跟进到货）";
                     } else {
-                        hint = "库存与在途不足，需补采购";
-                        needPo = true;
+                        hint = bulk ? "料体不足，要再下配制单" : "库存与在途不足，需补采购";
+                        needBulk |= bulk;
+                        needPo |= !bulk;
                     }
                     Item mat = im.get(l.getItemId());
                     shortages.add(new KittingShortage(l.getItemId(), mat == null ? "-" : mat.getCode(),
@@ -492,8 +503,8 @@ public class PlanningService {
             }
             BigDecimal pct = totalBrand == 0 ? new BigDecimal("100.0")
                     : BigDecimal.valueOf(ready * 100L).divide(BigDecimal.valueOf(totalBrand), 1, RoundingMode.HALF_UP);
-            String status = shortages.isEmpty() ? "READY" : needPo ? "SHORTAGE" : "WAIT_INBOUND";
-            String statusLabel = shortages.isEmpty() ? "已齐套" : needPo ? "缺料需采购" : "待检/在途可补";
+            String status = shortages.isEmpty() ? "READY" : needPo || needBulk ? "SHORTAGE" : "WAIT_INBOUND";
+            String statusLabel = shortages.isEmpty() ? "已齐套" : needPo ? "缺料需采购" : needBulk ? "缺料体，需下配制单" : "待检/在途可补";
             out.add(new KittingOrderRow(mo.getId(), mo.getMoNo(), mo.getMoType(), mo.getMoType().getLabel(),
                     f == null ? "-" : f.getName(), mo.getFgItemId(), fg == null ? "-" : fg.getCode(),
                     fg == null ? "-" : fg.getName(), mo.getPlannedQty(), mo.getPlannedDate(),

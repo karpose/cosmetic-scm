@@ -74,7 +74,7 @@
           <el-descriptions-item label="类型">{{ ITEM_TYPE[t.batch.itemType] }}{{ t.filingNo ? ` · 备案编号 ${t.filingNo}` : '' }}</el-descriptions-item>
           <el-descriptions-item label="生产 / 有效期"><span class="mono">{{ fmtDate(t.batch.mfgDate) }} → {{ fmtDate(t.batch.expDate) }}</span> <ShelfBar :ratio="t.batch.shelfRatio" /></el-descriptions-item>
           <el-descriptions-item label="来源">{{ t.source.type }} <span class="mono">{{ t.source.no }}</span>{{ t.source.moTypeLabel ? `（${t.source.moTypeLabel}）` : '' }}</el-descriptions-item>
-          <el-descriptions-item :label="t.batch.itemType === 'FG' ? '生产方' : '供应商'">
+          <el-descriptions-item :label="made ? '生产方' : '供应商'">
             {{ t.source.partnerName || '—' }}<span v-if="t.source.licenseNo" class="muted small"> · {{ t.source.licenseNo }}</span>
             <span v-if="t.source.extBatchNo" class="mono small"> · 外部批号 {{ t.source.extBatchNo }}</span>
           </el-descriptions-item>
@@ -97,7 +97,7 @@
       <div class="grid2">
         <section>
           <h4 class="col-h">向上追溯（来源）</h4>
-          <div v-if="t.batch.itemType !== 'FG'" class="node">
+          <div v-if="!made" class="node">
             <div class="muted small">采购单</div>
             <div class="mono">{{ t.source.no }}</div>
             <div class="small">{{ t.source.partnerName }} · 来料批号 {{ t.source.extBatchNo || '—' }}</div>
@@ -249,6 +249,8 @@ const route = useRoute()
 const router = useRouter()
 const input = ref(route.query.no || '')
 const t = ref(null)
+// 成品和半成品是生产出来的，物料是采购来的
+const made = computed(() => ['FG', 'SF'].includes(t.value?.batch.itemType))
 const hits = ref([])
 const searched = ref('')
 const exporting = ref(false)

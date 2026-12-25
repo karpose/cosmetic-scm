@@ -502,7 +502,7 @@ class OemNonconformingTest {
     void agreedFeeIsAppliedToNewOrders() throws Exception {
         Case c = newCase(false);
         assertThat(ok(create(c, 10)).get("processingUnitFee").isNull()).isTrue();
-        refused(call("purchase1", "/api/supplier-prices", Map.of("supplierId", c.factory, "itemId", c.supplied, "unitPrice", 1, "validFrom", today.toString())), "不是成品");
+        refused(call("purchase1", "/api/supplier-prices", Map.of("supplierId", c.factory, "itemId", c.supplied, "unitPrice", 1, "validFrom", today.toString())), "是原料");
         agree(c, "4.2");
         JsonNode mo = ok(create(c, 10));
         assertThat(mo.get("processingUnitFee").isNull()).as("生产岗位看不到加工费").isTrue();

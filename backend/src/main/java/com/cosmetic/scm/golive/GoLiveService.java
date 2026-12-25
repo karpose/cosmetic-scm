@@ -140,8 +140,8 @@ public class GoLiveService {
         List<Item> fg = allItems.stream().filter(i -> i.getItemType() == ItemType.FG).toList();
         c.add(allItems.isEmpty() ? new Check(g, "物料和成品", "BLOCK", "还没有导入物料", "/master")
                 : new Check(g, "物料和成品", fg.isEmpty() ? "BLOCK" : "OK", "物料 " + (allItems.size() - fg.size()) + " 个，成品 " + fg.size() + " 个", "/master"));
-        List<Item> noCost = allItems.stream().filter(i -> i.getItemType() != ItemType.FG && i.getStdCost() == null).toList();
-        boolean noMaterials = allItems.stream().allMatch(i -> i.getItemType() == ItemType.FG);
+        List<Item> noCost = allItems.stream().filter(i -> i.getItemType() != ItemType.FG && i.getItemType() != ItemType.SF && i.getStdCost() == null).toList();
+        boolean noMaterials = allItems.stream().allMatch(i -> i.getItemType() == ItemType.FG || i.getItemType() == ItemType.SF);
         // 一个都没有时不能写“都已填写”，看着像已经检查通过了
         c.add(noCost.isEmpty() ? new Check(g, "标准成本", "OK", noMaterials ? "还没有物料，导入后再检查" : "物料都已填写", "/master")
                 : new Check(g, "标准成本", "WARN", noCost.size() + " 个物料没填，看板金额会偏低：" + codes(noCost), "/master"));

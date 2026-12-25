@@ -56,6 +56,7 @@
                 <el-tag v-else-if="row.limitPct" type="warning" size="small" disable-transitions>限用 ≤ {{ row.limitPct }}%</el-tag>
                 <el-tag v-if="row.eyeCare" type="info" size="small" disable-transitions>眼部护肤类</el-tag>
                 <el-tag v-if="row.childCare" type="info" size="small" disable-transitions>儿童护肤类</el-tag>
+                <span v-if="row.itemType === 'SF'" class="small">属于 {{ rd.item(row.bulkOfItemId)?.name }} · 配制后 {{ row.shelfDays }} 天内灌装</span>
                 <span class="muted small"> {{ row.inci }}</span><span v-if="row.casNo" class="muted small mono"> CAS {{ row.casNo }}</span>
               </template>
             </el-table-column>
@@ -172,14 +173,24 @@
           <el-form-item label="名称"><el-input id="it-name" v-model="item.name" /></el-form-item>
           <el-form-item label="类型">
             <el-select id="it-type" v-model="item.itemType" :disabled="!!item.id" style="width:100%">
-              <el-option value="RM" label="原料" /><el-option value="PK" label="包材" /><el-option value="FG" label="成品" />
+              <el-option value="RM" label="原料" /><el-option value="PK" label="包材" /><el-option value="FG" label="成品" /><el-option value="SF" label="半成品（料体）" />
             </el-select>
           </el-form-item>
-          <el-form-item label="单位"><el-input id="it-unit" v-model="item.unit" placeholder="kg / 个 / 瓶" /></el-form-item>
-          <el-form-item label="保质期（月）"><el-input-number id="it-shelf" v-model="item.shelfMonths" :min="1" :max="120" :controls="false" style="width:100%" /></el-form-item>
+          <el-form-item label="单位"><el-input id="it-unit" v-model="item.unit" :disabled="!!item.id && item.itemType === 'SF'" :placeholder="item.itemType === 'SF' ? 'kg 或 g' : 'kg / 个 / 瓶'" /></el-form-item>
+          <el-form-item v-if="item.itemType === 'SF'" label="使用期限（配制后多少天内灌装）"><el-input-number id="it-days" v-model="item.shelfDays" :min="1" :max="3650" :precision="0" :controls="false" style="width:100%" /></el-form-item>
+          <el-form-item v-else label="保质期（月）"><el-input-number id="it-shelf" v-model="item.shelfMonths" :min="1" :max="120" :controls="false" style="width:100%" /></el-form-item>
           <el-form-item :label="item.itemType === 'FG' ? '标准成本（元 / 件，不填按 BOM 估算）' : `标准成本（元 / ${item.unit || '单位'}）`"><el-input-number id="it-cost" v-model="item.stdCost" :min="0" :precision="4" :controls="false" style="width:100%" placeholder="选填" /></el-form-item>
           <el-form-item v-if="item.itemType === 'FG'" label="指导价（元 / 件）"><el-input-number id="it-price" v-model="item.listPrice" :min="0" :precision="2" :controls="false" style="width:100%" placeholder="选填" /></el-form-item>
         </div>
+        <template v-if="item.itemType === 'SF'">
+          <el-form-item label="属于哪个成品">
+            <el-select id="it-bulk-of" v-model="item.bulkOfItemId" :disabled="!!item.id" filterable placeholder="选择成品，几个规格的选主规格" style="width:100%">
+              <el-option v-for="p in bulkProducts" :key="p.id" :value="p.id" :label="`${p.code} ${p.name}`" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="使用期限的依据"><el-input id="it-basis" v-model="item.shelfBasis" maxlength="200" placeholder="如：料体存放验证报告 VR-2027-03，25℃ 密闭存放 30 天各项指标合格" /></el-form-item>
+          <p class="muted small" style="margin-top:0">使用期限由质量部按验证结果定。过了使用期限还没灌装的料体，按不合格品处理。</p>
+        </template>
         <div v-if="item.itemType === 'RM'" class="form-grid">
           <el-form-item label="INCI 名"><el-input id="it-inci" v-model="item.inci" /></el-form-item>
           <el-form-item v-if="item.itemType === 'RM'" label="CAS 号（选填）"><el-input id="it-cas" v-model="item.casNo" maxlength="40" placeholder="如 7732-18-5，保存时校验" /></el-form-item>
@@ -353,7 +364,7 @@ const summary = ref(null)
 const canEdit = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA'))
 const addLabel = computed(() => ({ items: '新增物料', partners: '新增往来单位', warehouses: '新增仓库', boms: '维护 BOM' }[tab.value]))
 
-const emptyItem = () => ({ id: null, code: '', name: '', itemType: 'RM', unit: 'kg', inci: '', casNo: '', limitPct: null, banned: false, shelfMonths: null, filingNo: '', netG: null, netLabel: '', active: true, stdCost: null, listPrice: null, eyeCare: false, childCare: false })
+const emptyItem = () => ({ id: null, code: '', name: '', itemType: 'RM', unit: 'kg', inci: '', casNo: '', limitPct: null, banned: false, shelfMonths: null, filingNo: '', netG: null, netLabel: '', active: true, stdCost: null, listPrice: null, eyeCare: false, childCare: false, bulkOfItemId: null, shelfDays: null, shelfBasis: '' })
 const emptyPartner = () => ({ id: null, code: '', name: '', kind: 'SUPPLIER', licenseNo: '', licenseExpiry: null, licenseScope: '', batchPrefix: '', channel: '', minShelfPct: 0, contact: '', address: '', qualified: true, criticalSupplier: false, taxId: '', bankName: '', bankAccount: '', defaultCreditDays: null, defaultTaxRate: null, financeCode: '', creditLimit: null, licenseEyeCare: false, licenseChildCare: false })
 const item = reactive({ visible: false, saving: false, ...emptyItem() })
 const partner = reactive({ visible: false, saving: false, ...emptyPartner() })
@@ -398,6 +409,8 @@ function onAdd() {
   else ElMessage.warning('请先新增成品物料')
 }
 
+// 停用的成品也要能显示出已有半成品属于谁
+const bulkProducts = computed(() => rd.s.items.filter((i) => i.itemType === 'FG' && (i.id === item.bulkOfItemId || (i.active && !i.mainItemId))))
 function openItem(row) {
   Object.assign(item, emptyItem(), row ? { ...row } : {}, { visible: true, filingLocked: !!row?.filingNo })
 }

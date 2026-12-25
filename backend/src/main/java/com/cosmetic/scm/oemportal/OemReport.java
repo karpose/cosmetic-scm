@@ -36,7 +36,7 @@ public class OemReport {
 
     private BigDecimal actualQty;
 
-    private Integer oemRetainQty;
+    private java.math.BigDecimal oemRetainQty;
 
     private LocalDate mfgDate;
 

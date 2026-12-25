@@ -125,7 +125,18 @@ public class OemContractService {
                           @NotNull(message = "请选择包材由谁采购") ContractSupply pkSupply,
                           @NotEmpty(message = "请至少选一个委托生产的成品") @Size(max = 300, message = "一份合同最多 300 个成品") List<Long> productIds,
                           @Size(max = 500, message = "其他约定最多 500 个字") String otherTerms,
-                          com.cosmetic.scm.domain.RecordKeeper recordKeeper) {
+                          com.cosmetic.scm.domain.RecordKeeper recordKeeper,
+                          java.util.Map<Long, com.cosmetic.scm.domain.MoStage> stages) {
+        /** 不写工序的是全部工序。 */
+        public SaveReq(Long factoryId, String title, String extNo, LocalDate signedOn, LocalDate validFrom, LocalDate validTo, ContractSupply rmSupply,
+                       ContractSupply pkSupply, List<Long> productIds, String otherTerms, com.cosmetic.scm.domain.RecordKeeper recordKeeper) {
+            this(factoryId, title, extNo, signedOn, validFrom, validTo, rmSupply, pkSupply, productIds, otherTerms, recordKeeper, null);
+        }
+
+        com.cosmetic.scm.domain.MoStage stageOf(Long productId) {
+            com.cosmetic.scm.domain.MoStage s = stages == null ? null : stages.get(productId);
+            return s == null ? com.cosmetic.scm.domain.MoStage.WHOLE : s;
+        }
     }
 
     /** 签批以后补充确认：原合同里其实写了的，或另签了补充协议的。note 写明依据在哪里。 */
@@ -140,7 +151,11 @@ public class OemContractService {
     public record NoteReq(@NotBlank(message = "请写明原因") @Size(max = 300, message = "原因最多 300 个字") String note) {
     }
 
-    public record ProductRef(Long id, String code, String name) {
+    /** stage：委托哪些工序，分段委托的不是全部工序。 */
+    public record ProductRef(Long id, String code, String name, com.cosmetic.scm.domain.MoStage stage, String stageLabel) {
+        String label() {
+            return stage == com.cosmetic.scm.domain.MoStage.WHOLE ? name : name + "（" + stageLabel + "）";
+        }
     }
 
     /**
@@ -169,7 +184,7 @@ public class OemContractService {
 
     /** 一张委托单下单时有没有合同依据。 */
     public record OrderCheck(Long moId, String moNo, Long factoryId, String factoryName, Long fgItemId, String fgCode, String fgName,
-                             MoStatus status, String statusLabel, LocalDateTime createdAt, Long contractId, String contractNo, boolean covered) {
+                             com.cosmetic.scm.domain.MoStage stage, String stageLabel, MoStatus status, String statusLabel, LocalDateTime createdAt, Long contractId, String contractNo, boolean covered) {
     }
 
     /**
@@ -242,18 +257,18 @@ public class OemContractService {
 
     /** 下委托单前核对：现在有没有覆盖“受托厂 + 成品”的有效合同，约定的采购分工和 BOM 是否一致。 */
     @Transactional(readOnly = true)
-    public CheckView check(Long factoryId, Long fgItemId) {
+    public CheckView check(Long factoryId, Long fgItemId, com.cosmetic.scm.domain.MoStage stage) {
         Partner f = lookup.partner(factoryId);
         Item fg = lookup.item(fgItemId);
         if (f.getKind() != PartnerKind.OEM) {
             return new CheckView(false, requireForOrder, true, null, null, null, List.of(), f.missingConditionsFor(fg));
         }
-        var cover = OemContractTerms.covering(contracts, contractProducts, factoryId, fgItemId, OemContractTerms.stamp(time.now()));
+        var cover = OemContractTerms.covering(contracts, contractProducts, factoryId, fgItemId, stage, OemContractTerms.stamp(time.now()));
         if (cover.isEmpty()) {
             return new CheckView(true, requireForOrder, false, null, null, null, List.of(), f.missingConditionsFor(fg));
         }
         OemContract c = contracts.findById(cover.get().id()).orElseThrow();
-        List<String> mismatches = ContractCoverage.supplyMismatches(fg.getName(), c.getRmSupply(), c.getPkSupply(),
+        List<String> mismatches = ContractCoverage.supplyMismatches(fg.getName(), c.getRmSupply(), c.getPkSupply(), stage,
                 bomOf(List.of(fgItemId), lookup.itemMap()).getOrDefault(fgItemId, List.of()));
         return new CheckView(true, requireForOrder, true, c.getId(), c.getContractNo(), c.getValidTo(), mismatches, f.missingConditionsFor(fg));
     }
@@ -266,7 +281,7 @@ public class OemContractService {
         List<LicenseGap> out = new ArrayList<>();
         for (MfgOrder m : orders.findByMoTypeAndStatusIn(MoType.OEM, OPEN_ORDERS)) {
             Partner f = pm.get(m.getFactoryId());
-            Item fg = im.get(m.getFgItemId());
+            Item fg = im.get(m.getProductId());
             if (f != null && fg != null && !f.missingConditionsFor(fg).isEmpty()) {
                 out.add(new LicenseGap("ORDER", m.getId(), m.getMoNo(), f.getId(), f.getName(), fg.getId(), fg.getName(), f.missingConditionsFor(fg)));
             }
@@ -304,8 +319,8 @@ public class OemContractService {
         c.setCreatedBy(currentUser.usernameOrSystem());
         c.setCreatedAt(time.now());
         contracts.save(c);
-        ids.forEach(id -> contractProducts.save(new OemContractProduct(c.getId(), id)));
-        audit.log("登记委托生产合同", c.getContractNo(), describe(c, f, ids));
+        ids.forEach(id -> contractProducts.save(new OemContractProduct(c.getId(), id, req.stageOf(id))));
+        audit.log("登记委托生产合同", c.getContractNo(), describe(c, f, stagesOf(ids, req)));
         return views(List.of(c)).get(0);
     }
 
@@ -315,15 +330,15 @@ public class OemContractService {
     public ContractView update(Long id, SaveReq req) {
         OemContract c = lock(id);
         require(c, ContractStatus.DRAFT, "修改");
-        String before = describe(c, lookup.partner(c.getFactoryId()), productIds(c.getId()));
+        String before = describe(c, lookup.partner(c.getFactoryId()), stagesOf(c.getId()));
         Partner f = validate(req);
         List<Long> ids = distinct(req.productIds());
         apply(c, req);
         contracts.save(c);
         contractProducts.deleteByContractId(c.getId());
         contractProducts.flush();
-        ids.forEach(pid -> contractProducts.save(new OemContractProduct(c.getId(), pid)));
-        audit.log("修改委托生产合同", c.getContractNo(), "修改前：" + before + "；修改后：" + describe(c, f, ids));
+        ids.forEach(pid -> contractProducts.save(new OemContractProduct(c.getId(), pid, req.stageOf(pid))));
+        audit.log("修改委托生产合同", c.getContractNo(), "修改前：" + before + "；修改后：" + describe(c, f, stagesOf(ids, req)));
         return views(List.of(c)).get(0);
     }
 
@@ -516,10 +531,23 @@ public class OemContractService {
         c.setRecordKeeper(OemContractTerms.brandSupplies(c) ? req.recordKeeper() : null);
     }
 
-    private String describe(OemContract c, Partner f, List<Long> ids) {
+    private static Map<Long, com.cosmetic.scm.domain.MoStage> stagesOf(List<Long> ids, SaveReq req) {
+        Map<Long, com.cosmetic.scm.domain.MoStage> out = new LinkedHashMap<>();
+        ids.forEach(id -> out.put(id, req.stageOf(id)));
+        return out;
+    }
+
+    private Map<Long, com.cosmetic.scm.domain.MoStage> stagesOf(Long contractId) {
+        Map<Long, com.cosmetic.scm.domain.MoStage> out = new LinkedHashMap<>();
+        contractProducts.findByContractId(contractId).forEach(p -> out.put(p.getFgItemId(), p.getStage()));
+        return out;
+    }
+
+    private String describe(OemContract c, Partner f, Map<Long, com.cosmetic.scm.domain.MoStage> products) {
         Map<Long, Item> im = lookup.itemMap();
         return f.getName() + "，" + c.getTitle() + (c.getExtNo() == null ? "" : "（" + c.getExtNo() + "）") + "，" + c.getSignedOn() + " 签订，"
-                + c.getValidFrom() + " 至 " + c.getValidTo() + "，成品：" + ids.stream().map(im::get).filter(Objects::nonNull).map(Item::getCode)
+                + c.getValidFrom() + " 至 " + c.getValidTo() + "，成品：" + products.entrySet().stream().filter(e -> im.get(e.getKey()) != null)
+                .map(e -> im.get(e.getKey()).getCode() + (e.getValue() == com.cosmetic.scm.domain.MoStage.WHOLE ? "" : "（" + e.getValue().getLabel() + "）"))
                 .collect(Collectors.joining("、")) + "，原料" + c.getRmSupply().getLabel() + "，包材" + c.getPkSupply().getLabel()
                 + (c.getRecordKeeper() == null ? "" : "，物料进货查验记录" + c.getRecordKeeper().getLabel());
     }
@@ -566,11 +594,11 @@ public class OemContractService {
         List<Term> terms = OemContractTerms.ofFactories(contracts, contractProducts,
                 list.stream().map(MfgOrder::getFactoryId).filter(Objects::nonNull).collect(Collectors.toSet()));
         return list.stream().map(m -> {
-            var cover = ContractCoverage.covering(terms, m.getFactoryId(), m.getFgItemId(), m.getCreatedAt());
-            Item fg = im.get(m.getFgItemId());
+            var cover = ContractCoverage.covering(terms, m.getFactoryId(), m.getProductId(), m.getStage(), m.getCreatedAt());
+            Item fg = im.get(m.getProductId());
             Partner f = pm.get(m.getFactoryId());
-            return new OrderCheck(m.getId(), m.getMoNo(), m.getFactoryId(), f == null ? null : f.getName(), m.getFgItemId(), fg == null ? null : fg.getCode(),
-                    fg == null ? null : fg.getName(), m.getStatus(), m.getStatus().getLabel(), m.getCreatedAt(), cover.map(Term::id).orElse(null),
+            return new OrderCheck(m.getId(), m.getMoNo(), m.getFactoryId(), f == null ? null : f.getName(), m.getProductId(), fg == null ? null : fg.getCode(),
+                    fg == null ? null : fg.getName(), m.getStage(), m.getStage().getLabel(), m.getStatus(), m.getStatus().getLabel(), m.getCreatedAt(), cover.map(Term::id).orElse(null),
                     cover.map(Term::contractNo).orElse(null), cover.isPresent());
         }).toList();
     }
@@ -587,24 +615,24 @@ public class OemContractService {
         Map<Long, Item> im = lookup.itemMap();
         Map<Long, Partner> pm = lookup.partnerMap();
         List<Long> ids = list.stream().map(OemContract::getId).toList();
-        Map<Long, List<Long>> productsOf = contractProducts.findByContractIdIn(ids).stream()
-                .collect(Collectors.groupingBy(OemContractProduct::getContractId, Collectors.mapping(OemContractProduct::getFgItemId, Collectors.toList())));
+        Map<Long, List<OemContractProduct>> productsOf = contractProducts.findByContractIdIn(ids).stream()
+                .collect(Collectors.groupingBy(OemContractProduct::getContractId));
         Set<Long> withFile = new HashSet<>(attachments.findOwnerIdsWithFiles(OwnerType.OEM_CONTRACT, ids));
-        Map<Long, List<ContractCoverage.Line>> bom = bomOf(productsOf.values().stream().flatMap(List::stream).distinct().toList(), im);
+        Map<Long, List<ContractCoverage.Line>> bom = bomOf(productsOf.values().stream().flatMap(List::stream).map(OemContractProduct::getFgItemId).distinct().toList(), im);
         // 续签判断要看同一受托厂其他生效的合同（不一定在这一页里）
         List<Term> active = OemContractTerms.terms(contracts.findByFactoryIdInAndStatusIn(
                 list.stream().map(OemContract::getFactoryId).collect(Collectors.toSet()), List.of(ContractStatus.ACTIVE)), contractProducts);
         return list.stream().map(c -> {
-            List<Long> pids = productsOf.getOrDefault(c.getId(), List.of());
-            List<ProductRef> refs = pids.stream().map(im::get).filter(Objects::nonNull).sorted(Comparator.comparing(Item::getCode))
-                    .map(i -> new ProductRef(i.getId(), i.getCode(), i.getName())).toList();
+            List<OemContractProduct> own = productsOf.getOrDefault(c.getId(), List.of());
+            List<ProductRef> refs = own.stream().filter(p -> im.get(p.getFgItemId()) != null).sorted(Comparator.comparing(p -> im.get(p.getFgItemId()).getCode()))
+                    .map(p -> new ProductRef(p.getFgItemId(), im.get(p.getFgItemId()).getCode(), im.get(p.getFgItemId()).getName(), p.getStage(), p.getStage().getLabel())).toList();
             String state = state(c, today);
             Long daysLeft = "IN_EFFECT".equals(state) || "NOT_STARTED".equals(state) ? ChronoUnit.DAYS.between(today, c.getValidTo()) : null;
-            boolean renewed = !pids.isEmpty() && pids.stream().allMatch(pid -> active.stream().anyMatch(t -> !t.id().equals(c.getId())
-                    && t.factoryId().equals(c.getFactoryId()) && t.products().contains(pid) && t.validTo().isAfter(c.getValidTo())));
+            boolean renewed = !own.isEmpty() && own.stream().allMatch(p -> active.stream().anyMatch(t -> !t.id().equals(c.getId())
+                    && t.factoryId().equals(c.getFactoryId()) && t.products().containsKey(p.getFgItemId()) && t.products().get(p.getFgItemId()).includes(p.getStage()) && t.validTo().isAfter(c.getValidTo())));
             boolean expiring = "IN_EFFECT".equals(state) && daysLeft != null && daysLeft <= EXPIRY_WARN_DAYS && !renewed;
             List<String> mismatches = c.getStatus() == ContractStatus.VOID || c.getStatus() == ContractStatus.TERMINATED || "EXPIRED".equals(state) ? List.of()
-                    : refs.stream().flatMap(r -> ContractCoverage.supplyMismatches(r.name(), c.getRmSupply(), c.getPkSupply(), bom.getOrDefault(r.id(), List.of())).stream())
+                    : refs.stream().flatMap(r -> ContractCoverage.supplyMismatches(r.name(), c.getRmSupply(), c.getPkSupply(), r.stage(), bom.getOrDefault(r.id(), List.of())).stream())
                     .toList();
             List<String> checked = c.getClauses() == null || c.getClauses().isBlank() ? List.of() : List.of(c.getClauses().split(","));
             Partner f = pm.get(c.getFactoryId());
@@ -613,7 +641,7 @@ public class OemContractService {
             List<String> gaps = live && f != null ? licenseGaps(f, refs.stream().map(ProductRef::id).toList(), im) : List.of();
             return new ContractView(c.getId(), c.getContractNo(), c.getExtNo(), c.getFactoryId(), f == null ? null : f.getCode(), f == null ? null : f.getName(),
                     c.getTitle(), c.getSignedOn(), c.getValidFrom(), c.getValidTo(), c.getRmSupply(), c.getRmSupply().getLabel(), c.getPkSupply(),
-                    c.getPkSupply().getLabel(), refs, refs.stream().map(ProductRef::name).collect(Collectors.joining("、")), c.getOtherTerms(), checked,
+                    c.getPkSupply().getLabel(), refs, refs.stream().map(ProductRef::label).collect(Collectors.joining("、")), c.getOtherTerms(), checked,
                     c.getStatus(), c.getStatus().getLabel(), state, stateLabel(state), daysLeft, expiring, mismatches, gaps, withFile.contains(c.getId()),
                     c.getRejectNote(), c.getCreatedBy(), c.getCreatedAt(), c.getSubmittedBy(), c.getSubmittedAt(), c.getApprovedBy(), c.getApprovedAt(),
                     c.getTerminatedBy(), c.getTerminatedAt(), c.getEndReason(), c.getRecordKeeper(), c.getRecordKeeper() == null ? null : c.getRecordKeeper().getLabel(),

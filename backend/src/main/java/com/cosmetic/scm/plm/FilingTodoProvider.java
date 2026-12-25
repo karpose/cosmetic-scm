@@ -78,7 +78,7 @@ public class FilingTodoProvider implements TodoProvider {
         record Pair(Long fg, Long factory) {
         }
         Set<Pair> pairs = new LinkedHashSet<>();
-        orders.findByStatusIn(List.of(MoStatus.PLANNED, MoStatus.ISSUED)).forEach(m -> pairs.add(new Pair(m.getFgItemId(), m.getFactoryId())));
+        orders.findByStatusIn(List.of(MoStatus.PLANNED, MoStatus.ISSUED)).forEach(m -> pairs.add(new Pair(m.getProductId(), m.getFactoryId())));
         batches.findByStatusInOrderByIdDesc(List.of(BatchStatus.PENDING_RELEASE)).stream().filter(b -> b.getSourceType() == SourceType.MO && b.getPartnerId() != null)
                 .forEach(b -> pairs.add(new Pair(b.getItemId(), b.getPartnerId())));
         Map<Long, ProductRegistrations.Status> status = ProductRegistrations.of(filingRows, pairs.stream().map(Pair::fg).collect(Collectors.toSet()), time.today());

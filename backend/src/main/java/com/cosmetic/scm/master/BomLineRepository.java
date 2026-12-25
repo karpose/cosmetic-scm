@@ -47,6 +47,10 @@ public interface BomLineRepository extends JpaRepository<BomLine, Long> {
             """)
     List<Long> findBomIdsWithRegulatedComponents();
 
+    /** 这些物料里哪些是原料：分段委托的单子按原料、包材拆用料。 */
+    @Query("select i.id from Item i where i.id in :ids and i.itemType = com.cosmetic.scm.domain.ItemType.RM")
+    List<Long> findRawIds(@org.springframework.data.repository.query.Param("ids") java.util.Collection<Long> ids);
+
     List<BomLine> findByBomIdOrderByLineNo(Long bomId);
 
     List<BomLine> findByBomIdInOrderByBomIdAscLineNoAsc(java.util.Collection<Long> bomIds);

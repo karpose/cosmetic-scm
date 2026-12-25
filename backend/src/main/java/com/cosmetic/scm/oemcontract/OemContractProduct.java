@@ -26,8 +26,13 @@ public class OemContractProduct {
 
     private Long fgItemId;
 
-    public OemContractProduct(Long contractId, Long fgItemId) {
+    /** 委托哪些工序：分段委托的要写明（检查要点委托生产版第 7 项）。 */
+    @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)
+    private com.cosmetic.scm.domain.MoStage stage = com.cosmetic.scm.domain.MoStage.WHOLE;
+
+    public OemContractProduct(Long contractId, Long fgItemId, com.cosmetic.scm.domain.MoStage stage) {
         this.contractId = contractId;
         this.fgItemId = fgItemId;
+        this.stage = stage;
     }
 }

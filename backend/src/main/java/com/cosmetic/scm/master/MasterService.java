@@ -64,6 +64,7 @@ public class MasterService {
     private final AuditService audit;
     private final TimeProvider time;
     private final CurrentUser currentUser;
+    private final com.cosmetic.scm.production.MfgOrderRepository orders;
 
     public record MasterSummary(
             int totalItems, int activeItems, int activeRm, int activePk, int activeFg, int bannedRm,
@@ -139,6 +140,10 @@ public class MasterService {
         }
         Item item = new Item();
         item.setCode(req.code().trim());
+        if (req.itemType() == ItemType.SF) {
+            item.setBulkOfItemId(req.bulkOfItemId());
+            requireBulk(item, req);
+        }
         applyItem(item, req);
         items.save(item);
         recordFilingFromMaster(item);
@@ -175,6 +180,15 @@ public class MasterService {
             throw new BizException(item.getName() + " 的注册备案已经注销，重新办理请到“配方与备案 → 备案登记”");
         }
         Map<String, Object> before = itemFields(item);
+        if (item.getItemType() == ItemType.SF) {
+            if (req.bulkOfItemId() != null && !req.bulkOfItemId().equals(item.getBulkOfItemId())) {
+                throw new BizException(item.getName() + " 所属的成品创建后不能改；属于别的成品的，请另外新增一个半成品");
+            }
+            if (!item.getUnit().equals(req.unit().trim())) {
+                throw new BizException("半成品的单位创建后不能改，用量和库存都按它换算");
+            }
+            requireBulk(item, req);
+        }
         BigDecimal oldNet = item.getNetG();
         applyItem(item, req);
         requireSameProduct(item, before, oldNet, filingChanged, specIds);
@@ -198,9 +212,44 @@ public class MasterService {
         return item;
     }
 
+    /**
+     * 半成品（料体）：属于一个成品的主规格，按重量管理，使用期限由质量部定并写明依据（GMP 第四十四条第二款）。
+     * 一个产品只能有一个启用的料体，下灌装单时不用再选；先锁成品再查，同时新增只成一个。
+     */
+    private void requireBulk(Item item, ItemReq req) {
+        if (item.getBulkOfItemId() == null) {
+            throw new BizException("请选择这个半成品属于哪个成品");
+        }
+        Item product = items.lockById(item.getBulkOfItemId()).orElseThrow(() -> BizException.notFound("所属的成品"));
+        if (product.getItemType() != ItemType.FG) {
+            throw new BizException(product.getName() + " 不是成品，半成品要选它属于哪个成品");
+        }
+        if (com.cosmetic.scm.domain.rules.BulkRule.grams(req.unit()).isEmpty()) {
+            throw new BizException("半成品按重量管理，单位只能是 kg 或 g");
+        }
+        if (req.shelfDays() == null || blankToNull(req.shelfBasis()) == null) {
+            throw new BizException("请填写半成品的使用期限（天）和依据，由质量部按验证结果定");
+        }
+        if (req.active() != null && !req.active()) {
+            return;
+        }
+        if (product.getMainItemId() != null) {
+            throw new BizException(product.getName() + " 是其他规格，半成品请选主规格 " + lookup.item(product.getMainItemId()).getName() + "，各规格共用一个料体");
+        }
+        if (product.getNetG() == null) {
+            throw new BizException(product.getName() + " 没有填净含量（g），料体用量按它折算，请先补上");
+        }
+        items.findByBulkOfItemIdOrderById(product.getId()).stream().filter(x -> x.isActive() && !x.getId().equals(item.getId())).findFirst().ifPresent(x -> {
+            throw new BizException(product.getName() + " 已经有半成品 " + x.getCode() + " " + x.getName() + "，一个产品只用一个；要换新的请先停用它");
+        });
+    }
+
     /** 几个规格是同一个产品：保质期、类别、备案编号跟着主规格；配方用量按净含量折算，关联以后净含量不能直接改。 */
     private void requireSameProduct(Item item, Map<String, Object> before, BigDecimal oldNet, boolean filingChanged, List<Long> specIds) {
         boolean netChanged = oldNet == null ? item.getNetG() != null : item.getNetG() == null || oldNet.compareTo(item.getNetG()) != 0;
+        if (netChanged && item.getItemType() == ItemType.FG && orders.existsStagedOpen(item.getId())) {
+            throw new BizException(item.getName() + " 有没完工的配制或灌装单，料体用量按净含量折算，不能改净含量。请等这些单子完工或取消后再改");
+        }
         if (netChanged && (item.getMainItemId() != null || !specIds.isEmpty())) {
             throw new BizException(item.getName() + " 和同一产品的其他规格关联着，原料用量按净含量折算，不能直接改净含量。要改请先在“配方与备案 → 产品和规格”解除关联");
         }
@@ -252,6 +301,8 @@ public class MasterService {
         m.put("指导价", i.getListPrice());
         m.put("眼部护肤类", i.isEyeCare());
         m.put("儿童护肤类", i.isChildCare());
+        m.put("半成品使用期限（天）", i.getShelfDays());
+        m.put("使用期限依据", i.getShelfBasis());
         return m;
     }
 
@@ -271,7 +322,10 @@ public class MasterService {
         }
         item.setLimitPct(req.itemType() == ItemType.RM ? req.limitPct() : null);
         item.setBanned(req.itemType() == ItemType.RM && req.banned());
-        item.setShelfMonths(req.shelfMonths());
+        boolean bulk = req.itemType() == ItemType.SF;
+        item.setShelfMonths(bulk ? null : req.shelfMonths());
+        item.setShelfDays(bulk ? req.shelfDays() : null);
+        item.setShelfBasis(bulk ? blankToNull(req.shelfBasis()) : null);
         item.setFilingNo(req.itemType() == ItemType.FG ? blankToNull(req.filingNo()) : null);
         item.setNetG(req.itemType() == ItemType.FG ? req.netG() : null);
         item.setNetLabel(req.itemType() == ItemType.FG ? blankToNull(req.netLabel()) : null);
@@ -728,9 +782,23 @@ public class MasterService {
                 if (c.complete()) {
                     out.put(i.getId(), c.value());
                 }
+            } else if (i.getItemType() == ItemType.SF) {
+                bulkCost(i, im).ifPresent(c -> out.put(i.getId(), c));
             }
         }
         return out;
+    }
+
+    /** 没填标准成本的料体按成品配方里的原料折算，不含配制的加工费。 */
+    private java.util.Optional<BigDecimal> bulkCost(Item bulk, Map<Long, Item> im) {
+        Item product = im.get(bulk.getBulkOfItemId());
+        List<BomLine> raw = bomLines(product.getId()).stream().filter(l -> im.get(l.getItemId()).getItemType() == ItemType.RM).toList();
+        Cost c = materialCost(raw, im);
+        BigDecimal grams = com.cosmetic.scm.domain.rules.BulkRule.grams(bulk.getUnit()).orElse(null);
+        return !c.complete() || product.getNetG() == null || grams == null ? java.util.Optional.empty()
+                : java.util.Optional.of(raw.stream().map(l -> im.get(l.getItemId()).getStdCost()
+                        .multiply(com.cosmetic.scm.domain.rules.BulkRule.rawPerUnit(l.getQtyPer(), product.getNetG(), grams)))
+                        .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(4, java.math.RoundingMode.HALF_UP));
     }
 
     /** 只看这一行，不和同一配方的其它行合计；原料反查用。 */
@@ -756,7 +824,7 @@ public class MasterService {
         if (m == null) {
             throw BizException.notFound("物料");
         }
-        if (m.getItemType() == ItemType.FG) {
+        if (m.getItemType() == ItemType.FG || m.getItemType() == ItemType.SF) {
             throw new BizException("BOM 只能包含原料和包材");
         }
         return m;
