@@ -16,6 +16,8 @@ public interface GenealogyRepository extends JpaRepository<BatchGenealogy, Long>
 
     List<BatchGenealogy> findByParentBatchId(Long parentBatchId);
 
+    List<BatchGenealogy> findByParentBatchIdIn(java.util.Collection<Long> parentBatchIds);
+
     List<BatchGenealogy> findByExtBatchNo(String extBatchNo);
 
     interface PackagingGap {

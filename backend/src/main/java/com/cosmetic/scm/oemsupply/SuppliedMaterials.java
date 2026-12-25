@@ -42,7 +42,7 @@ public final class SuppliedMaterials {
     }
 
     public static List<Need> of(Collection<MfgOrder> orders, FormulaLineRepository formulaLines, BomRepository boms, BomLineRepository bomLines) {
-        List<MfgOrder> oem = orders.stream().filter(m -> m.getMoType() == MoType.OEM && m.getStatus() != MoStatus.CANCELLED)
+        List<MfgOrder> oem = orders.stream().filter(m -> m.getMoType() == MoType.OEM && m.getStatus() != MoStatus.CANCELLED && !m.rework())
                 .sorted(Comparator.comparing(MfgOrder::getId)).toList();
         if (oem.isEmpty()) {
             return List.of();

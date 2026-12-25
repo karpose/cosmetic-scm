@@ -61,11 +61,12 @@
         <el-table-column label="在库待处置" width="115" align="right">
           <template #default="{ row }"><span class="mono" :style="{ color: Number(row.onHand) > 0 ? 'var(--el-color-danger)' : '' }">{{ fmtQty(row.onHand) }} {{ row.unit }}</span></template>
         </el-table-column>
-        <el-table-column label="关联退供 / 偏差" min-width="180">
+        <el-table-column label="关联退供 / 返工 / 偏差" min-width="180">
           <template #default="{ row }">
             <div v-if="row.supplierReturnNos?.length" class="small">退供：<span class="mono">{{ row.supplierReturnNos.join('、') }}</span>（{{ fmtQty(row.returnedQty) }}）</div>
+            <div v-if="row.reworkNos?.length" class="small">返工：<span class="mono">{{ row.reworkNos.join('、') }}</span></div>
             <div v-if="row.deviationNos?.length" class="small">偏差：<span class="mono">{{ row.deviationNos.join('、') }}</span><span v-if="row.openDeviationCount > 0" style="color:var(--el-color-danger)">（未关 {{ row.openDeviationCount }}）</span></div>
-            <span v-if="!row.supplierReturnNos?.length && !row.deviationNos?.length" class="muted small">尚未发起退供或偏差</span>
+            <span v-if="!row.supplierReturnNos?.length && !row.reworkNos?.length && !row.deviationNos?.length" class="muted small">尚未发起退供、返工或偏差</span>
           </template>
         </el-table-column>
         <el-table-column label="闭环状态" width="105">
@@ -78,6 +79,10 @@
           <template #default="{ row }">
             <div class="toolbar">
               <router-link v-if="row.sourceType === 'PO' && Number(row.onHand) > 0" to="/supplier-returns" class="small">发起退供</router-link>
+              <template v-if="row.outsourced && row.batchStatus === 'REJECTED' && Number(row.onHand) > 0">
+                <el-button v-if="canRework" size="small" @click="rework.open(row.batchId)">下返工单</el-button>
+                <router-link to="/supplier-returns" class="small">退回受托厂</router-link>
+              </template>
               <router-link v-if="row.closureState !== 'CLOSED'" to="/qms" class="small">偏差管理</router-link>
               <router-link v-if="Number(row.onHand) > 0" to="/inventory-ops" class="small">报废清零</router-link>
             </div>
@@ -322,6 +327,8 @@
       <template #footer><el-button @click="ins.visible = false">关闭</el-button></template>
     </el-dialog>
 
+    <ReworkDialog ref="rework" @created="load" />
+
     <!-- 解冻 -->
     <el-dialog v-model="unf.visible" :title="`解冻：${unf.batch?.batchNo || ''}`" width="460px">
       <el-form label-position="top" @submit.prevent>
@@ -348,6 +355,7 @@ import AttachmentList from '../components/AttachmentList.vue'
 import ExportButton from '../components/ExportButton.vue'
 import LabelMakerCheck from '../components/LabelMakerCheck.vue'
 import ReleaseReports from '../components/ReleaseReports.vue'
+import ReworkDialog from '../components/ReworkDialog.vue'
 import RawSampleDialog from '../components/RawSampleDialog.vue'
 import ReceiptCheckDialog from '../components/ReceiptCheckDialog.vue'
 import InspectionPanel from '../components/InspectionPanel.vue'
@@ -358,6 +366,8 @@ import { latestOnly } from '../utils/latest'
 const auth = useAuth()
 const route = useRoute()
 const corrections = ref()
+const rework = ref()
+const canRework = computed(() => auth.hasAny('ADMIN', 'PRODUCTION', 'QA'))
 const tab = ref('queue')
 watch(() => route.query.tab, value => {
   tab.value = ['ncr', 'corrections'].includes(value) ? value : 'queue'

@@ -45,7 +45,7 @@ public class OrderApprovalService {
 
     @Transactional(readOnly = true)
     public List<MoView> pending() {
-        return production.views(orders.findByApprovalStatusAndStatusOrderById(PoApproval.PENDING, MoStatus.PLANNED));
+        return production.views(orders.findByApprovalStatusAndStatusOrderById(PoApproval.PENDING, MoStatus.PLANNED).stream().filter(m -> !m.rework()).toList());
     }
 
     /** 退回的委托单作废，改好后重新下单。下单人自己不想要了用“取消”。 */
@@ -55,6 +55,9 @@ public class OrderApprovalService {
         MfgOrder mo = orders.lockById(moId).orElseThrow(() -> BizException.notFound("委托单"));
         if (mo.getApprovalStatus() != PoApproval.PENDING || mo.getStatus() != MoStatus.PLANNED) {
             throw new BizException(mo.getMoNo() + " " + (mo.getStatus() == MoStatus.CANCELLED ? mo.getStatus().getLabel() : mo.getApprovalStatus().getLabel()) + "，请刷新后再看");
+        }
+        if (mo.rework()) {
+            throw new BizException(mo.getMoNo() + " 是返工单，由质量部门批准");
         }
         AppUser signer = signature.verify(req.password());
         if (signer.getUsername().equals(mo.getCreatedBy()) || signer.getUsername().equals(mo.getEditedBy())) {

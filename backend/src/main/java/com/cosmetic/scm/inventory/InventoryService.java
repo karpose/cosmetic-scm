@@ -222,11 +222,17 @@ public class InventoryService {
     /** 锁住批次再判断状态：冻结和出库不会同时进行，冻结提交后这里一定能看到。用留厂余料发料时库存不动，也要这样核对。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public Batch lockReleased(Long batchId) {
+        return lockInStatus(batchId, BatchStatus.RELEASED);
+    }
+
+    /** 返工单领用的是判了不合格的成品，其他出库都要求已放行。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Batch lockInStatus(Long batchId, BatchStatus status) {
         Batch b = batch(batchId);
         entityManager.flush();
         entityManager.refresh(b, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-        if (b.getStatus() != BatchStatus.RELEASED) {
-            throw new BizException("批次 " + b.getBatchNo() + " 当前状态为" + b.getStatus().getLabel() + "，不能出库");
+        if (b.getStatus() != status) {
+            throw new BizException("批次 " + b.getBatchNo() + " 当前状态为" + b.getStatus().getLabel() + (status == BatchStatus.REJECTED ? "，不是不合格品，不能返工" : "，不能出库"));
         }
         return b;
     }

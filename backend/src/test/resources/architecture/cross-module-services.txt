@@ -52,7 +52,9 @@ mes.EquipmentService -> qms.DeviationService
 mes.MesService -> qms.DeviationService
 notify.NotifyService -> dashboard.DashboardService
 notify.NotifyService -> sourcing.RfqService
+oemportal.OemPortalController -> settlement.OemChargeService
 oemportal.OemPortalController -> settlement.SettlementService
+oemportal.OemPortalController -> supplierreturn.SupplierReturnService
 oemportal.OemPortalService -> production.ProductionService
 oemsupervision.OemChangeService -> qms.DeviationService
 oemsupervision.OemSupervisionService -> qms.DeviationService

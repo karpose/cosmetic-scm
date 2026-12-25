@@ -34,6 +34,7 @@ public class ProductionController {
     private final OrderChangeService orderChanges;
     private final FactoryReplyService replies;
     private final OrderPrintService prints;
+    private final ReworkService reworks;
     private final FactoryPerformance performance;
     private final com.cosmetic.scm.security.SignatureService signature;
 
@@ -93,6 +94,36 @@ public class ProductionController {
     @PreAuthorize("hasAnyRole('ADMIN','PRODUCTION')")
     public MoView decideApproval(@PathVariable Long id, @Valid @RequestBody OrderApprovalService.DecideReq req) {
         MoView mo = approvals.decide(id, req);
+        cache.evictPrefix("planning:");
+        return mo;
+    }
+
+    // ---------- 返工单 ----------
+
+    /** 下返工单之前：这批还能返工多少，不能返工的写明原因。 */
+    @GetMapping("/reworks/basis")
+    public ReworkService.Basis reworkBasis(@RequestParam Long batchId) {
+        return reworks.basis(batchId);
+    }
+
+    @GetMapping("/reworks/pending")
+    public List<MoView> pendingReworks() {
+        return reworks.pending();
+    }
+
+    @PostMapping("/reworks")
+    @PreAuthorize("hasAnyRole('ADMIN','PRODUCTION','QA')")
+    public MoView createRework(@Valid @RequestBody ReworkService.CreateReq req) {
+        MoView mo = reworks.create(req);
+        cache.evictPrefix("planning:");
+        return mo;
+    }
+
+    /** 返工要经质量管理部门批准（GMP 第四十四条）。 */
+    @PostMapping("/{id}/rework-approval")
+    @PreAuthorize("hasAnyRole('QA','QSO')")
+    public MoView decideRework(@PathVariable Long id, @Valid @RequestBody OrderApprovalService.DecideReq req) {
+        MoView mo = reworks.decide(id, req);
         cache.evictPrefix("planning:");
         return mo;
     }

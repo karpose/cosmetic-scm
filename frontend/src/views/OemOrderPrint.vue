@@ -1,13 +1,13 @@
 <template>
   <div class="print-page">
     <div class="bar no-print">
-      <b>委托生产单</b>
+      <b>{{ title }}</b>
       <el-button type="primary" :icon="Printer" :disabled="!doc" @click="print">打印 / 另存 PDF</el-button>
       <el-button @click="$router.back()">返回</el-button>
     </div>
     <p v-if="error" class="no-print err">{{ error }}</p>
     <article v-if="doc" class="doc">
-      <h1>委托生产单</h1>
+      <h1>{{ title }}</h1>
       <table class="meta">
         <tbody>
           <tr><th>委托单号</th><td class="mono">{{ doc.moNo }}（第 {{ doc.revisionNo }} 版）</td><th>下单日期</th><td class="mono">{{ doc.orderDate }}</td></tr>
@@ -26,12 +26,20 @@
             <template v-if="doc.processingUnitFee != null"><th>加工费</th><td class="mono">{{ fmtQty(doc.processingUnitFee) }} 元 / {{ doc.unit }}（含税，税率 {{ fmtQty(doc.processingTaxRate) }}%），按计划数量合计 {{ fmtMoney(doc.processingAmount) }}</td></template></tr>
         </tbody>
       </table>
+      <table v-if="doc.rework" class="meta">
+        <tbody>
+          <tr><th>返工的批次</th><td class="mono">{{ doc.rework.batchNo }}<template v-if="doc.rework.extBatchNo"> / {{ doc.rework.extBatchNo }}</template></td><th>返工控制文件</th><td class="mono">{{ doc.rework.docNo }}</td></tr>
+          <tr><th>生产日期</th><td class="mono">{{ doc.rework.mfgDate }}</td><th>有效期至</th><td class="mono">{{ doc.rework.expDate }}（返工后沿用）</td></tr>
+          <tr><th>不合格原因</th><td colspan="3">{{ doc.rework.reason }}</td></tr>
+          <tr><th>返工方案</th><td colspan="3" style="white-space:pre-wrap">{{ doc.rework.plan }}</td></tr>
+        </tbody>
+      </table>
       <p v-if="doc.materialsHidden" class="no-print err">当前账号不能看配方用量，打印稿里没有物料清单。要发给受托厂的请由生产或管理员账号打印。</p>
       <table v-else>
         <thead><tr><th class="r">序号</th><th>物料</th><th>谁提供</th><th class="r">按计划数量的理论用量</th></tr></thead>
         <tbody>
           <tr v-for="(m, i) in doc.materials" :key="m.itemCode">
-            <td class="r mono">{{ i + 1 }}</td><td>{{ m.itemName }}<div class="mono sub">{{ m.itemCode }}</div></td><td>{{ m.supplyMode }}</td><td class="r mono">{{ fmtQty(m.requiredQty) }} {{ m.unit }}</td>
+            <td class="r mono">{{ i + 1 }}</td><td>{{ m.itemName }}<div class="mono sub">{{ m.itemCode }}</div></td><td>{{ m.supplyMode }}</td><td class="r mono">{{ Number(m.requiredQty) > 0 ? `${fmtQty(m.requiredQty)} ${m.unit}` : '按需' }}</td>
           </tr>
         </tbody>
       </table>
@@ -49,7 +57,7 @@
 </template>
 
 <script setup>
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { Printer } from '@element-plus/icons-vue'
 import http from '../api'
@@ -57,6 +65,7 @@ import { fmtMoney, fmtQty } from '../utils/format'
 
 const route = useRoute()
 const doc = ref(null)
+const title = computed(() => (doc.value?.rework ? '委托返工单' : '委托生产单'))
 const error = ref('')
 const printedAt = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).slice(0, 16)
 

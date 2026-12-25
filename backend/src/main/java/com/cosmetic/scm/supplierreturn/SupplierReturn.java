@@ -46,6 +46,10 @@ public class SupplierReturn {
 
     private String reason;
 
+    /** 退回受托厂的不合格成品怎么处理；退给供应商的物料为空。 */
+    @Enumerated(EnumType.STRING)
+    private com.cosmetic.scm.domain.ReturnHandling handling;
+
     @Enumerated(EnumType.STRING)
     private SupplierReturnStatus status;
 

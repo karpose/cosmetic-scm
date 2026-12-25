@@ -7,7 +7,7 @@
         <p v-else>按已出库、有单价的行生成客户应收对账单，跟进销项发票、回款和逾期催收，查看客户授信。登记发票、审批和回款由财务办理。这里只做业务台账登记，不代替财务记账。</p>
       </div>
       <div class="toolbar">
-        <ExportButton :report="activeTab === 'ledger' ? 'invoice-ledger' : activeTab === 'ar' ? 'ar-statements' : activeTab === 'ar-collection' ? 'ar-collection' : activeTab === 'aging' ? (ag.side === 'AR' ? 'ar-aging' : 'ap-aging') : 'statements'" />
+        <ExportButton :report="activeTab === 'ledger' ? 'invoice-ledger' : activeTab === 'ar' ? 'ar-statements' : activeTab === 'ar-collection' ? 'ar-collection' : activeTab === 'charges' ? 'oem-charges' : activeTab === 'aging' ? (ag.side === 'AR' ? 'ar-aging' : 'ap-aging') : 'statements'" />
         <ExportButton v-if="canAr && activeTab === 'ar'" report="ar-invoice-ledger" label="导出销项台账" />
         <el-button v-if="canAr && activeTab === 'ar'" @click="openCreditSummary">客户授信概览</el-button>
         <el-button v-if="canFinance && activeTab === 'statements'" @click="exportVouchers">导出应付凭证</el-button>
@@ -44,13 +44,16 @@
 
     <el-tabs v-if="!selectedNo" v-model="activeTab" class="seg" @tab-change="onTabChange">
       <el-tab-pane v-if="canAp" label="对账单" name="statements" />
+      <el-tab-pane v-if="canAp" label="受托厂扣款" name="charges" />
       <el-tab-pane v-if="canAp" label="进项发票台账" name="ledger" />
       <el-tab-pane v-if="canAr" label="客户应收对账" name="ar" />
       <el-tab-pane v-if="canAr" label="应收催收看板" name="ar-collection" />
       <el-tab-pane label="账龄分析" name="aging" />
     </el-tabs>
 
-    <el-card v-if="activeTab === 'ledger' && !selectedNo" shadow="never" body-style="padding:0 0 8px">
+    <OemCharges v-if="activeTab === 'charges' && !selectedNo" />
+
+    <el-card v-else-if="activeTab === 'ledger' && !selectedNo" shadow="never" body-style="padding:0 0 8px">
       <template #header>
         <div class="filters">
           <el-date-picker v-model="lg.from" type="date" value-format="YYYY-MM-DD" placeholder="开始日期" clearable @change="loadLedger" />
@@ -305,14 +308,15 @@
         <StatementReceiptDisputes :disputes="cr.preview?.receiptDisputes" :can-open="canBuy" />
         <el-alert v-if="cr.preview?.missingPrice.length" type="warning" :closable="false" show-icon :title="`${cr.preview.missingPrice.length} 个批次的采购单没有单价，不会进这张对账单。请先到采购入库录入单价：${missingText}`" />
         <el-table v-if="cr.preview" :data="cr.preview.lines" size="small" max-height="260" empty-text="这段时间没有可结算的批次（只结算检验放行的来料）" scrollbar-tabindex="0">
-          <el-table-column label="批号" width="150"><template #default="{ row }"><span class="mono">{{ row.batchNo }}</span><div class="muted small mono">{{ row.poNo }}</div></template></el-table-column>
-          <el-table-column label="物料" min-width="120"><template #default="{ row }">{{ row.itemName }}<div v-if="row.returnNo" class="late small">退货冲减 {{ row.returnNo }}</div></template></el-table-column>
+          <el-table-column label="批号" width="150"><template #default="{ row }"><span class="mono">{{ row.batchNo || '—' }}</span><div class="muted small mono">{{ row.poNo }}</div></template></el-table-column>
+          <el-table-column label="物料" min-width="120"><template #default="{ row }">{{ row.itemName }}<div v-if="row.returnNo" class="late small">退货冲减 {{ row.returnNo }}</div><div v-if="row.chargeNo" class="late small">{{ row.chargeLabel }} {{ row.chargeNo }}</div></template></el-table-column>
           <el-table-column label="收货" width="100"><template #default="{ row }"><span class="mono">{{ row.receivedOn }}</span></template></el-table-column>
           <el-table-column label="数量" width="100" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.qty) }}</span></template></el-table-column>
           <el-table-column label="含税单价" width="100" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.unitPrice) }}</span></template></el-table-column>
           <el-table-column label="税率" width="75" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.taxRate) }}%</span></template></el-table-column>
           <el-table-column label="含税金额" width="110" align="right"><template #default="{ row }"><span class="mono">{{ fmtMoney(row.amount) }}</span></template></el-table-column>
         </el-table>
+        <p v-if="cr.preview?.reworked?.length" class="muted small" style="margin:8px 0 0">返工批次不再算加工费（原批次已经结算过）：{{ cr.preview.reworked.map((r) => `${r.batchNo}（${r.moNo}）`).join('、') }}</p>
         <div v-if="cr.preview?.taxBreakdown?.length" class="muted small" style="margin-top:8px">
           分税率汇总：
           <span v-for="tb in cr.preview.taxBreakdown" :key="tb.taxRate" class="mono" style="margin-right:12px">
@@ -376,9 +380,9 @@
           </span>
         </div>
         <el-table :data="dt.s.lines" size="small" max-height="240" style="margin-top:12px" scrollbar-tabindex="0">
-          <el-table-column label="批号" width="150"><template #default="{ row }"><span class="mono">{{ row.batchNo }}</span><div class="muted small mono">{{ row.extBatchNo }}</div></template></el-table-column>
+          <el-table-column label="批号" width="150"><template #default="{ row }"><span class="mono">{{ row.batchNo || '—' }}</span><div class="muted small mono">{{ row.extBatchNo }}</div></template></el-table-column>
           <el-table-column prop="poNo" label="采购单" width="130" />
-          <el-table-column label="物料" min-width="120"><template #default="{ row }">{{ row.itemName }}<div v-if="row.returnNo" class="late small">退货冲减 {{ row.returnNo }}</div></template></el-table-column>
+          <el-table-column label="物料" min-width="120"><template #default="{ row }">{{ row.itemName }}<div v-if="row.returnNo" class="late small">退货冲减 {{ row.returnNo }}</div><div v-if="row.chargeNo" class="late small">{{ row.chargeLabel }} {{ row.chargeNo }}</div></template></el-table-column>
           <el-table-column label="数量" width="90" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.qty) }}</span></template></el-table-column>
           <el-table-column label="单价" width="90" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.unitPrice) }}</span></template></el-table-column>
           <el-table-column label="税率" width="75" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.taxRate) }}%</span></template></el-table-column>
@@ -630,6 +634,7 @@ import ExportButton from '../components/ExportButton.vue'
 import ListCapHint from '../components/ListCapHint.vue'
 import ListPager from '../components/ListPager.vue'
 import LoadError from '../components/LoadError.vue'
+import OemCharges from '../components/OemCharges.vue'
 import StatementInvoiceReturns from '../components/StatementInvoiceReturns.vue'
 import StatementReceiptDisputes from '../components/StatementReceiptDisputes.vue'
 import StatusTag from '../components/StatusTag.vue'
@@ -819,7 +824,8 @@ watch([selectedNo, followUp, syncFilter], () => {
 const startOfToday = startOfBusinessDay()
 const canVoid = (s) => ['SENT', 'DISPUTED', 'CONFIRMED', 'INVOICED'].includes(s.status)
 onMounted(() => {
-  if (route.query.tab === 'ar-collection' && canAr.value) { activeTab.value = 'ar-collection'; loadArCollection() }
+  if (route.query.tab === 'charges' && canAp.value) activeTab.value = 'charges'
+  else if (route.query.tab === 'ar-collection' && canAr.value) { activeTab.value = 'ar-collection'; loadArCollection() }
   else if ((route.query.tab === 'ar' || !canAp.value) && canAr.value) { activeTab.value = 'ar'; loadAr() }
   load(); rd.load()
 })

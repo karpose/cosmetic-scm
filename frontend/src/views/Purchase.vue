@@ -9,7 +9,7 @@
         <ExportButton v-if="tab === 'expedite'" report="purchase-expedite" label="导出催货清单" />
         <ExportButton v-else-if="tab === 'receipts'" report="receipt-checks" label="导出验收记录" />
         <ExportButton v-else report="purchases" />
-        <el-button v-if="canSeePrice" @click="openPriceList">供应商协议价</el-button>
+        <el-button v-if="canSeePrice" @click="openPriceList">协议价</el-button>
         <el-button v-if="canCreate" type="primary" @click="openCreate">新建采购单</el-button>
       </div>
     </div>
@@ -346,27 +346,28 @@
       </template>
     </el-dialog>
     <!-- 供应商协议价管理 -->
-    <el-dialog v-model="pl.visible" title="供应商协议价 / 价目表" width="840px">
+    <el-dialog v-model="pl.visible" title="协议价 / 价目表" width="840px">
       <div class="toolbar" style="margin-bottom:10px;justify-content:flex-end">
         <ExportButton report="supplier-prices" />
       </div>
+      <p class="muted small" style="margin-top:0">供应商的是物料单价，下采购单时带入；受托厂的是成品的单位加工费，下委托单时带入。</p>
       <div v-if="canCreate" class="form-grid" style="margin-bottom:12px;align-items:end">
-        <el-select v-model="pl.form.supplierId" placeholder="供应商" filterable>
-          <el-option v-for="p in rd.suppliers.value" :key="p.id" :value="p.id" :label="p.name" />
+        <el-select v-model="pl.form.supplierId" aria-label="供应商或受托厂" placeholder="供应商或受托厂" filterable @change="pl.form.itemId = null">
+          <el-option v-for="p in rd.settlementPartners.value" :key="p.id" :value="p.id" :label="p.kind === 'OEM' ? `【委外】${p.name}` : p.name" />
         </el-select>
-        <el-select v-model="pl.form.itemId" placeholder="物料" filterable>
-          <el-option v-for="m in rd.materials.value" :key="m.id" :value="m.id" :label="`${m.code} ${m.name}`" />
+        <el-select v-model="pl.form.itemId" :aria-label="plFactory ? '成品' : '物料'" :placeholder="plFactory ? '成品' : '物料'" filterable>
+          <el-option v-for="m in (plFactory ? rd.finished.value : rd.materials.value)" :key="m.id" :value="m.id" :label="`${m.code} ${m.name}`" />
         </el-select>
-        <el-input-number v-model="pl.form.unitPrice" :min="0" :precision="4" :controls="false" placeholder="含税协议价" style="width:100%" />
+        <el-input-number v-model="pl.form.unitPrice" :aria-label="plFactory ? '含税单位加工费' : '含税协议价'" :min="0" :precision="4" :controls="false" :placeholder="plFactory ? '含税单位加工费' : '含税协议价'" style="width:100%" />
         <el-input-number v-model="pl.form.taxRate" :min="0" :max="100" :precision="2" :controls="false" placeholder="税率 %" style="width:100%" />
         <el-date-picker v-model="pl.form.validFrom" type="date" value-format="YYYY-MM-DD" placeholder="生效日期" style="width:100%" />
         <el-date-picker v-model="pl.form.validTo" type="date" value-format="YYYY-MM-DD" placeholder="失效日期（选填）" clearable style="width:100%" />
         <el-input v-model="pl.form.note" maxlength="300" placeholder="备注（如年度框架协议）" />
         <el-button type="primary" :loading="pl.saving" @click="submitPriceItem">新增协议价</el-button>
       </div>
-      <el-table :data="pl.rows" v-loading="pl.loading" size="small" max-height="360" empty-text="暂未维护协议价">
-        <el-table-column prop="supplierName" label="供应商" min-width="140" />
-        <el-table-column label="物料" min-width="150"><template #default="{ row }">{{ row.itemName }} <span class="muted small mono">{{ row.itemCode }}</span></template></el-table-column>
+      <el-table :data="pl.rows" v-loading="pl.loading" size="small" max-height="360" empty-text="暂未维护协议价" scrollbar-tabindex="0">
+        <el-table-column prop="supplierName" label="供应商 / 受托厂" min-width="140" />
+        <el-table-column label="物料 / 成品" min-width="150"><template #default="{ row }">{{ row.itemName }} <span class="muted small mono">{{ row.itemCode }}</span></template></el-table-column>
         <el-table-column label="含税单价" width="110" align="right"><template #default="{ row }"><span class="mono">¥{{ fmtQty(row.unitPrice) }}</span></template></el-table-column>
         <el-table-column label="税率" width="75" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.taxRate) }}%</span></template></el-table-column>
         <el-table-column label="有效期" width="175"><template #default="{ row }"><span class="mono small">{{ row.validFrom }} ~ {{ row.validTo || '长期' }}</span></template></el-table-column>
@@ -754,6 +755,7 @@ const pl = reactive({
   visible: false, loading: false, saving: false, rows: [],
   form: { supplierId: null, itemId: null, unitPrice: undefined, taxRate: 13, validFrom: today(), validTo: null, note: '' }
 })
+const plFactory = computed(() => rd.oems.value.some((p) => p.id === pl.form.supplierId))
 async function loadPriceList() {
   pl.loading = true
   try { pl.rows = await http.get('/supplier-prices') } finally { pl.loading = false }
@@ -765,7 +767,7 @@ async function openPriceList() {
 }
 async function submitPriceItem() {
   if (!pl.form.supplierId || !pl.form.itemId || !(pl.form.unitPrice > 0) || !pl.form.validFrom) {
-    return ElMessage.warning('请填写供应商、物料、协议价与生效日期')
+    return ElMessage.warning('请选择单位和物料，填写协议价与生效日期')
   }
   pl.saving = true
   try {

@@ -155,7 +155,14 @@ public class OemPortalService {
                                List<RequirementView> requirements, List<ProgressView> progress,
                                List<ReportView> reports, List<RecallStopView> recallStops,
                                BigDecimal doneQty, int revisionNo, ReplyState replyState, String replyStateLabel,
-                               List<RevisionView> revisions, List<FactoryReplyView> replies) {
+                               List<RevisionView> revisions, List<FactoryReplyView> replies, ReworkTask rework) {
+    }
+
+    /** 返工单要做什么：原来的批号、返工方案和控制文件编号。 */
+    public record ReworkTask(String batchNo, String extBatchNo, LocalDate mfgDate, LocalDate expDate, String reason, String plan, String docNo) {
+        static ReworkTask of(ProductionService.ReworkView r) {
+            return r == null ? null : new ReworkTask(r.batchNo(), r.extBatchNo(), r.mfgDate(), r.expDate(), r.reason(), r.plan(), r.docNo());
+        }
     }
 
     /** 委托单的一版：改了什么。不带品牌方内部写的变更原因。 */
@@ -212,7 +219,7 @@ public class OemPortalService {
                     changeMap.getOrDefault(m.getId(), List.of()).stream().map(c -> new RevisionView(c.getRevisionNo(), c.text(),
                             c.getDecidedAt() == null ? c.getRequestedAt() : c.getDecidedAt())).toList(),
                     rs.stream().map(r -> new FactoryReplyView(r.getRevisionNo(), r.getReply().getLabel(), r.getNote(), r.isOffline(), r.getCreatedBy(), r.getCreatedAt(),
-                            r.getHandledNote(), r.getHandledAt())).toList()));
+                            r.getHandledNote(), r.getHandledAt())).toList(), ReworkTask.of(d.mo().rework())));
         }
         return out;
     }
@@ -381,7 +388,7 @@ public class OemPortalService {
             });
         }
         List<MaterialReq> mats = req.materials() == null ? List.of() : req.materials();
-        ExtLots.problem(mats.stream().map(m -> new ExtLots.Lot(m.itemId(), m.extBatchNo(), m.qty())).toList(), production.factorySupplied(mo.getId()))
+        ExtLots.problem(mats.stream().map(m -> new ExtLots.Lot(m.itemId(), m.extBatchNo(), m.qty())).toList(), production.factorySupplied(mo.getId()), !mo.rework())
                 .ifPresent(m -> {
                     throw new BizException(m);
                 });

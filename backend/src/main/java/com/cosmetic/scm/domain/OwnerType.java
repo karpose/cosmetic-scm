@@ -47,7 +47,9 @@ public enum OwnerType {
     OEM_DISPOSAL("受托厂余料处理"),
     SUPPLIER_CONTRACT("采购合同"),
     SUPPLIER_LICENSE("供应商证照"),
-    SUPPLIER_CHANGE("供应商条件变化");
+    SUPPLIER_CHANGE("供应商条件变化"),
+    SUPPLIER_RETURN("退供单"),
+    OEM_CHARGE("受托厂扣款");
 
     private final String label;
 

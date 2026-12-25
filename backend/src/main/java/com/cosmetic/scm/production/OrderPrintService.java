@@ -48,7 +48,8 @@ public class OrderPrintService {
                             String fgCode, String fgName, BigDecimal netContent, String filingNo, BigDecimal plannedQty, String unit,
                             Integer formulaVersionNo, String specText, String contractNo, String createdBy, String approvedBy, LocalDateTime approvedAt,
                             List<PrintMaterial> materials, boolean materialsHidden,
-                            BigDecimal processingUnitFee, BigDecimal processingTaxRate, BigDecimal processingAmount) {
+                            BigDecimal processingUnitFee, BigDecimal processingTaxRate, BigDecimal processingAmount,
+                            ProductionService.ReworkView rework) {
     }
 
     @Transactional(readOnly = true)
@@ -79,6 +80,6 @@ public class OrderPrintService {
                 contract, mo.getCreatedBy(), mo.getApprovedBy(), mo.getApprovedAt(),
                 hidden ? List.of() : d.requirements().stream().map(r -> new PrintMaterial(r.itemCode(), r.itemName(), r.supplyLabel(), r.requiredQty(), r.unit())).toList(),
                 hidden, fee, fee == null ? null : mo.getProcessingTaxRate(),
-                fee == null ? null : fee.multiply(mo.getPlannedQty()).setScale(2, RoundingMode.HALF_UP));
+                fee == null ? null : fee.multiply(mo.getPlannedQty()).setScale(2, RoundingMode.HALF_UP), d.mo().rework());
     }
 }

@@ -1,13 +1,13 @@
 /** 工厂代采物料按批号登记：一种物料可以用好几个批号，每个批号一行。受托厂申报和品牌方完工登记共用。 */
 
-/** 按单子要代采的物料生成填写行；有已登记的批号（上次申报）就带出来。share 是这一批占计划数量的比例，分批完工时不到 1。 */
+/** 返工单的代采物料没有理论用量（requiredQty 为 0），用了才填，开始时没有行。按单子要代采的物料生成填写行；有已登记的批号（上次申报）就带出来。share 是这一批占计划数量的比例，分批完工时不到 1。 */
 export function extRows(requirements, materials = [], share = 1) {
   const need = (r) => Number((Number(r.requiredQty) * share).toFixed(4))
   return requirements.filter((r) => r.supplyMode === 'OEM').map((r) => {
     const given = materials.filter((m) => m.itemId === r.itemId)
     return {
       itemId: r.itemId, itemName: r.itemName, unit: r.unit, requiredQty: need(r),
-      lots: given.length ? given.map((m) => ({ extBatchNo: m.extBatchNo, qty: Number(m.qty) })) : [{ extBatchNo: '', qty: need(r) }]
+      lots: given.length ? given.map((m) => ({ extBatchNo: m.extBatchNo, qty: Number(m.qty) })) : need(r) > 0 ? [{ extBatchNo: '', qty: need(r) }] : []
     }
   })
 }

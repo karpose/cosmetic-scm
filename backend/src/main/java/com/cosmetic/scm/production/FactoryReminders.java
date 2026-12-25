@@ -45,7 +45,7 @@ import com.cosmetic.scm.settlement.SupplierStatementRepository;
 import org.springframework.stereotype.Component;
 
 /**
- * 每天发给受托厂门户账号的提醒：接单、交期、申报退回、停产通知、来料签收、验收标准和结果、盘点、对账单。
+ * 每天发给受托厂门户账号的提醒：接单、交期、申报退回、停产通知、来料签收、验收标准和结果、盘点、退回的成品、扣款、对账单。
  * 只有本厂的单号和要办的事，不带金额、配方用量和品牌方内部原因。
  */
 @Component
@@ -69,6 +69,8 @@ public class FactoryReminders implements PortalReminder {
     private final RecallRepository recalls;
     private final RecallStopAckRepository stopAcks;
     private final SupplierStatementRepository statements;
+    private final com.cosmetic.scm.settlement.OemChargeRepository charges;
+    private final com.cosmetic.scm.supplierreturn.SupplierReturnRepository returns;
     private final MasterLookup lookup;
     private final TimeProvider time;
 
@@ -103,6 +105,10 @@ public class FactoryReminders implements PortalReminder {
                 .forEach((moNo, n) -> out.add(todo("OEM_RECEIPT", "来料待签收", "warn", "委托单", moNo, n + " 批来料还没签收")));
         material.sites().stream().filter(s -> factoryId.equals(s.factoryId()) && s.countDue())
                 .forEach(s -> out.add(todo("OEM_COUNT", "寄存物料待盘点", "warn", "寄存仓", s.warehouseName(), "应在 " + s.nextCountOn() + " 前盘点，并在门户提交")));
+        returns.findAwaitingReceipt(factoryId, com.cosmetic.scm.domain.SupplierReturnStatus.DONE)
+                .forEach(r -> out.add(todo("OEM_RETURN", "退回的成品待签收", "warn", "退货单", r.getReturnNo(), "收到后请在门户确认")));
+        charges.findByFactoryIdAndStatusOrderById(factoryId, com.cosmetic.scm.domain.ChargeStatus.PENDING)
+                .forEach(c -> out.add(todo("OEM_CHARGE", "扣款待确认", "warn", "扣款", c.getChargeNo(), "请在门户核对，确认或提出异议")));
         statements(factoryId, out);
         return out;
     }

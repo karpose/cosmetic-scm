@@ -275,7 +275,7 @@ public class OrderReadiness {
     private void order(Collector c, MfgOrder m, Facts x) {
         String route = "/production?tab=orders";
         if (m.getApprovalStatus() == com.cosmetic.scm.domain.PoApproval.PENDING) {
-            c.bad("APPROVAL", "委托单审批", m.getApprovalReason() + "，还没有审批，受托厂也看不到", "另一位生产或管理员", route, Gate.ISSUE);
+            c.bad("APPROVAL", m.rework() ? "返工单批准" : "委托单审批", m.getApprovalReason() + "，还没有审批，受托厂也看不到", m.rework() ? "质量部门" : "另一位生产或管理员", route, Gate.ISSUE);
             return;
         }
         var state = MoFactoryReply.state(m, x.replies().get(m.getId()));

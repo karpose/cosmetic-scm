@@ -2,13 +2,13 @@
   <div class="ext">
     <div v-for="r in rows" :key="r.itemId" class="item">
       <div class="head">
-        <span>{{ r.itemName }} <span class="muted small">理论 {{ fmtQty(r.requiredQty) }} {{ r.unit }}<template v-if="r.lots.length > 1"> · 已填 {{ fmtQty(total(r)) }}</template></span></span>
+        <span>{{ r.itemName }} <span class="muted small">{{ Number(r.requiredQty) > 0 ? `理论 ${fmtQty(r.requiredQty)} ${r.unit}` : '用了才填' }}<template v-if="r.lots.length > 1"> · 已填 {{ fmtQty(total(r)) }}</template></span></span>
         <el-button size="small" text @click="add(r)">加一个批号</el-button>
       </div>
       <div v-for="(l, i) in r.lots" :key="i" class="lot">
         <el-input :id="`${idPrefix}-xb-${r.itemId}${i ? `-${i}` : ''}`" v-model="l.extBatchNo" :aria-label="`${r.itemName} 第 ${i + 1} 个批号`" :placeholder="placeholder" maxlength="60" />
         <el-input-number :id="`${idPrefix}-xq-${r.itemId}${i ? `-${i}` : ''}`" v-model="l.qty" :aria-label="`${r.itemName} 第 ${i + 1} 个批号的用量`" placeholder="用量" :min="0" :precision="4" :controls="false" />
-        <el-button v-if="r.lots.length > 1" size="small" text type="danger" :aria-label="`删除 ${r.itemName} 第 ${i + 1} 个批号`" @click="r.lots.splice(i, 1)">删除</el-button>
+        <el-button v-if="r.lots.length > 1 || !(Number(r.requiredQty) > 0)" size="small" text type="danger" :aria-label="`删除 ${r.itemName} 第 ${i + 1} 个批号`" @click="r.lots.splice(i, 1)">删除</el-button>
       </div>
     </div>
     <p class="muted small tip">同一种物料用了几个批号，每个批号填一行，以后按任何一个批号都能追溯到这批成品。</p>
