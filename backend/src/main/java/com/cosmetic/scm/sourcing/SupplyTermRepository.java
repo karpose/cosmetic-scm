@@ -35,6 +35,7 @@ public interface SupplyTermRepository extends JpaRepository<SupplyTerm, Long> {
     @Query("""
             select p.supplierId, b.itemId, p.orderDate, min(b.createdAt) from Batch b, PurchaseOrder p
             where b.sourceType = com.cosmetic.scm.domain.SourceType.PO and b.sourceNo = p.poNo and b.createdAt >= :from
+            and not exists (select 1 from com.cosmetic.scm.supplierreturn.SupplierReplacement x where x.batchId = b.id)
             group by p.id, p.supplierId, b.itemId, p.orderDate""")
     List<Object[]> purchaseLeads(@Param("from") LocalDateTime from);
 

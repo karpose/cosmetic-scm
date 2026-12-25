@@ -55,6 +55,29 @@ public interface SupplierReturnRepository extends JpaRepository<SupplierReturn, 
             """)
     List<SupplierReturn> findUnsettled(@Param("supplierId") Long supplierId, @Param("done") SupplierReturnStatus done, @Param("before") LocalDateTime before);
 
+    /** 还在等换货的，全部供应商。 */
+    @Query("""
+            select r from SupplierReturn r
+            where r.status = :done and r.replaceGoods = true and r.replaceClosedAt is null and r.replacedQty < r.qty
+            order by r.id
+            """)
+    List<SupplierReturn> findAwaitingReplacement(@Param("done") SupplierReturnStatus done);
+
+    @Query("""
+            select r from SupplierReturn r
+            where r.supplierId = :supplierId and r.status = :done and r.replaceGoods = true and r.replaceClosedAt is null and r.replacedQty < r.qty
+            order by r.id
+            """)
+    List<SupplierReturn> findAwaitingReplacementOf(@Param("supplierId") Long supplierId, @Param("done") SupplierReturnStatus done);
+
+    /** 每种物料还有多少换货没到：[itemId, 数量]。算在途用。 */
+    @Query("""
+            select b.itemId, sum(r.qty - r.replacedQty) from SupplierReturn r, com.cosmetic.scm.inventory.Batch b
+            where b.id = r.batchId and r.status = :done and r.replaceGoods = true and r.replaceClosedAt is null and r.replacedQty < r.qty
+            group by b.itemId
+            """)
+    List<Object[]> replacementOnTheWay(@Param("done") SupplierReturnStatus done);
+
     /** 只在写事务里用。 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select x from SupplierReturn x where x.id = :id")

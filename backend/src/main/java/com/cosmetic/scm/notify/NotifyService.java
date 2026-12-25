@@ -181,7 +181,7 @@ public class NotifyService {
         return portalDigests(Role.SUPPLIER_PORTAL, "采购协同提醒", "供应商门户", this::supplierItems);
     }
 
-    /** 各模块给门户账号的提醒，现在只有受托厂。 */
+    /** 各模块给门户账号的提醒：受托厂的，和供应商的换货。 */
     private Map<AppUser, Digest> reminderDigests() {
         Map<AppUser, Digest> out = new java.util.LinkedHashMap<>();
         portalReminders.forEach(r -> out.putAll(portalDigests(r.role(), r.subject(), r.portal(), r::items)));

@@ -316,9 +316,15 @@ public class ReportService {
                 r.receiptSource() == null ? null : switch (r.receiptSource()) {
                     case PORTAL -> r.toFactory() ? "受托厂门户" : "供应商门户";
                     case OFFLINE -> "采购代录";
-                }, r.receivedOn(), r.receiptReference(), r.handlingLabel())));
+                }, r.receivedOn(), r.receiptReference(), r.handlingLabel(),
+                r.toFactory() ? null : r.replacement() == null ? "退货冲减" : "换货",
+                r.replacement() == null ? null : r.replacement().expectedOn(), r.replacement() == null ? null : r.replacement().promisedOn(),
+                r.replacement() == null ? null : r.replacement().replacedQty(),
+                r.replacement() == null ? null : r.replacement().batches().stream().map(b -> b.batchNo()).collect(java.util.stream.Collectors.joining("、")),
+                r.replacement() == null ? null : r.replacement().closeReason())));
         return new Table("退供记录", List.of("退供单", "供应商", "批号", "供应商批号", "物料", "数量", "单位", "仓库", "原因", "状态", "发起人", "签批人", "签批时间",
-                "承运商", "运单号", "物流登记人", "物流登记时间", "签收登记人", "签收登记时间", "签收备注", "签收来源", "实际签收日期", "回单或凭证编号", "退回后的处理（不合格成品）"), rows);
+                "承运商", "运单号", "物流登记人", "物流登记时间", "签收登记人", "签收登记时间", "签收备注", "签收来源", "实际签收日期", "回单或凭证编号", "退回后的处理（不合格成品）",
+                "冲减或换货", "期望换货到货", "供应商回复到货", "已换回数量", "换回批次", "不再换货的原因"), rows);
     }
 
     private Table supplierReturnClosureReport() {

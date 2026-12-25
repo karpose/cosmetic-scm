@@ -39,7 +39,7 @@
       <el-tab-pane :label="`已结束 (${finished.length})`" name="done" />
       <el-tab-pane :label="`询价 (${openRfqs})`" name="rfq" />
       <el-tab-pane :label="`对账 (${pendingStatements})`" name="statement" />
-      <el-tab-pane :label="pendingReceipts ? `退货 (${pendingReceipts} 待签收)` : '退货'" name="returns" />
+      <el-tab-pane :label="returnsLabel" name="returns" />
       <el-tab-pane label="本单位资料" name="profile" />
     </el-tabs>
 
@@ -142,6 +142,7 @@
               <el-tag v-if="r.supplierConfirmedAt" size="small" type="success" disable-transitions>{{ r.receiptSource === 'OFFLINE' ? '采购已代录签收' : '已确认收货' }}</el-tag>
               <el-tag v-else-if="awaitingReceipt(r)" size="small" type="warning" disable-transitions>待确认收货</el-tag>
               <el-tag v-else size="small" type="info" disable-transitions>待品牌方登记物流</el-tag>
+              <el-tag v-if="toReply(r)" size="small" type="warning" disable-transitions>待回复换货</el-tag>
             </div>
           </header>
           <div>{{ r.itemName }} × <span class="mono">{{ fmtQty(r.qty) }} {{ r.unit }}</span> · 贵司批号 <span class="mono">{{ r.extBatchNo }}</span></div>
@@ -152,9 +153,17 @@
             <template v-else>贵司已于 {{ fmtTime(r.supplierConfirmedAt) }} 确认收货</template>
             <template v-if="r.supplierNote"> · {{ r.supplierNote }}</template>
           </div>
-          <div class="muted small">结算前退的不计货款，已结算的在下一张对账单冲减。</div>
-          <footer v-if="awaitingReceipt(r)" class="toolbar">
-            <el-button type="primary" size="small" @click="confirmReturn(r)">确认收到退货</el-button>
+          <div v-if="r.replacement" class="small">
+            <template v-if="r.replacement.open">请换货 <b class="mono">{{ fmtQty(r.replacement.left) }} {{ r.unit }}</b>，品牌方期望 {{ r.replacement.expectedOn }} 到
+              <div v-if="r.replacement.promisedOn">贵司回复 <b class="mono">{{ r.replacement.promisedOn }}</b> 到货<template v-if="r.replacement.shippedOn">，{{ r.replacement.shippedOn }} 已发出 {{ r.replacement.carrier }} <span class="mono">{{ r.replacement.trackingNo }}</span></template></div>
+            </template>
+            <template v-else>{{ r.replacement.closedAt ? '不再换货' : '已全部换回' }}</template>
+            <div v-for="b in r.replacement.batches" :key="b.batchNo" class="muted">已收换货 {{ fmtQty(b.qty) }} {{ r.unit }} · 贵司批号 <span class="mono">{{ b.extBatchNo }}</span> · {{ b.statusLabel }}</div>
+          </div>
+          <div class="muted small">结算前退的不计货款，已结算的在下一张对账单冲减。{{ r.replacement ? '换来的货检验合格后按原单价结算。' : '' }}</div>
+          <footer v-if="awaitingReceipt(r) || r.replacement?.open" class="toolbar">
+            <el-button v-if="awaitingReceipt(r)" type="primary" size="small" @click="confirmReturn(r)">确认收到退货</el-button>
+            <el-button v-if="r.replacement?.open" :type="r.replacement.promisedOn ? '' : 'primary'" size="small" @click="openReplace(r)">{{ r.replacement.promisedOn ? '更新换货安排' : '回复换货日期' }}</el-button>
           </footer>
         </section>
       </div>
@@ -390,6 +399,15 @@
         <el-button type="primary" :loading="sh.saving" @click="submitShip">发送送货通知</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="rep.visible" :title="`换货：${rep.row?.returnNo || ''}`" width="460px" :close-on-click-modal="false">
+      <p class="muted small" style="margin-top:0">{{ rep.row?.itemName }}，请换货 {{ fmtQty(rep.row?.replacement.left) }} {{ rep.row?.unit }}。发货后请回来补填发货日期和运单号。</p>
+      <ReplacementReplyFields v-model="rep.form" />
+      <template #footer>
+        <el-button @click="rep.visible = false">取消</el-button>
+        <el-button type="primary" :loading="rep.saving" @click="submitReplace">回复品牌方</el-button>
+      </template>
+    </el-dialog>
     <input ref="coaFileInput" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.xlsx,.docx,.csv,.txt" hidden @change="onLineCoaSelected" />
   </div>
 </template>
@@ -400,11 +418,13 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import http, { LONG_TIMEOUT } from '../api'
 import AttachmentList from '../components/AttachmentList.vue'
 import LoadError from '../components/LoadError.vue'
+import ReplacementReplyFields from '../components/ReplacementReplyFields.vue'
 import StatementInvoiceReturns from '../components/StatementInvoiceReturns.vue'
 import StatusTag from '../components/StatusTag.vue'
 import { useAuth } from '../stores/auth'
 import { daysFromToday, fmtMoney, fmtQty, fmtTime, startOfBusinessDay, today } from '../utils/format'
 import { useLoader } from '../utils/loader'
+import { newReply, replyBody, replyProblem } from '../utils/replacement'
 import { invoiceDraft, invoicesComplete, newInvoiceItem } from '../utils/settlement'
 
 const auth = useAuth()
@@ -436,6 +456,12 @@ const openRfqs = computed(() => rfqs.value.filter((r) => r.canQuote).length)
 const pendingStatements = computed(() => statements.value.filter((s) => s.status === 'SENT' || s.status === 'CONFIRMED').length)
 const awaitingReceipt = (r) => r.shippedAt && !r.supplierConfirmedAt
 const pendingReceipts = computed(() => returns.value.filter(awaitingReceipt).length)
+const toReply = (r) => !!r.replacement?.open && !r.replacement.promisedOn
+const returnsLabel = computed(() => {
+  const waiting = returns.value.filter(toReply).length
+  const parts = [pendingReceipts.value && `${pendingReceipts.value} 待签收`, waiting && `${waiting} 待回复换货`].filter(Boolean)
+  return parts.length ? `退货 (${parts.join('，')})` : '退货'
+})
 const SHIP_TAG = { OPEN: 'primary', RECEIVED: 'success', CLOSED: 'info', CANCELLED: 'info' }
 const isOpen = (o) => o.status === 'OPEN' || o.status === 'PARTIAL'
 const active = computed(() => orders.value.filter(isOpen))
@@ -595,6 +621,24 @@ async function confirmReturn(r) {
   const idx = returns.value.findIndex((x) => x.id === updated.id)
   if (idx >= 0) returns.value[idx] = updated
   ElMessage.success('已确认收到退货')
+}
+
+// ----------- 换货 -----------
+const rep = reactive({ visible: false, saving: false, row: null, form: newReply() })
+function openReplace(r) { Object.assign(rep, { visible: true, saving: false, row: r, form: newReply(r.replacement) }) }
+async function submitReplace() {
+  const problem = replyProblem(rep.form)
+  if (problem) return ElMessage.warning(problem)
+  rep.saving = true
+  try {
+    const updated = await http.post(`/portal/supplier/returns/${rep.row.id}/replacement`, replyBody(rep.form))
+    const idx = returns.value.findIndex((x) => x.id === updated.id)
+    if (idx >= 0) returns.value[idx] = updated
+    ElMessage.success('换货安排已回复')
+    rep.visible = false
+  } finally {
+    rep.saving = false
+  }
 }
 
 // ----------- 送货通知 -----------
