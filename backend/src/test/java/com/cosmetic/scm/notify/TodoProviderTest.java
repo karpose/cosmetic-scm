@@ -65,7 +65,7 @@ class TodoProviderTest {
     void providersKeepTheOriginalDashboardOrder() {
         assertThat(providers).extracting(p -> p.getClass().getSimpleName()).containsExactly(
                 "RegulatoryTodoProvider", "RawMaterialTodoProvider", "PlmReviewTodoProvider", "FilingTodoProvider", "ConsistencyTodoProvider", "ProductTodoProvider", "SalesRecordTodoProvider", "OrgTodoProvider", "StaffTodoProvider", "QsoTodoProvider",
-                "OemContractTodoProvider", "OemSupervisionTodoProvider", "OemSupplyTodoProvider",
+                "OemContractTodoProvider", "OemSupervisionTodoProvider", "OemSupplyTodoProvider", "OemMaterialTodoProvider",
                 "StorageTodoProvider", "TransportTodoProvider", "BatchCorrectionTodoProvider", "RetainSiteTodoProvider", "RetainObservationTodoProvider",
                 "RecordTodoProvider", "RecallReportTodoProvider", "RecallDrillTodoProvider", "ComplaintTodoProvider", "CauseCheckTodoProvider", "SelfCheckTodoProvider", "PlmControlTodoProvider", "QualitySpecTodoProvider",
                 "SupplierPriceTodoProvider", "PoPriceTodoProvider", "ReceiptCheckTodoProvider", "FeeChangeTodoProvider", "ApprovedMaterialTodoProvider", "StabilityTodoProvider");
@@ -84,6 +84,12 @@ class TodoProviderTest {
         assertRoles("RAW_MATERIAL_FILING", Role.QA, Role.QSO);
         assertRoles("RAW_MATERIAL_MISSING", Role.MASTER_DATA, Role.PURCHASE, Role.QA);
         assertRoles("OEM_RESULT_ACK", Role.QA, Role.QSO);
+        assertRoles("OEM_RECEIPT_MISSING", Role.PRODUCTION, Role.WAREHOUSE);
+        assertRoles("OEM_RECEIPT_DIFF", Role.QA, Role.QSO);
+        assertRoles("OEM_COUNT_DUE", Role.WAREHOUSE, Role.QA);
+        assertRoles("OEM_COUNT_DIFF", Role.QA, Role.QSO);
+        assertRoles("OEM_STOPPED_MATERIAL", Role.PRODUCTION, Role.WAREHOUSE, Role.QA, Role.QSO);
+        assertRoles("OEM_DESTROY_PROOF", Role.QA, Role.QSO);
         assertRoles("STORAGE_EXCURSION", Role.WAREHOUSE, Role.QA, Role.QSO);
         assertRoles("STOCK_CHECK_DUE", Role.WAREHOUSE, Role.QA);
         assertRoles("STOCK_CHECK_ABNORMAL", Role.QA, Role.QSO);

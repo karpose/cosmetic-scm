@@ -40,6 +40,7 @@
       <el-tab-pane :label="`委外对账（${statements.length}）`" name="statements" />
       <el-tab-pane :label="`物料验收标准${specsToAck ? `（${specsToAck} 份待确认）` : `（${specs.length}）`}`" name="specs" />
       <el-tab-pane :label="`物料验收结果${resultsToAck.length ? `（${resultsToAck.length} 批待确认）` : `（${results.length}）`}`" name="results" />
+      <el-tab-pane :label="`来料和料账${materialTodo ? `（${materialTodo} 项待办）` : ''}`" name="materials" />
     </el-tabs>
 
     <LoadError v-if="loader.error.value" :message="loader.error.value" :loading="loader.loading.value" @retry="load" />
@@ -101,6 +102,7 @@
         </section>
       </div>
     </template>
+    <PortalMaterials v-else-if="tab === 'materials' && materials" :data="materials" @update="(d) => { materials = d }" />
     <template v-else-if="tab === 'statements'">
       <el-empty v-if="!statements.length && !loader.loading.value" description="还没有委外加工费对账单" />
       <div v-else class="cards">
@@ -266,6 +268,9 @@
         <el-form-item v-if="rp.materials.length" label="本厂代采原料：登记实际使用的原料批号和用量">
           <ExtLotRows :rows="rp.materials" id-prefix="rp" />
         </el-form-item>
+        <el-form-item v-if="rp.left.length" label="留在本厂的余料">
+          <LeftoverRows :rows="rp.left" id-prefix="rp" hint="品牌方的料没用完、还放在本厂的填数量，下一张委托单先用；用完的留空。报废、丢失的不要填，在物料平衡说明里写明并通知品牌方。" />
+        </el-form-item>
         <div><el-checkbox v-model="rp.qsoReviewed">本厂质量安全负责人已审核批准生产和质量记录</el-checkbox></div>
         <el-checkbox v-model="rp.confirm">本厂已完成出厂检验并合格，批生产记录已审核，同意放行</el-checkbox>
       </el-form>
@@ -285,7 +290,10 @@ import http from '../api'
 import LoadError from '../components/LoadError.vue'
 import ExtLotRows from '../components/ExtLotRows.vue'
 import MaterialResultLines from '../components/MaterialResultLines.vue'
+import PortalMaterials from '../components/PortalMaterials.vue'
+import LeftoverRows from '../components/LeftoverRows.vue'
 import { extMaterials, extProblem, extRows } from '../utils/extLots'
+import { leftoverRows, leftovers } from '../utils/leftovers'
 import StatusTag from '../components/StatusTag.vue'
 import AttachmentList from '../components/AttachmentList.vue'
 import { useAuth } from '../stores/auth'
@@ -297,15 +305,20 @@ const orders = ref([])
 const statements = ref([])
 const specs = ref([])
 const results = ref([])
+const materials = ref(null)
+// 待签收的委托单，加上该对账的寄存仓
+const materialTodo = computed(() => !materials.value ? 0
+  : new Set(materials.value.waiting.map((w) => w.moId)).size + materials.value.sites.filter((s) => s.countDue).length)
 const ACK_TAG = { ACKED: 'success', UNACKED: 'warning', OUTDATED: 'warning', NO_SPEC: 'info' }
 const tab = ref('active')
 const keyword = ref('')
 const loader = useLoader(async () => {
-  const [o, s, m, r] = await Promise.all([http.get('/portal/oem/orders'), http.get('/portal/oem/statements'), http.get('/portal/oem/material-specs'), http.get('/portal/oem/material-results')])
+  const [o, s, m, r, mt] = await Promise.all([http.get('/portal/oem/orders'), http.get('/portal/oem/statements'), http.get('/portal/oem/material-specs'), http.get('/portal/oem/material-results'), http.get('/portal/oem/materials')])
   orders.value = o
   statements.value = s
   specs.value = m
   results.value = r
+  materials.value = mt
 })
 const load = () => loader.run()
 
@@ -387,7 +400,7 @@ async function submitProgress() {
 }
 
 // ---------- 申报完工 ----------
-const rp = reactive({ visible: false, saving: false, order: null, oemRetainQty: null, actualQty: null, mfgDate: today(), extBatchNo: '', releaseReportNo: '', releasedBy: '', balanceNote: '', mfgDateNote: '', materials: [], confirm: false, noFiles: false })
+const rp = reactive({ visible: false, saving: false, order: null, oemRetainQty: null, actualQty: null, mfgDate: today(), extBatchNo: '', releaseReportNo: '', releasedBy: '', balanceNote: '', mfgDateNote: '', materials: [], left: [], confirm: false, noFiles: false })
 const rpOutOfRange = computed(() => {
   if (!rp.order || !rp.actualQty) return false
   const r = rp.actualQty / Number(rp.order.plannedQty)
@@ -408,7 +421,8 @@ async function openReport(o) {
     oemRetainQty: last?.oemRetainQty ?? null,
     actualQty: Number(last?.actualQty ?? o.plannedQty), mfgDate: last?.mfgDate || today(), extBatchNo: last?.extBatchNo || '',
     releaseReportNo: last?.releaseReportNo || '', releasedBy: last?.releasedBy || '', balanceNote: last?.balanceNote || '',
-    mfgDateNote: last?.mfgDateNote || '', materials: extRows(o.requirements, last?.materials)
+    mfgDateNote: last?.mfgDateNote || '', materials: extRows(o.requirements, last?.materials),
+    left: materials.value?.sites.length ? leftoverRows(o.requirements, last?.leftovers) : []
   })
 }
 
@@ -423,7 +437,7 @@ async function submitReport() {
     await http.post(`/portal/oem/orders/${rp.order.id}/report`, {
       actualQty, oemRetainQty: rp.oemRetainQty, mfgDate, extBatchNo, releaseReportNo, releasedBy, balanceNote,
       qsoReviewed: rp.qsoReviewed, qsoReviewer: rp.qsoReviewer, qsoReviewedDate: rp.qsoReviewedDate,
-      mfgDateNote: rpEarly.value ? rp.mfgDateNote : null, materials: extMaterials(rp.materials)
+      mfgDateNote: rpEarly.value ? rp.mfgDateNote : null, materials: extMaterials(rp.materials), leftovers: leftovers(rp.left)
     })
     ElMessage.success('申报已提交，品牌方核对后入库')
     rp.visible = false

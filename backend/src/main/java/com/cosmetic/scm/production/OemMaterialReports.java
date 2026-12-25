@@ -1,0 +1,73 @@
+package com.cosmetic.scm.production;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.function.BiConsumer;
+
+import lombok.RequiredArgsConstructor;
+
+import com.cosmetic.scm.common.TimeProvider;
+import com.cosmetic.scm.report.ReportDefinition;
+import com.cosmetic.scm.report.ReportTable;
+import com.cosmetic.scm.security.Capability;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/** 受托厂物料的导出报表：签收记录、对账记录、余料处理。数量能推出用量，按配方权限导。 */
+@Configuration(proxyBeanMethods = false)
+@RequiredArgsConstructor
+public class OemMaterialReports {
+
+    private final OemReceiptService receipts;
+    private final OemCountService counts;
+    private final OemDisposalService disposals;
+    private final TimeProvider time;
+
+    @Bean
+    ReportDefinition oemMaterialReceiptsExport() {
+        return ReportDefinition.of("oem-material-receipts", Capability.VIEW_FORMULA, (from, to) -> table("品牌供料签收",
+                List.of("到货日期", "受托生产企业", "委托单", "批号", "物料编码", "物料", "单位", "发出数量", "实收数量", "差异说明", "方式", "签收人", "处理方式", "处理说明", "处理人", "处理时间"),
+                from, to, (p, rows) -> receipts.between(p.from(), p.to()).forEach(r -> rows.add(Arrays.asList(r.receivedOn(), r.factoryName(), r.moNo(), r.batchNo(),
+                        r.itemCode(), r.itemName(), r.unit(), r.sentQty(), r.receivedQty(), r.problemNote(), r.methodLabel(), r.receiver(),
+                        r.open() ? "待处理" : r.resolutionLabel(), r.resolveNote(), r.resolvedBy(), r.resolvedAt())))));
+    }
+
+    @Bean
+    ReportDefinition oemMaterialCountsExport() {
+        return ReportDefinition.of("oem-material-counts", Capability.VIEW_FORMULA, (from, to) -> table("寄存物料对账",
+                List.of("盘点日期", "对账编号", "受托生产企业", "寄存仓", "批号", "物料编码", "物料", "单位", "账面", "实盘", "差异", "说明", "处理方式", "处理说明", "状态", "账上没有的料", "差异原因",
+                        "盘点单", "方式", "盘点人", "处理人"),
+                from, to, (p, rows) -> counts.between(p.from(), p.to()).forEach(c -> {
+                    if (c.lines().isEmpty()) {
+                        rows.add(Arrays.asList(c.countedOn(), c.countNo(), c.factoryName(), c.warehouseName(), null, null, null, null, null, null, null, null, null, null,
+                                c.statusLabel(), c.extraNote(), c.resolveNote(), c.invDocNo(), c.methodLabel(), c.counter(), c.resolvedBy()));
+                    }
+                    c.lines().forEach(l -> rows.add(Arrays.asList(c.countedOn(), c.countNo(), c.factoryName(), c.warehouseName(), l.batchNo(), l.itemCode(), l.itemName(),
+                            l.unit(), l.bookQty(), l.countedQty(), l.diff(), l.note(), l.resolutionLabel(), l.resolveNote(), c.statusLabel(), c.extraNote(), c.resolveNote(),
+                            c.invDocNo(), c.methodLabel(), c.counter(), c.resolvedBy())));
+                })));
+    }
+
+    @Bean
+    ReportDefinition oemMaterialDisposalsExport() {
+        return ReportDefinition.of("oem-material-disposals", Capability.VIEW_FORMULA, (from, to) -> table("受托厂余料处理",
+                List.of("处理日期", "处理编号", "处理方式", "受托生产企业", "寄存仓", "退回仓库", "批号", "物料编码", "物料", "单位", "数量", "原因", "销毁方式", "见证人", "签批人", "证明文件", "库存单据", "登记人"),
+                from, to, (p, rows) -> disposals.between(p.from(), p.to()).forEach(d -> d.lines().forEach(l -> rows.add(Arrays.asList(d.handledOn(), d.disposalNo(),
+                        d.kindLabel(), d.factoryName(), d.warehouseName(), d.toWarehouseName(), l.batchNo(), l.itemCode(), l.itemName(), l.unit(), l.qty(), d.reason(),
+                        d.methodNote(), d.witness(), d.signedByName(), d.toWarehouseName() != null ? "不需要" : d.proofMissing() ? "没有上传" : "已上传", d.invDocNo(), d.createdBy()))))));
+    }
+
+    private record Period(LocalDate from, LocalDate to) {
+    }
+
+    /** 没选日期的按最近一年。 */
+    private ReportTable table(String name, List<String> header, LocalDate from, LocalDate to, BiConsumer<Period, List<List<Object>>> fill) {
+        LocalDate t = to == null ? time.today() : to;
+        List<List<Object>> rows = new ArrayList<>();
+        fill.accept(new Period(from == null ? t.minusYears(1) : from, t), rows);
+        return new ReportTable(name, header, rows);
+    }
+}

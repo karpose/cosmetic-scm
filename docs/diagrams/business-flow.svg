@@ -126,7 +126,7 @@
 <rect x="937.0" y="604" width="124" height="52" rx="8" fill="#FFFFFF" stroke="#0F95A8" stroke-width="1.5"/>
 <text x="999" y="627.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1F2937">期初导入</text><text x="999" y="644.0" text-anchor="middle" font-size="12" fill="#5B6573">QSO 签批</text>
 <rect x="1096.0" y="604" width="124" height="52" rx="8" fill="#FFFFFF" stroke="#0F95A8" stroke-width="1.5"/>
-<text x="1158" y="627.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1F2937">受托厂寄存仓</text><text x="1158" y="644.0" text-anchor="middle" font-size="12" fill="#5B6573">补料 · 余料退库</text>
+<text x="1158" y="627.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1F2937">受托厂寄存仓</text><text x="1158" y="644.0" text-anchor="middle" font-size="12" fill="#5B6573">签收 · 对账 · 余料</text>
 <rect x="1330.0" y="112" width="160" height="52" rx="8" fill="#FAEDE4" stroke="#D2691E" stroke-width="1.5"/>
 <text x="1410" y="135.0" text-anchor="middle" font-size="15" font-weight="600" fill="#1F2937">供应商</text><text x="1410" y="152.0" text-anchor="middle" font-size="12" fill="#5B6573">合格名录 · 资质有效</text>
 <rect x="1330.0" y="196" width="160" height="52" rx="8" fill="#FFFFFF" stroke="#D2691E" stroke-width="1.5"/>

@@ -49,6 +49,7 @@ public class GlobalExceptionHandler {
     private static final java.util.regex.Pattern LINE_FIELD = java.util.regex.Pattern.compile("\\[(\\d+)]");
 
     private static final java.util.Map<String, String> FIELD_LABELS = java.util.Map.ofEntries(
+            java.util.Map.entry("countedOn", "盘点日期"), java.util.Map.entry("countedQty", "实盘数量"), java.util.Map.entry("counter", "盘点人"), java.util.Map.entry("extraNote", "账上没有的料"), java.util.Map.entry("handledOn", "处理日期"), java.util.Map.entry("methodNote", "销毁方式"), java.util.Map.entry("witness", "见证人"), java.util.Map.entry("toWarehouseId", "退回仓库"), java.util.Map.entry("receivedOn", "到货日期"), java.util.Map.entry("problemNote", "差异说明"), java.util.Map.entry("leftovers", "余料"), java.util.Map.entry("resolution", "处理方式"),
             java.util.Map.entry("systemNote", "质量管理体系评估情况"), java.util.Map.entry("capacityNote", "生产能力评估情况"), java.util.Map.entry("systemResult", "质量管理体系结论"), java.util.Map.entry("capacityResult", "生产能力结论"), java.util.Map.entry("reportFileIds", "出厂检验报告文件"), java.util.Map.entry("recordKeeper", "进货查验记录保存方"), java.util.Map.entry("receiver", "接收人"), java.util.Map.entry("notifiedAt", "通知时间"),
             java.util.Map.entry("deliveryNo", "送货单号"), java.util.Map.entry("issueNote", "不符情况"), java.util.Map.entry("receiptNote", "验收不符的处理说明"), java.util.Map.entry("results", "验收结果"),
             java.util.Map.entry("qualityReq", "质量要求"), java.util.Map.entry("basis", "评价依据"), java.util.Map.entry("makerAddress", "生产企业地址"), java.util.Map.entry("supplierId", "供应商"),

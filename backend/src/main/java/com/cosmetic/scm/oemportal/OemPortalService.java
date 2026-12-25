@@ -53,6 +53,7 @@ public class OemPortalService {
     private final OemProgressRepository progress;
     private final OemReportRepository reports;
     private final OemReportMaterialRepository reportMaterials;
+    private final OemReportLeftoverRepository reportLeftovers;
     private final ProductionService production;
     private final com.cosmetic.scm.recall.RecallRepository recalls;
     private final com.cosmetic.scm.recall.RecallStopAckRepository stopAcks;
@@ -92,11 +93,12 @@ public class OemPortalService {
                             @NotNull(message = "请选择负责人审核日期") LocalDate qsoReviewedDate,
                             @Valid List<MaterialReq> materials,
                             @NotNull(message = RETAIN_REQUIRED) @Positive(message = RETAIN_REQUIRED) Integer oemRetainQty,
-                            @Size(max = 300) String mfgDateNote) {
+                            @Size(max = 300) String mfgDateNote,
+                            @Valid List<ProductionService.LeftoverReq> leftovers) {
 
         public ReportReq(BigDecimal actualQty, LocalDate mfgDate, String extBatchNo, String releaseReportNo, String releasedBy, String balanceNote,
                          boolean qsoReviewed, String qsoReviewer, LocalDate qsoReviewedDate, List<MaterialReq> materials, Integer oemRetainQty) {
-            this(actualQty, mfgDate, extBatchNo, releaseReportNo, releasedBy, balanceNote, qsoReviewed, qsoReviewer, qsoReviewedDate, materials, oemRetainQty, null);
+            this(actualQty, mfgDate, extBatchNo, releaseReportNo, releasedBy, balanceNote, qsoReviewed, qsoReviewer, qsoReviewedDate, materials, oemRetainQty, null, null);
         }
     }
 
@@ -110,12 +112,15 @@ public class OemPortalService {
     public record MaterialView(Long itemId, String itemName, String unit, String extBatchNo, BigDecimal qty) {
     }
 
+    public record LeftoverView(Long batchId, String batchNo, String itemName, String unit, BigDecimal qty) {
+    }
+
     public record ReportView(Long id, OemReportStatus status, String statusLabel, BigDecimal actualQty, Integer oemRetainQty,
                              LocalDate mfgDate, String extBatchNo, String releaseReportNo, String releasedBy,
                              boolean qsoReviewed, String qsoReviewer, LocalDate qsoReviewedDate, OemQsoTerms.Review qsoReview,
                              String balanceNote, List<MaterialView> materials, String submittedBy,
                              LocalDateTime submittedAt, String reviewedBy, LocalDateTime reviewedAt, String reviewNote,
-                             String mfgDateNote, String acceptDiff, String acceptNote) {
+                             String mfgDateNote, String acceptDiff, String acceptNote, List<LeftoverView> leftovers) {
     }
 
     /** 门户看到的委托单：只有本厂需要的信息。 */
@@ -283,6 +288,8 @@ public class OemPortalService {
                 .ifPresent(m -> {
                     throw new BizException(m);
                 });
+        List<ProductionService.LeftoverReq> leftovers = req.leftovers() == null ? List.of() : req.leftovers();
+        production.requireLeftovers(mo.getId(), leftovers);
 
         OemReport rep = new OemReport();
         rep.setMoId(mo.getId());
@@ -309,8 +316,16 @@ public class OemPortalService {
             rm.setQty(m.qty());
             reportMaterials.save(rm);
         }
+        for (ProductionService.LeftoverReq l : leftovers) {
+            OemReportLeftover rl = new OemReportLeftover();
+            rl.setReportId(rep.getId());
+            rl.setBatchId(l.batchId());
+            rl.setQty(l.qty());
+            reportLeftovers.save(rl);
+        }
         audit.log("受托厂完工申报", mo.getMoNo(), "产量 " + plain(req.actualQty()) + "，本厂留样 " + req.oemRetainQty()
                 + "，成品批号 " + rep.getExtBatchNo()
+                + (leftovers.isEmpty() ? "" : "，留厂余料 " + leftovers.size() + " 批")
                 + (rep.getMfgDateNote() == null ? "" : "，生产日期 " + rep.getMfgDate() + "（" + rep.getMfgDateNote() + "）")
                 + "，出厂报告 " + rep.getReleaseReportNo() + "，放行人 " + rep.getReleasedBy()
                 + "，生产和质量记录由本厂质量安全负责人 " + rep.getQsoReviewer() + " 于 " + rep.getQsoReviewedDate() + " 审核批准", rep.getBalanceNote());
@@ -388,12 +403,21 @@ public class OemPortalService {
                     Item i = im.get(m.getItemId());
                     return new MaterialView(i.getId(), i.getName(), i.getUnit(), m.getExtBatchNo(), m.getQty());
                 }, Collectors.toList())));
+        List<OemReportLeftover> left = reportLeftovers.findByReportIdIn(list.stream().map(OemReport::getId).toList());
+        Map<Long, com.cosmetic.scm.inventory.Batch> bm = left.isEmpty() ? Map.of()
+                : batches.findAllById(left.stream().map(OemReportLeftover::getBatchId).distinct().toList()).stream()
+                        .collect(Collectors.toMap(com.cosmetic.scm.inventory.Batch::getId, b -> b));
+        Map<Long, List<LeftoverView>> lm = left.stream().collect(Collectors.groupingBy(OemReportLeftover::getReportId, Collectors.mapping(l -> {
+            com.cosmetic.scm.inventory.Batch b = bm.get(l.getBatchId());
+            Item i = im.get(b.getItemId());
+            return new LeftoverView(b.getId(), b.getBatchNo(), i.getName(), i.getUnit(), l.getQty());
+        }, Collectors.toList())));
         return list.stream().collect(Collectors.groupingBy(OemReport::getMoId, Collectors.mapping(r -> new ReportView(
                 r.getId(), r.getStatus(), r.getStatus().getLabel(), r.getActualQty(), r.getOemRetainQty(), r.getMfgDate(), r.getExtBatchNo(),
                 r.getReleaseReportNo(), r.getReleasedBy(), r.isQsoReviewed(), r.getQsoReviewer(), r.getQsoReviewedDate(),
                 terms == null ? null : OemQsoTerms.review(terms, r), r.getBalanceNote(), mm.getOrDefault(r.getId(), List.of()),
                 r.getSubmittedBy(), r.getSubmittedAt(), r.getReviewedBy(), r.getReviewedAt(), r.getReviewNote(),
-                r.getMfgDateNote(), r.getAcceptDiff(), r.getAcceptNote()),
+                r.getMfgDateNote(), r.getAcceptDiff(), r.getAcceptNote(), lm.getOrDefault(r.getId(), List.of())),
                 Collectors.toList())));
     }
 

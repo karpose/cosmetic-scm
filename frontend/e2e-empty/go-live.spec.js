@@ -905,7 +905,7 @@ test('客户协议价和信用额度：出库带入协议价、超额拦下，�
   await toast(page, '已完成')
 })
 
-test('受托厂寄存仓：发料记入寄存仓，补料和余料退库，委外寄售料账和物料超耗', async ({ page }) => {
+test('受托厂寄存仓：发料记入寄存仓，补料和余料退库，签收和余料留厂，寄售料账和物料超耗', async ({ page }) => {
   await login(page, 'admin')
   await page.goto('/master')
   await page.getByRole('tab', { name: '仓库' }).click()
@@ -946,7 +946,7 @@ test('受托厂寄存仓：发料记入寄存仓，补料和余料退库，委�
   await r.getByRole('button', { name: '确认退库' }).click()
   await toast(page, '余料已退回原仓')
 
-  await page.getByRole('tab', { name: /委外寄售料账/ }).click()
+  await page.getByRole('tab', { name: /受托厂物料/ }).click()
   await expect(row(page, '烟酰胺')).toContainText('禾川寄存仓')
   await expect(row(page, '烟酰胺')).toContainText('1.2 kg')
   await expect(row(page, '30ml瓶')).toContainText('90 个')
@@ -966,15 +966,34 @@ test('受托厂寄存仓：发料记入寄存仓，补料和余料退库，委�
   await dialog(page).getByRole('button', { name: '签批损耗' }).click()
   await toast(page, '损耗已登记')
   await page.goto('/production')
-  await page.getByRole('tab', { name: /委外寄售料账/ }).click()
+  await page.getByRole('tab', { name: /受托厂物料/ }).click()
   await expect(row(page, '30ml瓶')).toContainText('85 个')
+
+  // 受托厂没用门户签收：仓库照签收单登记，再把 5 个瓶子留在厂里给下一张单
+  await login(page, 'prod_zhao')
+  await page.goto('/production?tab=consignment')
+  await page.locator('.todo').first().getByRole('button', { name: '登记线下签收' }).click()
+  await dialog(page).locator('#ms-receiver').fill('禾川 收货员')
+  await dialog(page).getByRole('button', { name: '保存签收记录' }).click()
+  await toast(page, '已签收，数量相符')
+  await expect(page.locator('.todo')).toHaveCount(0)
+  await page.getByRole('tab', { name: '生产与委托单' }).click()
+  await mo.getByRole('button', { name: '退库' }).click()
+  await choose(page, field(r, '已发物料批次').locator('.el-select'), '30ml瓶')
+  await field(r, '退库数量').locator('input').fill('5')
+  await r.getByText('留在受托厂给下一张单').click()
+  await r.locator('textarea').fill('下个月还做这个产品')
+  await r.getByRole('button', { name: '确认留厂' }).click()
+  await toast(page, '下一张单先用')
+  await page.getByRole('tab', { name: /受托厂物料/ }).click()
+  await expect(row(page, '30ml瓶')).toContainText('下一张单先用')
 })
 
 test('各类看板：都能打开，没有加载失败，能导出', async ({ page }) => {
   await login(page, 'admin')
   const boards = [
     ['/purchase', /在途催货看板/], ['/planning', /齐套预检/],
-    ['/production', /委外寄售料账/], ['/production', /物料超耗与平衡/], ['/production', /工厂收率对比/],
+    ['/production', /受托厂物料/], ['/production', /物料超耗与平衡/], ['/production', /工厂收率对比/],
     ['/quality', /不合格品处置闭环/], ['/qms', /闭环升级监控/], ['/qms', /供应商审核/],
     ['/quality-events', /合规闭环监控/], ['/quality-events', /客诉与召回分析/],
     ['/docs', /合规闭环监控/], ['/changes', /闭环监控/], ['/artworks', /合规闭环监控/],

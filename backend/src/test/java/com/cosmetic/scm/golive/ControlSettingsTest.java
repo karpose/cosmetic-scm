@@ -73,7 +73,7 @@ class ControlSettingsTest {
     void snapshotRoundTripsAndListsChanges() {
         ControlSettings before = new ControlSettings(new MockEnvironment());
         String detail = ControlSettings.SNAPSHOT_PREFIX + before.snapshot() + ControlSettings.DIFF_SEPARATOR + "首次记录";
-        assertThat(detail.length()).isLessThan(1000);   // 审计 detail 列 1000 字
+        assertThat(detail.length()).isLessThan(4000);   // 审计 detail 列 4000 字（V79）
         Map<String, String> prev = ControlSettings.parseSnapshot(detail);
         assertThat(prev).hasSize(ControlParam.values().length);
         assertThat(before.changesSince(prev)).isEmpty();

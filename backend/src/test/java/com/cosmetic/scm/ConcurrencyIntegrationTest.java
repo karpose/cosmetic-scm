@@ -103,6 +103,9 @@ class ConcurrencyIntegrationTest {
     @Autowired com.cosmetic.scm.purchase.PoChangeRepository poChangeRepo;
     @Autowired com.cosmetic.scm.master.WarehouseRepository warehouses;
     @Autowired SupplierSteps supplierSteps;
+    @Autowired com.cosmetic.scm.production.MfgIssueRepository issues;
+    @Autowired com.cosmetic.scm.production.OemReceiptService oemReceipts;
+    @Autowired com.cosmetic.scm.production.OemCountService oemCounts;
     @Autowired com.cosmetic.scm.approvedlist.ApprovedMaterialService approvedMaterials;
     @Autowired com.cosmetic.scm.approvedlist.ApprovedMaterialRepository approvedEntries;
 
@@ -338,6 +341,59 @@ class ConcurrencyIntegrationTest {
         MoStatus status = orders.findById(mo.id()).orElseThrow().getStatus();
         BigDecimal expected = status == MoStatus.ISSUED ? before.subtract(BigDecimal.TEN) : before;
         assertThat(mainOnHand("PK-BTL-001")).isEqualByComparingTo(expected);
+    }
+
+    /** 两张单同时抢受托厂手里的同一批余料：余料只能记到一张单上，不够的从自有仓发。 */
+    @Test
+    void leftoverAtTheFactoryIsUsedOnlyOnceAndSignedAndCountedOnce() throws Exception {
+        long[] id = new long[4];
+        as("admin", () -> {
+            Long f = master.createPartner(new com.cosmetic.scm.master.MasterDtos.PartnerReq("OEM-LEFT", "余料受托厂", PartnerKind.OEM, "LIC-LEFT", BusinessTime.today().plusYears(2), "护肤类", "LFT", null, 0, null, null, true, false)).id();
+            supplierSteps.qualify(f);
+            Long w = master.createWarehouse(new com.cosmetic.scm.master.MasterDtos.WarehouseReq("WH-LEFT", "余料寄存仓", com.cosmetic.scm.domain.WarehouseKind.OEM, f)).id();
+            Item rm = master.createItem(new com.cosmetic.scm.master.MasterDtos.ItemReq("RM-LEFT", "余料原料", com.cosmetic.scm.domain.ItemType.RM, "kg", null, null, false, 24, null, null, true, new BigDecimal("1"), null));
+            Item fg = master.createItem(new com.cosmetic.scm.master.MasterDtos.ItemReq("FG-LEFT", "余料成品", com.cosmetic.scm.domain.ItemType.FG, "瓶", null, null, false, 36, "备案-LEFT", new BigDecimal("30"), true, new BigDecimal("2"), null));
+            imports.importBoms(new com.cosmetic.scm.master.MasterImportService.BomImportReq(List.of(new com.cosmetic.scm.master.MasterImportService.BomImportRow("FG-LEFT", "RM-LEFT", new BigDecimal("0.1"), SupplyMode.BRAND)), false));
+            plm.approveFirst();
+            id[0] = f;
+            id[1] = w;
+            id[2] = rm.getId();
+            id[3] = fg.getId();
+        });
+        addStock("RM-LEFT", "LOT-LEFT", 100, com.cosmetic.scm.domain.BatchStatus.RELEASED);
+        Long batch = batches.findByBatchNo("LOT-LEFT").orElseThrow().getId();
+        Long main = master.listWarehouses().stream().filter(w -> "WH-MAIN".equals(w.code())).findFirst().orElseThrow().id();
+        java.util.function.LongFunction<BigDecimal> at = w -> stocks.findByBatchId(batch).stream().filter(s -> s.getWarehouseId() == w).map(com.cosmetic.scm.inventory.Stock::getQty)
+                .findFirst().orElse(BigDecimal.ZERO);
+        long[] mos = new long[THREADS + 1];
+        as("prod1", () -> {
+            for (int i = 0; i <= THREADS; i++) {
+                mos[i] = production.create(new ProductionService.CreateMoReq(id[0], id[3], new BigDecimal("100"), null)).id();
+            }
+            production.issue(mos[THREADS]);
+            production.supplement(mos[THREADS], new ProductionService.SupplementReq(id[2], new BigDecimal("15"), "多备"));
+            production.returnMaterial(mos[THREADS], new ProductionService.ReturnMaterialReq(batch, main, new BigDecimal("15"), "留厂", true));
+        });
+        // 余料 15、自有仓 75，每张要 10：最多 9 张，8 张都能发，余料先用完
+        assertThat(race("prod1", i -> production.issue(mos[i]))).isEqualTo(THREADS);
+        assertThat(at.apply(id[1])).isEqualByComparingTo("90");
+        assertThat(at.apply(main)).isEqualByComparingTo("10");
+        assertThat(issues.heldInConsignment(batch, id[1]).stream().map(com.cosmetic.scm.production.MfgIssueRepository.Held::getQty).reduce(BigDecimal.ZERO, BigDecimal::add))
+                .isEqualByComparingTo("90");
+
+        var row = issues.findByMoIdOrderByIdAsc(mos[THREADS]).get(0);
+        assertThat(race("prod1", i -> {
+            oemReceipts.signOffline(mos[THREADS], new com.cosmetic.scm.production.OemReceiptService.OfflineReq(BusinessTime.today(), "王师傅",
+                    List.of(new com.cosmetic.scm.production.OemReceiptService.LineReq(row.getId(), BigDecimal.TEN, false, null))));
+            return i;
+        })).isEqualTo(1);
+        // 有差异的对账同时提交，只留一张待处理
+        race("prod1", i -> {
+            oemCounts.submitOffline(new com.cosmetic.scm.production.OemCountService.CountReq(id[1], BusinessTime.today(), "李工", null,
+                    List.of(new com.cosmetic.scm.production.OemCountService.LineReq(batch, new BigDecimal("89"), null))));
+            return i;
+        });
+        assertThat(oemCounts.pending().stream().filter(c -> c.factoryId() == id[0])).hasSize(1);
     }
 
     @Test
@@ -961,7 +1017,8 @@ class ConcurrencyIntegrationTest {
         assertThat(inConsignment(c)).isEqualByComparingTo("1");
         assertThat(heldByOrders(c)).isEqualByComparingTo("1");
 
-        // 盘盈 10 kg 不属于任何单子：每次报废 4 kg 最多成功 2 次，同时的发料和损耗不受影响
+        // 盘盈 10 kg 不属于任何单子，是余料：报废每次 4 kg，发料每张 1 kg 也先用它，谁先到谁用。
+        // 不管先后，记在单子上的料不会被报废掉，剩下的余料也不够再报废一次
         as("prod1", () -> stockOps.adjust(new com.cosmetic.scm.inventory.StockOpsService.AdjustReq(c.warehouse(), "盘盈",
                 List.of(new com.cosmetic.scm.inventory.StockOpsService.CountLineReq(c.lot().getId(), new BigDecimal("11"))))));
         List<Long> planned = new ArrayList<>();
@@ -978,7 +1035,7 @@ class ConcurrencyIntegrationTest {
             return production.issue(planned.get(i));
         });
         assertThat(heldByOrders(c)).isEqualByComparingTo("5");
-        assertThat(inConsignment(c)).isEqualByComparingTo("7");
+        assertThat(inConsignment(c).subtract(heldByOrders(c))).isBetween(BigDecimal.ZERO, new BigDecimal("3"));
     }
 
     /** 升级前已经少掉的 5 kg，两张单同时登记损耗时只抵一次。 */
