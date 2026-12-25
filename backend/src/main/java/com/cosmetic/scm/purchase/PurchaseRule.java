@@ -60,6 +60,10 @@ public class PurchaseRule {
     /** 委托单计划数量达到多少要另一个人审批，空的是不审批。 */
     private BigDecimal oemApproveQty;
 
+    /** 用料体灌装的成品有效期从料体配制日期还是灌装日期算，之后发料的灌装单按它。 */
+    @Enumerated(EnumType.STRING)
+    private com.cosmetic.scm.domain.ShelfFrom fgShelfFrom;
+
     public BigDecimal overReceiptPct(ItemType type) {
         return type == ItemType.PK ? overReceiptPkPct : overReceiptRmPct;
     }

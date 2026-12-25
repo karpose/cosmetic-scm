@@ -3,6 +3,9 @@ package com.cosmetic.scm.domain.rules;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -45,6 +48,11 @@ public final class BulkRule {
     /** 料体的使用期限：配制日期加天数，到期当天还能灌装。 */
     public static LocalDate useBy(LocalDate made, int days) {
         return made.plusDays(days);
+    }
+
+    /** 成品有效期按料体配制日期算时从哪天起：用了几批料体的取最早一批，不会比实际新。 */
+    public static LocalDate shelfStart(LocalDate filled, Collection<LocalDate> made) {
+        return made.stream().filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(filled);
     }
 
     /**

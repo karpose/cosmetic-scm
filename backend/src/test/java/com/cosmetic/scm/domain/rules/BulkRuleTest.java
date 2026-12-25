@@ -32,6 +32,16 @@ class BulkRuleTest {
         assertThat(BulkRule.pieces(new BigDecimal("0.01"), NET, KG)).isEqualByComparingTo("0");
     }
 
+    /** 有效期从最早一批料体的配制日期算；料体没有日期的按灌装日期。 */
+    @Test
+    void shelfLifeStartsWhenTheOldestBulkWasMade() {
+        LocalDate filled = LocalDate.of(2026, 3, 20);
+        LocalDate a = LocalDate.of(2026, 3, 5);
+        LocalDate b = LocalDate.of(2026, 3, 1);
+        assertThat(BulkRule.shelfStart(filled, java.util.Arrays.asList(a, null, b))).isEqualTo(b);
+        assertThat(BulkRule.shelfStart(filled, java.util.List.of())).isEqualTo(filled);
+    }
+
     @Test
     void fillingInsideTheUsePeriod() {
         LocalDate made = LocalDate.of(2026, 3, 1);

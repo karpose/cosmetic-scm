@@ -118,6 +118,18 @@
         <p class="muted small">按委托单的计划数量算，只管委托生产，不管自有工厂。达到审批线的，另一位生产或管理员账号批准后受托厂才能看到、才能发料；下单以后加量达到审批线的也要批准。{{ canOem ? '' : '由管理员修改。' }}</p>
         <PurchaseRuleHistory :rows="data.oemApprovalChanges" />
       </el-card>
+
+      <el-card shadow="never">
+        <template #header>
+          <div class="head">
+            <b>分段委托的成品有效期从哪天算</b>
+            <el-button v-if="canConditional" size="small" @click="openShelf">{{ data.fgShelfFrom === 'BULK' ? '改为从灌装日期算' : '改为从配制日期算' }}</el-button>
+          </div>
+        </template>
+        <p class="now">现在：<b>从{{ data.fgShelfFromText }}算</b></p>
+        <p class="muted small">只管用料体灌装的成品。从配制日期算的，料体放得越久，成品剩下的有效期越短；从灌装日期算的，不扣料体存放的时间。已经发料的灌装单按发料时的设置，不受修改影响。{{ canConditional ? '' : '由质量安全负责人修改。' }}</p>
+        <PurchaseRuleHistory :rows="data.shelfFromChanges" />
+      </el-card>
     </template>
 
     <el-dialog v-model="rc.visible" :title="rc.required ? '改为：没有验收记录的不能放行' : '改为：没有验收记录的只提醒'" width="560px">
@@ -141,6 +153,20 @@
       <template #footer>
         <el-button @click="ks.visible = false">取消</el-button>
         <el-button type="primary" :loading="ks.saving" @click="submitSample">签批修改</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="sf.visible" :title="sf.from === 'BULK' ? '改为：成品有效期从料体配制日期算' : '改为：成品有效期从灌装日期算'" width="560px">
+      <el-alert v-if="sf.from === 'FILLING'" type="warning" :closable="false" show-icon style="margin-bottom:12px"
+                title="请先确认稳定性数据" description="保质期的试验样品要包括料体放到使用期限最后一天再灌装的，才能不扣料体存放的时间。" />
+      <p class="muted small" style="margin-top:0">签批后发料的灌装单按新设置算；已经发料的、已经入库的不变。</p>
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="修改原因"><el-input id="sf-reason" v-model="sf.reason" type="textarea" :rows="2" maxlength="300" /></el-form-item>
+        <el-form-item label="签批密码"><el-input id="sf-password" v-model="sf.password" type="password" show-password autocomplete="current-password" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="sf.visible = false">取消</el-button>
+        <el-button type="primary" :loading="sf.saving" @click="submitShelf">签批修改</el-button>
       </template>
     </el-dialog>
 
@@ -390,6 +416,23 @@ async function submitSample() {
     ks.visible = false
   } finally {
     ks.saving = false
+  }
+}
+
+const sf = reactive({ visible: false, saving: false, from: 'FILLING', reason: '', password: '' })
+function openShelf() {
+  Object.assign(sf, { visible: true, saving: false, from: data.value.fgShelfFrom === 'BULK' ? 'FILLING' : 'BULK', reason: '', password: '' })
+}
+async function submitShelf() {
+  if (!sf.reason.trim() || !sf.password) return ElMessage.warning('请填写修改原因和签批密码')
+  sf.saving = true
+  try {
+    const { from, reason, password } = sf
+    data.value = await http.post('/purchase-rules/shelf-from', { from, reason, password })
+    ElMessage.success(from === 'BULK' ? '已改为从料体配制日期算' : '已改为从灌装日期算')
+    sf.visible = false
+  } finally {
+    sf.saving = false
   }
 }
 

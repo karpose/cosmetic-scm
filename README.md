@@ -438,7 +438,7 @@ scripts/               依赖漏洞扫描（dep-scan.py）、业务流程架构�
 | 处理签收和对账差异、销毁受托厂余料 | QA、QSO（需签批） |
 | 委外加工费 | ADMIN、PURCHASE、FINANCE；往上改、超过免签额度的由另一位 ADMIN、PURCHASE、FINANCE 签批后生效 |
 | 改采购单价 | ADMIN、PURCHASE；高于定标价或协议价、超过免签额度的由另一位 ADMIN、PURCHASE、FINANCE 签批后生效 |
-| 采购规则 `/api/purchase-rules` | 查看 ADMIN、PURCHASE、FINANCE、QA、QSO（免签额度、审批线仅 ADMIN、PURCHASE、FINANCE）；“有条件合格”能否下单、没列入合格名录的来源、没有来料验收记录、关键原料没有留样、没有采购合同的拦不拦仅 QSO 改，改价免签额度、采购单审批线和允许超收的比例 ADMIN、FINANCE 改，委托单按数量审批的审批线仅 ADMIN 改（都需签批） |
+| 采购规则 `/api/purchase-rules` | 查看 ADMIN、PURCHASE、FINANCE、QA、QSO（免签额度、审批线仅 ADMIN、PURCHASE、FINANCE）；“有条件合格”能否下单、没列入合格名录的来源、没有来料验收记录、关键原料没有留样、没有采购合同的拦不拦，分段委托的成品有效期从哪天算仅 QSO 改，改价免签额度、采购单审批线和允许超收的比例 ADMIN、FINANCE 改，委托单按数量审批的审批线仅 ADMIN 改（都需签批） |
 | 供应商合同和证照 `/api/supplier-files` | 内部岗位可查（合同扫描件仅 ADMIN、PURCHASE、FINANCE、QA、QSO）；登记合同 ADMIN、PURCHASE、QA、QSO，签批、退回仅 QSO，终止 PURCHASE、QSO；登记证照 ADMIN、MASTER_DATA、PURCHASE、QA、QSO，作废 QA、QSO；登记条件变化 ADMIN、PURCHASE、WAREHOUSE、QA、QSO，评估、撤回 QA、QSO（评估需签批密码，不能是登记人） |
 | 关键原料目录和留样 `/api/key-materials` | 内部岗位可查；登记目录、登记留样、领用、作废、销毁 QA、QSO，签批、退回、移出目录仅 QSO（签批、移出和销毁需签批密码，不能签自己登记的） |
 | 来料验收 `/api/receipt-checks` | 内部岗位可查；登记、更正 ADMIN、PURCHASE、WAREHOUSE、QA、QSO（只限待检批次，更正要写原因） |

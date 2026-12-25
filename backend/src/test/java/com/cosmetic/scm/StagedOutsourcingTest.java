@@ -322,6 +322,68 @@ class StagedOutsourcingTest {
         assertThat(batches.findById(b.getId()).orElseThrow().getStatus()).isEqualTo(BatchStatus.REJECTED);
     }
 
+    /** 料体放了一段时间才灌装：生产日期是灌装日期，有效期从料体配制日期算；改灌装日期不建议改有效期。 */
+    @Test
+    void finishedGoodsExpireFromTheDayTheBulkWasMade() throws Exception {
+        Case c = withBulk();
+        Batch b = bulk(c, 30);
+        ok(decide(b, "RELEASED"));
+        b = batches.findById(b.getId()).orElseThrow();
+        LocalDate made = today.minusDays(20);
+        b.setMfgDate(made);
+        b.setExpDate(made.plusDays(30));
+        batches.save(b);
+        long fill = ok(create(c.filler, c, "FILLING", 1000)).get("id").asLong();
+        ok(issue(fill));
+        JsonNode sent = row(read("fl-" + c.key, "/api/portal/oem/material-results"), "batchNo", b.getBatchNo());
+        assertThat(sent.get("mfgDate").asText()).isEqualTo(made.toString());
+        Batch fg = output(ok(complete(fill, 1000, today, List.of())));
+        assertThat(fg.getMfgDate()).isEqualTo(today);
+        assertThat(fg.getExpDate()).isEqualTo(made.plusMonths(36));
+        assertThat(read("qa1", "/api/batch-corrections/" + fg.getId() + "/impact?mfgDate=" + today.minusDays(1)).get("suggestedExpiry").isNull()).isTrue();
+        assertThat(read("qa1", "/api/batch-corrections/" + b.getId() + "/impact?mfgDate=" + made.minusDays(1)).get("suggestedExpiry").asText())
+                .isEqualTo(made.plusDays(29).toString());
+    }
+
+    /** 有效期从哪天算由质量安全负责人改；发过料的灌装单按发料时的设置。 */
+    @Test
+    void qualityChoosesWhereTheShelfLifeStarts() throws Exception {
+        Case c = withBulk();
+        Batch b = bulk(c, 30);
+        ok(decide(b, "RELEASED"));
+        b = batches.findById(b.getId()).orElseThrow();
+        LocalDate made = today.minusDays(20);
+        b.setMfgDate(made);
+        b.setExpDate(made.plusDays(30));
+        batches.save(b);
+        long before = ok(create(c.filler, c, "FILLING", 400)).get("id").asLong();
+        long after = ok(create(c.filler, c, "FILLING", 400)).get("id").asLong();
+        ok(issue(before));
+
+        Map<String, Object> filling = Map.of("from", "FILLING", "reason", "稳定性试验用的是放满 30 天的料体", "password", PWD);
+        assertThat(call("purchase1", "/api/purchase-rules/shelf-from", filling).status()).isEqualTo(403);
+        assertThat(call("admin", "/api/purchase-rules/shelf-from", filling).status()).isEqualTo(403);
+        assertThat(call("qso1", "/api/purchase-rules/shelf-from", Map.of("from", "FILLING", "reason", "改", "password", "wrong")).status()).isEqualTo(400);
+        JsonNode view = ok(call("qso1", "/api/purchase-rules/shelf-from", filling));
+        try {
+            assertThat(view.get("fgShelfFrom").asText()).isEqualTo("FILLING");
+            assertThat(view.get("shelfFromChanges").get(0).get("before").asText()).isEqualTo("料体配制日期");
+            refused(call("qso1", "/api/purchase-rules/shelf-from", filling), "没有变化");
+
+            ok(issue(after));
+            JsonNode mine = read("fl-" + c.key, "/api/portal/oem/orders");
+            assertThat(row(mine, "id", "" + before).get("shelfFrom").asText()).isEqualTo("BULK");
+            assertThat(row(mine, "id", "" + after).get("shelfFrom").asText()).isEqualTo("FILLING");
+            assertThat(output(ok(complete(before, 400, today, List.of()))).getExpDate()).isEqualTo(made.plusMonths(36));
+            Batch fresh = output(ok(complete(after, 400, today, List.of())));
+            assertThat(fresh.getExpDate()).isEqualTo(today.plusMonths(36));
+            assertThat(read("qa1", "/api/batch-corrections/" + fresh.getId() + "/impact?mfgDate=" + today.minusDays(1)).get("suggestedExpiry").asText())
+                    .isEqualTo(today.minusDays(1).plusMonths(36).toString());
+        } finally {
+            ok(call("qso1", "/api/purchase-rules/shelf-from", Map.of("from", "BULK", "reason", "改回默认", "password", PWD)));
+        }
+    }
+
     /** 出厂的料体也要留样，按重量填；灌装按件填。 */
     @Test
     void factoryRetainsBulkByWeightAndFinishedGoodsByPiece() throws Exception {

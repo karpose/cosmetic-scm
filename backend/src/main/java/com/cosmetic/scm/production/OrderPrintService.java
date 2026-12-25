@@ -50,7 +50,7 @@ public class OrderPrintService {
                             List<PrintMaterial> materials, boolean materialsHidden,
                             BigDecimal processingUnitFee, BigDecimal processingTaxRate, BigDecimal processingAmount,
                             ProductionService.ReworkView rework,
-                            com.cosmetic.scm.domain.MoStage stage, String stageLabel, String productName, Integer shelfDays) {
+                            com.cosmetic.scm.domain.MoStage stage, String stageLabel, String productName, Integer shelfDays, Integer shelfMonths, com.cosmetic.scm.domain.ShelfFrom shelfFrom) {
     }
 
     @Transactional(readOnly = true)
@@ -81,6 +81,6 @@ public class OrderPrintService {
                 contract, mo.getCreatedBy(), mo.getApprovedBy(), mo.getApprovedAt(),
                 hidden ? List.of() : d.requirements().stream().map(r -> new PrintMaterial(r.itemCode(), r.itemName(), r.supplyLabel(), r.requiredQty(), r.unit())).toList(),
                 hidden, fee, fee == null ? null : mo.getProcessingTaxRate(),
-                fee == null ? null : fee.multiply(mo.getPlannedQty()).setScale(2, RoundingMode.HALF_UP), d.mo().rework(), mo.getStage(), mo.getStage().getLabel(), lookup.item(mo.getProductId()).getName(), fg.getShelfDays());
+                fee == null ? null : fee.multiply(mo.getPlannedQty()).setScale(2, RoundingMode.HALF_UP), d.mo().rework(), mo.getStage(), mo.getStage().getLabel(), lookup.item(mo.getProductId()).getName(), fg.getShelfDays(), fg.getShelfMonths(), d.mo().shelfFrom());
     }
 }

@@ -1883,7 +1883,7 @@ test('采购规则：质量安全负责人改有条件合格能否下单，财�
   await toast(page, '审核结论已签批')
   // 质量检验能看，不能改；看不到免签额度
   await page.goto('/purchase-rules')
-  await expect(page.getByText('由质量安全负责人修改')).toHaveCount(5)
+  await expect(page.getByText('由质量安全负责人修改')).toHaveCount(6)
   await expect(page.getByRole('button', { name: '改为可以下单' })).toHaveCount(0)
   await expect(page.getByText('采购改价的免签额度')).toHaveCount(0)
 
@@ -6433,4 +6433,25 @@ test('分段委托：料体配制单、半成品检验放行、灌装单用料�
   await ed.getByRole('button', { name: '保存草稿' }).click()
   await toast(page, '已登记')
   await expect(page.getByRole('dialog', { name: /^委托生产合同 HT/ })).toContainText('（灌装和包装）')
+
+  // 成品有效期从哪天算：质量安全负责人改，已经发料的灌装单不变
+  await login(page, 'qso1')
+  await page.goto('/purchase-rules')
+  const shelf = page.locator('.el-card').filter({ hasText: '分段委托的成品有效期从哪天算' })
+  await expect(shelf).toContainText('现在：从料体配制日期算')
+  const sign = async (button, title, reason) => {
+    await shelf.getByRole('button', { name: button }).click()
+    const d = dialog(page, title)
+    await d.locator('#sf-reason').fill(reason)
+    await d.locator('#sf-password').fill(DEMO)
+    expect(await axe(d)).toEqual([])
+    await d.getByRole('button', { name: '签批修改' }).click()
+    await expect(d).toBeHidden()
+  }
+  await sign('改为从灌装日期算', '改为：成品有效期从灌装日期算', '试验用了放满期限的料体')
+  await expect(shelf).toContainText('现在：从灌装日期算')
+  await expect(shelf).toContainText('料体配制日期 → 灌装日期')
+  expect((await api(page, `/mfg-orders/${fill.id}`)).mo.shelfFrom).toBe('BULK')
+  await sign('改为从配制日期算', '改为：成品有效期从料体配制日期算', '改回默认')
+  await expect(shelf).toContainText('现在：从料体配制日期算')
 })

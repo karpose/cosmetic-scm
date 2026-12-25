@@ -23,6 +23,7 @@ import com.cosmetic.scm.common.Qty;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.AuditResult;
 import com.cosmetic.scm.domain.RaiseFreeMode;
+import com.cosmetic.scm.domain.ShelfFrom;
 import com.cosmetic.scm.domain.rules.ApprovedListRule;
 import com.cosmetic.scm.master.Partner;
 import com.cosmetic.scm.master.PartnerRepository;
@@ -92,6 +93,11 @@ public class PurchaseRuleService {
                                @NotBlank(message = "请输入签批密码") String password) {
     }
 
+    public record ShelfFromReq(@NotNull(message = "请选择从哪天算") ShelfFrom from,
+                               @NotBlank(message = "请填写修改原因") @Size(max = 300) String reason,
+                               @NotBlank(message = "请输入签批密码") String password) {
+    }
+
     /** 都填 0 就是不能超收。 */
     public record OverReceiptReq(@NotNull(message = "请填写原料的超收比例") @DecimalMin(value = "0", message = "超收比例不能为负") @DecimalMax(value = "100", message = "超收比例不能超过 100%") @Digits(integer = 3, fraction = 2, message = "超收比例最多 2 位小数") BigDecimal rmPct,
                                  @NotNull(message = "请填写包材的超收比例") @DecimalMin(value = "0", message = "超收比例不能为负") @DecimalMax(value = "100", message = "超收比例不能超过 100%") @Digits(integer = 3, fraction = 2, message = "超收比例最多 2 位小数") BigDecimal pkPct,
@@ -117,7 +123,8 @@ public class PurchaseRuleService {
                             BigDecimal overReceiptRmPct, BigDecimal overReceiptPkPct, String overReceiptText, List<ChangeView> overReceiptChanges,
                             boolean requireContract, List<ChangeView> contractChanges,
                             boolean requireRawSample, List<ChangeView> rawSampleChanges,
-                            BigDecimal oemApproveQty, String oemApprovalText, List<ChangeView> oemApprovalChanges) {
+                            BigDecimal oemApproveQty, String oemApprovalText, List<ChangeView> oemApprovalChanges,
+                            ShelfFrom fgShelfFrom, String fgShelfFromText, List<ChangeView> shelfFromChanges) {
     }
 
     /** 改规则以后名录状态会变的单位。 */
@@ -138,7 +145,8 @@ public class PurchaseRuleService {
                 r.getOverReceiptRmPct(), r.getOverReceiptPkPct(), overReceiptText(r), history(PurchaseRuleChange.OVER_RECEIPT),
                 r.isRequireContract(), history(PurchaseRuleChange.CONTRACT),
                 r.isRequireRawSample(), history(PurchaseRuleChange.RAW_SAMPLE),
-                r.getOemApproveQty(), oemApprovalText(r), history(PurchaseRuleChange.OEM_APPROVAL));
+                r.getOemApproveQty(), oemApprovalText(r), history(PurchaseRuleChange.OEM_APPROVAL),
+                r.getFgShelfFrom(), r.getFgShelfFrom().getLabel(), history(PurchaseRuleChange.SHELF_FROM));
     }
 
     /** 预览：改成 qualifies 以后哪些单位会列入或移出名录。 */
@@ -300,6 +308,24 @@ public class PurchaseRuleService {
         String reason = req.reason().trim();
         record(PurchaseRuleChange.RAW_SAMPLE, releaseText(!req.required()), releaseText(req.required()), reason, signer);
         audit.log("修改采购规则", "没有留样的关键原料", releaseText(!req.required()) + " → " + releaseText(req.required()) + "，签批人 " + signer.getDisplayName(), reason);
+        return view();
+    }
+
+    /** 用料体灌装的成品有效期从哪天算。只影响之后发料的灌装单，已经发料的按发料时的规则，标签才对得上。 */
+    @Transactional
+    @LocksFirst
+    public RulesView setShelfFrom(ShelfFromReq req) {
+        PurchaseRule r = rules.lockCurrent();
+        AppUser signer = signature.verify(req.password());
+        if (r.getFgShelfFrom() == req.from()) {
+            throw new BizException("现在已经从" + req.from().getLabel() + "算，没有变化");
+        }
+        String before = r.getFgShelfFrom().getLabel();
+        r.setFgShelfFrom(req.from());
+        rules.save(r);
+        String reason = req.reason().trim();
+        record(PurchaseRuleChange.SHELF_FROM, before, req.from().getLabel(), reason, signer);
+        audit.log("修改采购规则", "分段委托的成品有效期从哪天算", before + " → " + req.from().getLabel() + "，签批人 " + signer.getDisplayName(), reason);
         return view();
     }
 

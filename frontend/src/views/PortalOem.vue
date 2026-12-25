@@ -90,7 +90,7 @@
             <div>
               <div class="mono muted small">{{ r.itemCode }} · {{ r.itemTypeLabel }} · 委托单 {{ r.moNos.join('、') }}</div>
               <h3>{{ r.itemName }}</h3>
-              <div class="small">批号 <span class="mono">{{ r.batchNo }}</span><template v-if="r.extBatchNo">（原厂批号 <span class="mono">{{ r.extBatchNo }}</span>）</template> · {{ fmtQty(r.qty) }} {{ r.unit }}<template v-if="r.expDate"> · 有效期至 {{ r.expDate }}</template></div>
+              <div class="small">批号 <span class="mono">{{ r.batchNo }}</span><template v-if="r.extBatchNo">（原厂批号 <span class="mono">{{ r.extBatchNo }}</span>）</template> · {{ fmtQty(r.qty) }} {{ r.unit }}<template v-if="r.itemTypeLabel === '半成品'"> · 配制日期 {{ r.mfgDate }} · 使用期限至 {{ r.expDate }}</template><template v-else-if="r.expDate"> · 有效期至 {{ r.expDate }}</template></div>
               <div class="small">{{ r.releasedOn ? `${r.releasedOn} 检验合格放行，报告 ${r.reportNo || '—'}` : '没有放行记录，请联系品牌方质量部' }}</div>
             </div>
             <div class="tags"><el-tag :type="r.acked ? 'success' : 'warning'" size="small" disable-transitions>{{ r.acked ? '已确认' : '待确认' }}</el-tag></div>
@@ -279,7 +279,7 @@
             <div v-if="rpBulk" class="muted small">料体留样要密封，标签写产品名称、企业名称、规格、贮存条件和使用期限。</div>
           </el-form-item>
           <el-form-item :label="`${rp.more || rp.before ? '这一批的' : ''}实际产量（计划 ${fmtQty(rp.order?.plannedQty)}${rpBulk ? ` ${rp.order.unit}` : ''}${rp.before ? `，已完工 ${fmtQty(rp.before)}` : ''}）`"><el-input-number v-model="rp.actualQty" :min="rpBulk ? 0.0001 : 1" :precision="rpBulk ? undefined : 0" :controls="false" style="width:100%" /></el-form-item>
-          <el-form-item :label="rp.order?.rework ? '返工日期' : rpBulk ? '配制日期' : rp.order?.workStage === 'FILLING' ? '灌装日期' : '生产日期'"><el-date-picker v-model="rp.mfgDate" type="date" value-format="YYYY-MM-DD" :disabled-date="(d) => d > startOfBusinessDay()" style="width:100%" /></el-form-item>
+          <el-form-item :label="rp.order?.rework ? '返工日期' : rpBulk ? '配制日期' : rp.order?.workStage === 'FILLING' ? '灌装日期' : '生产日期'"><el-date-picker v-model="rp.mfgDate" type="date" value-format="YYYY-MM-DD" :disabled-date="(d) => d > startOfBusinessDay()" style="width:100%" /><div v-if="rp.order?.shelfFrom" class="muted small">成品有效期从{{ SHELF_FROM[rp.order.shelfFrom] }}算，标签照此标注</div></el-form-item>
           <el-form-item :label="rpBulk ? '本厂料体批号' : '本厂成品批号'"><el-input v-model="rp.extBatchNo" maxlength="60" /></el-form-item>
           <el-form-item label="出厂检验报告编号"><el-input v-model="rp.releaseReportNo" maxlength="60" /></el-form-item>
           <el-form-item label="质量放行人"><el-input v-model="rp.releasedBy" maxlength="64" placeholder="本厂质量负责人姓名" /></el-form-item>
@@ -334,7 +334,7 @@ import AttachmentList from '../components/AttachmentList.vue'
 import PromiseFields from '../components/PromiseFields.vue'
 import { needsDelayReason, promiseProblem } from '../utils/promise'
 import { useAuth } from '../stores/auth'
-import { MO_STAGE, fmtMoney, OEM_STAGES, fmtQty, fmtTime, startOfBusinessDay, today } from '../utils/format'
+import { MO_STAGE, SHELF_FROM, fmtMoney, OEM_STAGES, fmtQty, fmtTime, startOfBusinessDay, today } from '../utils/format'
 import { useLoader } from '../utils/loader'
 
 const auth = useAuth()

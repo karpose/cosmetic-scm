@@ -296,7 +296,8 @@ public class ProductionService {
                          LocalDateTime approvedAt, String approvalNote, int revisionNo, LocalDateTime revisedAt,
                          com.cosmetic.scm.domain.rules.OemOrderRule.ReplyState replyState, String replyStateLabel, boolean changePending,
                          List<OutputView> outputs, String finishNote, LocalDate firstPromisedDate, LocalDate promisedDate, ReworkView rework,
-                         com.cosmetic.scm.domain.MoStage stage, String stageLabel, String unit, String productName, String bulkName) {
+                         com.cosmetic.scm.domain.MoStage stage, String stageLabel, String unit, String productName, String bulkName,
+                         com.cosmetic.scm.domain.ShelfFrom shelfFrom) {
     }
 
     /** 一次完工入库的成品批次。 */
@@ -787,6 +788,7 @@ public class ProductionService {
         if (oemWh != null && !detail.isEmpty()) {
             mo.setOemWarehouseId(oemWh.getId());
         }
+        mo.setShelfFrom(shelfFrom(mo));
         mo.setStatus(MoStatus.ISSUED);
         mo.setIssuedAt(now);
         orders.save(mo);
@@ -1097,7 +1099,10 @@ public class ProductionService {
         // 返工不能让产品变新：生产日期和有效期沿用原批次，返工日期另外记
         Batch source = mo.rework() ? inventory.batch(mo.getReworkOfBatchId()) : null;
         // 料体按天算使用期限，和物料一样由质量部检验放行后才能发去灌装；成品等上市放行
-        LocalDate exp = source != null ? source.getExpDate() : mo.bulk() ? com.cosmetic.scm.domain.rules.BulkRule.useBy(mfg, fg.getShelfDays()) : ShelfLife.expiryFrom(mfg, fg.getShelfMonths());
+        // 灌装的生产日期是灌装日期，有效期按这张单发料时的规则，从料体配制日期或灌装日期算
+        LocalDate shelfStart = shelfFrom(mo) != com.cosmetic.scm.domain.ShelfFrom.BULK ? mfg
+                : com.cosmetic.scm.domain.rules.BulkRule.shelfStart(mfg, bulkUsed(mo, byBatch.values()).stream().map(Batch::getMfgDate).toList());
+        LocalDate exp = source != null ? source.getExpDate() : mo.bulk() ? com.cosmetic.scm.domain.rules.BulkRule.useBy(mfg, fg.getShelfDays()) : ShelfLife.expiryFrom(shelfStart, fg.getShelfMonths());
         Batch out = inventory.createBatch(batchNo, fg, source == null ? mfg : source.getMfgDate(), exp,
                 mo.bulk() ? BatchStatus.QUARANTINE : BatchStatus.PENDING_RELEASE, SourceType.MO, mo.getMoNo(), factory.getId(),
                 blankToNull(req.extBatchNo()), received);
@@ -1181,6 +1186,7 @@ public class ProductionService {
         audit.log("完工入库", batchNo, mo.getMoNo() + (source == null ? "" : "，由 " + source.getBatchNo() + " 返工，返工日期 " + mfg + "，生产日期和有效期沿用原批次") + (more || seq > 1 ? "，第 " + seq + " 批" + (more ? "（还有后续批次）" : "（最后一批）") : "")
                 + "，实际产量 " + plain(req.actualQty()) + "（计划 " + plain(mo.getPlannedQty()) + (seq > 1 ? "，累计 " + plain(total) : "") + "），入库数量 " + plain(received) + "，入 " + wh.getName()
                 + "，差额去向 " + (receivedNote == null ? "无" : receivedNote)
+                + (shelfStart.equals(mfg) ? "" : "，有效期从料体配制日期 " + shelfStart + " 算")
                 + (mfgDateNote == null ? "" : "，生产日期 " + mfg + " 早于发料日期（" + mfgDateNote + "）")
                 + (leftovers.isEmpty() ? "" : "，余料留在受托厂 " + byBatchNo(leftovers).entrySet().stream()
                         .map(e -> e.getKey() + "×" + plain(e.getValue())).collect(Collectors.joining("、")))
@@ -1295,13 +1301,20 @@ public class ProductionService {
         return new Supply(atFactory, a.picks(), a.shortQty());
     }
 
+    /** 灌装单的成品有效期从哪天算：没发料的看现在的规则，发过料的按发料时记下的。不是灌装的、返工的为空。 */
+    private com.cosmetic.scm.domain.ShelfFrom shelfFrom(MfgOrder mo) {
+        return !mo.filling() || mo.rework() ? null : mo.getShelfFrom() != null ? mo.getShelfFrom() : rules.current().getFgShelfFrom();
+    }
+
+    /** 灌装单这一批用掉的料体批次；不是灌装的、返工的没有。 */
+    private List<Batch> bulkUsed(MfgOrder mo, java.util.Collection<Used> used) {
+        return !mo.filling() || mo.rework() ? List.of()
+                : used.stream().filter(u -> u.itemId().equals(mo.getBulkItemId()) && u.qty().signum() > 0).map(u -> inventory.batch(u.batchId())).toList();
+    }
+
     /** 灌装日期要在料体的使用期限内（GMP 第四十四条第二款：超过的按不合格品处理），没有开关。返工不重新灌装的不看。 */
     private void requireBulkInTime(MfgOrder mo, java.util.Collection<Used> used, LocalDate filled) {
-        if (!mo.filling() || mo.rework()) {
-            return;
-        }
-        used.stream().filter(u -> u.itemId().equals(mo.getBulkItemId()) && u.qty().signum() > 0).map(u -> inventory.batch(u.batchId()))
-                .forEach(b -> com.cosmetic.scm.domain.rules.BulkRule.fillingProblem(b.getBatchNo(), filled, b.getMfgDate(), b.getExpDate()).ifPresent(p -> {
+        bulkUsed(mo, used).forEach(b -> com.cosmetic.scm.domain.rules.BulkRule.fillingProblem(b.getBatchNo(), filled, b.getMfgDate(), b.getExpDate()).ifPresent(p -> {
                     throw new BizException(p);
                 }));
     }
@@ -1752,7 +1765,7 @@ public class ProductionService {
                 m.getApprovalStatus(), m.getApprovalStatus().getLabel(), m.getApprovalReason(), m.getApprovedBy(), m.getApprovedAt(), m.getApprovalNote(),
                 m.getRevisionNo(), m.getRevisedAt(), reply, reply == null ? null : reply.getLabel(), extra.changing().contains(m.getId()), outs, m.getFinishNote(),
                 m.getFirstPromisedDate(), m.getPromisedDate(), extra.rework(m),
-                m.getStage(), m.getStage().getLabel(), fg.getUnit(), im.get(m.getProductId()).getName(), m.getBulkItemId() == null ? null : im.get(m.getBulkItemId()).getName());
+                m.getStage(), m.getStage().getLabel(), fg.getUnit(), im.get(m.getProductId()).getName(), m.getBulkItemId() == null ? null : im.get(m.getBulkItemId()).getName(), shelfFrom(m));
     }
 
     private static String issueTypeLabel(String type) {

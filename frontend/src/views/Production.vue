@@ -451,7 +451,7 @@
           <el-form-item label="入库数量">
             <el-input-number id="cp-received" v-model="receivedQty" :controls="false" placeholder="留空按实际产量入库" style="width:100%" />
           </el-form-item>
-          <el-form-item :label="done.mo?.rework ? '返工日期' : doneBulk ? '配制日期' : done.mo?.stage === 'FILLING' ? '灌装日期' : '生产日期'"><el-date-picker id="cp-mfg" v-model="done.mfgDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
+          <el-form-item :label="done.mo?.rework ? '返工日期' : doneBulk ? '配制日期' : done.mo?.stage === 'FILLING' ? '灌装日期' : '生产日期'"><el-date-picker id="cp-mfg" v-model="done.mfgDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /><div v-if="done.mo?.shelfFrom" class="muted small">成品有效期从{{ SHELF_FROM[done.mo.shelfFrom] }}算</div></el-form-item>
           <el-form-item :label="done.mo?.moType === 'OEM' ? '受托厂批号' : '车间批号'"><el-input id="cp-ext" maxlength="60" v-model="done.extBatchNo" placeholder="选填" /></el-form-item>
           <el-form-item label="入库仓">
             <el-select id="cp-wh" v-model="done.warehouseId" style="width:100%">
@@ -535,7 +535,7 @@ import ListCapHint from '../components/ListCapHint.vue'
 import { useAuth } from '../stores/auth'
 import { useRefData } from '../utils/refdata'
 import { textMatch, usePaged } from '../utils/table'
-import { MO_STAGE, fmtDate, fmtQty, fmtTime, today } from '../utils/format'
+import { MO_STAGE, SHELF_FROM, fmtDate, fmtQty, fmtTime, today } from '../utils/format'
 import { latestOnly } from '../utils/latest'
 
 const auth = useAuth()

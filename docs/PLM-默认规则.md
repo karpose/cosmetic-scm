@@ -627,7 +627,7 @@
 | 料体放行 | QA / QSO 按物料检验的流程放行，用到的原料批次被冻结或不合格的不能放行 | `QualityService.materialDecision` |
 | 超过使用期限 | **灌装日期超过使用期限的不能入库，没有开关**；没放行或没用完的料体直接判不合格。离期限 7 天提醒 | `BulkRule.fillingProblem`、`OemOrderTodoProvider` |
 | 配方变了 | 按旧配方做的料体不能发给新配方的灌装单 | `ProductionService.issue` |
-| 成品日期 | 生产日期填灌装日期，有效期从它算。**要质量部确认是否改按配制日期** | `ProductionService.complete` |
+| 成品日期 | 生产日期记灌装日期，有效期**默认从料体的配制日期算**（2026-12-25 用户确认，因为料体可能存放一段时间），用了几批料体的取最早一批。质量安全负责人可以在“采购规则”页改成从灌装日期算，要验密、写原因。灌装单发料时记下当时的设置，之后改不影响它；返工沿用原批次。标签标“生产日期和保质期”的，按哪天算就要标哪天 | `purchase_rule.fg_shelf_from`、`ProductionService.shelfFrom`、`BulkRule.shelfStart` |
 | 合同 | 每个成品写明委托全部工序、料体配制还是灌装和包装。写“全部工序”的合同，分段的单子也算有依据 | `domain/rules/ContractCoverage` |
 | 成分 | 灌装厂在门户看到料体的成分名称（按名称排序），看不到比例 | `oemsupply/OemSupplyService` |
 | 加工费和成本 | 两张单各自结算；成品批次成本用料体批次的实际单位成本 | `settlement/SettlementService`、`BatchCostingService` |

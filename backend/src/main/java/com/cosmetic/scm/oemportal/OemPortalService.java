@@ -156,7 +156,8 @@ public class OemPortalService {
                                List<ReportView> reports, List<RecallStopView> recallStops,
                                BigDecimal doneQty, int revisionNo, ReplyState replyState, String replyStateLabel,
                                List<RevisionView> revisions, List<FactoryReplyView> replies, ReworkTask rework,
-                               com.cosmetic.scm.domain.MoStage workStage, String workLabel, String unit, String productName) {
+                               com.cosmetic.scm.domain.MoStage workStage, String workLabel, String unit, String productName,
+                               com.cosmetic.scm.domain.ShelfFrom shelfFrom) {
     }
 
     /** 返工单要做什么：原来的批号、返工方案和控制文件编号。 */
@@ -221,7 +222,7 @@ public class OemPortalService {
                             c.getDecidedAt() == null ? c.getRequestedAt() : c.getDecidedAt())).toList(),
                     rs.stream().map(r -> new FactoryReplyView(r.getRevisionNo(), r.getReply().getLabel(), r.getNote(), r.isOffline(), r.getCreatedBy(), r.getCreatedAt(),
                             r.getHandledNote(), r.getHandledAt())).toList(), ReworkTask.of(d.mo().rework()),
-                    m.getStage(), m.getStage().getLabel(), d.mo().unit(), d.mo().productName()));
+                    m.getStage(), m.getStage().getLabel(), d.mo().unit(), d.mo().productName(), d.mo().shelfFrom()));
         }
         return out;
     }

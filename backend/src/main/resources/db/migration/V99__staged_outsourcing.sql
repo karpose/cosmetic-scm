@@ -24,3 +24,8 @@ ALTER TABLE routing_step ADD COLUMN bulk_step BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- 受托厂出厂半成品也要逐批留样（GMP 第十八条），料体按重量填，要能填小数
 ALTER TABLE oem_report MODIFY COLUMN oem_retain_qty DECIMAL(18,4);
+
+-- 用料体灌装的成品有效期从哪天算：BULK 料体配制日期、FILLING 灌装日期，质量安全负责人在采购规则页选
+ALTER TABLE purchase_rule ADD COLUMN fg_shelf_from VARCHAR(12) NOT NULL DEFAULT 'BULK';
+-- 灌装单首次发料时记下当时的规则，之后改规则不影响这张单，标签和系统才对得上
+ALTER TABLE mfg_order ADD COLUMN shelf_from VARCHAR(12);

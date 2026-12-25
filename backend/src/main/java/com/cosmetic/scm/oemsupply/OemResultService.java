@@ -101,12 +101,12 @@ public class OemResultService {
      * openOrder：用到它的委托单还有没完工的。
      */
     public record Row(Long factoryId, String factoryName, Long batchId, String batchNo, String extBatchNo, Long itemId, String itemCode, String itemName,
-                      String itemTypeLabel, String unit, BigDecimal qty, LocalDate expDate, String reportNo, LocalDate releasedOn, LocalDate inspectedOn,
+                      String itemTypeLabel, String unit, BigDecimal qty, LocalDate mfgDate, LocalDate expDate, String reportNo, LocalDate releasedOn, LocalDate inspectedOn,
                       List<ResultLine> results, List<String> moNos, boolean openOrder, boolean acked, String ackMethodLabel, String receiver, String ackNote,
                       LocalDateTime ackedAt) {
 
         Row withoutQty() {
-            return new Row(factoryId, factoryName, batchId, batchNo, extBatchNo, itemId, itemCode, itemName, itemTypeLabel, unit, null, expDate, reportNo,
+            return new Row(factoryId, factoryName, batchId, batchNo, extBatchNo, itemId, itemCode, itemName, itemTypeLabel, unit, null, mfgDate, expDate, reportNo,
                     releasedOn, inspectedOn, results, moNos, openOrder, acked, ackMethodLabel, receiver, ackNote, ackedAt);
         }
     }
@@ -267,7 +267,7 @@ public class OemResultService {
             BatchInspection ins = inspected.get(s.batchId());
             OemResultAck a = acked.get(SuppliedBatches.key(s.factoryId(), s.batchId()));
             out.add(new Row(s.factoryId(), pm.get(s.factoryId()).getName(), b.getId(), b.getBatchNo(), b.getExtBatchNo(), i.getId(), i.getCode(), i.getName(),
-                    i.getItemType().getLabel(), i.getUnit(), s.qty(), b.getExpDate(), d == null ? null : d.getReportNo(), d == null ? null : d.getSignedAt().toLocalDate(),
+                    i.getItemType().getLabel(), i.getUnit(), s.qty(), b.getMfgDate(), b.getExpDate(), d == null ? null : d.getReportNo(), d == null ? null : d.getSignedAt().toLocalDate(),
                     ins == null ? null : ins.getInspectedDate(), ins == null ? List.of() : lines.getOrDefault(ins.getId(), List.of()),
                     s.orders().stream().map(MfgOrder::getMoNo).toList(), s.orders().stream().anyMatch(m -> m.getStatus() == MoStatus.ISSUED),
                     a != null, a == null ? null : a.getMethod().getLabel(), a == null ? null : a.getReceiver(), a == null ? null : a.getNote(),

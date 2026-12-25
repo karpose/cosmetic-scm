@@ -52,6 +52,10 @@ public class MfgOrder {
     /** 分段生产的半成品：配制单产出它，灌装单领用它；全部工序一起做的为空。 */
     private Long bulkItemId;
 
+    /** 灌装单发料时记下的成品有效期起算规则；没发料的、不是灌装的、返工的为空。 */
+    @Enumerated(EnumType.STRING)
+    private com.cosmetic.scm.domain.ShelfFrom shelfFrom;
+
     private BigDecimal plannedQty;
 
     private LocalDate plannedDate;

@@ -46,6 +46,8 @@ export function startOfBusinessDay() {
 
 // 委托单和合同委托的工序：分段委托时配制、灌装各下各的单
 export const MO_STAGE = { WHOLE: '全部工序', BULK: '料体配制', FILLING: '灌装和包装' }
+// 分段委托的成品有效期从哪天算，在采购规则页设
+export const SHELF_FROM = { BULK: '料体配制日期', FILLING: '灌装日期' }
 export const ITEM_TYPE = { RM: '原料', PK: '包材', SF: '半成品', FG: '成品' }
 export const PARTNER_KIND = { SUPPLIER: '物料供应商', OEM: '受托生产企业', OWN_FACTORY: '自有工厂', CUSTOMER: '客户渠道' }
 export const WAREHOUSE_KIND = { OWN: '自有仓', OEM: '代工厂寄存仓', PLATFORM: '平台仓', THIRD_PARTY: '第三方仓', RETURN: '退货隔离区' }
