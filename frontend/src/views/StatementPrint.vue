@@ -67,8 +67,8 @@
         <thead><tr><th>批号 / 外部批号</th><th>来源单号</th><th>物料</th><th class="r">数量</th><th class="r">含税单价</th><th class="r">税率</th><th class="r">含税金额</th></tr></thead>
         <tbody>
           <tr v-for="(l, idx) in doc.lines" :key="idx">
-            <td class="mono">{{ l.batchNo }} {{ l.extBatchNo ? `/ ${l.extBatchNo}` : '' }}</td>
-            <td class="mono">{{ l.returnNo ? `退供冲减 ${l.returnNo}` : (l.poNo || '—') }}</td>
+            <td class="mono">{{ l.batchNo || '—' }} {{ l.extBatchNo ? `/ ${l.extBatchNo}` : '' }}</td>
+            <td class="mono">{{ l.chargeNo ? `${l.chargeLabel} ${l.chargeNo}（${l.poNo}）` : l.returnNo ? `退供冲减 ${l.returnNo}` : (l.poNo || '—') }}</td>
             <td>{{ l.itemName }}</td>
             <td class="r mono">{{ fmtQty(l.qty) }}</td>
             <td class="r mono">{{ fmtQty(l.unitPrice) }}</td>

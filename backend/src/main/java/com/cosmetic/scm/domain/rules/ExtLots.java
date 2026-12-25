@@ -26,6 +26,11 @@ public final class ExtLots {
      * @param required 这张单要工厂代采的物料（id 和名称），不在里面的不收，提示里也不写它的名称
      */
     public static Optional<String> problem(Collection<Lot> lots, Map<Long, String> required) {
+        return problem(lots, required, true);
+    }
+
+    /** @param all 每种都要登记；返工单只登记返工时另外用到的，为假 */
+    public static Optional<String> problem(Collection<Lot> lots, Map<Long, String> required, boolean all) {
         Set<Long> given = new HashSet<>();
         Set<List<Object>> seen = new HashSet<>();
         for (Lot l : lots) {
@@ -38,7 +43,7 @@ public final class ExtLots {
             }
             given.add(l.itemId());
         }
-        return required.entrySet().stream().filter(e -> !given.contains(e.getKey())).findFirst()
+        return !all ? Optional.empty() : required.entrySet().stream().filter(e -> !given.contains(e.getKey())).findFirst()
                 .map(e -> "请登记代采物料 " + e.getValue() + " 的批号和用量");
     }
 }

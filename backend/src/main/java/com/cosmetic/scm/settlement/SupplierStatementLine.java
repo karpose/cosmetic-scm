@@ -12,7 +12,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-/** 对账单的一行：一个已放行的来料批次。 */
+/** 对账单的一行：一个已放行的批次，或者一笔冲减、扣款。 */
 @Entity
 @Table(name = "supplier_statement_line")
 @Getter
@@ -45,4 +45,7 @@ public class SupplierStatementLine {
 
     /** 冲减行：结算后才退的货。数量和金额都是负数。 */
     private Long returnId;
+
+    /** 扣款行对应的受托厂扣款。这种行可能没有成品批次，数量记 -1，金额是负数。 */
+    private Long chargeId;
 }

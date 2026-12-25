@@ -101,7 +101,8 @@ public class SettlementService {
     private final TimeProvider time;
     private final CurrentUser currentUser;
     private final com.cosmetic.scm.security.UserRepository users;
-    private final com.cosmetic.scm.inventory.StockRepository stocks;
+    private final OemChargeRepository charges;
+    private final FgBilling billing;
 
     public record CreateReq(@NotNull(message = "请选择供应商") Long supplierId,
                             @NotNull(message = "请选择对账截止日期") LocalDate periodTo,
@@ -169,9 +170,14 @@ public class SettlementService {
                                  @Size(max = 300) String note) {
     }
 
-    /** returnNo 不为空的是冲减行：结算后才退的货，数量和金额是负数。 */
+    /** returnNo 不为空的是冲减行：结算后才退的货，数量和金额是负数。chargeNo 不为空的是受托厂扣款，可能没有批号。 */
     public record LineView(String batchNo, String extBatchNo, String poNo, String itemCode, String itemName, String unit, BigDecimal qty,
-                           BigDecimal unitPrice, BigDecimal taxRate, BigDecimal amount, BigDecimal taxAmount, LocalDate receivedOn, String returnNo) {
+                           BigDecimal unitPrice, BigDecimal taxRate, BigDecimal amount, BigDecimal taxAmount, LocalDate receivedOn, String returnNo,
+                           String chargeNo, String chargeLabel) {
+    }
+
+    /** 返工合格的批次，原批次已经结算过加工费，不再结算。 */
+    public record ReworkedBatch(String batchNo, String moNo, String itemName) {
     }
 
     public record MissingPrice(String batchNo, String poNo, String itemName) {
@@ -196,7 +202,7 @@ public class SettlementService {
     /** 生成前预览。missingPrice：放行了但采购单没单价的批次，不会进这张对账单；taxBreakdown：多税率拆分汇总；oemOveruses：委外工单品牌供料超耗提示。 */
     public record PreviewView(List<LineView> lines, List<MissingPrice> missingPrice, BigDecimal goodsAmount, BigDecimal taxAmount,
                               List<TaxBreakdown> taxBreakdown, List<ReceiptDisputeFlag> receiptDisputes,
-                              List<OemOveruseHint> oemOveruses, BigDecimal suggestedDeduction) {
+                              List<OemOveruseHint> oemOveruses, BigDecimal suggestedDeduction, List<ReworkedBatch> reworked) {
     }
 
     public record PaymentView(String paymentType, String paymentTypeLabel, LocalDate payDate, BigDecimal amount, String referenceNo,
@@ -234,12 +240,16 @@ public class SettlementService {
                                 List<ReceiptDisputeFlag> receiptDisputes) {
     }
 
-    /** ret 不为空的是冲减行。settled 是这一行顺带算过的退货，要标记，下次不再算。 */
+    /** ret 不为空的是冲减行，charge 不为空的是扣款行（batch 可能为空）。settled 是这一行顺带算过的退货，要标记，下次不再算。 */
     private record Priced(Batch batch, Long poLineId, Long mfgOrderId, String poNo, BigDecimal qty, BigDecimal unitPrice, BigDecimal taxRate, BigDecimal amount, BigDecimal tax,
-                          SupplierReturn ret, List<SupplierReturn> settled) {
+                          SupplierReturn ret, List<SupplierReturn> settled, OemCharge charge) {
+        Priced(Batch batch, Long poLineId, Long mfgOrderId, String poNo, BigDecimal qty, BigDecimal unitPrice, BigDecimal taxRate, BigDecimal amount, BigDecimal tax,
+               SupplierReturn ret, List<SupplierReturn> settled) {
+            this(batch, poLineId, mfgOrderId, poNo, qty, unitPrice, taxRate, amount, tax, ret, settled, null);
+        }
     }
 
-    private record Unbilled(List<Priced> priced, List<MissingPrice> missing) {
+    private record Unbilled(List<Priced> priced, List<MissingPrice> missing, List<ReworkedBatch> reworked) {
     }
 
     public enum FollowUp {
@@ -420,26 +430,53 @@ public class SettlementService {
 
     @Transactional(readOnly = true)
     public PreviewView preview(Long supplierId, LocalDate periodTo) {
-        Unbilled u = unbilled(supplierId, periodTo);
+        Unbilled u = unbilled(supplierId, periodTo, false);
         Map<Long, Item> items = lookup.itemMap();
         BigDecimal goods = u.priced().stream().map(Priced::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal tax = u.priced().stream().map(Priced::tax).reduce(BigDecimal.ZERO, BigDecimal::add);
         List<TaxBreakdown> taxBreakdown = SettlementRule.breakdownByTaxRate(
                 u.priced().stream().map(p -> new TaxLineInput(p.taxRate(), p.amount(), p.tax())).toList());
-        List<Batch> included = u.priced().stream().map(Priced::batch).toList();
+        List<Batch> included = u.priced().stream().map(Priced::batch).filter(Objects::nonNull).toList();
         List<Long> moIds = u.priced().stream().map(Priced::mfgOrderId).filter(Objects::nonNull).distinct().toList();
-        List<OemOveruseHint> oemOveruses = moIds.isEmpty() ? List.of()
-                : production.overuseForSettlement(moIds).stream().map(v -> new OemOveruseHint(
-                        v.moNo(), v.fgName(), v.itemCode(), v.itemName(), v.unit(),
-                        v.standardQty(), v.netIssuedQty(), v.varianceQty(), v.unitCost(), v.varianceCost())).toList();
+        // 已经登记过超耗扣款的不再提示，免得扣两次
+        Set<Long> charged = moIds.isEmpty() ? Set.of() : charges.findByMoIdInAndStatusNot(moIds, com.cosmetic.scm.domain.ChargeStatus.CANCELLED).stream()
+                .filter(c -> c.getKind() == com.cosmetic.scm.domain.ChargeKind.OVERUSE).map(OemCharge::getMoId).collect(Collectors.toSet());
+        List<OemOveruseHint> oemOveruses = overuses(moIds.stream().filter(id -> !charged.contains(id)).toList());
         BigDecimal suggestedDeduction = oemOveruses.stream().map(OemOveruseHint::overuseAmount)
                 .filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
+        Map<Long, com.cosmetic.scm.production.MfgOrder> chargeOrders = chargeOrders(u.priced().stream().filter(p -> p.charge() != null).map(Priced::mfgOrderId).toList());
         return new PreviewView(u.priced().stream().map(p -> {
+            if (p.charge() != null) {
+                return chargeLine(p.charge(), p.batch(), chargeOrders.get(p.mfgOrderId()), items, p.amount(), p.tax());
+            }
             Item i = items.get(p.batch().getItemId());
             return new LineView(p.batch().getBatchNo(), p.batch().getExtBatchNo(), p.poNo(), i.getCode(), i.getName(), i.getUnit(), p.qty(),
-                    p.unitPrice(), p.taxRate(), p.amount(), p.tax(), p.batch().getCreatedAt().toLocalDate(), p.ret() == null ? null : p.ret().getReturnNo());
+                    p.unitPrice(), p.taxRate(), p.amount(), p.tax(), p.batch().getCreatedAt().toLocalDate(), p.ret() == null ? null : p.ret().getReturnNo(), null, null);
         }).toList(), u.missing(), goods, tax, taxBreakdown, receiptDisputeFlags(included, pendingReceiptShipments(included)),
-                oemOveruses, suggestedDeduction);
+                oemOveruses, suggestedDeduction, u.reworked());
+    }
+
+    /** 这些委托单的品牌供料超耗，按标准成本估值。 */
+    @Transactional(readOnly = true)
+    public List<OemOveruseHint> overuses(List<Long> moIds) {
+        return moIds.isEmpty() ? List.of() : production.overuseForSettlement(moIds).stream().map(v -> new OemOveruseHint(
+                v.moNo(), v.fgName(), v.itemCode(), v.itemName(), v.unit(),
+                v.standardQty(), v.netIssuedQty(), v.varianceQty(), v.unitCost(), v.varianceCost())).toList();
+    }
+
+    private Map<Long, com.cosmetic.scm.production.MfgOrder> chargeOrders(Collection<Long> moIds) {
+        Map<Long, com.cosmetic.scm.production.MfgOrder> out = new HashMap<>();
+        if (!moIds.isEmpty()) {
+            mfgOrders.findAllById(moIds.stream().distinct().toList()).forEach(m -> out.put(m.getId(), m));
+        }
+        return out;
+    }
+
+    /** 扣款行：没有批次的写委托单和成品，数量记 -1 笔。 */
+    private static LineView chargeLine(OemCharge c, Batch b, com.cosmetic.scm.production.MfgOrder mo, Map<Long, Item> items, BigDecimal amount, BigDecimal tax) {
+        Item i = items.get(mo.getFgItemId());
+        return new LineView(b == null ? null : b.getBatchNo(), b == null ? null : b.getExtBatchNo(), mo.getMoNo(), i.getCode(), i.getName(), "笔", BigDecimal.ONE.negate(),
+                c.getAmount(), c.getTaxRate(), amount, tax, c.getConfirmedAt().toLocalDate(), null, c.getChargeNo(), c.getKind().getLabel());
     }
 
     /**
@@ -469,7 +506,7 @@ public class SettlementService {
         if (adjustment.signum() != 0 && note == null) {
             throw new BizException("有调整金额时要写明原因");
         }
-        Unbilled u = unbilled(s.getId(), req.periodTo());
+        Unbilled u = unbilled(s.getId(), req.periodTo(), true);
         if (u.priced().isEmpty()) {
             throw new BizException(u.missing().isEmpty() ? "这段时间没有可结算的批次（只结算检验放行的来料）" : "可结算的批次都没有单价，请先在采购单上录入单价");
         }
@@ -502,7 +539,8 @@ public class SettlementService {
         for (Priced p : u.priced()) {
             SupplierStatementLine l = new SupplierStatementLine();
             l.setStatementId(st.getId());
-            l.setBatchId(p.batch().getId());
+            l.setBatchId(p.batch() == null ? null : p.batch().getId());
+            l.setChargeId(p.charge() == null ? null : p.charge().getId());
             l.setPoLineId(p.poLineId());
             l.setMfgOrderId(p.mfgOrderId());
             l.setQty(p.qty());
@@ -516,6 +554,10 @@ public class SettlementService {
             for (SupplierReturn r : p.settled()) {
                 r.setSettledStatementId(st.getId());
                 returns.save(r);
+            }
+            if (p.charge() != null) {
+                p.charge().setStatementId(st.getId());
+                charges.save(p.charge());
             }
         }
         audit.logMoney("生成对账单", st.getStatementNo(), s.getName() + ", " + u.priced().size() + " 批, 账期 " + creditDays + " 天, 合计 " + total.toPlainString());
@@ -536,6 +578,10 @@ public class SettlementService {
         for (SupplierReturn r : returns.findBySettledStatementId(st.getId())) {
             r.setSettledStatementId(null);
             returns.save(r);
+        }
+        for (OemCharge c : charges.findByStatementId(st.getId())) {
+            c.setStatementId(null);
+            charges.save(c);
         }
         audit.logMoney("作废对账单", st.getStatementNo(), name(st), req.reason().trim());
         return views(List.of(st)).get(0);
@@ -886,30 +932,18 @@ public class SettlementService {
 
     /** 生成对账单之后批次被冻结或判不合格，不能接着审批和付款：问题还没有结论，钱付出去就要不回来了。 */
     private void requireStillReleased(SupplierStatement st) {
-        // 冲减行不算：退回去的货本来就可能是不合格的
-        // 已经全部退回供应商、没有库存也没有待签批退供的不算：处置完了，退货的钱在下一张对账单冲减
-        List<Long> ids = statementLines.findByStatementIdInOrderById(List.of(st.getId())).stream().filter(l -> l.getReturnId() == null).map(SupplierStatementLine::getBatchId).toList();
+        // 冲减行、扣款行不算：退回去的、扣款的货本来就可能是不合格的
+        // 已经全部退回供应商或受托厂、返工合格的不算：处置完了，要冲减的钱在下一张对账单冲减
+        List<Long> ids = statementLines.findByStatementIdInOrderById(List.of(st.getId())).stream().filter(l -> l.getReturnId() == null && l.getChargeId() == null)
+                .map(SupplierStatementLine::getBatchId).toList();
         List<Batch> held = batches.findAllById(ids).stream().filter(b -> b.getStatus() != BatchStatus.RELEASED).toList();
-        Set<Long> settledByReturn = returnedInFull(held);
+        Set<Long> settledByReturn = billing.disposed(held);
         List<String> bad = held.stream().filter(b -> !settledByReturn.contains(b.getId()))
                 .map(b -> b.getBatchNo() + " (" + b.getStatus().getLabel() + ") ").toList();
         if (!bad.isEmpty()) {
             throw new BizException("批次 " + String.join(", ", bad) + " 已不是放行状态。请等质量结论，或作废对账单后调整金额重新生成"
                     + (st.getStatus() == StatementStatus.APPROVED && st.getPaidAmount().signum() == 0 ? "（已审批没付款的，由财务先撤回审批）" : ""));
         }
-    }
-
-    /** 不合格的批次里已经处置完的：退过供应商、没有待签批的退供、各仓都没有库存。 */
-    private Set<Long> returnedInFull(List<Batch> held) {
-        if (held.isEmpty()) {
-            return Set.of();
-        }
-        List<Long> ids = held.stream().map(Batch::getId).toList();
-        Set<Long> out = returns.findByBatchIdInAndStatus(ids, SupplierReturnStatus.DONE).stream().map(SupplierReturn::getBatchId)
-                .collect(Collectors.toCollection(HashSet::new));
-        returns.findByBatchIdInAndStatus(ids, SupplierReturnStatus.PENDING).forEach(r -> out.remove(r.getBatchId()));
-        stocks.findByBatchIdIn(ids).stream().filter(s -> s.getQty().signum() > 0).forEach(s -> out.remove(s.getBatchId()));
-        return out;
     }
 
     private SupplierStatement locked(Long id) {
@@ -963,10 +997,10 @@ public class SettlementService {
      * 结算数量 = 入库数量 - 已退回供应商的；之后发料、报废多少都和供应商无关。
      * 已结算的批次后来又退货的，按当时的单价和税率生成冲减行。
      */
-    private Unbilled unbilled(Long supplierId, LocalDate periodTo) {
+    private Unbilled unbilled(Long supplierId, LocalDate periodTo, boolean lock) {
         Partner partner = lookup.partner(supplierId);
         if (partner.getKind() == PartnerKind.OEM) {
-            return unbilledOutsourcing(supplierId, periodTo);
+            return unbilledOutsourcing(supplierId, periodTo, lock);
         }
         LocalDateTime before = periodTo.plusDays(1).atStartOfDay();
         List<Batch> list = batches.findByPartnerIdAndSourceTypeAndStatusAndCreatedAtLessThanOrderById(supplierId, SourceType.PO, BatchStatus.RELEASED, before);
@@ -1019,17 +1053,18 @@ public class SettlementService {
                 }
             }
         }
-        return new Unbilled(priced, missing);
+        return new Unbilled(priced, missing, List.of());
     }
 
-    /** 委外加工费可结算的成品批次：委托单完工入库、已上市放行、尚未进入有效对账单。分批完工的单子，放行一批结算一批，不用等整张单结束。 */
-    private Unbilled unbilledOutsourcing(Long factoryId, LocalDate periodTo) {
-        List<com.cosmetic.scm.production.MoOutput> outs = moOutputs.findByFactoryBefore(factoryId, periodTo.plusDays(1).atStartOfDay());
-        if (outs.isEmpty()) {
-            return new Unbilled(List.of(), List.of());
-        }
+    /**
+     * 委外加工费可结算的成品批次：委托单完工入库、已上市放行、尚未进入有效对账单。分批完工的单子，放行一批结算一批，不用等整张单结束。
+     * 返工合格的批次，原批次已经结算过的不再结算；结算后才退回受托厂的按结算时的加工费冲减；受托厂确认过的扣款各占一行。
+     */
+    private Unbilled unbilledOutsourcing(Long factoryId, LocalDate periodTo, boolean lock) {
+        LocalDateTime before = periodTo.plusDays(1).atStartOfDay();
+        List<com.cosmetic.scm.production.MoOutput> outs = moOutputs.findByFactoryBefore(factoryId, before);
         List<Long> batchIds = outs.stream().map(com.cosmetic.scm.production.MoOutput::getBatchId).toList();
-        Set<Long> billed = Set.copyOf(statementLines.billedBatchIds(batchIds, StatementStatus.CANCELLED));
+        Set<Long> billed = batchIds.isEmpty() ? Set.of() : Set.copyOf(statementLines.billedBatchIds(batchIds, StatementStatus.CANCELLED));
         Map<Long, Batch> bm = new HashMap<>();
         batches.findAllById(batchIds).forEach(b -> bm.put(b.getId(), b));
         Map<Long, com.cosmetic.scm.production.MfgOrder> mos = new HashMap<>();
@@ -1037,12 +1072,19 @@ public class SettlementService {
         Map<Long, Item> items = lookup.itemMap();
         List<Priced> priced = new ArrayList<>();
         List<MissingPrice> missing = new ArrayList<>();
-        for (com.cosmetic.scm.production.MoOutput o : outs) {
+        List<ReworkedBatch> reworked = new ArrayList<>();
+        List<com.cosmetic.scm.production.MoOutput> ready = outs.stream().filter(o -> {
             Batch b = bm.get(o.getBatchId());
-            if (billed.contains(o.getBatchId()) || b == null || b.getStatus() != BatchStatus.RELEASED || o.getReceivedQty().signum() <= 0) {
+            return !billed.contains(o.getBatchId()) && b != null && b.getStatus() == BatchStatus.RELEASED && o.getReceivedQty().signum() > 0;
+        }).toList();
+        Map<Long, SupplierStatementLine> origins = billing.origins(ready.stream().filter(o -> mos.get(o.getMoId()).rework()).map(o -> bm.get(o.getBatchId())).toList());
+        for (com.cosmetic.scm.production.MoOutput o : ready) {
+            Batch b = bm.get(o.getBatchId());
+            com.cosmetic.scm.production.MfgOrder mo = mos.get(o.getMoId());
+            if (origins.containsKey(b.getId())) {
+                reworked.add(new ReworkedBatch(b.getBatchNo(), mo.getMoNo(), items.get(mo.getFgItemId()).getName()));
                 continue;
             }
-            com.cosmetic.scm.production.MfgOrder mo = mos.get(o.getMoId());
             if (mo.getProcessingUnitFee() == null) {
                 missing.add(new MissingPrice(b.getBatchNo(), mo.getMoNo(), items.get(mo.getFgItemId()).getName()));
                 continue;
@@ -1054,7 +1096,40 @@ public class SettlementService {
             priced.add(new Priced(b, null, mo.getId(), mo.getMoNo(), qty,
                     mo.getProcessingUnitFee(), rate, amount, SettlementRule.taxIn(amount, rate), null, List.of()));
         }
-        return new Unbilled(priced, missing);
+        returnCredits(factoryId, before, priced);
+        for (OemCharge c : lock ? charges.lockUnsettled(factoryId, before) : charges.findUnsettled(factoryId, before)) {
+            BigDecimal amount = c.getAmount().negate();
+            Batch b = c.getBatchId() == null ? null : batches.findById(c.getBatchId()).orElseThrow();
+            priced.add(new Priced(b, null, c.getMoId(), null, BigDecimal.ONE.negate(), c.getAmount(), c.getTaxRate(), amount, SettlementRule.taxIn(amount, c.getTaxRate()), null, List.of(), c));
+        }
+        return new Unbilled(priced, missing, reworked);
+    }
+
+    /** 结算过加工费、后来退回受托厂的，按结算时的单价冲减，和加工费扣款合计不超过结算过的金额。没结算过的本来就没付，不用冲减。 */
+    private void returnCredits(Long factoryId, LocalDateTime before, List<Priced> priced) {
+        List<SupplierReturn> back = returns.findUnsettled(factoryId, SupplierReturnStatus.DONE, before);
+        if (back.isEmpty()) {
+            return;
+        }
+        Map<Long, Batch> bm = new HashMap<>();
+        batches.findAllById(back.stream().map(SupplierReturn::getBatchId).distinct().toList()).forEach(b -> bm.put(b.getId(), b));
+        Map<Long, SupplierStatementLine> origins = billing.origins(bm.values());
+        Map<Long, BigDecimal> left = new HashMap<>();
+        for (SupplierReturn r : back) {
+            SupplierStatementLine origin = origins.get(r.getBatchId());
+            if (origin == null) {
+                continue;
+            }
+            BigDecimal remaining = left.computeIfAbsent(origin.getId(), ignored -> billing.remaining(origin));
+            BigDecimal amount = r.getQty().multiply(origin.getUnitPrice()).setScale(2, RoundingMode.HALF_UP).min(remaining);
+            if (amount.signum() <= 0) {
+                continue;
+            }
+            left.put(origin.getId(), remaining.subtract(amount));
+            Batch b = bm.get(r.getBatchId());
+            priced.add(new Priced(b, null, origin.getMfgOrderId(), b.getSourceNo(), r.getQty().negate(), origin.getUnitPrice(), origin.getTaxRate(), amount.negate(),
+                    SettlementRule.taxIn(amount.negate(), origin.getTaxRate()), r, List.of(r)));
+        }
     }
 
     private List<StatementView> views(List<SupplierStatement> list) {
@@ -1065,11 +1140,15 @@ public class SettlementService {
         List<Long> ids = list.stream().map(SupplierStatement::getId).toList();
         List<SupplierStatementLine> all = statementLines.findByStatementIdInOrderById(ids);
         Map<Long, Batch> bm = new HashMap<>();
-        batches.findAllById(all.stream().map(SupplierStatementLine::getBatchId).distinct().toList()).forEach(b -> bm.put(b.getId(), b));
+        batches.findAllById(all.stream().map(SupplierStatementLine::getBatchId).filter(Objects::nonNull).distinct().toList()).forEach(b -> bm.put(b.getId(), b));
         Map<Long, PoShipment> pending = pendingReceiptShipments(bm.values());
         Map<Long, Item> items = lookup.itemMap();
         Map<Long, String> returnNos = new HashMap<>();
         returns.findAllById(all.stream().map(SupplierStatementLine::getReturnId).filter(java.util.Objects::nonNull).toList()).forEach(r -> returnNos.put(r.getId(), r.getReturnNo()));
+        List<SupplierStatementLine> chargeLines = all.stream().filter(l -> l.getChargeId() != null).toList();
+        Map<Long, OemCharge> cm = new HashMap<>();
+        charges.findAllById(chargeLines.stream().map(SupplierStatementLine::getChargeId).toList()).forEach(c -> cm.put(c.getId(), c));
+        Map<Long, com.cosmetic.scm.production.MfgOrder> chargeOrders = chargeOrders(chargeLines.stream().map(SupplierStatementLine::getMfgOrderId).toList());
         Map<Long, List<SupplierStatementLine>> byStatement = all.stream().collect(Collectors.groupingBy(SupplierStatementLine::getStatementId));
         Map<Long, List<InvoiceView>> invs = new HashMap<>();
         Map<Long, List<InvoiceView>> returnedInvs = new HashMap<>();
@@ -1122,14 +1201,17 @@ public class SettlementService {
                     s.getCreatedBy(), s.getCreatedAt(),
                     sLines.stream().map(l -> {
                         Batch b = bm.get(l.getBatchId());
+                        if (l.getChargeId() != null) {
+                            return chargeLine(cm.get(l.getChargeId()), b, chargeOrders.get(l.getMfgOrderId()), items, l.getAmount(), l.getTaxAmount());
+                        }
                         Item i = items.get(b.getItemId());
                         return new LineView(b.getBatchNo(), b.getExtBatchNo(), b.getSourceNo(), i.getCode(), i.getName(), i.getUnit(), l.getQty(), l.getUnitPrice(), l.getTaxRate(),
-                                l.getAmount(), l.getTaxAmount(), b.getCreatedAt().toLocalDate(), l.getReturnId() == null ? null : returnNos.get(l.getReturnId()));
+                                l.getAmount(), l.getTaxAmount(), b.getCreatedAt().toLocalDate(), l.getReturnId() == null ? null : returnNos.get(l.getReturnId()), null, null);
                     }).toList(),
                     taxBreakdown,
                     invs.getOrDefault(s.getId(), List.of()),
                     pays.getOrDefault(s.getId(), List.of()),
-                    receiptDisputeFlags(sLines.stream().map(l -> bm.get(l.getBatchId())).toList(), pending));
+                    receiptDisputeFlags(sLines.stream().map(l -> bm.get(l.getBatchId())).filter(Objects::nonNull).toList(), pending));
         }).toList();
     }
 

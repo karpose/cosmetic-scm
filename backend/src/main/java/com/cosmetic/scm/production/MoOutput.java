@@ -38,6 +38,9 @@ public class MoOutput {
 
     private String mfgDateNote;
 
+    /** 返工日期：返工批次的生产日期沿用原批次，这一天另外记。 */
+    private java.time.LocalDate reworkDate;
+
     private String createdBy;
 
     private LocalDateTime createdAt;

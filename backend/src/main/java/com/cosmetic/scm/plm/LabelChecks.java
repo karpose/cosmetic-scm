@@ -69,7 +69,9 @@ public class LabelChecks {
         if (made.isEmpty()) {
             return Map.of();
         }
-        List<BatchGenealogy> lines = genealogy.findByChildBatchIdIn(made.stream().map(Batch::getId).toList());
+        Map<Long, List<BatchGenealogy>> inputs = new HashMap<>();
+        com.cosmetic.scm.inventory.Lineage.upstream(genealogy, made.stream().map(Batch::getId).toList()).forEach((id, up) -> inputs.put(id, nearest(up)));
+        List<BatchGenealogy> lines = inputs.values().stream().flatMap(List::stream).toList();
         Set<Long> pkIds = items.findAllById(lines.stream().map(BatchGenealogy::getItemId).distinct().toList()).stream()
                 .filter(i -> i.getItemType() == ItemType.PK).map(Item::getId).collect(Collectors.toSet());
         Map<Long, Long> recorded = new HashMap<>();
@@ -84,13 +86,15 @@ public class LabelChecks {
         Content content = load(all);
         Map<Long, Partner> factory = partners.findAllById(made.stream().map(Batch::getPartnerId).distinct().toList()).stream()
                 .collect(Collectors.toMap(Partner::getId, p -> p));
-        Map<Long, List<BatchGenealogy>> byChild = lines.stream().filter(g -> pkIds.contains(g.getItemId())).collect(Collectors.groupingBy(BatchGenealogy::getChildBatchId));
 
         Map<Long, Check> out = new HashMap<>();
         for (Batch b : made) {
             // 同一版既有记录又有推断时按记录算；同一包材用了新旧两版的都核对
             Map<Long, Boolean> used = new LinkedHashMap<>();
-            for (BatchGenealogy g : byChild.getOrDefault(b.getId(), List.of())) {
+            for (BatchGenealogy g : inputs.get(b.getId())) {
+                if (!pkIds.contains(g.getItemId())) {
+                    continue;
+                }
                 Long artworkId = g.getParentBatchId() == null ? null : recorded.get(g.getParentBatchId());
                 if (artworkId != null) {
                     used.put(artworkId, false);
@@ -106,6 +110,12 @@ public class LabelChecks {
                     r.status() == Status.MISMATCH));
         }
         return out;
+    }
+
+    /** 返工的成品：返工时换过的包材按换上的算，没换的按原来那批用的。谱系从近到远，同一种物料只取最近的一批成品用的。 */
+    private static List<BatchGenealogy> nearest(List<BatchGenealogy> upstream) {
+        Map<Long, Long> from = new HashMap<>();
+        return upstream.stream().filter(g -> from.computeIfAbsent(g.getItemId(), k -> g.getChildBatchId()).equals(g.getChildBatchId())).toList();
     }
 
     /** 没完工的生产单：现行设计稿标注了生产企业，却没有这张单的生产方。印刷和灌装之前就能看到。 */

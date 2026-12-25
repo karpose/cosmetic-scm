@@ -30,7 +30,7 @@ import com.cosmetic.scm.oemportal.OemReportRepository;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
-/** 总览待办：等审批的委托单和变更、受托厂提了异议没处理的、下单几天还没接单的，承诺的交期没回复、已过或晚于计划的，申报退回后没重报的。 */
+/** 总览待办：等审批的委托单、返工单和变更、受托厂提了异议没处理的、下单几天还没接单的，承诺的交期没回复、已过或晚于计划的，申报退回后没重报的。 */
 @Component
 @Order(916)
 @RequiredArgsConstructor
@@ -38,6 +38,7 @@ public class OemOrderTodoProvider implements TodoProvider {
 
     private static final Map<String, Set<Role>> ROUTES = Map.of(
             "MO_APPROVAL", Set.of(Role.PRODUCTION),
+            "MO_REWORK_APPROVAL", Set.of(Role.QA, Role.QSO),
             "MO_CHANGE", Set.of(Role.PRODUCTION),
             "MO_FACTORY_DISPUTE", Set.of(Role.PRODUCTION),
             "MO_FACTORY_REPLY", Set.of(Role.PRODUCTION),
@@ -58,7 +59,10 @@ public class OemOrderTodoProvider implements TodoProvider {
         List<Todo> out = new ArrayList<>();
         List<MfgOrder> open = orders.findByStatusIn(List.of(MoStatus.PLANNED, MoStatus.ISSUED));
         Map<Long, MfgOrder> byId = open.stream().collect(Collectors.toMap(MfgOrder::getId, Function.identity()));
-        open.stream().filter(m -> m.getApprovalStatus() == PoApproval.PENDING).forEach(m -> out.add(new Todo("MO_APPROVAL", "委托单待审批", "warn",
+        open.stream().filter(m -> m.getApprovalStatus() == PoApproval.PENDING).forEach(m -> out.add(m.rework()
+                ? new Todo("MO_REWORK_APPROVAL", "返工单待质量部门批准", "warn", m.getMoNo() + " " + lookup.item(m.getFgItemId()).getName(), m.getMoNo(),
+                        "下单人 " + m.getCreatedBy() + "，控制文件 " + m.getReworkDocNo(), ROUTE)
+                : new Todo("MO_APPROVAL", "委托单待审批", "warn",
                 m.getMoNo() + " " + lookup.item(m.getFgItemId()).getName(), m.getMoNo(), m.getApprovalReason() + "，下单人 " + m.getCreatedBy(), ROUTE)));
         changes.findByStatusOrderById(PoChangeStatus.PENDING).stream().filter(c -> byId.containsKey(c.getMoId())).forEach(c -> {
             MfgOrder m = byId.get(c.getMoId());

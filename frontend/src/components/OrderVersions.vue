@@ -9,14 +9,14 @@
         <span v-if="mo.promisedDate" class="muted">承诺交期 <b class="mono">{{ mo.promisedDate }}</b><template v-if="mo.firstPromisedDate !== mo.promisedDate">（第一次承诺 <span class="mono">{{ mo.firstPromisedDate }}</span>）</template></span>
         <span v-else class="muted">受托厂还没回复交期</span>
       </div>
-      <el-alert v-if="mo.approvalStatus === 'PENDING'" type="warning" :closable="false" show-icon :title="`等另一位生产或管理员审批（${mo.approvalReason}）。批准前不能发料，受托厂也看不到`" />
+      <el-alert v-if="mo.approvalStatus === 'PENDING'" type="warning" :closable="false" show-icon :title="mo.rework ? '等质量部门批准返工。批准前不能发料，受托厂也看不到' : `等另一位生产或管理员审批（${mo.approvalReason}）。批准前不能发料，受托厂也看不到`" />
       <el-alert v-if="mo.changePending" type="warning" :closable="false" show-icon title="有变更在等审批，批准前照原来的内容执行" />
       <el-alert v-if="disputed" type="error" :closable="false" show-icon :title="`受托厂有异议：${last.note}`">
         <div class="small">处理好之前不能发料。改数量或日期的点“变更数量或日期”；不用改的写明答复，受托厂再确认。</div>
         <el-button v-if="canEdit" size="small" style="margin-top:6px" @click="answer">答复异议</el-button>
       </el-alert>
       <div v-if="canEdit && isOpen" class="toolbar">
-        <el-button size="small" :disabled="mo.changePending" @click="openChange">变更数量或日期</el-button>
+        <el-button size="small" :disabled="mo.changePending" @click="openChange">{{ mo.rework ? '变更日期' : '变更数量或日期' }}</el-button>
         <el-button v-if="oem && mo.approvalStatus !== 'PENDING' && mo.replyState !== 'CONFIRMED'" size="small" @click="openOffline">登记线下接单</el-button>
         <el-button v-if="oem && mo.approvalStatus !== 'PENDING'" size="small" @click="openPromise">登记承诺交期</el-button>
       </div>
@@ -37,9 +37,9 @@
     </template>
 
     <el-dialog v-model="ch.visible" :title="`变更：${mo.moNo}`" width="480px" append-to-body :close-on-click-modal="false">
-      <p class="muted small" style="margin-top:0">{{ changeHint }}</p>
+      <p class="muted small" style="margin-top:0">{{ mo.rework ? '返工单只能改日期。数量按质量部门批准的来，要改的取消后重新下单。' : changeHint }}</p>
       <el-form label-position="top" @submit.prevent>
-        <el-form-item :label="`计划数量（现在 ${fmtQty(mo.plannedQty)}${mo.actualQty ? `，已完工 ${fmtQty(mo.actualQty)}` : ''}）`"><el-input-number id="mc-qty" v-model="ch.plannedQty" :min="1" :precision="0" :controls="false" style="width:100%" /></el-form-item>
+        <el-form-item :label="`计划数量（现在 ${fmtQty(mo.plannedQty)}${mo.actualQty ? `，已完工 ${fmtQty(mo.actualQty)}` : ''}）`"><el-input-number id="mc-qty" v-model="ch.plannedQty" :disabled="!!mo.rework" :min="1" :precision="0" :controls="false" style="width:100%" /></el-form-item>
         <el-form-item label="计划日期"><el-date-picker id="mc-date" v-model="ch.plannedDate" type="date" value-format="YYYY-MM-DD" :clearable="false" style="width:100%" /></el-form-item>
         <el-form-item label="变更原因"><el-input id="mc-reason" v-model="ch.reason" type="textarea" :rows="2" maxlength="300" placeholder="如：大促备货，加量 200 瓶" /></el-form-item>
       </el-form>

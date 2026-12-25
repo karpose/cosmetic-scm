@@ -12,12 +12,12 @@
 
 | 领域 | 功能 |
 | --- | --- |
-| 批次主线 | 主数据（物料、往来单位、仓库、BOM，CSV 批量导入）；采购收货；物料检验放行；自产和委托生产（委托单审批、变更，受托厂接单和承诺交期，发料、补料、余料退库和留厂、受托厂签收和对账、寄存仓损耗、分批完工、整批报废、物料平衡）；成品上市放行（只有质量安全负责人能放行）；按先到期先出和客户效期标准出库；批次正反向追溯，可打印存档 |
+| 批次主线 | 主数据（物料、往来单位、仓库、BOM，CSV 批量导入）；采购收货；物料检验放行；自产和委托生产（委托单审批、变更，受托厂接单和承诺交期，发料、补料、余料退库和留厂、受托厂签收和对账、寄存仓损耗、分批完工、整批报废、不合格成品返工、物料平衡）；成品上市放行（只有质量安全负责人能放行）；按先到期先出和客户效期标准出库；批次正反向追溯，可打印存档 |
 | 库存 | 调拨、盘点、报废；期初库存导入；退货隔离区；受托厂寄存仓料账；批次标签打印和扫码核对 |
 | 质量体系 | 质量标准和批次检验（可采用供方报告）；偏差与 CAPA；供应商审核；留样台账；关键原料目录和原料留样；设备校准；投诉处理（指定处理人、调查、质量评价）、不良反应监测人员、监测记录和上报时限、有因启动自查，召回（向药监部门报告的登记、停止生产和受托厂确认停产通知）；召回演练（模拟召回，按出库列出要联系的对象，算用时和定位率，没达标转 CAPA）；销售退货质量处置；GMP 自查（检查要点委托生产版 24 项）；组织机构（法定代表人、授权委托书、部门和质量安全职责）；质量安全负责人任职和协助履职授权（法定代表人书面同意）、向法定代表人的书面报告、考核评估和每年 40 学时培训；从业人员健康检查、年度培训计划和培训档案；委托生产合同（质量协议）签批，委托单的合同依据；受托生产监督（驻厂、现场检查、调阅记录，问题转 CAPA，QSO 审核）；仓库和留样室的温湿度范围和记录（导入记录仪数据，超限转偏差）；留样地点和向药监部门的报告（按首次留样算 20 个工作日截止日）；留样定期观察（使用期限内异常转偏差） |
 | 研发和合规 | 配方版本和备案（签批生效、版本对比、原料反查）；产品和规格（几个净含量共用一个备案）；产品执行的标准；原料法规目录（只能导入，不内置）；原料资料（生产商、复配组分、安全信息文件）；产品合规资料；检验报告和功效宣称评价；稳定性试验；新品立项和上市检查；受控文件（已读确认、培训考核、纸质副本、制度覆盖）；变更控制；标签设计稿和印刷打样签样；PIF 产品信息档案 |
 | 自产执行 | 工艺路线；电子批生产记录（清场、按序执行工序、关键工序复核、过程检验超限自动生成偏差） |
-| 供应链协同 | 代工厂门户（进度、承诺交期、完工和出厂放行申报、委外对账）；供应商门户（确认订单、交期、送货通知带 COA）；经销商订货门户；询价比价（封标、多轮议价）；退货给供应商；补货建议（需求预测、BOM 展开、齐套预检）；一物一码和消费者扫码验真 |
+| 供应链协同 | 代工厂门户（进度、承诺交期、完工和出厂放行申报、委外对账、退回和扣款）；供应商门户（确认订单、交期、送货通知带 COA）；经销商订货门户；询价比价（封标、多轮议价）；退货给供应商；补货建议（需求预测、BOM 展开、齐套预检）；一物一码和消费者扫码验真 |
 | 结算和对接 | 采购和委外对账（三单匹配、多税率、红字冲减、发票退回）；供应商和客户协议价；客户应收和回款核销；客户信用额度；应付应收账龄；电商 ERP 订单接口；财务系统凭证和收付款回调接口 |
 | 分析和提醒 | 总览待办和每日提醒（邮件、企业微信，按岗位分发）；经营看板（库存金额、效期、呆滞、准时率、收率、放行周期）；供应商绩效；批次成本、毛利、现金流、盘点报废损益、库存 ABC；PQR 年度质量回顾；各模块闭环监控看板；全量 Excel 导出 |
 | 平台和安全 | 账号和角色、门户按单位隔离数据；关键签批再次输入密码；审计日志只增不改；登录锁定和密码策略；附件防篡改（SHA-256）；上线检查和签字确认表；HTTPS、自动备份、健康检查；计算机化系统验证文档包 |
@@ -49,7 +49,7 @@
 | 领域 | 后端包 | 主要页面 |
 | --- | --- | --- |
 | 主数据 | `master` | 主数据（物料、往来单位、仓库、BOM） |
-| 采购 | `purchase`、`sourcing`、`supplierreturn` | 采购入库（含供应商协议价、催货看板）、询价比价、退供 |
+| 采购 | `purchase`、`sourcing`、`supplierreturn` | 采购入库（含供应商协议价和加工费协议价、催货看板）、询价比价、退供（含不合格成品退回受托厂） |
 | 库存 | `inventory` | 库存、库存作业（调拨、盘点、报废、期初导入）、扫码作业、批次标签 |
 | 生产 | `production`、`mes` | 生产与委托（受托厂物料、物料超耗）、配方与备案 → 工艺路线、批生产记录 |
 | 质量放行 | `quality` | 质量放行（检验录入、不合格品处置）、质量标准 |
@@ -58,7 +58,7 @@
 | 质量体系 | `qms`、`staff`、`oemcontract`、`supplierfile`、`keymaterial` | 质量体系（偏差、CAPA、供应商审核、留样、关键原料目录和留样、设备校准）、GMP 自查、组织机构、人员健康和培训、质量安全负责人、委托合同、供应商合同和证照 |
 | 研发合规 | `plm` | 配方与备案、合规资料（法规目录、原料资料）、稳定性试验、新品立项、受控文件、变更控制、标签设计稿 |
 | 外部门户 | `oemportal`、`supplierportal`、`dealer` | 代工厂门户、供应商门户、经销商门户 |
-| 结算 | `settlement` | 对账结算（应付、委外、客户应收、账龄、进项台账） |
+| 结算 | `settlement` | 对账结算（应付、委外、受托厂扣款、客户应收、账龄、进项台账） |
 | 对接 | `integration` | 电商对接（订单、异常重试、对接日志、接入说明） |
 | 计划 | `planning` | 补货建议（MRP、需求预测、齐套预检） |
 | 一物一码 | `serial` | 一物一码、消费者验真页 `/v/码` |
@@ -132,7 +132,7 @@ npm run dev
 18. **质量标准**：打开“质量标准”，示例里角鲨烷的标准已生效，面霜的待 `qso1` 签批。给精华液建一份标准并签批后，待放行的精华液批次要先由 `qa1` 在“质量放行 → 检验记录”录入结果，`qso1` 才能上市放行。角鲨烷的示例标准里“含量”可采用供方报告、还写了取样要求：用 `purchase1` 收一批角鲨烷，`qa1` 在“检验放行”里录入时勾“采用供方报告”，要填报告编号、上传报告扫描件，自检的“外观”要写取样情况。“导出检验结果”导出全部批次的检验结果。
 19. **稳定性试验**：用 `qa1` 打开“稳定性试验”，示例里面霜的 1 个月取样快到期了，总览也会提醒。录入结果；pH 超限时系统自动生成偏差。全部做完后写结论，由 `qso1` 签批。试验详情里点“打印报告”可以打印纸质报告。方案可以在“修改方案”里加时间点、加项目；录错的结果点“申请更正”，由另一位 QSO 批准。
 20. **询价和对账**：用 `purchase1` 在“询价比价”发起询价，`sup1` 在门户报价，开标后用 `admin` 比价定标（定标人不能是询价人），生成带价格的采购单。收货、放行后在“对账结算”生成对账单，`sup1` 确认并登记发票，`finance1` 审批和登记付款。默认规则见 `docs/SRM-默认规则.md`。
-21. **协议价和客户应收**：`purchase1` 在“采购入库 → 供应商协议价”维护价格（询价定标时也可以把中标价存成协议价），下采购单单价留空时自动带入，偏离协议价会提示，下单价高于协议价的要另一人批准后供应商才看得到（用 `finance1` 在“采购入库”页批准）。`sales1` 在“销售出库 → 客户协议价”维护供货价，出库单价留空时自动带入；没填也没有协议价的出库行列在“销售出库 → 缺单价”（示例数据里京东、天猫各一行），补上单价后才进应收、占额度，没进应收单的可以在出库单上改价（要写原因）。客户在主数据里设了信用额度的，未结应收（含已出库还没对账的金额）加上本次出库超额就拦下。`sales1` 或 `finance1` 在“对账结算 → 客户应收对账”生成应收对账单（销售进这一页只看到客户应收的几个页签），`finance1` 登记销项发票，由另一位有财务权限的账号（如 `admin`）签批后登记回款；之后的客户退货在下一张应收单里自动冲减。“账龄分析”“应收催收看板”“进项发票台账”也在这一页。销售价格和应收只给管理员、销售、财务看。
+21. **协议价和客户应收**：`purchase1` 在“采购入库 → 协议价”维护价格（询价定标时也可以把中标价存成协议价），下采购单单价留空时自动带入，偏离协议价会提示，下单价高于协议价的要另一人批准后供应商才看得到（用 `finance1` 在“采购入库”页批准）。`sales1` 在“销售出库 → 客户协议价”维护供货价，出库单价留空时自动带入；没填也没有协议价的出库行列在“销售出库 → 缺单价”（示例数据里京东、天猫各一行），补上单价后才进应收、占额度，没进应收单的可以在出库单上改价（要写原因）。客户在主数据里设了信用额度的，未结应收（含已出库还没对账的金额）加上本次出库超额就拦下。`sales1` 或 `finance1` 在“对账结算 → 客户应收对账”生成应收对账单（销售进这一页只看到客户应收的几个页签），`finance1` 登记销项发票，由另一位有财务权限的账号（如 `admin`）签批后登记回款；之后的客户退货在下一张应收单里自动冲减。“账龄分析”“应收催收看板”“进项发票台账”也在这一页。销售价格和应收只给管理员、销售、财务看。
 22. **供应商门户**：用 `sup1` 登录只能看到下给华澄的采购单。确认订单并回复交期（改交期要写原因），发送货通知，上传 COA。再用 `purchase1` 打开这张单收货，批号和日期已带入。准时率和综合评分在“质量体系 → 供应商审核”。
 23. **经销商门户**：用 `dealer1` 登录，可订数量已按该经销商的效期标准算好；下单后用 `sales1` 在“经销商订单”审核，通过即按先到期先出出库，经销商在“我的订单”里能看到发货批号。召回涉及该经销商时，门户会提示确认。门户里还能查本客户的应收对账单和回款进度。
 24. **电商对接**：示例里天猫 ERP 推来一单面霜，当时没有面霜库存，在“电商对接”里显示“出库失败”和原因。走完第 2、3 步把面霜放行后点“重试出库”即可。接口说明在该页“接入说明”。失败和要重试的订单在“异常重试监控”页签汇总，可以在那里直接重试出库。
@@ -196,7 +196,7 @@ docker compose up -d --build
 - 合规资料放行开关：`SCM_COMPLIANCE_REQUIRE_DOCS=true` 后，安全评估和标签没签批的不能上市放行。默认关闭，资料补齐后再打开。规则见 `docs/PLM-默认规则.md`。
 - 质量管控参数：受托生产（合同、验收标准确认、受托方质量安全负责人审核、放行选报告文件四个开关、监督周期、发料后多少天没签收提醒和寄存物料对账周期）、召回演练周期、退货处置超期天数、温湿度超限合并间隔和偏差等级、运输登记期限和偏差等级，都在 `.env` 里（`SCM_OEM_*`、`SCM_RECALL_*`、`SCM_RETURN_*`、`SCM_STORAGE_ENV_*`、`SCM_TRANSPORT_*`，说明见 `.env.example`），清单在 `backend/.../golive/ControlParam.java`。取值不合法时后端拒绝启动并说明哪一项不对；生效值在“上线检查”页只读显示，并印在签字确认表上；每次启动时生效值有变化写一条审计（操作“管控参数生效值”，操作人“系统”）。系统里没有修改入口，改之前要质量部确认，改完重启。
 - 供应商提醒：每日提醒开启且配置了 SMTP 时，填了邮箱的供应商门户账号按同一时间收到本单位的待确认采购单、3 天内的交期和资质到期，没有事项不发。
-- 受托厂提醒：同样的时间和条件，发给填了邮箱的受托厂门户账号，内容是本厂的待接单、交期、申报退回、停产通知、来料签收、验收标准和结果、盘点、对账单和许可证到期，不写金额。
+- 受托厂提醒：同样的时间和条件，发给填了邮箱的受托厂门户账号，内容是本厂的待接单、交期、申报退回、停产通知、来料签收、验收标准和结果、盘点、对账单、待签收的退回、待确认的扣款和许可证到期，不写金额。
 - 每日提醒：设置 `SCM_NOTIFY_ENABLED=true` 和时间 `SCM_NOTIFY_CRON`（默认每天 8:30），再配置企业微信群机器人 `SCM_NOTIFY_WECOM_WEBHOOK`，或邮件 `SCM_SMTP_*` 和收件人 `SCM_NOTIFY_MAIL_TO`（见 `.env.example`）。只推送总览里警告和紧急的待办；今天没事就不发。账号填了邮箱的只收自己岗位的事项，配置的收件人和企业微信群收全部。配好后用 `admin` 在“消息提醒”点“立即发送一次”验证。
 - 附件文件存在 `files-data` 卷（后端的 `/app/files`），数据库只存元数据和 SHA-256。上传限制分三层：前端和 `AttachmentService` 按 20 MB，nginx 按 25 MB，Spring 解析上限 30 MB。**Spring 的上限必须高于 nginx**：否则后端没读完请求体就回错误，和 nginx 互相等待直到超时。
 
@@ -268,6 +268,7 @@ docker compose start backend
 | 委托方提供物料的管理，向受托方提供物料验收标准、明确原料成分 | GMP 第 54 条第二款；检查要点附 2 第 12 项 | 发料、超耗补料、余料退库都写进 `mfg_issue`（分类型、记原因）；受托厂有寄存仓时品牌供料同时转入寄存仓，`ProductionService.oemConsignment` 列出在厂余量，完工按净发料核销并写谱系；物料超耗台账对比标准用量。`OemSupplyService`（V56 迁移）：在做的委托单里品牌供料的原料、包材列出现行质量标准（验收标准）和成分（INCI、CAS 号），受托厂在代工厂门户逐版确认收到，不用门户的由 QA / QSO 登记线下交接；`SupplySpecRule` 判断没有标准、待确认、确认的是旧版、已确认，有标准没确认的在总览提醒（`OEM_SPEC_ACK`）；GMP 自查第 12 项按期间结束时生效的版本核对。默认只提醒；开关 `scm.oem.require-spec-ack-for-issue` 打开后，受托厂没确认现行验收标准（或物料没有标准）的委托单不能首次发料。**不拦放行** |
 | 委托方提供的物料在受托厂的交接、数量和余料可追溯 | GMP 第 54 条第二款；检查要点附 2 第 10、12 项 | V93 迁移。发往受托厂寄存仓的每一批由受托厂签收（`OemReceiptService`），差异由 QA / QSO 签批处理，没处理的不能完工和取消；寄存物料定期对账（`OemCountService`）；完工时登记留厂余料，下一张委托单发料先用（`InventoryService.allocateLeftover`），不用的退回或签批销毁并传证明（`OemDisposalService`）；停止委托后还有料没清点处理的进总览和自查第 10 项 |
 | 委托生产按批记录和放行，用料能追溯到每一批 | GMP 第 41、45 条；检查要点附 2 第 13 项 | V96 迁移。一张委托单可以分几批完工（`mo_output`），每批各有成品批次、用料谱系、受托厂申报、上市放行和到仓运输；物料平衡按各批合计核对。委托单改数量、日期留版本（`OrderChangeService`），受托厂按最新一版接单（`FactoryReplyService`），有异议没处理的不能发料 |
+| 不合格品分析原因，经评估能返工的才返工，有返工控制文件；销毁、返工经质量管理部门批准并记录 | GMP 第 44 条 | V98 迁移。`ReworkService`：返工单写原因分析、评估、方案和控制文件编号，QA / QSO 签批后受托厂才看得到、才能发料，没有开关；返工后是新批次，生产日期和有效期不变，重新检验放行。不合格成品退回受托厂由 QA / QSO 签批（`SupplierReturnService`），销毁的要传证明，没传的提醒 |
 | 向受托方提供物料验收结果 | GMP 第 54 条第二款；检查要点附 2 第 12 项 | V75 迁移。`OemResultService`：已发给受托厂的品牌供料批次，检验放行结论和逐项结果同步到代工厂门户，受托厂逐批确认或由质量部门登记线下交接；没确认的进总览和自查第 12 项，只提醒不拦 |
 | 定期检查在库产品，及时处理变质或超过使用期限的产品 | GMP 第 59 条；检查要点附 2 第 20 项 | V76 迁移。`StockCheckService`：按仓库登记在库成品检查，过期由系统判定，异常生成重大偏差；周期 `scm.storage-env.stock-check-interval-months` 默认 3 个月（需质量部确认），到期和偏差没关的进总览和自查第 20 项。**不自动冻结或报废** |
 | 受托方生产条件、能力变化后评估，不满足的停止委托、更换受托方 | GMP 第 53 条第二款；检查要点附 2 第 10 项 | V78 迁移。`OemChangeService`：登记变化，质量安全负责人评估；停止委托后 `OemStops` 拦住下委托单和首次发料，没有开关，重新评估签批后恢复；没评估的、停止后还有没完成委托单的进总览和自查第 10 项 |
@@ -338,8 +339,8 @@ backend/
     storage/           贮存区域和温湿度记录：范围、录入和记录仪导入、超限转偏差、漏记提醒
     supplierportal/    供应商门户：确认订单、回复交期、送货通知
     sourcing/          询价比价：封标、多轮议价、开标、定标生成采购单；供应商协议价
-    settlement/        对账结算：采购和委外对账、发票、审批、付款登记；客户应收对账和回款；应付应收账龄
-    supplierreturn/    退货给供应商：质量签批后扣库存，影响对账
+    settlement/        对账结算：采购和委外对账、受托厂扣款、发票、审批、付款登记；客户应收对账和回款；应付应收账龄
+    supplierreturn/    退货给供应商、不合格成品退回受托厂：质量签批后扣库存，影响对账
     dealer/            经销商门户订货、品牌方审核、召回通知确认
     integration/       电商 ERP 对接（订单推送、取消、可售库存、异常重试）；财务系统凭证拉取和收付款回调；对接日志
     planning/          补货建议：需求预测、再订货点、BOM 展开的物料净需求
@@ -427,6 +428,8 @@ scripts/               依赖漏洞扫描（dep-scan.py）、业务流程架构�
 | 贮存区域和温湿度范围 `/api/storage-env/areas` | 新增、修改 ADMIN、QA、QSO；录入、导入温湿度记录 ADMIN、WAREHOUSE、QA、QSO；**作废记录仅 QA、QSO**（写原因） |
 | 生产补料、按新数量补发、余料退库 | ADMIN、PRODUCTION、WAREHOUSE（要写原因） |
 | 登记寄存仓损耗、整批报废 | QA、QSO（需签批） |
+| 下返工单 | ADMIN、PRODUCTION、QA；批准、退回 QA、QSO（需签批，不能是下单人） |
+| 受托厂扣款 `/api/oem-charges` | ADMIN、PURCHASE、FINANCE；受托厂在门户确认，没有门户账号的登记书面确认（需签批）；已确认的作废要另一人签批 |
 | 登记受托厂线下签收、盘点 | ADMIN、PRODUCTION、WAREHOUSE、QA、QSO（受托厂在门户自己填） |
 | 委托单变更、答复受托厂异议、登记线下接单、结束委托单 | ADMIN、PRODUCTION |
 | 审批委托单和加量变更 | ADMIN、PRODUCTION（需签批，不能是下单人、改过单的人或申请人） |
@@ -484,7 +487,7 @@ mvn test -Dgroups=mysql -Dscm.test.mysql=true   # 并发用例换到 MySQL 8 上
 - 回归和边界：`TraceRecallDrillTest`（追溯和召回的标准答案）、`NumbersGroundTruthTest`（看板和补货的手算结果，关掉示例数据）、`InputBoundaryTest`、`AuditTrailTest`、`DeploymentSecretsCheckTest`。
 - 供应商协同和财务：`SrmControlGapsTest`、`SupplierPortalTest`、`SupplierNotifyTest`、`SourcingSettlementTest`、`SupplierReturnTest`、`SupplierPriceTest`、`OutsourcingSettlementTest`、`ArSettlementTest`、`CustomerPriceCreditAndPlanningTest`、`AgingAndDealerPortalTest`、`FinanceIntegrationTest`、`SupplierPerformanceTest`。其中 `SourcingSettlementTest.pricesAndAmountsDoNotLeakToOtherInternalRoles` 扫一遍所有不带路径参数的 GET 接口，确认只读、质量、生产、销售账号看不到采购价格和金额。
 - 研发和质量体系：`ComplianceRegulatoryTest`、`ComplianceReleaseGateTest`、`StabilityStudyFlowTest`、`QualitySpecInspectionTest`、`NpdFlowTest`、`DocChangeControlTest`、`ChangeFormulaLinkTest`、`ChangeArtworkLinkTest`、`ArtworkFlowTest`、`GmpSelfCheckTest`、`PlmInsightsTest`；纯规则 `CasNumberTest`、`SpecLimitTest`、`SettlementRuleTest`、`SupplierScoreTest`、`GmpJudgementTest`。
-- 委托生产和 GMP 自查：`OemOrderIntegrityTest`（几个代采批号都能追溯、寄存仓损耗、整批报废、和申报不一致、加工费改价签批、准时率、冻结成品判不合格）、`OemCompletionRulesTest`、`OemMaterialTest`（来料签收和差异、余料留给下一张单、对账、退回和销毁、停止委托后的清点）、`ConsignmentRuleTest`、`OemOrderChangeTest`（委托单审批、变更留版本、受托厂接单和异议、分批完工、结束）、`OemOrderRuleTest`、`OemDeliveryTest`、`DeliveryRuleTest`（承诺交期和延期原因、受托厂邮件、受托厂评分）、`OemContractTest`、`ContractCoverageTest`（合同依据）、`LicenseScopeTest`（眼部、儿童护肤类许可标注）、`OemSupervisionTest`、`SupervisionRuleTest`、`OemSupplySpecTest`、`SupplySpecRuleTest`（委托方提供物料的验收标准）、`OemQsoIntegrationTest`（含开关打开后的 `OemQsoStrictTest`）、`OemQsoRuleTest`（受托方质量安全负责人审核和线下登记）、`QsoAppointmentTest`、`GmpEvidenceTest`（自查各项的系统核对）。
+- 委托生产和 GMP 自查：`OemOrderIntegrityTest`（几个代采批号都能追溯、寄存仓损耗、整批报废、和申报不一致、加工费改价签批、准时率、冻结成品判不合格）、`OemCompletionRulesTest`、`OemMaterialTest`（来料签收和差异、余料留给下一张单、对账、退回和销毁、停止委托后的清点）、`ConsignmentRuleTest`、`OemOrderChangeTest`（委托单审批、变更留版本、受托厂接单和异议、分批完工、结束）、`OemOrderRuleTest`、`OemDeliveryTest`、`DeliveryRuleTest`（承诺交期和延期原因、受托厂邮件、受托厂评分）、`OemNonconformingTest`（不合格成品返工、退回受托厂、扣款、加工费协议价）、`OemContractTest`、`ContractCoverageTest`（合同依据）、`LicenseScopeTest`（眼部、儿童护肤类许可标注）、`OemSupervisionTest`、`SupervisionRuleTest`、`OemSupplySpecTest`、`SupplySpecRuleTest`（委托方提供物料的验收标准）、`OemQsoIntegrationTest`（含开关打开后的 `OemQsoStrictTest`）、`OemQsoRuleTest`（受托方质量安全负责人审核和线下登记）、`QsoAppointmentTest`、`GmpEvidenceTest`（自查各项的系统核对）。
 - 贮存、运输、留样和召回演练：`StorageMonitorTest`、`StorageConditionTest`、`TransportRecordTest`、`TransportRuleTest`、`RetainSiteTest`、`RetainSiteRuleTest`、`RetainObservationTest`、`RetainObservationRuleTest`、`RecallDrillTest`、`RecallDrillRuleTest`；销售记录和补单价：`SalesRecordTest`、`SoLinePriceFillTest`。
 - `V44…Test` 到 `V77…Test` 以开发时的迭代编号命名（和迁移版本不一一对应），各覆盖一组看板、导出和闭环功能，比如 `V57OemConsignmentIssueOpsTest`（寄存仓补料和退库）、`V66BatchCostAnomalyTest`（成本异常和价格权限）、`V77IntegrationExceptionBoardTest`（电商异常重试）。
 - 一共 114 个测试类、405 个用例（按 CI 里 surefire 的统计），共用一个内存库；断言示例数据初始状态、或会留下影响全局检查的数据的类，用 `@TestPropertySource` 换单独的库。改测试后按逆序和随机顺序各跑一遍：`mvn test -Dsurefire.runOrder=reversealphabetical`、`mvn test -Dsurefire.runOrder=random`。

@@ -34,7 +34,7 @@ public class SupplierPriceTodoProvider implements TodoProvider {
         if (com.cosmetic.scm.security.PriceAccess.allowed()) {
             for (com.cosmetic.scm.sourcing.SupplierPriceService.PriceView p : supplierPrices.expiringSoon(15)) {
                 boolean expired = p.validTo().isBefore(today);
-                todos.add(new Todo("PRICE_EXPIRING", expired ? "供应商协议价已过期" : "供应商协议价即将到期",
+                todos.add(new Todo("PRICE_EXPIRING", expired ? "协议价已过期" : "协议价即将到期",
                         expired ? "bad" : "warn", p.supplierName() + " · " + p.itemName(),
                         p.supplierCode() + "/" + p.itemCode(), "有效期至 " + p.validTo(), "/purchase"));
             }

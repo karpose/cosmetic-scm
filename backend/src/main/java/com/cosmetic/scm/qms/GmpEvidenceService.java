@@ -1128,10 +1128,15 @@ public class GmpEvidenceService {
         Map<Long, String> products = released.stream().filter(b -> isFg(c, b))
                 .collect(Collectors.toMap(Batch::getId, Batch::getBatchNo));
         if (!products.isEmpty()) {
-            var gaps = genealogy.packagingGaps(List.copyOf(products.keySet()),
+            // 返工的成品，原来那批用的包材也要核对
+            var upstream = com.cosmetic.scm.inventory.Lineage.upstream(genealogy, products.keySet());
+            Map<Long, String> reworked = new HashMap<>(products);
+            released.stream().filter(b -> products.containsKey(b.getId())).forEach(b -> com.cosmetic.scm.inventory.Lineage.reworkedFrom(b.getItemId(), upstream.get(b.getId()))
+                    .forEach(id -> reworked.putIfAbsent(id, b.getBatchNo())));
+            var gaps = genealogy.packagingGaps(List.copyOf(reworked.keySet()),
                     List.of(com.cosmetic.scm.domain.ArtworkStatus.APPROVED, com.cosmetic.scm.domain.ArtworkStatus.SUPERSEDED));
             for (var gap : gaps) {
-                problems.add("成品批次 " + products.get(gap.getChildId()) + " 使用的包材批次 " + gap.getBatchNo()
+                problems.add("成品批次 " + reworked.get(gap.getChildId()) + " 使用的包材批次 " + gap.getBatchNo()
                         + " 有现行设计稿，放行时无设计稿核对记录");
             }
         }

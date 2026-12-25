@@ -38,6 +38,7 @@
       <el-tab-pane :label="`进行中（${active.length}）`" name="active" />
       <el-tab-pane :label="`已结束（${finished.length}）`" name="done" />
       <el-tab-pane :label="`委外对账（${statements.length}）`" name="statements" />
+      <el-tab-pane v-if="returns.length || charges.length" :label="`退回和扣款${returnTodo ? `（${returnTodo} 项待办）` : ''}`" name="returns" />
       <el-tab-pane :label="`物料验收标准${specsToAck ? `（${specsToAck} 份待确认）` : `（${specs.length}）`}`" name="specs" />
       <el-tab-pane :label="`物料验收结果${resultsToAck.length ? `（${resultsToAck.length} 批待确认）` : `（${results.length}）`}`" name="results" />
       <el-tab-pane :label="`来料和料账${materialTodo ? `（${materialTodo} 项待办）` : ''}`" name="materials" />
@@ -102,6 +103,7 @@
         </section>
       </div>
     </template>
+    <PortalReturns v-else-if="tab === 'returns'" :returns="returns" :charges="charges" @changed="load" />
     <PortalMaterials v-else-if="tab === 'materials' && materials" :data="materials" @update="(d) => { materials = d }" />
     <template v-else-if="tab === 'statements'">
       <el-empty v-if="!statements.length && !loader.loading.value" description="还没有委外加工费对账单" />
@@ -118,8 +120,8 @@
           </header>
           <el-table :data="s.lines" size="small">
             <el-table-column prop="poNo" label="委托单号" width="150" />
-            <el-table-column prop="batchNo" label="产出批号" width="150" />
-            <el-table-column prop="itemName" label="成品" min-width="140" />
+            <el-table-column label="产出批号" width="150"><template #default="{ row }">{{ row.batchNo || '—' }}</template></el-table-column>
+            <el-table-column label="成品" min-width="140"><template #default="{ row }">{{ row.itemName }}<div v-if="row.returnNo" class="small">退货冲减 {{ row.returnNo }}</div><div v-if="row.chargeNo" class="small">{{ row.chargeLabel }} {{ row.chargeNo }}</div></template></el-table-column>
             <el-table-column label="数量" width="90" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.qty) }}</span></template></el-table-column>
             <el-table-column label="加工费" width="95" align="right"><template #default="{ row }"><span class="mono">¥{{ fmtQty(row.unitPrice) }}</span></template></el-table-column>
             <el-table-column label="税率" width="75" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.taxRate) }}%</span></template></el-table-column>
@@ -149,6 +151,7 @@
             <StatusTag :status="o.status" :label="o.status === 'PLANNED' ? '待品牌方发料' : o.statusLabel" />
             <el-tag v-if="!isClosed(o) && o.replyState !== 'CONFIRMED'" :type="o.replyState === 'DISPUTED' ? 'danger' : 'warning'" size="small" disable-transitions>{{ o.replyStateLabel }}</el-tag>
             <el-tag v-if="!isClosed(o) && o.promisePassed && !latestSubmitted(o)" type="danger" size="small" disable-transitions>承诺交期已过</el-tag>
+            <el-tag v-if="o.rework" type="warning" size="small" disable-transitions>返工</el-tag>
             <el-tag v-if="o.stage" type="info" size="small" disable-transitions>{{ o.stageLabel }}</el-tag>
             <StatusTag v-if="latestReport(o)" :status="latestReport(o).status" :label="`申报${latestReport(o).statusLabel}`" />
           </div>
@@ -179,17 +182,22 @@
           <div class="small">{{ latestReport(o).acceptDiff }}。原因：{{ latestReport(o).acceptNote }}</div>
         </el-alert>
 
+        <div v-if="o.rework">
+          <h4>返工内容</h4>
+          <ReworkInfo :rework="o.rework" />
+        </div>
+
         <div class="grid">
           <div>
             <h4>物料</h4>
             <div v-for="r in o.requirements" :key="r.itemId" class="mat">
-              <span>{{ r.itemName }} <span class="muted small mono">{{ fmtQty(r.requiredQty) }} {{ r.unit }}</span></span>
+              <span>{{ r.itemName }} <span v-if="Number(r.requiredQty) > 0" class="muted small mono">{{ fmtQty(r.requiredQty) }} {{ r.unit }}</span></span>
               <span v-if="r.supplyMode === 'BRAND'" class="small">
-                <el-tag size="small" disable-transitions>品牌供料</el-tag>
+                <el-tag size="small" :type="o.rework && r.itemName === o.fgName ? 'warning' : 'primary'" disable-transitions>{{ o.rework && r.itemName === o.fgName ? '待返工成品' : '品牌供料' }}</el-tag>
                 <template v-if="o.status !== 'PLANNED'"> <span v-for="p in r.picks" :key="p.batchId" class="mono muted"> {{ p.batchNo }}</span></template>
                 <span v-else class="muted"> 待发料</span>
               </span>
-              <el-tag v-else size="small" type="warning" disable-transitions>本厂代采，申报时登记批号</el-tag>
+              <el-tag v-else size="small" type="warning" disable-transitions>{{ o.rework ? '返工用到了，申报时登记批号' : '本厂代采，申报时登记批号' }}</el-tag>
             </div>
           </div>
           <div>
@@ -269,7 +277,7 @@
             <el-input-number id="rp-retain" placeholder="留在本厂，不随货发出" v-model="rp.oemRetainQty" :min="1" :precision="0" :controls="false" style="width:100%" />
           </el-form-item>
           <el-form-item :label="`${rp.more || rp.before ? '这一批的' : ''}实际产量（计划 ${fmtQty(rp.order?.plannedQty)}${rp.before ? `，已完工 ${fmtQty(rp.before)}` : ''}）`"><el-input-number v-model="rp.actualQty" :min="1" :precision="0" :controls="false" style="width:100%" /></el-form-item>
-          <el-form-item label="生产日期"><el-date-picker v-model="rp.mfgDate" type="date" value-format="YYYY-MM-DD" :disabled-date="(d) => d > startOfBusinessDay()" style="width:100%" /></el-form-item>
+          <el-form-item :label="rp.order?.rework ? '返工日期' : '生产日期'"><el-date-picker v-model="rp.mfgDate" type="date" value-format="YYYY-MM-DD" :disabled-date="(d) => d > startOfBusinessDay()" style="width:100%" /></el-form-item>
           <el-form-item label="本厂成品批号"><el-input v-model="rp.extBatchNo" maxlength="60" /></el-form-item>
           <el-form-item label="出厂检验报告编号"><el-input v-model="rp.releaseReportNo" maxlength="60" /></el-form-item>
           <el-form-item label="质量放行人"><el-input v-model="rp.releasedBy" maxlength="64" placeholder="本厂质量负责人姓名" /></el-form-item>
@@ -278,13 +286,13 @@
           <el-form-item label="审核人姓名" required><el-input v-model="rp.qsoReviewer" maxlength="64" placeholder="审核当天在任的质量安全负责人姓名" /></el-form-item>
           <el-form-item label="负责人审核日期" required><el-date-picker v-model="rp.qsoReviewedDate" value-format="YYYY-MM-DD" /></el-form-item>
         </div>
-        <el-form-item v-if="rpEarly" :label="`生产日期早于品牌方发料日期（${rp.order.issuedOn}）的说明`">
+        <el-form-item v-if="rpEarly" :label="`${rp.order.rework ? '返工' : '生产'}日期早于品牌方发料日期（${rp.order.issuedOn}）的说明`">
           <el-input id="rp-mfg-note" v-model="rp.mfgDateNote" maxlength="300" placeholder="日期填错的请改；没错的说明原因，如：发料单是后来补登的" />
         </el-form-item>
         <el-form-item v-if="rpOutOfRange" :label="`物料平衡说明（${rp.before ? '各批合计的' : ''}实际产量超出计划的 95%–102%）`">
           <el-input v-model="rp.balanceNote" type="textarea" :rows="2" maxlength="300" placeholder="说明偏差原因，例如灌装损耗、取样量" />
         </el-form-item>
-        <el-form-item v-if="rp.materials.length" label="本厂代采原料：登记实际使用的原料批号和用量">
+        <el-form-item v-if="rp.materials.length" :label="rp.order?.rework ? '返工时本厂另外用的物料（没用的不填）' : '本厂代采原料：登记实际使用的原料批号和用量'">
           <ExtLotRows :rows="rp.materials" id-prefix="rp" />
         </el-form-item>
         <el-form-item v-if="rp.more && rp.used.length" label="这一批用掉的品牌供料">
@@ -312,6 +320,8 @@ import http from '../api'
 import LoadError from '../components/LoadError.vue'
 import ExtLotRows from '../components/ExtLotRows.vue'
 import MaterialResultLines from '../components/MaterialResultLines.vue'
+import PortalReturns from '../components/PortalReturns.vue'
+import ReworkInfo from '../components/ReworkInfo.vue'
 import PortalMaterials from '../components/PortalMaterials.vue'
 import LeftoverRows from '../components/LeftoverRows.vue'
 import { extMaterials, extProblem, extRows, rescaleExt } from '../utils/extLots'
@@ -331,6 +341,9 @@ const statements = ref([])
 const specs = ref([])
 const results = ref([])
 const materials = ref(null)
+const returns = ref([])
+const charges = ref([])
+const returnTodo = computed(() => returns.value.filter((r) => r.shippedAt && !r.supplierConfirmedAt).length + charges.value.filter((c) => c.status === 'PENDING').length)
 // 待签收的委托单，加上该对账的寄存仓
 const materialTodo = computed(() => !materials.value ? 0
   : new Set(materials.value.waiting.map((w) => w.moId)).size + materials.value.sites.filter((s) => s.countDue).length)
@@ -338,12 +351,14 @@ const ACK_TAG = { ACKED: 'success', UNACKED: 'warning', OUTDATED: 'warning', NO_
 const tab = ref('active')
 const keyword = ref('')
 const loader = useLoader(async () => {
-  const [o, s, m, r, mt] = await Promise.all([http.get('/portal/oem/orders'), http.get('/portal/oem/statements'), http.get('/portal/oem/material-specs'), http.get('/portal/oem/material-results'), http.get('/portal/oem/materials')])
+  const [o, s, m, r, mt, rt, ch] = await Promise.all([http.get('/portal/oem/orders'), http.get('/portal/oem/statements'), http.get('/portal/oem/material-specs'), http.get('/portal/oem/material-results'), http.get('/portal/oem/materials'), http.get('/portal/oem/returns'), http.get('/portal/oem/charges')])
   orders.value = o
   statements.value = s
   specs.value = m
   results.value = r
   materials.value = mt
+  returns.value = rt
+  charges.value = ch
 })
 const load = () => loader.run()
 

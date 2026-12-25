@@ -38,7 +38,8 @@ public final class SuppliedBatches {
         }
         // 先按“委托单 + 批次”合计净发料：退完的那张单不算用过这批
         Map<String, List<MfgIssue>> byOrderBatch = issues.findByMoIdIn(oem.keySet()).stream()
-                .filter(i -> !MfgIssueRepository.consumed(i))
+                // 发去返工的成品不是物料，没有物料验收结果
+                .filter(i -> !MfgIssueRepository.consumed(i) && !i.getItemId().equals(oem.get(i.getMoId()).getFgItemId()))
                 .sorted(Comparator.comparing(MfgIssue::getMoId).thenComparing(MfgIssue::getId))
                 .collect(Collectors.groupingBy(i -> i.getMoId() + ":" + i.getBatchId(), LinkedHashMap::new, Collectors.toList()));
         Map<String, Sent> out = new LinkedHashMap<>();

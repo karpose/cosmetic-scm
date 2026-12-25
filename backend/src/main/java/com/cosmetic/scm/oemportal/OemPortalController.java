@@ -29,6 +29,8 @@ public class OemPortalController {
 
     private final OemPortalService portal;
     private final SettlementService settlement;
+    private final com.cosmetic.scm.settlement.OemChargeService charges;
+    private final com.cosmetic.scm.supplierreturn.SupplierReturnService returns;
 
     @GetMapping("/qso")
     public OemPortalService.CurrentQso qso() {
@@ -59,6 +61,33 @@ public class OemPortalController {
     @PostMapping("/orders/{id}/recall-stops/{recallId}/ack")
     public OemOrderView ackRecallStop(@PathVariable Long id, @PathVariable Long recallId, @Valid @RequestBody(required = false) OemPortalService.StopAckReq req) {
         return portal.ackRecallStop(id, recallId, req);
+    }
+
+    /** 品牌方退回来的不合格成品。 */
+    @GetMapping("/returns")
+    public List<com.cosmetic.scm.supplierreturn.SupplierReturnService.ReturnView> returns() {
+        return returns.mine();
+    }
+
+    @PostMapping("/returns/{id}/confirm")
+    public com.cosmetic.scm.supplierreturn.SupplierReturnService.ReturnView confirmReturn(@PathVariable Long id,
+            @Valid @RequestBody(required = false) com.cosmetic.scm.supplierreturn.SupplierReturnService.ConfirmReturnReq req) {
+        return returns.confirmReceipt(id, req);
+    }
+
+    @GetMapping("/charges")
+    public List<com.cosmetic.scm.settlement.OemChargeService.ChargeView> charges() {
+        return charges.mine();
+    }
+
+    @PostMapping("/charges/{id}/confirm")
+    public com.cosmetic.scm.settlement.OemChargeService.ChargeView confirmCharge(@PathVariable Long id) {
+        return charges.confirm(id);
+    }
+
+    @PostMapping("/charges/{id}/dispute")
+    public com.cosmetic.scm.settlement.OemChargeService.ChargeView disputeCharge(@PathVariable Long id, @Valid @RequestBody com.cosmetic.scm.settlement.OemChargeService.DisputeReq req) {
+        return charges.dispute(id, req);
     }
 
     @GetMapping("/statements")

@@ -179,7 +179,8 @@ public class QualityService {
                                     java.math.BigDecimal qtyIn, java.math.BigDecimal onHand,
                                     String reason, java.math.BigDecimal returnedQty,
                                     List<String> supplierReturnNos, int openDeviationCount, List<String> deviationNos,
-                                    String closureState, String closureStateLabel, String recommendedAction) {
+                                    String closureState, String closureStateLabel, String recommendedAction,
+                                    List<String> reworkNos, boolean outsourced) {
     }
 
     @Transactional(readOnly = true)
@@ -221,6 +222,11 @@ public class QualityService {
                         rejectNotes.put(d.getBatchId(), d.getNote());
                     }
                 });
+        Map<Long, List<com.cosmetic.scm.production.MfgOrder>> reworks = mfgOrders.findByReworkOfBatchIdInAndStatusInOrderById(batchIds,
+                List.of(com.cosmetic.scm.domain.MoStatus.PLANNED, com.cosmetic.scm.domain.MoStatus.ISSUED, com.cosmetic.scm.domain.MoStatus.COMPLETED)).stream()
+                .collect(Collectors.groupingBy(com.cosmetic.scm.production.MfgOrder::getReworkOfBatchId));
+        java.util.Set<String> outsourcedNos = mfgOrders.findByMoNoIn(views.stream().filter(v -> v.sourceType() == SourceType.MO).map(BatchView::sourceNo).distinct().toList()).stream()
+                .filter(m -> m.getMoType() == com.cosmetic.scm.domain.MoType.OEM).map(com.cosmetic.scm.production.MfgOrder::getMoNo).collect(Collectors.toSet());
         List<NcrDispositionRow> rows = new ArrayList<>();
         for (BatchView v : views) {
             List<Deviation> devs = devByBatch.getOrDefault(v.id(), List.of());
@@ -235,6 +241,10 @@ public class QualityService {
                 reason = rejectNotes.get(v.id());
             }
             boolean hasStock = v.onHand() != null && v.onHand().signum() > 0;
+            List<String> reworkNos = reworks.getOrDefault(v.id(), List.of()).stream().map(com.cosmetic.scm.production.MfgOrder::getMoNo).toList();
+            boolean outsourced = v.sourceType() == SourceType.MO && outsourcedNos.contains(v.sourceNo());
+            // 委托生产的不合格成品可以退回受托厂或下返工单
+            String finish = v.sourceType() == SourceType.PO ? "退供或报废清零" : outsourced ? "退回受托厂、返工或报废清零" : "报废清零";
             String state;
             String stateLabel;
             String action;
@@ -246,18 +256,18 @@ public class QualityService {
                 state = "IN_PROGRESS";
                 stateLabel = "待关偏差";
                 action = "跟进关闭关联质量偏差";
-            } else if (openDevs > 0 || !retNos.isEmpty()) {
+            } else if (openDevs > 0 || !retNos.isEmpty() || !reworkNos.isEmpty()) {
                 state = "IN_PROGRESS";
                 stateLabel = "处置中";
-                action = v.status() == BatchStatus.FROZEN ? "调查后解冻或判不合格" : (v.sourceType() == SourceType.PO ? "跟进退供或报废清零" : "跟进偏差并报废清零");
+                action = v.status() == BatchStatus.FROZEN ? "调查后解冻或判不合格" : (v.sourceType() == SourceType.PO ? "跟进退供或报废清零" : "跟进偏差，并" + finish);
             } else {
                 state = "PENDING";
                 stateLabel = "待处置";
-                action = v.status() == BatchStatus.FROZEN ? "核查冻结原因并登记偏差" : (v.sourceType() == SourceType.PO ? "发起退供或报废清零" : "登记偏差并评估报废");
+                action = v.status() == BatchStatus.FROZEN ? "核查冻结原因并登记偏差" : (v.sourceType() == SourceType.PO ? "发起退供或报废清零" : "登记偏差，评估后" + finish);
             }
             rows.add(new NcrDispositionRow(v.id(), v.batchNo(), v.itemCode(), v.itemName(), v.itemType(),
                     v.unit(), v.status(), v.statusLabel(), v.sourceType(), v.sourceNo(), v.partnerName(),
-                    v.qtyIn(), v.onHand(), reason, retQty, retNos, openDevs, devNos, state, stateLabel, action));
+                    v.qtyIn(), v.onHand(), reason, retQty, retNos, openDevs, devNos, state, stateLabel, action, reworkNos, outsourced));
         }
         return rows;
     }
@@ -468,6 +478,7 @@ public class QualityService {
                 throw new BizException(item.getName() + " 还没有登记备案或注册编号，不能上市放行");
             }
             requireNoOpenDeviation(b);
+            requireReworkCauseClosed(b);
             requireMaterialsUsable(b);
             // 只看现行的那条：注册证续期后，旧证的到期日不再有效
             var filed = filings.findByFgItemIdInAndStatusIn(List.of(item.productItemId()), List.of(FilingStatus.FILED, FilingStatus.CANCELLED));
@@ -675,8 +686,11 @@ public class QualityService {
     /** 微小偏差不挡放行；重大及以上的必须先关闭。 */
     /** 原料被冻结后，已发料的单子照样能完工。成品放行这一关要拦住，否则问题原料做的成品还是会上市。 */
     private void requireMaterialsUsable(Batch fg) {
-        List<Long> parents = genealogy.findByChildBatchId(fg.getId()).stream()
-                .map(com.cosmetic.scm.inventory.BatchGenealogy::getParentBatchId).filter(java.util.Objects::nonNull).distinct().toList();
+        var upstream = com.cosmetic.scm.inventory.Lineage.upstream(genealogy, fg.getId());
+        // 返工前的那批本来就是不合格的，看它用的物料有没有问题
+        List<Long> reworked = com.cosmetic.scm.inventory.Lineage.reworkedFrom(fg.getItemId(), upstream);
+        List<Long> parents = upstream.stream()
+                .map(com.cosmetic.scm.inventory.BatchGenealogy::getParentBatchId).filter(java.util.Objects::nonNull).filter(id -> !reworked.contains(id)).distinct().toList();
         List<String> bad = batches.findAllById(parents).stream()
                 .filter(p -> p.getStatus() == BatchStatus.FROZEN || p.getStatus() == BatchStatus.REJECTED)
                 .map(p -> p.getBatchNo() + "（" + p.getStatus().getLabel() + "）").toList();
@@ -698,6 +712,12 @@ public class QualityService {
         if (!open.isEmpty()) {
             throw new BizException("批次 " + b.getBatchNo() + " 有未关闭的偏差：" + String.join("、", open) + "，关闭后才能放行");
         }
+    }
+
+    /** 返工的批次：原来那批不合格的重大偏差还没关，原因没有结论，返工后的也不能放行。 */
+    private void requireReworkCauseClosed(Batch b) {
+        List<Long> from = com.cosmetic.scm.inventory.Lineage.reworkedFrom(b.getItemId(), com.cosmetic.scm.inventory.Lineage.upstream(genealogy, b.getId()));
+        batches.findAllById(from).forEach(this::requireNoOpenDeviation);
     }
 
     private QualityDecision newDecision(Batch b, QcStage stage, Decision decision, String reportNo, String note,

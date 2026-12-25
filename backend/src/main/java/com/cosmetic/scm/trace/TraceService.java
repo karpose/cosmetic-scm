@@ -161,7 +161,8 @@ public class TraceService {
         // 向上：成品的物料批次
         List<UpstreamView> upstream = new ArrayList<>();
         if (isFg) {
-            List<BatchGenealogy> gen = genealogy.findByChildBatchId(b.getId());
+            // 返工的成品，原来那批用的物料也列出来
+            List<BatchGenealogy> gen = com.cosmetic.scm.inventory.Lineage.upstream(genealogy, b.getId());
             Map<Long, Batch> parents = batches.findAllById(gen.stream().map(BatchGenealogy::getParentBatchId)
                             .filter(java.util.Objects::nonNull).distinct().toList())
                     .stream().collect(Collectors.toMap(Batch::getId, Function.identity()));
@@ -181,26 +182,28 @@ public class TraceService {
         Set<Long> finishedIds = new LinkedHashSet<>();
         if (isFg) {
             finishedIds.add(b.getId());
-        } else {
-            List<MfgIssue> used = issues.findByBatchId(b.getId());
-            Map<Long, BigDecimal> usedByMo = used.stream().filter(i -> !MfgIssueRepository.consumed(i)).collect(
-                    Collectors.groupingBy(MfgIssue::getMoId, Collectors.reducing(BigDecimal.ZERO, MfgIssue::getQty, BigDecimal::add)));
-            List<MfgOrder> mos = mfgOrders.findAllById(usedByMo.keySet());
-            // 分批完工的单子有几个成品批次，谱系里用到这批料的才算
-            Map<Long, List<com.cosmetic.scm.production.MoOutput>> outputs = moOutputs.byOrder(usedByMo.keySet());
-            Set<Long> children = genealogy.findByParentBatchId(b.getId()).stream().map(BatchGenealogy::getChildBatchId).collect(Collectors.toSet());
-            Map<Long, Batch> outs = batches.findAllById(children).stream().collect(Collectors.toMap(Batch::getId, Function.identity()));
-            for (MfgOrder m : mos) {
-                BigDecimal netUsed = usedByMo.get(m.getId());
-                if (netUsed == null || netUsed.signum() <= 0) {
-                    continue;
-                }
-                List<Batch> made = outputs.getOrDefault(m.getId(), List.of()).stream().map(o -> outs.get(o.getBatchId())).filter(java.util.Objects::nonNull).toList();
-                made.forEach(o -> finishedIds.add(o.getId()));
-                downstream.add(new DownstreamMoView(m.getMoNo(), m.getMoType().getLabel(), FormulaAccess.hidden() ? null : netUsed,
-                        made.isEmpty() ? null : made.stream().map(Batch::getBatchNo).collect(Collectors.joining("、")), im.get(m.getFgItemId()).getName(), m.getStatus().getLabel()));
-            }
         }
+        // 成品也可能发去返工，和物料一样查用到它的生产单
+        List<MfgIssue> used = issues.findByBatchId(b.getId());
+        Map<Long, BigDecimal> usedByMo = used.stream().filter(i -> !MfgIssueRepository.consumed(i)).collect(
+                Collectors.groupingBy(MfgIssue::getMoId, Collectors.reducing(BigDecimal.ZERO, MfgIssue::getQty, BigDecimal::add)));
+        List<MfgOrder> mos = mfgOrders.findAllById(usedByMo.keySet());
+        // 分批完工的单子有几个成品批次，谱系里用到这批料的才算
+        Map<Long, List<com.cosmetic.scm.production.MoOutput>> outputs = moOutputs.byOrder(usedByMo.keySet());
+        Set<Long> children = genealogy.findByParentBatchId(b.getId()).stream().map(BatchGenealogy::getChildBatchId).collect(Collectors.toSet());
+        Map<Long, Batch> outs = batches.findAllById(children).stream().collect(Collectors.toMap(Batch::getId, Function.identity()));
+        for (MfgOrder m : mos) {
+            BigDecimal netUsed = usedByMo.get(m.getId());
+            if (netUsed == null || netUsed.signum() <= 0) {
+                continue;
+            }
+            List<Batch> made = outputs.getOrDefault(m.getId(), List.of()).stream().map(o -> outs.get(o.getBatchId())).filter(java.util.Objects::nonNull).toList();
+            made.forEach(o -> finishedIds.add(o.getId()));
+            downstream.add(new DownstreamMoView(m.getMoNo(), m.getMoType().getLabel(), FormulaAccess.hidden() ? null : netUsed,
+                    made.isEmpty() ? null : made.stream().map(Batch::getBatchNo).collect(Collectors.joining("、")), im.get(m.getFgItemId()).getName(), m.getStatus().getLabel()));
+        }
+        // 做出来的成品又返工过的，返工后的批次也算
+        finishedIds.addAll(com.cosmetic.scm.inventory.Lineage.downstream(genealogy, isFg ? List.of(b.getId()) : finishedIds));
         List<Batch> finished = batches.findAllById(finishedIds);
         List<BatchView> finishedViews = inventory.toViews(finished);
 

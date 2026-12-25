@@ -16,7 +16,7 @@ import com.cosmetic.scm.security.Capability;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** 委托生产的导出报表：受托厂物料的签收、对账、余料处理（数量能推出用量，按配方权限导）和生产单变更。 */
+/** 委托生产的导出报表：受托厂物料的签收、对账、余料处理（数量能推出用量，按配方权限导），生产单变更和返工。 */
 @Configuration(proxyBeanMethods = false)
 @RequiredArgsConstructor
 public class OemMaterialReports {
@@ -25,6 +25,7 @@ public class OemMaterialReports {
     private final OemCountService counts;
     private final OemDisposalService disposals;
     private final OrderChangeService changes;
+    private final ReworkService reworks;
     private final FactoryPerformance performance;
     private final TimeProvider time;
 
@@ -69,6 +70,20 @@ public class OemMaterialReports {
                 from, to, (p, rows) -> changes.between(p.from(), p.to()).forEach(c -> rows.add(Arrays.asList(c.requestedAt(), c.moNo(), c.factoryName(), c.fgName(),
                         c.oldQty(), c.newQty(), c.oldDate(), c.newDate(), c.reason(), c.requestedBy(), c.statusLabel(), c.revisionNo(), c.decidedBy(), c.decidedAt(),
                         c.decisionNote())))));
+    }
+
+    @Bean
+    ReportDefinition reworkOrdersExport() {
+        return ReportDefinition.of("rework-orders", (from, to) -> table("返工记录",
+                List.of("下单时间", "返工单", "受托生产企业", "成品", "原批次", "原受托厂批号", "返工数量", "原因分析", "返工评估", "返工方案", "返工控制文件", "下单人", "状态", "批准人", "批准时间", "批准说明",
+                        "返工后批次", "返工日期", "入库数量", "返工后结论"),
+                from, to, (p, rows) -> reworks.between(p.from(), p.to()).forEach(m -> {
+                    var r = m.rework();
+                    var outs = m.outputs().isEmpty() ? java.util.Collections.<ProductionService.OutputView>singletonList(null) : m.outputs();
+                    outs.forEach(o -> rows.add(Arrays.asList(m.createdAt(), m.moNo(), m.factoryName(), m.fgName(), r.batchNo(), r.extBatchNo(), m.plannedQty(), r.reason(), r.assessment(),
+                            r.plan(), r.docNo(), m.createdBy(), m.approvalStatus() == com.cosmetic.scm.domain.PoApproval.PENDING ? "待批准" : m.statusLabel(), m.approvedBy(), m.approvedAt(),
+                            m.approvalNote(), o == null ? null : o.batchNo(), o == null ? null : o.reworkDate(), o == null ? null : o.receivedQty(), o == null ? null : o.batchStatusLabel())));
+                })));
     }
 
     @Bean

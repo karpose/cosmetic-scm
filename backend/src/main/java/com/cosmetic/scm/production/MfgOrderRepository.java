@@ -89,6 +89,14 @@ public interface MfgOrderRepository extends JpaRepository<MfgOrder, Long> {
     /** 召回停产：这些成品还没完成的生产单。 */
     List<MfgOrder> findByFgItemIdInAndStatusInOrderByIdAsc(Collection<Long> fgItemIds, Collection<MoStatus> statuses);
 
+    List<MfgOrder> findByReworkOfBatchIdInAndStatusInOrderById(Collection<Long> batchIds, Collection<MoStatus> statuses);
+
+    /** 这批不合格成品已经下了返工单、还没发料的数量。 */
+    @Query("select coalesce(sum(m.plannedQty), 0) from MfgOrder m where m.reworkOfBatchId = :batchId and m.status = com.cosmetic.scm.domain.MoStatus.PLANNED")
+    java.math.BigDecimal plannedRework(@Param("batchId") Long batchId);
+
+    List<MfgOrder> findByReworkOfBatchIdIsNotNullAndCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderById(java.time.LocalDateTime from, java.time.LocalDateTime to);
+
     List<MfgOrder> findByStatusInOrderByIdDesc(Collection<MoStatus> statuses);
 
     List<MfgOrder> findByApprovalStatusAndStatusOrderById(com.cosmetic.scm.domain.PoApproval approvalStatus, MoStatus status);

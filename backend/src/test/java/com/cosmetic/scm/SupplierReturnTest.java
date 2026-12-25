@@ -193,10 +193,10 @@ class SupplierReturnTest {
     }
 
     @Test
-    void cannotReturnBatchesThatDidNotComeFromAPurchase() throws Exception {
-        Batch fg = batches.findAll().stream().filter(x -> x.getSourceType() != com.cosmetic.scm.domain.SourceType.PO).findFirst().orElseThrow();
+    void onlyRejectedProductGoesBackToTheFactory() throws Exception {
+        Batch fg = batches.findAll().stream().filter(x -> x.getSourceType() == com.cosmetic.scm.domain.SourceType.MO && x.getStatus() == com.cosmetic.scm.domain.BatchStatus.RELEASED).findFirst().orElseThrow();
         call(login("purchase1"), "/api/supplier-returns", Map.of("batchId", fg.getId(), "warehouseId", wh(), "qty", 1, "reason", "x")).andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message", containsString("不是采购来的")));
+                .andExpect(jsonPath("$.message", containsString("判定不合格以后才能退回受托厂")));
     }
 
     @Test

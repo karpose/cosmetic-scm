@@ -20,6 +20,7 @@ public final class TodoRouting {
             Map.entry("SUPPLIER_RETURN", QUALITY),
             Map.entry("SUPPLIER_RETURN_SHIP", Set.of(Role.WAREHOUSE, Role.PURCHASE)),
             Map.entry("SUPPLIER_RETURN_OFFLINE", Set.of(Role.PURCHASE)),
+            Map.entry("SUPPLIER_RETURN_PROOF", QUALITY),
             Map.entry("OEM_QSO_MISSING", Set.of(Role.QA, Role.QSO)),
             Map.entry("OEM_QSO_REVIEW", Set.of(Role.QA, Role.QSO)),
             Map.entry("STATEMENT_DISPUTE", Set.of(Role.PURCHASE)),

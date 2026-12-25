@@ -128,6 +128,22 @@ public class MfgOrder {
 
     private LocalDate promisedDate;
 
+    /** 返工单：被返工的不合格成品批次。正常生产的为空。 */
+    private Long reworkOfBatchId;
+
+    /** 返工单的不合格原因分析、能不能返工的评估、返工方案、返工控制文件编号（GMP 第四十四条）。 */
+    private String reworkReason;
+
+    private String reworkAssessment;
+
+    private String reworkPlan;
+
+    private String reworkDocNo;
+
+    public boolean rework() {
+        return reworkOfBatchId != null;
+    }
+
     /** 受托厂能看到的：不用审批的和已经批准的。 */
     public boolean visibleToFactory() {
         return approvalStatus == PoApproval.NONE || approvalStatus == PoApproval.APPROVED;

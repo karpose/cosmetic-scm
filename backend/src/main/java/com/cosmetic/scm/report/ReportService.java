@@ -314,11 +314,11 @@ public class ReportService {
                 r.reason(), r.statusLabel(), r.createdBy(), r.signedBy(), r.signedAt(), r.carrier(), r.trackingNo(), r.shippedBy(), r.shippedAt(),
                 r.supplierConfirmedBy(), r.supplierConfirmedAt(), r.supplierNote(),
                 r.receiptSource() == null ? null : switch (r.receiptSource()) {
-                    case PORTAL -> "供应商门户";
+                    case PORTAL -> r.toFactory() ? "受托厂门户" : "供应商门户";
                     case OFFLINE -> "采购代录";
-                }, r.receivedOn(), r.receiptReference())));
+                }, r.receivedOn(), r.receiptReference(), r.handlingLabel())));
         return new Table("退供记录", List.of("退供单", "供应商", "批号", "供应商批号", "物料", "数量", "单位", "仓库", "原因", "状态", "发起人", "签批人", "签批时间",
-                "承运商", "运单号", "物流登记人", "物流登记时间", "签收登记人", "签收登记时间", "签收备注", "签收来源", "实际签收日期", "回单或凭证编号"), rows);
+                "承运商", "运单号", "物流登记人", "物流登记时间", "签收登记人", "签收登记时间", "签收备注", "签收来源", "实际签收日期", "回单或凭证编号", "退回后的处理（不合格成品）"), rows);
     }
 
     private Table supplierReturnClosureReport() {

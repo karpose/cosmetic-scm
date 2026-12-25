@@ -37,6 +37,8 @@ public interface SupplierReturnRepository extends JpaRepository<SupplierReturn, 
             """)
     List<SupplierReturn> findAwaitingReceipt(@Param("supplierId") Long supplierId, @Param("done") SupplierReturnStatus done);
 
+    List<SupplierReturn> findByHandlingAndStatusAndSupplierConfirmedAtIsNotNullOrderById(com.cosmetic.scm.domain.ReturnHandling handling, SupplierReturnStatus status);
+
     List<SupplierReturn> findByBatchIdOrderById(Long batchId);
 
     List<SupplierReturn> findByBatchIdInOrderByIdDesc(Collection<Long> batchIds);

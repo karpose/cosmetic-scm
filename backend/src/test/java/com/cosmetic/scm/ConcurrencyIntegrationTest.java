@@ -1235,4 +1235,48 @@ class ConcurrencyIntegrationTest {
                         List.of(), null, null, null, null, List.of(), false, List.of())))).isEqualTo(1);
         assertThat(orders.findById(second).orElseThrow().getStatus()).isEqualTo(MoStatus.COMPLETED);
     }
+
+    @Autowired com.cosmetic.scm.production.ReworkService reworks;
+    @Autowired com.cosmetic.scm.supplierreturn.SupplierReturnService supplierReturns;
+    @Autowired com.cosmetic.scm.settlement.SettlementService settlements;
+    @Autowired com.cosmetic.scm.settlement.OemChargeService oemCharges;
+
+    /** 同一批不合格成品：同时下返工单和退回，合计不超过库存；同时扣加工费，合计不超过结算过的；同时生成对账单，确认过的扣款只扣一次。 */
+    @Test
+    void rejectedProductIsNeverReworkedReturnedOrChargedTwice() throws Exception {
+        Consignment c = consignment("NCR");
+        Long mo = issuedOrder(c);
+        Long wh = mainWarehouse();
+        LocalDate today = BusinessTime.today();
+        as("prod1", () -> production.complete(mo, new ProductionService.CompleteReq(BigDecimal.TEN, today, "N-1", wh, true, null, List.of(), null, null, null, null, List.of())));
+        Long batch = moOutputs.findByMoIdOrderBySeqNo(mo).get(0).getBatchId();
+        jdbc.update("update mfg_order set processing_unit_fee = 10, processing_tax_rate = 0 where id = ?", mo);
+        jdbc.update("update batch set status = 'RELEASED' where id = ?", batch);
+        var req = new com.cosmetic.scm.settlement.SettlementService.CreateReq(c.factory(), today, null, null, 30, true);
+        assertThat(race("purchase1", i -> settlements.create(req))).isEqualTo(1);
+        jdbc.update("update batch set status = 'REJECTED' where id = ?", batch);
+
+        // 库存 10：每次返工或退回 4，只能成两次
+        assertThat(race("prod1", i -> i % 2 == 0
+                ? reworks.create(new com.cosmetic.scm.production.ReworkService.CreateReq(batch, new BigDecimal("4"), null, "漏液", "可返工", "换泵头", "RW-" + i))
+                : supplierReturns.create(new com.cosmetic.scm.supplierreturn.SupplierReturnService.CreateReq(batch, wh, new BigDecimal("4"), "漏液", com.cosmetic.scm.domain.ReturnHandling.OTHER)))).isEqualTo(2);
+
+        // 结算过 100：每笔扣 40，只能成两笔
+        var fee = new com.cosmetic.scm.settlement.OemChargeService.CreateReq(c.factory(), mo, batch, com.cosmetic.scm.domain.ChargeKind.FEE, new BigDecimal("40"), null, "漏液");
+        assertThat(race("purchase1", i -> oemCharges.create(fee))).isEqualTo(2);
+        String password = com.cosmetic.scm.demo.DemoDataLoader.DEMO_PASSWORD;
+        var mine = oemCharges.listAll().stream().filter(x -> x.factoryId().equals(c.factory())).map(com.cosmetic.scm.settlement.OemChargeService.ChargeView::id).toList();
+        for (Long id : mine) {
+            assertThat(race("purchase1", i -> oemCharges.offlineConfirm(id, new com.cosmetic.scm.settlement.OemChargeService.OfflineReq(today, "函", password)))).isEqualTo(1);
+        }
+        // 同时生成对账单和作废其中一笔扣款：对账单只有一张，作废了的不在单子里
+        race("finance1", i -> i % 2 == 0 ? settlements.create(req)
+                : oemCharges.cancel(mine.get(0), new com.cosmetic.scm.settlement.OemChargeService.CancelReq("不扣了", password)));
+        var red = settlements.listAll().stream().filter(s -> s.supplierId().equals(c.factory()) && s.totalAmount().signum() < 0).toList();
+        assertThat(red).hasSize(1);
+        var after = oemCharges.listAll().stream().filter(x -> x.factoryId().equals(c.factory())).toList();
+        assertThat(after.stream().filter(x -> x.status() == com.cosmetic.scm.domain.ChargeStatus.CANCELLED)).allMatch(x -> x.statementNo() == null);
+        assertThat(red.get(0).totalAmount().negate()).isEqualByComparingTo(after.stream().filter(x -> x.statementNo() != null)
+                .map(com.cosmetic.scm.settlement.OemChargeService.ChargeView::amount).reduce(BigDecimal.ZERO, BigDecimal::add));
+    }
 }

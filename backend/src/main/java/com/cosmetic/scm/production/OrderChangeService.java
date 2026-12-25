@@ -180,6 +180,9 @@ public class OrderChangeService {
         if (cmp == 0) {
             return "";
         }
+        if (mo.rework()) {
+            throw new BizException(mo.getMoNo() + " 是返工单，质量部门按这个数量批准的，不能改数量；要改的取消后重新下返工单");
+        }
         if (mo.getMoType() == MoType.OWN && mo.getStatus() != MoStatus.PLANNED) {
             throw new BizException(mo.getMoNo() + " 已经发料，批生产记录按原来的数量固化了，不能再改计划数量；要加量请另下一张单");
         }

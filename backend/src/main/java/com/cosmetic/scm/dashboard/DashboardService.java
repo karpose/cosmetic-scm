@@ -242,7 +242,11 @@ public class DashboardService {
         }
         for (SupplierReturn r : supplierReturnService.awaitingOfflineReceipts()) {
             todos.add(new Todo("SUPPLIER_RETURN_OFFLINE", "退供待代录签收", "warn", lookup.partner(r.getSupplierId()).getName(),
-                    r.getReturnNo(), "请在收到供应商回单后登记签收", "/supplier-returns?no=" + r.getReturnNo()));
+                    r.getReturnNo(), "请在收到回单后登记签收", "/supplier-returns?no=" + r.getReturnNo()));
+        }
+        for (var r : supplierReturnService.proofMissing()) {
+            todos.add(new Todo("SUPPLIER_RETURN_PROOF", "退回销毁没有证明文件", "warn", r.supplierName(), r.returnNo(),
+                    r.batchNo() + " 由受托厂销毁，请上传照片或销毁证明", "/supplier-returns?no=" + r.returnNo()));
         }
         for (com.cosmetic.scm.sourcing.Rfq r : rfqRepo.findWaitingAward(com.cosmetic.scm.domain.RfqStatus.OPEN, com.cosmetic.scm.domain.RfqStatus.CLOSED, today)) {
             todos.add(new Todo("RFQ_AWARD", "询价待定标", "warn", r.getTitle(), r.getRfqNo(), "报价已截止，请比价定标", "/sourcing"));

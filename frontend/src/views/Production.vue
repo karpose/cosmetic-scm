@@ -11,6 +11,7 @@
         <template v-else-if="tab !== 'consignment'">
           <ExportButton report="production" />
           <ExportButton report="mo-changes" label="导出变更记录" />
+          <ExportButton report="rework-orders" label="导出返工单" />
         </template>
         <el-button v-if="canCreate" type="primary" @click="openCreate">新建生产 / 委托单</el-button>
       </div>
@@ -36,6 +37,7 @@
     </div>
 
     <OrderApprovals v-if="canCreate" ref="approvals" @decided="onDecided" />
+    <ReworkApprovals ref="reworks" @decided="onDecided" />
     <FeeChangePane v-if="canSetFee" ref="feePane" @changed="load" />
 
     <el-tabs v-model="tab" class="seg">
@@ -162,7 +164,7 @@
           <template #default="{ row }"><el-tag size="small" :type="row.moType === 'OEM' ? 'primary' : 'info'" disable-transitions>{{ row.moTypeLabel }}</el-tag></template>
         </el-table-column>
         <el-table-column prop="factoryName" label="生产方" min-width="120" />
-        <el-table-column prop="fgName" label="成品" min-width="150" />
+        <el-table-column label="成品" min-width="150"><template #default="{ row }">{{ row.fgName }}<div v-if="row.rework" class="small"><el-tag size="small" type="warning" disable-transitions>返工</el-tag> <span class="mono muted">{{ row.rework.batchNo }}</span></div></template></el-table-column>
         <el-table-column label="计划数量" width="90" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.plannedQty) }}</span><div v-if="partlyDone(row)" class="muted small">已完工 <span class="mono">{{ fmtQty(row.actualQty) }}</span></div></template></el-table-column>
         <el-table-column label="计划日期" width="120"><template #default="{ row }"><span class="mono">{{ row.plannedDate }}</span><div v-if="row.revisionNo > 1" class="muted small">第 {{ row.revisionNo }} 版</div><div v-if="promiseLate(row)" class="small late">承诺 {{ row.promisedDate }}</div></template></el-table-column>
         <el-table-column label="状态" width="100"><template #default="{ row }"><el-tag v-if="row.approvalStatus === 'PENDING'" size="small" type="warning" disable-transitions>待审批</el-tag><StatusTag v-else :status="row.status" :label="row.statusLabel" /><div v-if="row.changePending" class="muted small">变更待审批</div><div v-if="row.cancelReason" class="muted small" :title="`${row.cancelledBy} 于 ${fmtTime(row.cancelledAt)}`">{{ row.cancelReason }}</div><div v-if="row.scrapReason" class="muted small" :title="`${row.scrappedBy} 于 ${fmtTime(row.scrappedAt)}`">{{ row.scrapReason }}</div></template></el-table-column>
@@ -237,6 +239,7 @@
           <el-descriptions-item label="生产方">{{ detail.data.mo.factoryName }}（{{ detail.data.mo.moTypeLabel }}）</el-descriptions-item>
           <el-descriptions-item label="状态">{{ detail.data.mo.statusLabel }}</el-descriptions-item>
           <el-descriptions-item label="配方版本">V{{ detail.data.formulaVersionNo ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item v-if="detail.data.mo.rework && detail.data.mo.outputs.length === 1" label="返工日期">{{ detail.data.mo.outputs[0].reworkDate }}</el-descriptions-item>
           <el-descriptions-item v-if="detail.data.oemWarehouseName" label="委外寄存仓">{{ detail.data.oemWarehouseName }}</el-descriptions-item>
           <el-descriptions-item v-if="detail.data.mo.actualQty" label="入库数量">{{ fmtQty(detail.data.mo.receivedQty) }}</el-descriptions-item>
           <el-descriptions-item v-if="detail.data.mo.receivedNote && detail.data.mo.outputs.length === 1" label="差额去向">{{ detail.data.mo.receivedNote }}</el-descriptions-item>
@@ -248,6 +251,10 @@
           <el-descriptions-item v-if="detail.data.mo.mfgDateNote" label="生产日期早于发料">{{ detail.data.mo.mfgDateNote }}</el-descriptions-item>
           <el-descriptions-item v-if="detail.data.mo.scrapReason" label="报废原因">{{ detail.data.mo.scrapReason }}（{{ detail.data.mo.scrappedBy }} · {{ fmtTime(detail.data.mo.scrappedAt) }}）</el-descriptions-item>
         </el-descriptions>
+        <template v-if="detail.data.mo.rework">
+          <h4 class="sec">返工内容</h4>
+          <ReworkInfo :rework="detail.data.mo.rework" />
+        </template>
         <el-alert v-if="detail.data.factoryProblems.length && open(detail.data.mo)" type="warning" :closable="false" show-icon style="margin-top:12px" :title="`生产方要核对：${detail.data.factoryProblems.join('；')}`" />
         <div v-if="printable(detail.data.mo) || (detail.data.mo.status === 'ISSUED' && (canOperate || canJudge))" class="toolbar" style="margin-top:12px">
           <el-button v-if="printable(detail.data.mo)" size="small" @click="printOrder(detail.data.mo)">打印委托单</el-button>
@@ -265,7 +272,7 @@
         <template v-if="detail.data.mo.outputs.length > 1 || partlyDone(detail.data.mo)">
           <h4 class="sec">完工批次</h4>
           <el-table :data="detail.data.mo.outputs" size="small" scrollbar-tabindex="0">
-            <el-table-column label="批次" min-width="190"><template #default="{ row }">第 {{ row.seqNo }} 批 <BatchNo :no="row.batchNo" /><div class="muted small">生产 {{ row.mfgDate }}<template v-if="row.extBatchNo"> · 受托厂批号 <span class="mono">{{ row.extBatchNo }}</span></template></div></template></el-table-column>
+            <el-table-column label="批次" min-width="190"><template #default="{ row }">第 {{ row.seqNo }} 批 <BatchNo :no="row.batchNo" /><div class="muted small">{{ row.reworkDate ? `返工 ${row.reworkDate}` : `生产 ${row.mfgDate}` }}<template v-if="row.extBatchNo"> · 受托厂批号 <span class="mono">{{ row.extBatchNo }}</span></template></div></template></el-table-column>
             <el-table-column label="实际产量" width="90" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.actualQty) }}</span></template></el-table-column>
             <el-table-column label="入库数量" min-width="110" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.receivedQty) }}</span><div v-if="row.receivedNote" class="muted small">{{ row.receivedNote }}</div></template></el-table-column>
             <el-table-column label="状态" width="110"><template #default="{ row }"><StatusTag :status="row.batchStatus" :label="row.batchStatusLabel" /></template></el-table-column>
@@ -274,15 +281,16 @@
         <OrderVersions :key="`v${detail.data.mo.id}-${detail.loadedAt}`" :mo="detail.data.mo" :can-edit="canCreate" @changed="reloadDetail" />
         <ReadinessList v-if="detail.ready" :view="detail.ready" style="margin-top:12px" />
         <p v-if="!auth.canSeeFormula()" class="muted small">物料需求和领料数量不对销售和只读账号开放。</p>
-        <p v-else-if="detail.data.mo.status === 'PLANNED'" class="muted small">下表是按“先到期先出”从自有仓已放行库存中预分配的批次，点“确认发料”后才实际扣减。</p>
+        <p v-else-if="detail.data.mo.status === 'PLANNED'" class="muted small">{{ detail.data.mo.rework ? '发出的是要返工的这批不合格成品。要换包材的，发料后用“生产补料”另外领。' : '下表是按“先到期先出”从自有仓已放行库存中预分配的批次，点“确认发料”后才实际扣减。' }}</p>
         <el-table v-if="auth.canSeeFormula()" :data="detail.data.requirements" size="small" style="margin-top:12px">
           <el-table-column label="物料" min-width="140"><template #default="{ row }">{{ row.itemName }} <div class="muted small mono">{{ row.itemCode }}</div></template></el-table-column>
           <el-table-column label="供料方式" width="90">
-            <template #default="{ row }"><el-tag size="small" :type="row.supplyMode === 'BRAND' ? 'primary' : 'info'" disable-transitions>{{ row.supplyLabel }}</el-tag></template>
+            <template #default="{ row }"><el-tag v-if="isReworked(row)" size="small" type="warning" disable-transitions>待返工成品</el-tag><el-tag v-else size="small" :type="row.supplyMode === 'BRAND' ? 'primary' : 'info'" disable-transitions>{{ row.supplyLabel }}</el-tag></template>
           </el-table-column>
           <el-table-column label="理论 / 净发" width="135" align="right">
             <template #default="{ row }">
-              <div class="mono">{{ fmtQty(row.requiredQty) }} {{ row.unit }}</div>
+              <div v-if="Number(row.requiredQty) > 0" class="mono">{{ fmtQty(row.requiredQty) }} {{ row.unit }}</div>
+              <div v-else class="muted small">按需领用</div>
               <div v-if="row.supplyMode === 'BRAND' && detail.data.mo.status !== 'PLANNED'" class="muted small mono">净发 {{ fmtQty(row.issuedQty) }}<template v-if="Number(row.usedQty) > 0">，已用 {{ fmtQty(row.usedQty) }}</template></div>
             </template>
           </el-table-column>
@@ -298,7 +306,7 @@
               </template>
               <template v-else-if="row.extLots.length"><div v-for="x in row.extLots" :key="x.extBatchNo" class="mono small">受托厂批号 {{ x.extBatchNo }} · {{ fmtQty(x.qty) }}</div></template>
               <span v-else-if="detail.data.mo.status === 'SCRAPPED'" class="muted small">工厂代采</span>
-              <span v-else class="muted small">工厂代采，完工时登记批号</span>
+              <span v-else class="muted small">{{ detail.data.mo.rework ? '返工用到了，完工时登记批号' : '工厂代采，完工时登记批号' }}</span>
             </template>
           </el-table-column>
         </el-table>
@@ -345,7 +353,7 @@
               <b>完工申报{{ r.moreBatches ? '（还有后续批次）' : '' }}</b> <StatusTag :status="r.status" :label="r.statusLabel" />
               <span class="muted small">{{ r.submittedBy }} · {{ fmtTime(r.submittedAt) }}</span>
             </div>
-            <div class="small">产量 <b class="mono">{{ fmtQty(r.actualQty) }}</b> · 受托厂留样数量 {{ r.oemRetainQty ?? '未填写' }} · 生产日期 {{ fmtDate(r.mfgDate) }} · 受托厂批号 <span class="mono">{{ r.extBatchNo }}</span></div>
+            <div class="small">产量 <b class="mono">{{ fmtQty(r.actualQty) }}</b> · 受托厂留样数量 {{ r.oemRetainQty ?? '未填写' }} · {{ detail.data.mo.rework ? '返工日期' : '生产日期' }} {{ fmtDate(r.mfgDate) }} · 受托厂批号 <span class="mono">{{ r.extBatchNo }}</span></div>
             <div class="small">出厂检验报告 <span class="mono">{{ r.releaseReportNo }}</span> · 放行人 {{ r.releasedBy }}</div>
             <div v-if="r.qsoReviewed" class="small">负责人 {{ r.qsoReviewer }} 于 {{ r.qsoReviewedDate }} 审核批准生产和质量记录</div>
             <OemQsoReview :review="r.qsoReview" />
@@ -377,7 +385,7 @@
         <el-form-item label="品牌供料物料">
           <el-select v-model="sup.itemId" placeholder="选择需补料的物料" style="width:100%">
             <el-option v-for="r in sup.items" :key="r.itemId" :value="r.itemId"
-                       :label="`${r.itemCode} ${r.itemName}（理论 ${fmtQty(r.requiredQty)} / 净发 ${fmtQty(r.issuedQty)} ${r.unit}）`" />
+                       :label="r.requiredQty == null ? `${r.itemCode} ${r.itemName}（${r.unit}）` : `${r.itemCode} ${r.itemName}（理论 ${fmtQty(r.requiredQty)} / 净发 ${fmtQty(r.issuedQty)} ${r.unit}）`" />
           </el-select>
         </el-form-item>
         <el-form-item label="补料数量">
@@ -436,8 +444,8 @@
           <el-form-item label="入库数量">
             <el-input-number id="cp-received" v-model="receivedQty" :controls="false" placeholder="留空按实际产量入库" style="width:100%" />
           </el-form-item>
-          <el-form-item label="生产日期"><el-date-picker id="cp-mfg" v-model="done.mfgDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
-          <el-form-item :label="done.mo?.moType === 'OEM' ? '受托厂批号' : '车间批号'"><el-input id="cp-ext" v-model="done.extBatchNo" placeholder="选填" /></el-form-item>
+          <el-form-item :label="done.mo?.rework ? '返工日期' : '生产日期'"><el-date-picker id="cp-mfg" v-model="done.mfgDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
+          <el-form-item :label="done.mo?.moType === 'OEM' ? '受托厂批号' : '车间批号'"><el-input id="cp-ext" maxlength="60" v-model="done.extBatchNo" placeholder="选填" /></el-form-item>
           <el-form-item label="入库仓">
             <el-select id="cp-wh" v-model="done.warehouseId" style="width:100%">
               <el-option v-for="w in doneWarehouses" :key="w.id" :value="w.id" :label="w.name" />
@@ -447,13 +455,13 @@
         <el-form-item label="差额去向" :required="receivedQty != null && receivedQty !== done.actualQty">
           <el-input id="cp-received-note" v-model="done.receivedNote" maxlength="300" placeholder="入库数量与实际产量不同时必填，例如受托厂留样 6" />
         </el-form-item>
-        <el-form-item v-if="earlyMfg" :label="`生产日期早于发料日期（${done.mo.issuedOn}）的说明`">
+        <el-form-item v-if="earlyMfg" :label="`${done.mo.rework ? '返工' : '生产'}日期早于发料日期（${done.mo.issuedOn}）的说明`">
           <el-input id="cp-mfg-note" v-model="done.mfgDateNote" maxlength="300" placeholder="日期填错的请改；没错的说明原因，如：发料单是后来补登的" />
         </el-form-item>
         <el-form-item v-if="outOfRange || fewIssued.length" :label="`物料平衡说明（${balanceReason}）`">
           <el-input id="cp-balance" v-model="done.balanceNote" type="textarea" :rows="2" placeholder="说明偏差原因，例如灌装损耗、取样量" />
         </el-form-item>
-        <el-form-item v-if="done.ext.length" label="工厂代采物料：登记受托厂实际使用的原料批号">
+        <el-form-item v-if="done.ext.length" :label="done.mo?.rework ? '返工时受托厂另外用的代采物料（没用的不填）' : '工厂代采物料：登记受托厂实际使用的原料批号'">
           <ExtLotRows :rows="done.ext" id-prefix="cp" placeholder="受托厂原料批号" />
         </el-form-item>
         <el-form-item v-if="done.more && done.used.length" label="这一批用掉的品牌供料">
@@ -466,7 +474,7 @@
           <el-input id="cp-diff-note" v-model="done.diffNote" maxlength="300" placeholder="如：到货清点少 2 瓶，以实收为准" />
         </el-form-item>
         <el-checkbox v-if="done.mo?.moType === 'OEM'" id="cp-oemrel" v-model="done.oemReleased">受托厂已完成出厂放行（出厂检验合格，批生产记录已审核）</el-checkbox>
-        <el-alert type="info" :closable="false" style="margin-top:12px" title="成品批号由系统按生产方批号前缀自动生成，状态为“待上市放行”，有效期按成品保质期计算。" />
+        <el-alert type="info" :closable="false" style="margin-top:12px" :title="done.mo?.rework ? '返工后是新的成品批次，状态为“待上市放行”。生产日期和有效期沿用原批次，返工不延长有效期。' : '成品批号由系统按生产方批号前缀自动生成，状态为“待上市放行”，有效期按成品保质期计算。'" />
       </el-form>
       <template #footer>
         <el-button @click="done.visible = false">取消</el-button>
@@ -506,6 +514,8 @@ import ReadinessList from '../components/ReadinessList.vue'
 import ExportButton from '../components/ExportButton.vue'
 import ExtLotRows from '../components/ExtLotRows.vue'
 import OrderApprovals from '../components/OrderApprovals.vue'
+import ReworkApprovals from '../components/ReworkApprovals.vue'
+import ReworkInfo from '../components/ReworkInfo.vue'
 import OrderVersions from '../components/OrderVersions.vue'
 import FeeChangePane from '../components/FeeChangePane.vue'
 import OrderExceptions from '../components/OrderExceptions.vue'
@@ -581,6 +591,9 @@ const open = (mo) => mo.status === 'PLANNED' || mo.status === 'ISSUED'
 const partlyDone = (mo) => mo.status === 'ISSUED' && mo.outputs.length > 0
 const exceptions = ref()
 const approvals = ref()
+const reworks = ref()
+// 返工单里要返工的那批成品
+const isReworked = (r) => detail.data?.mo.rework && r.itemId === detail.data.mo.fgItemId
 const feePane = ref()
 
 const create = reactive({ visible: false, saving: false, factoryId: null, fgItemId: null, plannedQty: null, plannedDate: today() })
@@ -726,6 +739,7 @@ async function cancelOrder(row) {
   }
   await http.post(`/mfg-orders/${row.id}/cancel`, { reason })
   ElMessage.success(issued ? '已取消，物料已退回' : '已取消')
+  reworks.value?.load()
   approvals.value?.load()
   load()
 }
@@ -795,7 +809,8 @@ async function finishOrder(d) {
 }
 
 function openSupplement(d) {
-  const brandItems = (d.requirements || []).filter((r) => r.supplyMode === 'BRAND')
+  // 返工单从成品配方里选要换的包材；被返工的成品本身不能补
+  const brandItems = d.mo.rework ? d.reworkMaterials : (d.requirements || []).filter((r) => r.supplyMode === 'BRAND')
   if (!brandItems.length) return ElMessage.warning('该生产单没有品牌供料物料，无需补料')
   Object.assign(sup, {
     visible: true, saving: false, moId: d.mo.id, moNo: d.mo.moNo, items: brandItems,

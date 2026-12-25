@@ -293,6 +293,9 @@ public class PlanningService {
         // 已计划未发料的生产单还会占用品牌供料
         Map<Long, BigDecimal> openNeed = new HashMap<>();
         for (MfgOrder m : mfgOrders.findByStatusIn(List.of(MoStatus.PLANNED))) {
+            if (m.rework()) {
+                continue; // 返工用的是原来那批成品，不按配方备料
+            }
             for (BomLine b : master.bomLines(m.getFgItemId())) {
                 if (m.getMoType() == MoType.OWN || b.getSupplyMode() == SupplyMode.BRAND) {
                     openNeed.merge(b.getItemId(), b.getQtyPer().multiply(m.getPlannedQty()).setScale(4, RoundingMode.UP),
@@ -394,6 +397,7 @@ public class PlanningService {
     @Transactional(readOnly = true)
     public List<KittingOrderRow> kittingCheck() {
         List<MfgOrder> planned = new ArrayList<>(mfgOrders.findByStatusIn(List.of(MoStatus.PLANNED)));
+        planned.removeIf(MfgOrder::rework);
         if (planned.isEmpty()) {
             return List.of();
         }

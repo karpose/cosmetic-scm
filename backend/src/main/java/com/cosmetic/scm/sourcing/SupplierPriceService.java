@@ -29,7 +29,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 供应商协议价 / 价目表服务：维护有效协议价，供下采购单自动带价与偏离预警。 */
+/** 协议价：供应商 × 物料的采购价，下采购单自动带价、核对偏离；受托厂 × 成品的加工费，下委托单自动带入。 */
 @Service
 @RequiredArgsConstructor
 public class SupplierPriceService {
@@ -103,12 +103,16 @@ public class SupplierPriceService {
     @Transactional
     public PriceView create(PriceReq req) {
         Partner s = lookup.partner(req.supplierId());
-        if (s.getKind() != PartnerKind.SUPPLIER) {
-            throw new BizException(s.getName() + " 不是物料供应商");
+        boolean factory = s.getKind() == PartnerKind.OEM;
+        if (s.getKind() != PartnerKind.SUPPLIER && !factory) {
+            throw new BizException(s.getName() + " 不是物料供应商或受托生产企业");
         }
         Item item = lookup.item(req.itemId());
-        if (item.getItemType() == ItemType.FG) {
-            throw new BizException("协议价仅适用于原料、包材或半成品，" + item.getName() + " 是成品");
+        if (!factory && item.getItemType() == ItemType.FG) {
+            throw new BizException("供应商协议价仅适用于原料、包材或半成品，" + item.getName() + " 是成品");
+        }
+        if (factory && item.getItemType() != ItemType.FG) {
+            throw new BizException("受托厂的协议价是成品的单位加工费，" + item.getName() + " 不是成品");
         }
         if (req.validTo() != null && req.validTo().isBefore(req.validFrom())) {
             throw new BizException("失效日期不能早于生效日期");
@@ -131,7 +135,7 @@ public class SupplierPriceService {
         p.setUpdatedBy(user);
         p.setUpdatedAt(now);
         prices.save(p);
-        audit.logMoney("新增供应商协议价", s.getCode() + "/" + item.getCode(),
+        audit.logMoney(factory ? "新增加工费协议价" : "新增供应商协议价", s.getCode() + "/" + item.getCode(),
                 s.getName() + " · " + item.getName() + " ¥" + p.getUnitPrice().stripTrailingZeros().toPlainString()
                         + "（税率 " + p.getTaxRate().stripTrailingZeros().toPlainString() + "%）");
         return toView(p, s, item, time.today());
@@ -146,7 +150,7 @@ public class SupplierPriceService {
         prices.save(p);
         Partner s = lookup.partner(p.getSupplierId());
         Item item = lookup.item(p.getItemId());
-        audit.logMoney("停用供应商协议价", s.getCode() + "/" + item.getCode(),
+        audit.logMoney(s.getKind() == PartnerKind.OEM ? "停用加工费协议价" : "停用供应商协议价", s.getCode() + "/" + item.getCode(),
                 s.getName() + " · " + item.getName() + " ¥" + p.getUnitPrice().stripTrailingZeros().toPlainString());
         return toView(p, s, item, time.today());
     }

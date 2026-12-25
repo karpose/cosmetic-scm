@@ -70,6 +70,8 @@ public class FinanceIntegrationService {
     private final SupplierPaymentRepository payments;
     private final SupplierReturnRepository returns;
     private final BatchRepository batches;
+    private final com.cosmetic.scm.settlement.OemChargeRepository oemCharges;
+    private final com.cosmetic.scm.production.MfgOrderRepository mfgOrders;
     private final SettlementService settlement;
     private final MasterLookup lookup;
     private final IntegrationLogRepository logs;
@@ -84,6 +86,8 @@ public class FinanceIntegrationService {
                                      SupplierPaymentRepository payments,
                                      SupplierReturnRepository returns,
                                      BatchRepository batches,
+                                     com.cosmetic.scm.settlement.OemChargeRepository oemCharges,
+                                     com.cosmetic.scm.production.MfgOrderRepository mfgOrders,
                                      SettlementService settlement,
                                      MasterLookup lookup,
                                      IntegrationLogRepository logs,
@@ -96,6 +100,8 @@ public class FinanceIntegrationService {
         this.payments = payments;
         this.returns = returns;
         this.batches = batches;
+        this.oemCharges = oemCharges;
+        this.mfgOrders = mfgOrders;
         this.settlement = settlement;
         this.lookup = lookup;
         this.logs = logs;
@@ -132,7 +138,7 @@ public class FinanceIntegrationService {
 
     public record VoucherLine(String batchNo, String extBatchNo, String poNo, String itemCode, String itemName,
                               String unit, BigDecimal qty, BigDecimal unitPrice, BigDecimal taxRate,
-                              BigDecimal amount, BigDecimal taxAmount, String returnNo) {
+                              BigDecimal amount, BigDecimal taxAmount, String returnNo, String chargeNo) {
     }
 
     public record ApVoucherView(String statementNo, String statementType, String voucherDirection, StatementStatus status, String statusLabel,
@@ -277,12 +283,17 @@ public class FinanceIntegrationService {
         Map<Long, List<SupplierStatementLine>> byStatement = allLines.stream()
                 .collect(Collectors.groupingBy(SupplierStatementLine::getStatementId));
         Map<Long, Batch> bm = new HashMap<>();
-        batches.findAllById(allLines.stream().map(SupplierStatementLine::getBatchId).distinct().toList())
+        batches.findAllById(allLines.stream().map(SupplierStatementLine::getBatchId).filter(Objects::nonNull).distinct().toList())
                 .forEach(b -> bm.put(b.getId(), b));
         Map<Long, Item> items = lookup.itemMap();
         Map<Long, String> returnNos = new HashMap<>();
         returns.findAllById(allLines.stream().map(SupplierStatementLine::getReturnId).filter(Objects::nonNull).toList())
                 .forEach(r -> returnNos.put(r.getId(), r.getReturnNo()));
+        // 受托厂扣款可能没有成品批次，单号和成品从委托单取
+        Map<Long, com.cosmetic.scm.settlement.OemCharge> charges = oemCharges.findAllById(allLines.stream().map(SupplierStatementLine::getChargeId).filter(Objects::nonNull).toList()).stream()
+                .collect(Collectors.toMap(com.cosmetic.scm.settlement.OemCharge::getId, c -> c));
+        Map<Long, com.cosmetic.scm.production.MfgOrder> chargeOrders = mfgOrders.findAllById(charges.values().stream().map(com.cosmetic.scm.settlement.OemCharge::getMoId).distinct().toList()).stream()
+                .collect(Collectors.toMap(com.cosmetic.scm.production.MfgOrder::getId, m -> m));
         Map<Long, List<VoucherInvoice>> invMap = new HashMap<>();
         for (SupplierStatementInvoice inv : statementInvoices.findByStatementIdInOrderById(ids)) {
             if (inv.getInvoiceReturnId() != null) {
@@ -300,11 +311,17 @@ public class FinanceIntegrationService {
             FinanceSyncStatus syncStatus = s.effectiveFinanceSyncStatus();
             List<VoucherLine> vLines = sLines.stream().map(l -> {
                 Batch b = bm.get(l.getBatchId());
+                if (l.getChargeId() != null) {
+                    com.cosmetic.scm.production.MfgOrder mo = chargeOrders.get(l.getMfgOrderId());
+                    Item fg = items.get(mo.getFgItemId());
+                    return new VoucherLine(b == null ? null : b.getBatchNo(), b == null ? null : b.getExtBatchNo(), mo.getMoNo(), fg.getCode(), fg.getName(), "笔",
+                            l.getQty(), l.getUnitPrice(), l.getTaxRate(), l.getAmount(), l.getTaxAmount(), null, charges.get(l.getChargeId()).getChargeNo());
+                }
                 Item item = items.get(b.getItemId());
                 return new VoucherLine(b.getBatchNo(), b.getExtBatchNo(), b.getSourceNo(),
                         item.getCode(), item.getName(), item.getUnit(),
                         l.getQty(), l.getUnitPrice(), l.getTaxRate(), l.getAmount(), l.getTaxAmount(),
-                        l.getReturnId() == null ? null : returnNos.get(l.getReturnId()));
+                        l.getReturnId() == null ? null : returnNos.get(l.getReturnId()), null);
             }).toList();
             return new ApVoucherView(
                     s.getStatementNo(),

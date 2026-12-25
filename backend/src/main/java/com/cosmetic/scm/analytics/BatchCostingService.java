@@ -105,10 +105,12 @@ public class BatchCostingService {
         boolean complete = true;
         for (BatchGenealogy g : used) {
             Item mat = items.get(g.getItemId());
-            if (mat == null || mat.getStdCost() == null) {
+            // 返工用的是原来那批成品，按成品的估值算
+            BigDecimal cost = mat == null ? null : g.getItemId().equals(m.getFgItemId()) ? stdCosts.get(g.getItemId()) : mat.getStdCost();
+            if (cost == null) {
                 complete = false;
             } else {
-                matCost = matCost.add(g.getQty().multiply(mat.getStdCost()));
+                matCost = matCost.add(g.getQty().multiply(cost));
             }
         }
         matCost = matCost.setScale(2, RoundingMode.HALF_UP);
