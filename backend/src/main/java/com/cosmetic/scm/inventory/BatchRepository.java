@@ -35,6 +35,13 @@ public interface BatchRepository extends JpaRepository<Batch, Long> {
 
     List<Batch> findTop500ByOrderByIdDesc();
 
+    List<Batch> findTop300BySourceTypeOrderByIdDesc(SourceType sourceType);
+
+    List<Batch> findBySourceTypeAndStatusOrderByIdDesc(SourceType sourceType, BatchStatus status);
+
+    List<Batch> findBySourceTypeAndCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderById(SourceType sourceType, java.time.LocalDateTime from,
+                                                                                          java.time.LocalDateTime to);
+
     List<Batch> findByArtworkIdInOrderById(Collection<Long> artworkIds);
 
     List<Batch> findAllByOrderByIdDesc();

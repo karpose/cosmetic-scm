@@ -36,6 +36,7 @@ import com.cosmetic.scm.domain.TxnType;
 import com.cosmetic.scm.domain.WarehouseKind;
 import com.cosmetic.scm.inventory.StockRepository;
 import com.cosmetic.scm.master.Warehouse;
+import com.cosmetic.scm.domain.rules.ReceiptCheckRule;
 import com.cosmetic.scm.domain.rules.ShelfLife;
 import com.cosmetic.scm.inventory.Batch;
 import com.cosmetic.scm.inventory.BatchRepository;
@@ -82,6 +83,7 @@ public class QualityService {
     private final com.cosmetic.scm.master.MasterService master;
     private final com.cosmetic.scm.master.RegulatoryService regulatory;
     private final com.cosmetic.scm.approvedlist.ApprovedSources approvedSources;
+    private final com.cosmetic.scm.purchase.ReceiptChecks receiptChecks;
 
     private final QualityDecisionRepository decisions;
     private final com.cosmetic.scm.inventory.GenealogyRepository genealogy;
@@ -105,13 +107,14 @@ public class QualityService {
     @org.springframework.beans.factory.annotation.Value("${scm.oem.require-report-file-for-release:true}")
     private boolean requireReportFile;
 
-    /** artworkConfirmed：包材有已批准的设计稿时，确认印刷内容与它一致。 */
+    /** artworkConfirmed：包材有已批准的设计稿时，确认印刷内容与它一致。receiptNote：来料验收有不符仍放行的，写明怎么处理的。 */
     public record MaterialDecisionReq(@NotNull Decision decision,
                                       @NotBlank(message = "请填写检验报告编号") @Size(max = 60) String reportNo,
                                       @NotBlank(message = "请填写签批说明") @Size(max = 500) String note,
-                                      @NotBlank(message = "请输入签批密码") String password, boolean artworkConfirmed) {
+                                      @NotBlank(message = "请输入签批密码") String password, boolean artworkConfirmed,
+                                      @Size(max = 300, message = "验收不符的处理说明最多 300 字") String receiptNote) {
         public MaterialDecisionReq(Decision decision, String reportNo, String note, String password) {
-            this(decision, reportNo, note, password, false);
+            this(decision, reportNo, note, password, false, null);
         }
     }
 
@@ -300,8 +303,10 @@ public class QualityService {
         }
         String artworkCheck = null;
         SourceCheck source = null;
+        ReceiptCheckRule.Status receipt = null;
         if (req.decision() == Decision.RELEASED) {
             source = checkSource(b, item);
+            receipt = checkReceipt(b, req.receiptNote());
             specs.blocker(b).ifPresent(m -> {
                 throw new BizException(m);
             });
@@ -318,11 +323,27 @@ public class QualityService {
         QualityDecision d = newDecision(b, QcStage.MATERIAL_QC, req.decision(), req.reportNo(), req.note(), signer);
         d.setChecklist(artworkCheck);
         d.setSourceStatus(source == null ? null : source.state().name());
+        d.setReceiptStatus(receipt == null ? null : receipt.name());
+        d.setReceiptNote(receipt == ReceiptCheckRule.Status.ISSUE ? req.receiptNote().trim() : null);
         decisions.save(d);
         audit.log(req.decision() == Decision.RELEASED ? "物料检验放行" : frozen ? "冻结物料判不合格" : "物料检验拒收", b.getBatchNo(),
                 item.getName() + "，报告 " + req.reportNo().trim() + (artworkCheck == null ? "" : "，" + artworkCheck)
-                        + (source == null || source.text() == null ? "" : "。放行时提醒：" + source.text()), req.note().trim());
+                        + (source == null || source.text() == null ? "" : "。放行时提醒：" + source.text())
+                        + (receipt == ReceiptCheckRule.Status.MISSING ? "。没有来料验收记录" : "")
+                        + (d.getReceiptNote() == null ? "" : "。来料验收有不符，处理说明：" + d.getReceiptNote()), req.note().trim());
         return single(b);
+    }
+
+    /** 采购来的物料要有验收记录（默认只提醒，看采购规则）；验收有不符的，放行要写怎么处理的，没有开关。 */
+    private ReceiptCheckRule.Status checkReceipt(Batch b, String note) {
+        ReceiptCheckRule.Status s = receiptChecks.status(b);
+        if (s == ReceiptCheckRule.Status.MISSING && receiptChecks.required()) {
+            throw new BizException("批次 " + b.getBatchNo() + " 没有来料验收记录，不能放行。请先在“采购入库 → 来料验收”补登");
+        }
+        if (s == ReceiptCheckRule.Status.ISSUE && (note == null || note.isBlank())) {
+            throw new BizException("批次 " + b.getBatchNo() + " 来料验收有不符，放行要写明怎么处理的；不能用的请判不合格后退回供应商");
+        }
+        return s;
     }
 
     private record SourceCheck(com.cosmetic.scm.domain.rules.ApprovedSourceRule.State state, String text) {

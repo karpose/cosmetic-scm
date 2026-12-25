@@ -64,6 +64,7 @@ class ConcurrencyIntegrationTest {
     @Autowired PlmSteps plm;
     @Autowired ProductionService production;
     @Autowired PurchaseService purchases;
+    @Autowired com.cosmetic.scm.purchase.ReceiptCheckService receiptChecks;
     @Autowired RetainService retains;
     @Autowired RetainSampleRepository samples;
     @Autowired SalesService sales;
@@ -353,6 +354,24 @@ class ConcurrencyIntegrationTest {
         assertThat(ok).isEqualTo(1);
         assertThat(batches.count()).isEqualTo(before + 1);
         assertThat(purchases.get(po[0].id()).lines().get(0).receivedQty()).isEqualByComparingTo("10");
+    }
+
+    @Test
+    void aBatchHasOnlyOneEffectiveReceiptCheck() throws Exception {
+        Partner sup = partners.findAll().stream().filter(p -> p.getKind() == PartnerKind.SUPPLIER && p.isQualified()).findFirst().orElseThrow();
+        var made = new String[1];
+        as("purchase1", () -> {
+            var po = purchases.create(new PurchaseService.CreatePoReq(sup.getId(), List.of(new PurchaseService.PoLineReq(item("PK-BTL-001").getId(), BigDecimal.TEN))));
+            made[0] = purchases.receive(po.id(), new PurchaseService.ReceiveReq(List.of(new PurchaseService.ReceiveLineReq(po.lines().get(0).id(), BigDecimal.TEN,
+                    "RCK-RACE", null, null, mainWarehouse())))).get(0);
+        });
+        Long batch = batches.findByBatchNo(made[0]).orElseThrow().getId();
+        var results = new java.util.EnumMap<com.cosmetic.scm.domain.ReceiptCheckItem, com.cosmetic.scm.domain.CheckResult>(com.cosmetic.scm.domain.ReceiptCheckItem.class);
+        com.cosmetic.scm.domain.rules.ReceiptCheckRule.items(com.cosmetic.scm.domain.ItemType.PK).forEach(i -> results.put(i, com.cosmetic.scm.domain.CheckResult.OK));
+        // 后到的看到已有记录，没写更正原因就不能覆盖
+        int ok = race("qa1", i -> receiptChecks.register(batch, new com.cosmetic.scm.purchase.ReceiptCheckService.RegisterReq("SH-" + i, results, null, null)));
+        assertThat(ok).isEqualTo(1);
+        assertThat(receiptChecks.detail(batch).history()).isEmpty();
     }
 
     @Test
