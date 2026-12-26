@@ -95,6 +95,7 @@ public class PlanningService {
     private final com.cosmetic.scm.production.ConsignmentStock consignment;
     private final com.cosmetic.scm.sourcing.SupplyTerms supplyTerms;
     private final com.cosmetic.scm.supplierreturn.SupplierReturnRepository supplierReturns;
+    private final com.cosmetic.scm.purchase.RequestProgress requestProgress;
     private final TimeProvider time;
 
     /** useForecast：按未来 3 个月的预测算日均，而不是观察期的历史平均。 */
@@ -129,12 +130,18 @@ public class PlanningService {
     public record MaterialReq(@NotEmpty(message = "请至少选择一个成品") @Valid List<PlanLine> lines) {
     }
 
+    /** requested：已申请还没下采购单的，算净需求时已经扣掉。 */
     public record MaterialRow(Long itemId, String code, String name, String unit, String itemType, BigDecimal gross,
                               BigDecimal openOrders, BigDecimal onHand, BigDecimal quarantine, BigDecimal onOrder,
                               BigDecimal suggested, Long supplierId, String supplierName, boolean supplierUsable,
                               List<String> usedBy, BigDecimal unitCost,
                               BigDecimal contractPrice, BigDecimal contractTaxRate, String sourceNote,
-                              BigDecimal need, Integer leadDays, BigDecimal minOrderQty, BigDecimal orderMultiple) {
+                              BigDecimal need, Integer leadDays, BigDecimal minOrderQty, BigDecimal orderMultiple, BigDecimal requested) {
+    }
+
+    /** 一种料现在的情况，提采购申请和转采购单时看。requested：已申请还没下单；reserved：已计划还没发料的占用。 */
+    public record MaterialNow(Long itemId, BigDecimal onHand, BigDecimal quarantine, BigDecimal onOrder, BigDecimal requested, BigDecimal reserved,
+                              Long supplierId) {
     }
 
     public record KittingShortage(Long itemId, String itemCode, String itemName, String unit,
@@ -142,11 +149,12 @@ public class PlanningService {
                                   BigDecimal quarantineQty, BigDecimal onOrderQty, String supplyHint) {
     }
 
+    /** needBy：物料最晚哪天要到，计划日期减去登记的生产周期；没登记周期的就是计划日期。 */
     public record KittingOrderRow(Long moId, String moNo, MoType moType, String moTypeLabel,
                                   String factoryName, Long fgItemId, String fgCode, String fgName,
                                   BigDecimal plannedQty, LocalDate plannedDate,
                                   int totalBrandItems, int readyItems, BigDecimal kittingPct,
-                                  String status, String statusLabel, List<KittingShortage> shortages) {
+                                  String status, String statusLabel, List<KittingShortage> shortages, LocalDate needBy) {
     }
 
     // ---------- 成品 ----------
@@ -342,7 +350,8 @@ public class PlanningService {
         List<MaterialRow> out = new ArrayList<>();
         for (Map.Entry<Long, BigDecimal> e : gross.entrySet()) {
             Item m = im.get(e.getKey());
-            BigDecimal need = e.getValue().add(supply.openNeed().getOrDefault(m.getId(), BigDecimal.ZERO)).subtract(supply.have(m.getId())).max(BigDecimal.ZERO);
+            BigDecimal need = e.getValue().add(supply.openNeed().getOrDefault(m.getId(), BigDecimal.ZERO)).subtract(supply.have(m.getId()))
+                    .subtract(supply.requested().getOrDefault(m.getId(), BigDecimal.ZERO)).max(BigDecimal.ZERO);
             var cp = picks.contracts().get(m.getId());
             Long sid = picks.supplierOf().get(m.getId());
             var term = sid == null ? null : terms.of(sid, m.getId());
@@ -358,13 +367,28 @@ public class PlanningService {
                     usedBy.getOrDefault(m.getId(), List.of()), m.getStdCost(),
                     showPrice && cp != null ? cp.getUnitPrice() : null,
                     showPrice && cp != null ? cp.getTaxRate() : null, sourceNote,
-                    need, term == null ? null : term.getLeadDays(), term == null ? null : term.getMinOrderQty(), term == null ? null : term.getOrderMultiple()));
+                    need, term == null ? null : term.getLeadDays(), term == null ? null : term.getMinOrderQty(), term == null ? null : term.getOrderMultiple(),
+                    supply.requested().getOrDefault(m.getId(), BigDecimal.ZERO)));
         }
         return out;
     }
 
-    /** 品牌供料现有多少：已计划未发料的占用、自有仓已放行、待检和采购在途。 */
-    private record MaterialSupply(Map<Long, BigDecimal> openNeed, Map<Long, BigDecimal> onHand, Map<Long, BigDecimal> quarantine, Map<Long, BigDecimal> onOrder) {
+    /** 这几种料现有、在途、已申请多少，默认向谁买。 */
+    @Transactional(readOnly = true)
+    public List<MaterialNow> materialsNow(Collection<Long> itemIds) {
+        MaterialSupply supply = materialSupply(lookup.itemMap());
+        SupplierPicks picks = pickSuppliers(itemIds);
+        return itemIds.stream().map(id -> {
+            Long sid = picks.supplierOf().get(id);
+            return new MaterialNow(id, supply.onHand().getOrDefault(id, BigDecimal.ZERO), supply.quarantine().getOrDefault(id, BigDecimal.ZERO),
+                    supply.onOrder().getOrDefault(id, BigDecimal.ZERO), supply.requested().getOrDefault(id, BigDecimal.ZERO),
+                    supply.openNeed().getOrDefault(id, BigDecimal.ZERO), sid != null && picks.usable().getOrDefault(sid, false) ? sid : null);
+        }).toList();
+    }
+
+    /** 品牌供料现有多少：已计划未发料的占用、自有仓已放行、待检和采购在途。已申请没下单的另列：还没向供应商订，备料周期不能当成已经在途。 */
+    private record MaterialSupply(Map<Long, BigDecimal> openNeed, Map<Long, BigDecimal> onHand, Map<Long, BigDecimal> quarantine, Map<Long, BigDecimal> onOrder,
+                                  Map<Long, BigDecimal> requested) {
 
         BigDecimal have(Long itemId) {
             return onHand.getOrDefault(itemId, BigDecimal.ZERO).add(quarantine.getOrDefault(itemId, BigDecimal.ZERO)).add(onOrder.getOrDefault(itemId, BigDecimal.ZERO));
@@ -412,7 +436,7 @@ public class PlanningService {
                 quarantine.merge(s.getItemId(), s.getQty(), BigDecimal::add);
             }
         }
-        return new MaterialSupply(openNeed, onHand, quarantine, onOrder());
+        return new MaterialSupply(openNeed, onHand, quarantine, onOrder(), requestProgress.waitingByItem());
     }
 
     /** 采购在途：采购单还没收的，加上供应商答应换、还没到的货。 */
@@ -515,9 +539,13 @@ public class PlanningService {
             return "";
         }
         LocalDate arrival = today.plusDays(leadDays);
-        LocalDate needBy = plannedDate == null ? null : plannedDate.minusDays(factoryLead == null ? 0 : factoryLead);
+        LocalDate needBy = needBy(plannedDate, factoryLead);
         return "，采购周期 " + leadDays + " 天，现在下单最快 " + arrival + " 到货"
                 + (needBy != null && arrival.isAfter(needBy) ? "，赶不上计划日期 " + plannedDate + (factoryLead == null ? "" : "（还要生产 " + factoryLead + " 天）") : "");
+    }
+
+    private static LocalDate needBy(LocalDate plannedDate, Integer factoryLead) {
+        return plannedDate == null ? null : plannedDate.minusDays(factoryLead == null ? 0 : factoryLead);
     }
 
     /** 待发料生产/委托单齐套预检：按计划日期先后模拟占用自有仓可用库存，缺口依次占用待检和在途，展示本行占用前的余量。 */
@@ -560,6 +588,7 @@ public class PlanningService {
         consignment.all().stream().filter(com.cosmetic.scm.production.ConsignmentStock.Line::reusable)
                 .forEach(l -> leftoverPool.merge(l.factoryId() + "/" + l.item().getId(), l.free(), BigDecimal::add));
         Map<Long, BigDecimal> onOrderPool = onOrder();
+        Map<Long, BigDecimal> requested = requestProgress.waitingByItem();
 
         // 料体不采购，在途的是还没做完的配制单
         mfgOrders.findByStatusIn(List.of(MoStatus.PLANNED, MoStatus.ISSUED)).stream().filter(MfgOrder::bulk)
@@ -618,7 +647,8 @@ public class PlanningService {
                         hint = bulk ? "配制中的料体可补足（跟进配制单）" : "在途采购可补足（跟进到货）";
                     } else {
                         hint = bulk ? "料体不足，要再下配制单" : "库存与在途不足，需补采购"
-                                + arrivalHint(today, materialLeads.get(l.getItemId()), mo.getPlannedDate(), factoryTerms.lead(mo.getFactoryId(), mo.getFgItemId()));
+                                + arrivalHint(today, materialLeads.get(l.getItemId()), mo.getPlannedDate(), factoryTerms.lead(mo.getFactoryId(), mo.getFgItemId()))
+                                + (requested.getOrDefault(l.getItemId(), BigDecimal.ZERO).signum() > 0 ? "；已有采购申请，还没下单" : "");
                         needBulk |= bulk;
                         needPo |= !bulk;
                     }
@@ -635,7 +665,7 @@ public class PlanningService {
             out.add(new KittingOrderRow(mo.getId(), mo.getMoNo(), mo.getMoType(), mo.getMoType().getLabel(),
                     f == null ? "-" : f.getName(), mo.getFgItemId(), fg == null ? "-" : fg.getCode(),
                     fg == null ? "-" : fg.getName(), mo.getPlannedQty(), mo.getPlannedDate(),
-                    totalBrand, ready, pct, status, statusLabel, shortages));
+                    totalBrand, ready, pct, status, statusLabel, shortages, needBy(mo.getPlannedDate(), factoryTerms.lead(mo.getFactoryId(), mo.getFgItemId()))));
         }
         return out;
     }
