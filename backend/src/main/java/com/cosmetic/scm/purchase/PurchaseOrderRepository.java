@@ -21,6 +21,10 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
 
     Optional<PurchaseOrder> findByPoNo(String poNo);
 
+    List<PurchaseOrder> findTop50BySupplierIdOrderByIdDesc(Long supplierId);
+
+    List<PurchaseOrder> findTop50ByPoNoContainingOrderByIdDesc(String keyword);
+
     List<PurchaseOrder> findByPoNoIn(Collection<String> poNos);
 
     long countByStatusIn(Collection<PoStatus> statuses);
