@@ -68,7 +68,7 @@ class TodoProviderTest {
                 "OemContractTodoProvider", "OemSupervisionTodoProvider", "OemSupplyTodoProvider", "OemMaterialTodoProvider",
                 "StorageTodoProvider", "TransportTodoProvider", "BatchCorrectionTodoProvider", "RetainSiteTodoProvider", "RetainObservationTodoProvider",
                 "RecordTodoProvider", "RecallReportTodoProvider", "RecallDrillTodoProvider", "ComplaintTodoProvider", "CauseCheckTodoProvider", "SelfCheckTodoProvider", "PlmControlTodoProvider", "QualitySpecTodoProvider",
-                "SupplierPriceTodoProvider", "PoPriceTodoProvider", "ReplacementTodoProvider", "ReceiptCheckTodoProvider", "SupplierFileTodoProvider", "SupplierAuditTodoProvider", "FeeChangeTodoProvider", "OemOrderTodoProvider", "MesTodoProvider", "OemChargeTodoProvider", "PrepaymentTodoProvider", "ApprovedMaterialTodoProvider", "KeyMaterialTodoProvider", "StabilityTodoProvider");
+                "SupplierPriceTodoProvider", "PoPriceTodoProvider", "ReplacementTodoProvider", "ReceiptCheckTodoProvider", "SupplierFileTodoProvider", "SupplierAuditTodoProvider", "FeeChangeTodoProvider", "OemOrderTodoProvider", "MesTodoProvider", "OemChargeTodoProvider", "PrepaymentTodoProvider", "ApprovedMaterialTodoProvider", "PurchaseFeeTodoProvider", "KeyMaterialTodoProvider", "StabilityTodoProvider");
         // 示例数据里有的类型：主线的发货在前，各模块的在中间，缺单价和退货等在后
         assertThat(dashboard.summary().todos()).extracting(DashboardService.Todo::kind).containsSubsequence(
                 "SHIPMENT", "COMPLIANCE_MISSING", "DOC_APPROVE", "ARTWORK_REVIEW", "SALES_RECORD_GAPS", "OEM_CONTRACT_APPROVE",

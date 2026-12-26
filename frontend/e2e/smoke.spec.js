@@ -5118,7 +5118,7 @@ test('无障碍：所有页面 axe 无违规，侧栏可以用键盘走', async 
   await page.evaluate(() => localStorage.clear())
   await audit('/login')
   await login(page, 'admin', 'Admin@123456')
-  const pages = ['/', '/analytics', '/planning', '/purchase', '/purchase?tab=terms', '/compliance', '/compliance?tab=evidence', '/compliance?tab=regulatory', '/compliance?tab=materials', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/supplier-files', '/supplier-files?tab=licenses', '/supplier-files?tab=changes', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/supplier-returns?tab=replacements', '/sourcing', '/settlement', '/settlement?tab=prepayments', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
+  const pages = ['/', '/analytics', '/planning', '/purchase', '/purchase?tab=terms', '/compliance', '/compliance?tab=evidence', '/compliance?tab=regulatory', '/compliance?tab=materials', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/supplier-files', '/supplier-files?tab=licenses', '/supplier-files?tab=changes', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/supplier-returns?tab=replacements', '/sourcing', '/settlement', '/settlement?tab=prepayments', '/settlement?tab=fees', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
     '/dealer-orders', '/integration', '/trace', '/quality-events', '/quality-events?tab=staff', '/quality-events?tab=causeChecks', '/quality-events?tab=drills', '/qms', '/qms?tab=approved', '/qms?tab=keyMaterials', '/qms?tab=rawSamples', '/qms?tab=retainSites', '/purchase-rules', '/serials', '/audit', '/master', '/formulas', '/formulas?tab=standards', '/formulas?tab=products', '/golive', '/users', '/notifications']
   for (const p of pages) await audit(p)
   // 深色单独算一遍对比度，抽业务最常用的几页
@@ -6739,6 +6739,86 @@ test('预付款：采购申请、财务签批付款，对账单审批时自动�
   await expect(dt).toContainText(st.statementNo)
   await expect(dt).toContainText('BANK-PP-E2E')
   expect(await axe(dt)).toEqual([])
+})
+
+test('杂费：采购登记运费，财务签批后进物流公司的对账单', async ({ page }) => {
+  test.setTimeout(180_000)
+  const axe = async (el) => {
+    await sleep(300)
+    await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+    return el.evaluate(async (e) => (await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((v) => `${v.id}：${v.nodes[0].target[0]}`))
+  }
+  const row = (text) => page.locator('.el-table__row').filter({ hasText: text })
+  const option = (text) => page.locator('.el-select-dropdown__item:visible').filter({ hasText: text })
+
+  // 物流公司只收费用，不用审核
+  await login(page, 'admin', 'Admin@123456')
+  await page.evaluate(async () => {
+    const r = await fetch('/api/partners', { method: 'POST', headers: { Authorization: `Bearer ${localStorage.getItem('scm_token')}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: 'SUP-FEE-E2E', name: '顺达物流', kind: 'SUPPLIER', defaultTaxRate: 9 }) })
+    if (!r.ok) throw new Error(await r.text())
+  })
+
+  await login(page, 'purchase1')
+  await page.goto('/settlement?tab=fees')
+  await page.getByRole('button', { name: '登记杂费' }).click()
+  const cr = dialog(page, '登记杂费')
+  await cr.locator('.el-select').first().click()
+  await option('顺达物流').click()
+  await expect(cr.locator('#pf-tax')).toHaveValue('9.00')
+  await cr.locator('.el-select').nth(1).click()
+  await option('运费').click()
+  await cr.locator('#pf-amount').fill('327')
+  await cr.locator('#pf-desc').fill('甘油到华东主仓，2 托')
+  // 物流公司没有自己的单子，列出最近的单子，可以关联送的那张采购单
+  await cr.locator('.el-select').nth(2).click()
+  await option('PO').first().click()
+  expect(await axe(cr)).toEqual([])
+  await cr.getByRole('button', { name: '提交财务审批' }).click()
+  await toast(page, '等财务审批')
+  const dt = dialog(page, '杂费：')
+  await dt.locator('input[type=file]').setInputFiles(pdfFile('运单.pdf'))
+  await expect(dt).toContainText('运单.pdf')
+  expect(await axe(dt)).toEqual([])
+  await dt.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(row('顺达物流')).toContainText('待审批')
+  await expect(row('顺达物流').getByRole('button', { name: '审批' })).toHaveCount(0)
+  expect(await axe(page.locator('main'))).toEqual([])
+
+  // 财务从总览进来签批
+  await login(page, 'finance1')
+  await page.locator('li').filter({ hasText: '杂费待审批' }).filter({ hasText: '顺达物流' }).getByRole('button', { name: '去处理' }).click()
+  await row('顺达物流').getByRole('button', { name: '审批' }).click()
+  const ap = dialog(page, '审批杂费')
+  await expect(ap).toContainText('运单.pdf')
+  await ap.locator('#pf-password').fill(DEMO)
+  expect(await axe(ap)).toEqual([])
+  await ap.getByRole('button', { name: '签批审批' }).click()
+  await toast(page, '会进这家单位的下一张对账单')
+  await expect(row('顺达物流')).toContainText('待对账')
+
+  // 采购生成对账单：没有来料，只有这笔运费
+  await login(page, 'purchase1')
+  await page.goto('/settlement')
+  await page.getByRole('button', { name: '生成对账单' }).click()
+  const st = dialog(page, '生成对账单')
+  await st.locator('.el-select').first().click()
+  await option('顺达物流').click()
+  await expect(st).toContainText('甘油到华东主仓，2 托')
+  await expect(st).toContainText('杂费 ¥327.00')
+  expect(await axe(st)).toEqual([])
+  await st.getByRole('button', { name: '生成并发给供应商' }).click()
+  await toast(page, '等供应商确认')
+  await row('顺达物流').getByRole('link').first().click()
+  await expect(dialog(page, '对账单：')).toContainText('含税货款和杂费')
+  await dialog(page, '对账单：').getByRole('button', { name: '关闭', exact: true }).click()
+
+  // 进了对账单的不能作废，能点到那张对账单
+  await page.goto('/settlement?tab=fees')
+  await expect(row('顺达物流')).toContainText('已进对账单')
+  await expect(row('顺达物流').getByRole('button', { name: '作废' })).toHaveCount(0)
+  await row('顺达物流').getByRole('link', { name: /^ST/ }).click()
+  await expect(row('顺达物流')).toContainText('凭回签单确认')
 })
 
 test('自有生产：开关、工艺路线签批、余料退库要质量确认', async ({ page }) => {

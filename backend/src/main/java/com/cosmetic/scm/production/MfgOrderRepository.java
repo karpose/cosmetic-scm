@@ -61,6 +61,10 @@ public interface MfgOrderRepository extends JpaRepository<MfgOrder, Long> {
     @Query("select m.id from MfgOrder m where m.moNo = :moNo")
     Optional<Long> findIdByMoNo(@Param("moNo") String moNo);
 
+    List<MfgOrder> findTop50ByFactoryIdAndMoTypeOrderByIdDesc(Long factoryId, MoType moType);
+
+    List<MfgOrder> findTop50ByMoTypeAndMoNoContainingOrderByIdDesc(MoType moType, String keyword);
+
     List<MfgOrder> findByStatusIn(Collection<MoStatus> statuses);
 
     long countByMoTypeAndStatusIn(MoType moType, Collection<MoStatus> statuses);

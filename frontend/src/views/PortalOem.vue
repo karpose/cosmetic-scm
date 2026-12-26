@@ -121,7 +121,7 @@
           <el-table :data="s.lines" size="small">
             <el-table-column prop="poNo" label="委托单号" width="150" />
             <el-table-column label="产出批号" width="150"><template #default="{ row }">{{ row.batchNo || '—' }}</template></el-table-column>
-            <el-table-column label="成品" min-width="140"><template #default="{ row }">{{ row.itemName }}<div v-if="row.returnNo" class="small">退货冲减 {{ row.returnNo }}</div><div v-if="row.chargeNo" class="small">{{ row.chargeLabel }} {{ row.chargeNo }}</div></template></el-table-column>
+            <el-table-column label="成品" min-width="140"><template #default="{ row }">{{ row.itemName }}<div v-if="row.returnNo" class="small">退货冲减 {{ row.returnNo }}</div><div v-if="row.chargeNo" class="small">{{ row.chargeLabel }} {{ row.chargeNo }}</div><div v-if="row.feeNo" class="small">{{ row.feeNote }} {{ row.feeNo }}</div></template></el-table-column>
             <el-table-column label="数量" width="90" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.qty) }}</span></template></el-table-column>
             <el-table-column label="加工费" width="95" align="right"><template #default="{ row }"><span class="mono">¥{{ fmtQty(row.unitPrice) }}</span></template></el-table-column>
             <el-table-column label="税率" width="75" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.taxRate) }}%</span></template></el-table-column>

@@ -50,7 +50,8 @@ public enum OwnerType {
     SUPPLIER_CHANGE("供应商条件变化"),
     SUPPLIER_RETURN("退供单"),
     OEM_CHARGE("受托厂扣款"),
-    PREPAYMENT("预付款");
+    PREPAYMENT("预付款"),
+    PURCHASE_FEE("杂费");
 
     private final String label;
 

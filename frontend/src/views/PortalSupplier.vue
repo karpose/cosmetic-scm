@@ -98,8 +98,9 @@
           <el-alert v-if="s.status === 'DISPUTED'" type="warning" :closable="false" show-icon :title="`贵司的异议：${s.disputeNote}。品牌方核对后会重新生成对账单。`" />
           <el-alert v-if="s.status === 'CANCELLED'" type="info" :closable="false" :title="`已作废：${s.cancelReason}`" />
           <div class="lines">
-            <div v-for="l in s.lines" :key="l.batchNo + (l.returnNo || '')" class="mat">
-              <span>{{ l.itemName }} <span class="muted small mono">批号 {{ l.extBatchNo }} · {{ l.poNo }} · 收货 {{ l.receivedOn }} · 税率 {{ fmtQty(l.taxRate) }}%</span><span v-if="l.returnNo" class="small"> · 退货冲减 <span class="mono">{{ l.returnNo }}</span></span></span>
+            <div v-for="l in s.lines" :key="l.feeNo || l.batchNo + (l.returnNo || '')" class="mat">
+              <span v-if="l.feeNo">{{ l.itemName }} <span class="muted small">{{ l.feeNote }} · <span class="mono">{{ l.feeNo }}</span><template v-if="l.poNo"> · <span class="mono">{{ l.poNo }}</span></template> · {{ l.receivedOn }} 发生 · 税率 {{ fmtQty(l.taxRate) }}%</span></span>
+              <span v-else>{{ l.itemName }} <span class="muted small mono">批号 {{ l.extBatchNo }} · {{ l.poNo }} · 收货 {{ l.receivedOn }} · 税率 {{ fmtQty(l.taxRate) }}%</span><span v-if="l.returnNo" class="small"> · 退货冲减 <span class="mono">{{ l.returnNo }}</span></span></span>
               <span class="small mono">{{ fmtQty(l.qty) }} {{ l.unit }} × ¥{{ fmtQty(l.unitPrice) }} = {{ fmtMoney(l.amount) }}</span>
             </div>
             <div v-if="Number(s.adjustment) !== 0" class="mat"><span>调整：{{ s.adjustmentNote }}</span><span class="small mono">{{ fmtMoney(s.adjustment) }}</span></div>
