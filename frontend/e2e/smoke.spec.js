@@ -4998,7 +4998,8 @@ test('期初库存导入：预检报错，改对后签批写入，能查到批�
 test('设备校准：不合格自动停用并生成偏差，批记录不能选用', async ({ page }) => {
   await login(page, 'qa1')
   await page.goto('/qms?tab=equipment')
-  const row = page.locator('.el-table__row').filter({ hasText: 'EQ-SC-01' })
+  // 同页的偏差表里也会写设备编号，只在设备台账里找
+  const row = page.getByRole('tabpanel', { name: /^设备/ }).locator('.el-table__row').filter({ hasText: 'EQ-SC-01' })
   await expect(row.getByText('天后到期')).toBeVisible()
   await row.getByRole('button', { name: '登记校准' }).click()
   const d = dialog(page, '登记校准')
