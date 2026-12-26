@@ -68,8 +68,8 @@
         <tbody>
           <tr v-for="(l, idx) in doc.lines" :key="idx">
             <td class="mono">{{ l.batchNo || '—' }} {{ l.extBatchNo ? `/ ${l.extBatchNo}` : '' }}</td>
-            <td class="mono">{{ l.chargeNo ? `${l.chargeLabel} ${l.chargeNo}（${l.poNo}）` : l.returnNo ? `退供冲减 ${l.returnNo}` : (l.poNo || '—') }}</td>
-            <td>{{ l.itemName }}</td>
+            <td class="mono">{{ l.feeNo ? `${l.feeNo}${l.poNo ? `（${l.poNo}）` : ''}` : l.chargeNo ? `${l.chargeLabel} ${l.chargeNo}（${l.poNo}）` : l.returnNo ? `退供冲减 ${l.returnNo}` : (l.poNo || '—') }}</td>
+            <td>{{ l.itemName }}<template v-if="l.feeNo">：{{ l.feeNote }}</template></td>
             <td class="r mono">{{ fmtQty(l.qty) }}</td>
             <td class="r mono">{{ fmtQty(l.unitPrice) }}</td>
             <td class="r mono">{{ fmtQty(l.taxRate) }}%</td>

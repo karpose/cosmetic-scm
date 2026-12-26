@@ -12,7 +12,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-/** 对账单的一行：一个已放行的批次，或者一笔冲减、扣款。 */
+/** 对账单的一行：一个已放行的批次，或者一笔冲减、扣款、杂费。 */
 @Entity
 @Table(name = "supplier_statement_line")
 @Getter
@@ -48,4 +48,7 @@ public class SupplierStatementLine {
 
     /** 扣款行对应的受托厂扣款。这种行可能没有成品批次，数量记 -1，金额是负数。 */
     private Long chargeId;
+
+    /** 杂费行对应的采购杂费。这种行没有批次、采购行和委托单，数量记 1。 */
+    private Long feeId;
 }
