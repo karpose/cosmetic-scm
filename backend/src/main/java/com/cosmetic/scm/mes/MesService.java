@@ -2,27 +2,32 @@ package com.cosmetic.scm.mes;
 
 import com.cosmetic.scm.common.Qty;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
-import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
+import com.cosmetic.scm.domain.BatchStatus;
 import com.cosmetic.scm.domain.ClearancePhase;
-import com.cosmetic.scm.domain.ItemType;
+import com.cosmetic.scm.domain.MaterialReturnStatus;
+import com.cosmetic.scm.domain.MoStage;
 import com.cosmetic.scm.domain.MoStatus;
 import com.cosmetic.scm.domain.MoType;
 import com.cosmetic.scm.domain.StepStatus;
-import com.cosmetic.scm.master.Item;
+import com.cosmetic.scm.domain.rules.BatchRecordRule;
+import com.cosmetic.scm.inventory.Batch;
 import com.cosmetic.scm.master.MasterLookup;
 import com.cosmetic.scm.production.MfgOrder;
 import com.cosmetic.scm.production.MfgOrderRepository;
@@ -40,7 +45,7 @@ import org.springframework.transaction.annotation.Transactional;
  * 自产的电子批生产记录。发料时把工艺路线固化到工单上（之后改路线不影响这张单），然后：
  * 开工前清场 → 按顺序执行工序、填过程检验 → 关键工序他人复核 → 完工后清场 → 才能完工入库。
  * 过程检验超限不阻止继续生产，但自动生成重大偏差：偏差没关闭，这批不能上市放行。
- * 没有维护工艺路线的成品不生成批记录，也不受这些限制；委托生产的批记录在受托厂，不走这里。
+ * 没有生效工艺路线的成品不能发料；委托生产的批记录在受托厂，不走这里。工艺路线的签批在 {@link RoutingService}。
  */
 @Service
 @RequiredArgsConstructor
@@ -54,40 +59,20 @@ public class MesService {
     private final DeviationRepository deviations;
     private final EquipmentRepository equipment;
     private final EquipmentService equipmentService;
+    private final RoutingVersionRepository routingVersions;
+    private final WorkAreaRepository areas;
+    private final com.cosmetic.scm.recall.RecallRepository recalls;
+    private final com.cosmetic.scm.master.ItemRepository items;
+    private final com.cosmetic.scm.production.MfgIssueRepository issues;
+    private final com.cosmetic.scm.production.MaterialReturnRepository returns;
+    private final com.cosmetic.scm.inventory.BatchRepository batches;
     private final MasterLookup lookup;
     private final AuditService audit;
     private final TimeProvider time;
     private final CurrentUser currentUser;
 
-    public record RoutingStepReq(@NotBlank(message = "请填写工序名称") @Size(max = 100) String name,
-                                 @Size(max = 500) String instruction,
-                                 boolean critical,
-                                 @Size(max = 60) String ipcName,
-                                 @Qty BigDecimal ipcMin,
-                                 @Qty BigDecimal ipcMax,
-                                 @Size(max = 20) String ipcUnit,
-                                 boolean requiresEquipment,
-                                 boolean bulkStep) {
-
-        public RoutingStepReq(String name, String instruction, boolean critical, String ipcName, BigDecimal ipcMin, BigDecimal ipcMax, String ipcUnit,
-                              boolean requiresEquipment) {
-            this(name, instruction, critical, ipcName, ipcMin, ipcMax, ipcUnit, requiresEquipment, false);
-        }
-
-        public RoutingStepReq(String name, String instruction, boolean critical, String ipcName, BigDecimal ipcMin, BigDecimal ipcMax, String ipcUnit) {
-            this(name, instruction, critical, ipcName, ipcMin, ipcMax, ipcUnit, false);
-        }
-    }
-
-    public record RoutingReq(@NotEmpty(message = "至少一道工序") @Valid List<RoutingStepReq> steps) {
-    }
-
-    public record RoutingStepView(Long id, int stepNo, String name, String instruction, boolean critical, String ipcName,
-                                  BigDecimal ipcMin, BigDecimal ipcMax, String ipcUnit, boolean requiresEquipment, boolean bulkStep) {
-    }
-
     public record ClearanceReq(@NotNull ClearancePhase phase,
-                               @NotBlank(message = "请填写生产区域或设备") @Size(max = 100) String area,
+                               @NotNull(message = "请选择生产区域") Long areaId,
                                @Size(max = 100) String prevProduct,
                                @AssertTrue(message = "请确认上批物料、中间产品已清离现场") boolean materialsCleared,
                                @AssertTrue(message = "请确认设备和工器具已清洁") boolean equipmentCleaned,
@@ -106,73 +91,39 @@ public class MesService {
     public record ReviewReq(@NotBlank(message = "请输入签批密码") String password) {
     }
 
+    public record VoidReq(@NotBlank(message = "请填写作废原因") @Size(max = 300) String reason, @NotBlank(message = "请输入签批密码") String password) {
+    }
+
     public record StepView(int stepNo, String name, String instruction, boolean critical, String ipcName, BigDecimal ipcMin,
                            BigDecimal ipcMax, String ipcUnit, StepStatus status, String statusLabel, BigDecimal ipcValue,
                            Boolean ipcPass, String note, String operator, LocalDateTime doneAt, String reviewer,
                            LocalDateTime reviewedAt, Long deviationId, String deviationNo, boolean requiresEquipment, String equipmentName) {
     }
 
-    public record ClearanceView(ClearancePhase phase, String phaseLabel, String area, String prevProduct, String note,
-                                String signedBy, LocalDateTime signedAt) {
+    /** voidReason 不为空的是作废过的。 */
+    public record ClearanceView(Long id, ClearancePhase phase, String phaseLabel, Long areaId, String area, String prevProduct, String note,
+                                String signedBy, LocalDateTime signedAt, String voidedBy, LocalDateTime voidedAt, String voidReason) {
     }
 
-    /** hasRecord 为 false 表示这张单没有批记录（委托生产、未发料、或成品没有维护工艺路线）。 */
-    public record RecordView(Long moId, String moNo, MoStatus moStatus, boolean hasRecord, List<StepView> steps,
-                             List<ClearanceView> clearances, List<String> missing) {
-    }
-
-    // ---------- 工艺路线 ----------
-
-    @Transactional(readOnly = true)
-    public List<RoutingStepView> routing(Long fgItemId) {
-        return routing.findByFgItemIdOrderByStepNo(fgItemId).stream()
-                .map(r -> new RoutingStepView(r.getId(), r.getStepNo(), r.getName(), r.getInstruction(), r.isCritical(),
-                        r.getIpcName(), r.getIpcMin(), r.getIpcMax(), r.getIpcUnit(), r.isRequiresEquipment(), r.isBulkStep())).toList();
-    }
-
-    @Transactional
-    public List<RoutingStepView> saveRouting(Long fgItemId, RoutingReq req) {
-        Item fg = lookup.item(fgItemId);
-        if (fg.getItemType() != ItemType.FG) {
-            throw new BizException(fg.getName() + " 不是成品");
-        }
-        int no = 0;
-        for (RoutingStepReq s : req.steps()) {
-            no++;
-            boolean hasName = s.ipcName() != null && !s.ipcName().isBlank();
-            if (hasName && s.ipcMin() == null && s.ipcMax() == null) {
-                throw new BizException("第 " + no + " 道工序的过程检验“" + s.ipcName().trim() + "”请至少填写下限或上限");
-            }
-            if (!hasName && (s.ipcMin() != null || s.ipcMax() != null)) {
-                throw new BizException("第 " + no + " 道工序填了限度，请写明检验项目");
-            }
-            if (s.ipcMin() != null && s.ipcMax() != null && s.ipcMin().compareTo(s.ipcMax()) > 0) {
-                throw new BizException("第 " + no + " 道工序的下限大于上限");
-            }
-        }
-        routing.deleteByFgItemId(fgItemId);
-        routing.flush();
-        no = 1;
-        for (RoutingStepReq s : req.steps()) {
-            RoutingStep r = new RoutingStep();
-            r.setFgItemId(fgItemId);
-            r.setStepNo(no++);
-            r.setName(s.name().trim());
-            r.setInstruction(blankToNull(s.instruction()));
-            r.setCritical(s.critical());
-            r.setIpcName(blankToNull(s.ipcName()));
-            r.setIpcMin(s.ipcMin());
-            r.setIpcMax(s.ipcMax());
-            r.setIpcUnit(blankToNull(s.ipcUnit()));
-            r.setRequiresEquipment(s.requiresEquipment());
-            r.setBulkStep(s.bulkStep());
-            routing.save(r);
-        }
-        audit.log("保存工艺路线", fg.getCode(), req.steps().size() + " 道工序：" + String.join(" → ", req.steps().stream().map(RoutingStepReq::name).toList()));
-        return routing(fgItemId);
+    /**
+     * hasRecord 为 false 表示这张单没有批记录（委托生产、未发料，或升级前发料时没有工艺路线）。
+     * clearances 只有有效的，作废过的在 voided；materialProblems：发给这张单的料后来被冻结或判了不合格；
+     * firstStepOn、lastStepOn：工序记录的起止日期，生产日期要落在里面。
+     */
+    public record RecordView(Long moId, String moNo, MoStatus moStatus, boolean hasRecord, Integer routingVersionNo, List<StepView> steps,
+                             List<ClearanceView> clearances, List<ClearanceView> voided, List<String> missing, List<String> materialProblems,
+                             LocalDate firstStepOn, LocalDate lastStepOn) {
     }
 
     // ---------- 批生产记录 ----------
+
+    /** 自产工单发料前：要有生效的工艺路线，分段生产的要分清工序。没有开关，否则这批没有批生产记录也能一路放行。 */
+    @Transactional(readOnly = true)
+    public void requireRouting(MfgOrder mo) {
+        if (mo.getMoType() == MoType.OWN) {
+            routeOf(mo);
+        }
+    }
 
     /** 发料时调用：自产工单把工艺路线固化下来。 */
     @Transactional(propagation = Propagation.MANDATORY)
@@ -180,15 +131,8 @@ public class MesService {
         if (mo.getMoType() != MoType.OWN) {
             return;
         }
-        List<RoutingStep> route = routing.findByFgItemIdOrderByStepNo(mo.getProductId());
-        if (mo.bulk() || mo.filling()) {
-            // 分段生产的只带自己这一段；没标出来就分不清，漏工序的批记录比没有更糟
-            boolean any = !route.isEmpty();
-            route = route.stream().filter(r -> r.isBulkStep() == mo.bulk()).toList();
-            if (any && (route.isEmpty() || mo.filling() && routing.findByFgItemIdOrderByStepNo(mo.getProductId()).size() == route.size())) {
-                throw new BizException(lookup.item(mo.getProductId()).getName() + " 的工艺路线没有分清哪些是配制工序，请先在“配方与备案 → 工艺路线”里勾选配制工序，再发料");
-            }
-        }
+        List<RoutingStep> route = routeOf(mo);
+        mo.setRoutingVersionId(route.get(0).getVersionId());
         for (RoutingStep r : route) {
             BatchRecordStep s = new BatchRecordStep();
             s.setMoId(mo.getId());
@@ -206,10 +150,19 @@ public class MesService {
         }
     }
 
+    /** 分段生产的只带自己这一段。 */
+    private List<RoutingStep> routeOf(MfgOrder mo) {
+        List<RoutingStep> all = routing.findEffective(mo.getProductId());
+        BatchRecordRule.routingProblem(lookup.item(mo.getProductId()).getName(), all.stream().map(RoutingStep::isBulkStep).toList(), mo.getStage()).ifPresent(p -> {
+            throw new BizException(p + "，不能发料。请先在“配方与备案 → 工艺路线”里维护并由质量安全负责人签批");
+        });
+        return mo.getStage() == MoStage.WHOLE ? all : all.stream().filter(r -> r.isBulkStep() == mo.bulk()).toList();
+    }
+
     /** 是否已经开工：清过场或做过工序。开工后不能取消。 */
     @Transactional(readOnly = true)
     public boolean started(Long moId) {
-        return !clearances.findByMoId(moId).isEmpty()
+        return clearances.existsByMoIdAndPhaseAndVoidedAtIsNull(moId, ClearancePhase.BEFORE)
                 || steps.findByMoIdOrderByStepNo(moId).stream().anyMatch(s -> s.getStatus() != StepStatus.PENDING);
     }
 
@@ -221,7 +174,7 @@ public class MesService {
             return List.of();
         }
         List<String> out = new ArrayList<>();
-        if (!clearances.existsByMoIdAndPhase(moId, ClearancePhase.BEFORE)) {
+        if (!clearances.existsByMoIdAndPhaseAndVoidedAtIsNull(moId, ClearancePhase.BEFORE)) {
             out.add("开工前清场未确认");
         }
         for (BatchRecordStep s : list) {
@@ -231,7 +184,7 @@ public class MesService {
                 out.add("关键工序“" + s.getName() + "”未复核");
             }
         }
-        if (!clearances.existsByMoIdAndPhase(moId, ClearancePhase.AFTER)) {
+        if (!clearances.existsByMoIdAndPhaseAndVoidedAtIsNull(moId, ClearancePhase.AFTER)) {
             out.add("完工后清场未确认");
         }
         return out;
@@ -243,39 +196,133 @@ public class MesService {
         return toView(mo);
     }
 
+    /** 完工后清场以后，这张单的料不能再动。action 写“补料”“退库”。 */
+    @Transactional(readOnly = true)
+    public void requireNotCleared(MfgOrder mo, String action) {
+        if (clearances.existsByMoIdAndPhaseAndVoidedAtIsNull(mo.getId(), ClearancePhase.AFTER)) {
+            throw new BizException(mo.getMoNo() + " 已经做过完工后清场，不能再" + action + "。确实要" + action + "的，由质量部门在批生产记录里作废清场，处理完重新清场");
+        }
+    }
+
+    /** 自产的产量超出限度：只写说明不够，生成重大偏差，查清原因、关闭以后才能上市放行。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public String raiseYieldDeviation(MfgOrder mo, String problem, String note) {
+        return deviationService.createForOrder(mo, lookup.item(mo.getFgItemId()).getName() + " 产量超出物料平衡限度", problem + "。物料平衡说明：" + note).getDeviationNo();
+    }
+
+    /** 有工序记录的起止日期；没有批记录的两头都是空。 */
+    public record StepDates(LocalDate first, LocalDate last) {
+    }
+
+    @Transactional(readOnly = true)
+    public StepDates stepDates(Long moId) {
+        return dates(steps.findByMoIdOrderByStepNo(moId));
+    }
+
+    /**
+     * 清场确认。开工前：这个区域不能还有别的单子没清场，锁住区域再查，两张单同时确认也只有一张能成。
+     * 完工后：工序全部做完，退料都处理过。做到一半整批报废的单子也要清场，工序不用做完。
+     */
     @Transactional
+    @LocksFirst
     public RecordView clearance(Long moId, ClearanceReq req, AppUser signer) {
-        MfgOrder mo = requireRunning(moId);
+        MfgOrder mo = lockMo(moId);
+        boolean before = req.phase() == ClearancePhase.BEFORE;
+        boolean scrapped = mo.getStatus() == MoStatus.SCRAPPED && !before;
+        if (!scrapped) {
+            requireIssued(mo);
+        }
+        WorkArea area = areas.lockById(req.areaId()).orElseThrow(() -> BizException.notFound("生产区域"));
         List<BatchRecordStep> list = requireRecord(mo);
-        if (clearances.existsByMoIdAndPhase(moId, req.phase())) {
+        if (clearances.existsByMoIdAndPhaseAndVoidedAtIsNull(moId, req.phase())) {
             throw new BizException(req.phase().getLabel() + "已确认过");
         }
-        if (req.phase() == ClearancePhase.AFTER) {
+        String prev = null;
+        if (before) {
+            requireNotStopped(mo, "开工");
+            if (!area.isActive()) {
+                throw new BizException("生产区域 " + area.getName() + " 已停用，请选择其他区域");
+            }
+            List<String> used = clearances.occupiedBy(area.getId(), moId);
+            if (!used.isEmpty()) {
+                throw new BizException(area.getName() + " 还在做 " + String.join("、", used) + "，那张单完工后清场以后才能在这里开工");
+            }
+            prev = previousProduct(area).orElse(blankToNull(req.prevProduct()));
+        } else {
+            LineClearance opened = clearances.findFirstByMoIdAndPhaseAndVoidedAtIsNull(moId, ClearancePhase.BEFORE)
+                    .orElseThrow(() -> new BizException(mo.getMoNo() + " 还没有开工前清场，不用做完工后清场"));
+            if (opened.getAreaId() != null && !opened.getAreaId().equals(area.getId())) {
+                throw new BizException("开工前清场的是 " + opened.getArea() + "，完工后也要清这个区域");
+            }
             boolean allDone = list.stream().allMatch(s -> s.getStatus() == StepStatus.REVIEWED
                     || s.getStatus() == StepStatus.DONE && !s.isCritical());
-            if (!allDone) {
+            if (!allDone && !scrapped) {
                 throw new BizException("工序全部执行、关键工序复核后才能做完工后清场");
+            }
+            long returning = returns.countByMoIdAndStatus(moId, MaterialReturnStatus.PENDING);
+            if (returning > 0) {
+                throw new BizException("还有 " + returning + " 条余料退库等质量部门确认，处理完才能做完工后清场");
             }
         }
         LineClearance c = new LineClearance();
         c.setMoId(moId);
         c.setPhase(req.phase());
-        c.setArea(req.area().trim());
-        c.setPrevProduct(blankToNull(req.prevProduct()));
+        c.setAreaId(area.getId());
+        c.setArea(area.getName());
+        c.setDupKey(moId + "/" + req.phase().name());
+        c.setPrevProduct(prev);
         c.setNote(blankToNull(req.note()));
         c.setSignedBy(signer.getDisplayName());
         c.setSignedAt(time.now());
         clearances.save(c);
-        audit.log(req.phase().getLabel(), mo.getMoNo(), c.getArea() + "，确认人 " + signer.getDisplayName(), c.getNote());
+        audit.log(req.phase().getLabel(), mo.getMoNo(), c.getArea() + (prev == null ? "" : "，上批 " + prev) + (scrapped ? "，整批报废后清场" : "")
+                + "，确认人 " + signer.getDisplayName(), c.getNote());
         return toView(mo);
+    }
+
+    /** 完工后清场作废重做：清场以后又发现要补料、退料，或者确认错了。记录保留。 */
+    @Transactional
+    @LocksFirst
+    public RecordView voidFinalClearance(Long moId, VoidReq req, AppUser signer) {
+        MfgOrder mo = requireRunning(moId);
+        LineClearance c = clearances.findFirstByMoIdAndPhaseAndVoidedAtIsNull(moId, ClearancePhase.AFTER)
+                .orElseThrow(() -> new BizException(mo.getMoNo() + " 还没有完工后清场"));
+        if (c.getAreaId() != null) {
+            areas.lockById(c.getAreaId());
+            List<String> used = clearances.occupiedBy(c.getAreaId(), moId);
+            if (!used.isEmpty()) {
+                throw new BizException(c.getArea() + " 已经给 " + String.join("、", used) + " 用了，不能作废清场记录；还要处理的请登记偏差");
+            }
+        }
+        c.setDupKey(null);
+        c.setVoidedBy(signer.getUsername());
+        c.setVoidedAt(time.now());
+        c.setVoidReason(req.reason().trim());
+        clearances.saveAndFlush(c);
+        audit.log("作废完工后清场", mo.getMoNo(), c.getArea() + "，原确认人 " + c.getSignedBy() + "，签批人 " + signer.getDisplayName(), c.getVoidReason());
+        return toView(mo);
+    }
+
+    /** 这个区域上一张单做的产品和批号，系统里没有记录的为空。 */
+    private java.util.Optional<String> previousProduct(WorkArea area) {
+        return clearances.findFirstByAreaIdAndPhaseAndVoidedAtIsNullOrderByIdDesc(area.getId(), ClearancePhase.BEFORE)
+                .flatMap(c -> orders.findById(c.getMoId()))
+                .map(m -> {
+                    String no = m.getOutBatchId() == null ? m.getMoNo() : batches.findById(m.getOutBatchId()).map(Batch::getBatchNo).orElse(m.getMoNo());
+                    String name = lookup.item(m.getFgItemId()).getName();
+                    int room = 100 - no.length() - 1;
+                    return (name.length() > room ? name.substring(0, room) : name) + " " + no;
+                });
     }
 
     /** 执行一道工序：必须清过场、前面的工序做完（关键工序已复核）。检验超限也记录，并生成偏差。 */
     @Transactional
+    @LocksFirst
     public RecordView recordStep(Long moId, int stepNo, StepReq req) {
         MfgOrder mo = requireRunning(moId);
+        requireNotStopped(mo, "继续生产");
         List<BatchRecordStep> list = requireRecord(mo);
-        if (!clearances.existsByMoIdAndPhase(moId, ClearancePhase.BEFORE)) {
+        if (!clearances.existsByMoIdAndPhaseAndVoidedAtIsNull(moId, ClearancePhase.BEFORE)) {
             throw new BizException("请先完成开工前清场确认");
         }
         BatchRecordStep s = list.stream().filter(x -> x.getStepNo() == stepNo).findFirst()
@@ -333,12 +380,15 @@ public class MesService {
         s.setDoneAt(time.now());
         s.setStatus(StepStatus.DONE);
         steps.save(s);
-        audit.log("批记录执行工序", mo.getMoNo(), "第 " + stepNo + " 道：" + detail, s.getNote());
+        // 料出了问题不拦：料已经投进去了，由质量部门判断；放行时会核对
+        List<String> problems = materialProblems(moId);
+        audit.log("批记录执行工序", mo.getMoNo(), "第 " + stepNo + " 道：" + detail + (problems.isEmpty() ? "" : "。物料提醒：" + String.join("；", problems)), s.getNote());
         return toView(mo);
     }
 
     /** 关键工序复核：复核人不能是操作人。 */
     @Transactional
+    @LocksFirst
     public RecordView review(Long moId, int stepNo, AppUser signer) {
         MfgOrder mo = requireRunning(moId);
         BatchRecordStep s = steps.findByMoIdAndStepNo(moId, stepNo).orElseThrow(() -> BizException.notFound("工序"));
@@ -367,17 +417,45 @@ public class MesService {
 
     /** 写批记录前锁工单：同一工单的工序、清场、复核和完工入库排队执行。 */
     private MfgOrder requireRunning(Long moId) {
-        MfgOrder mo = orders.lockById(moId).orElseThrow(() -> BizException.notFound("生产单"));
+        MfgOrder mo = lockMo(moId);
+        requireIssued(mo);
+        return mo;
+    }
+
+    private MfgOrder lockMo(Long moId) {
+        return orders.lockById(moId).orElseThrow(() -> BizException.notFound("生产单"));
+    }
+
+    private static void requireIssued(MfgOrder mo) {
         if (mo.getStatus() != MoStatus.ISSUED) {
             throw new BizException(mo.getMoNo() + " 当前为" + mo.getStatus().getLabel() + "，批记录只能在已发料、未入库时填写");
         }
-        return mo;
+    }
+
+    /** 召回停产期间已经发料的单子也不能往下做；清场、报废不受影响。 */
+    private void requireNotStopped(MfgOrder mo, String action) {
+        com.cosmetic.scm.recall.RecallStops.requireNone(recalls, items, lookup.item(mo.getFgItemId()), action);
+    }
+
+    /** 发给这张单、还没退回的料里，现在不是放行状态的批次。 */
+    @Transactional(readOnly = true)
+    public List<String> materialProblems(Long moId) {
+        Map<Long, BigDecimal> net = new LinkedHashMap<>();
+        issues.findByMoIdOrderByIdAsc(moId).forEach(i -> net.merge(i.getBatchId(), i.getQty(), BigDecimal::add));
+        return batches.findAllById(net.entrySet().stream().filter(e -> e.getValue().signum() > 0).map(Map.Entry::getKey).toList()).stream()
+                .filter(b -> b.getStatus() == BatchStatus.FROZEN || b.getStatus() == BatchStatus.REJECTED)
+                .map(b -> lookup.item(b.getItemId()).getName() + " " + b.getBatchNo() + " " + b.getStatus().getLabel()).toList();
+    }
+
+    private static StepDates dates(List<BatchRecordStep> list) {
+        List<LocalDate> days = list.stream().map(BatchRecordStep::getDoneAt).filter(java.util.Objects::nonNull).map(LocalDateTime::toLocalDate).sorted().toList();
+        return days.isEmpty() ? new StepDates(null, null) : new StepDates(days.get(0), days.get(days.size() - 1));
     }
 
     private List<BatchRecordStep> requireRecord(MfgOrder mo) {
         List<BatchRecordStep> list = steps.findByMoIdOrderByStepNo(mo.getId());
         if (list.isEmpty()) {
-            throw new BizException(mo.getMoNo() + " 没有批生产记录（委托生产，或发料时成品还没有工艺路线）");
+            throw new BizException(mo.getMoNo() + " 没有批生产记录（委托生产，或者还没有发料）");
         }
         return list;
     }
@@ -389,10 +467,14 @@ public class MesService {
                 s.getIpcPass(), s.getNote(), s.getOperator(), s.getDoneAt(), s.getReviewer(), s.getReviewedAt(), s.getDeviationId(),
                 s.getDeviationId() == null ? null : deviations.findById(s.getDeviationId()).map(Deviation::getDeviationNo).orElse(null),
                 s.isRequiresEquipment(), s.getEquipmentId() == null ? null : equipment.findById(s.getEquipmentId()).map(e -> e.getCode() + " " + e.getName()).orElse(null))).toList();
-        List<ClearanceView> clearanceViews = clearances.findByMoId(mo.getId()).stream()
-                .map(c -> new ClearanceView(c.getPhase(), c.getPhase().getLabel(), c.getArea(), c.getPrevProduct(), c.getNote(), c.getSignedBy(), c.getSignedAt()))
+        List<ClearanceView> all = clearances.findByMoIdOrderById(mo.getId()).stream()
+                .map(c -> new ClearanceView(c.getId(), c.getPhase(), c.getPhase().getLabel(), c.getAreaId(), c.getArea(), c.getPrevProduct(), c.getNote(),
+                        c.getSignedBy(), c.getSignedAt(), c.getVoidedBy(), c.getVoidedAt(), c.getVoidReason()))
                 .toList();
-        return new RecordView(mo.getId(), mo.getMoNo(), mo.getStatus(), !list.isEmpty(), stepViews, clearanceViews, missing(mo.getId()));
+        StepDates d = dates(list);
+        Integer version = mo.getRoutingVersionId() == null ? null : routingVersions.findById(mo.getRoutingVersionId()).map(RoutingVersion::getVersionNo).orElse(null);
+        return new RecordView(mo.getId(), mo.getMoNo(), mo.getStatus(), !list.isEmpty(), version, stepViews, all.stream().filter(c -> c.voidedAt() == null).toList(),
+                all.stream().filter(c -> c.voidedAt() != null).toList(), missing(mo.getId()), list.isEmpty() || com.cosmetic.scm.security.FormulaAccess.hidden() ? List.of() : materialProblems(mo.getId()), d.first(), d.last());
     }
 
     private static String limits(BatchRecordStep s) {

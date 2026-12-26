@@ -139,50 +139,8 @@
 
       <el-tab-pane v-if="canSee" label="成本试算" name="cost" lazy><FormulaTrialPane :rd="rd" :versions="versions" :can-edit="canEdit" @draft="openFromTrial" /></el-tab-pane>
 
-      <!-- ================= 工艺路线 ================= -->
-      <el-tab-pane label="工艺路线" name="routing">
-        <el-card shadow="never">
-          <template #header>
-            <div class="ph">
-              <el-select aria-label="选择成品" id="rt-fg" v-model="rt.fgItemId" placeholder="选择成品" filterable style="width:min(320px, 100%)" @change="loadRouting">
-                <el-option v-for="f in rd.finished.value" :key="f.id" :value="f.id" :label="`${f.code} ${f.name}`" />
-              </el-select>
-              <span class="muted small">自产工单发料时按这里生成批生产记录；之后修改不影响已发料的单子。委托生产不用这张表。分段生产的，勾上配制料体的工序，配制单和灌装单各取自己的几道。</span>
-            </div>
-          </template>
-          <el-empty v-if="!rt.fgItemId" description="先选择一个成品" :image-size="60" />
-          <template v-else>
-            <div v-for="(s, i) in rt.steps" :key="i" class="step">
-              <div class="sno mono">{{ i + 1 }}</div>
-              <div class="sbody">
-                <div class="srow">
-                  <el-input v-model="s.name" :disabled="!canRoute" placeholder="工序名称" style="flex:1 1 180px" maxlength="100" />
-                  <el-checkbox v-model="s.critical" :disabled="!canRoute">关键工序（须他人复核）</el-checkbox>
-                  <el-checkbox v-model="s.requiresEquipment" :disabled="!canRoute">须记录设备</el-checkbox>
-                  <el-checkbox v-model="s.bulkStep" :disabled="!canRoute">配制料体的工序</el-checkbox>
-                </div>
-                <el-input v-model="s.instruction" :disabled="!canRoute" placeholder="操作要求（选填）" maxlength="500" />
-                <div class="srow">
-                  <el-input v-model="s.ipcName" :disabled="!canRoute" placeholder="过程检验项目（选填）" style="flex:1 1 160px" maxlength="60" />
-                  <el-input-number aria-label="过程检验下限" v-model="s.ipcMin" :disabled="!canRoute" :controls="false" placeholder="下限" style="width:90px" />
-                  <el-input-number aria-label="过程检验上限" v-model="s.ipcMax" :disabled="!canRoute" :controls="false" placeholder="上限" style="width:90px" />
-                  <el-input v-model="s.ipcUnit" :disabled="!canRoute" placeholder="单位" style="width:70px" maxlength="20" />
-                </div>
-              </div>
-              <div v-if="canRoute" class="sops">
-                <el-button text size="small" :disabled="i === 0" aria-label="上移" @click="move(i, -1)">↑</el-button>
-                <el-button text size="small" :disabled="i === rt.steps.length - 1" aria-label="下移" @click="move(i, 1)">↓</el-button>
-                <el-button text size="small" @click="rt.steps.splice(i, 1)">删除</el-button>
-              </div>
-            </div>
-            <el-empty v-if="!rt.steps.length" description="还没有工序，这个成品发料时不会生成批生产记录" :image-size="60" />
-            <div v-if="canRoute" class="toolbar actions">
-              <el-button size="small" @click="rt.steps.push(emptyStep())">添加工序</el-button>
-              <el-button size="small" type="primary" :loading="rt.saving" :disabled="!rt.steps.length" @click="saveRouting">保存工艺路线</el-button>
-            </div>
-          </template>
-        </el-card>
-      </el-tab-pane>
+      <!-- ================= 工艺路线（只有自产用） ================= -->
+      <el-tab-pane v-if="own.enabled" label="工艺路线" name="routing" lazy><RoutingPane :rd="rd" :initial="Number(route.query.fg) || null" /></el-tab-pane>
 
       <!-- ================= 原料反查 ================= -->
       <el-tab-pane v-if="canSee" label="原料反查" name="where-used">
@@ -337,6 +295,7 @@ import FormulaTrialPane from '../components/FormulaTrialPane.vue'
 import FilingReviewDialog from '../components/FilingReviewDialog.vue'
 import ListPager from '../components/ListPager.vue'
 import LoadError from '../components/LoadError.vue'
+import RoutingPane from '../components/RoutingPane.vue'
 import ProductSpecPane from '../components/ProductSpecPane.vue'
 import ProductStandardPane from '../components/ProductStandardPane.vue'
 import { useAuth } from '../stores/auth'
@@ -344,6 +303,7 @@ import { REVIEW_TAG } from '../utils/filing'
 import { fmtQty, fmtTime, today } from '../utils/format'
 import { latestOnly } from '../utils/latest'
 import { useLoader } from '../utils/loader'
+import { useOwnProduction } from '../utils/own'
 import { useRefData } from '../utils/refdata'
 import { textMatch, usePaged } from '../utils/table'
 
@@ -354,10 +314,12 @@ const NEXT = { REVIEWING: '审核', REJECTED: '整改', APPROVED: '登记提交'
 const auth = useAuth()
 const route = useRoute()
 const rd = useRefData()
+const { own, load: loadOwn } = useOwnProduction()
 const tab = ref(['filings', 'standards', 'products', 'annual', 'consistency', 'routing', ...(auth.canSeeFormula() ? ['cost'] : [])].includes(route.query.tab) ? route.query.tab : 'versions')
+// 没打开自有生产时没有工艺路线页签
+loadOwn().then(() => { if (tab.value === 'routing' && !own.enabled) tab.value = 'versions' })
 const canEdit = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA'))
 const canFile = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA', 'QA', 'QSO'))
-const canRoute = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA', 'PRODUCTION'))
 const isQso = computed(() => auth.hasAny('QSO'))
 const canSee = computed(() => auth.canSeeFormula())
 const nextLabel = (row) => (row.status === 'REVIEWING' ? isQso.value : canFile.value) && NEXT[row.status] || '详情'
@@ -562,33 +524,6 @@ async function withdraw(row) {
   load()
 }
 
-// ---------- 工艺路线 ----------
-const emptyStep = () => ({ name: '', instruction: '', critical: false, ipcName: '', ipcMin: undefined, ipcMax: undefined, ipcUnit: '', requiresEquipment: false, bulkStep: false })
-const rt = reactive({ fgItemId: null, steps: [], saving: false })
-const routingReq = latestOnly()
-
-async function loadRouting() {
-  const current = routingReq()
-  const list = await http.get(`/mes/routings/${rt.fgItemId}`)
-  // 换了成品后旧响应才回来时要丢掉，否则 A 的工序会被存到 B 上
-  if (!current()) return
-  rt.steps = list.map((s) => ({ ...s, ipcMin: s.ipcMin ?? undefined, ipcMax: s.ipcMax ?? undefined, ipcName: s.ipcName || '', ipcUnit: s.ipcUnit || '', instruction: s.instruction || '' }))
-}
-function move(i, d) {
-  const [s] = rt.steps.splice(i, 1)
-  rt.steps.splice(i + d, 0, s)
-}
-async function saveRouting() {
-  rt.saving = true
-  try {
-    await http.put(`/mes/routings/${rt.fgItemId}`, { steps: rt.steps.map(({ name, instruction, critical, ipcName, ipcMin, ipcMax, ipcUnit, requiresEquipment, bulkStep }) => ({ name, instruction, critical, ipcName, ipcMin: ipcMin ?? null, ipcMax: ipcMax ?? null, ipcUnit, requiresEquipment, bulkStep: !!bulkStep })) })
-    ElMessage.success('工艺路线已保存，之后发料的工单按新路线')
-    loadRouting()
-  } finally {
-    rt.saving = false
-  }
-}
-
 // ---------- 配方版本对比 / PIF / 原料反查 ----------
 const openPif = (fgItemId) => window.open(`/pif-report?fg=${fgItemId}`, '_blank')
 const openPqr = (fgItemId) => window.open(`/pqr-print?fg=${fgItemId}`, '_blank')
@@ -648,16 +583,7 @@ onMounted(() => {
 .bom-row { display: grid; grid-template-columns: minmax(0, 1fr) 130px 110px auto; gap: 8px; margin-bottom: 8px; }
 .bom-row .el-input-number { width: 100%; }
 .checks { margin-top: 8px; display: grid; gap: 4px; }
-.step { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 10px; padding: 10px 0; border-top: 1px solid var(--lg-stroke); }
-.step:first-child { border-top: 0; padding-top: 0; }
-.sno { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--lg-fill); font-size: 12px; }
-.sbody { display: grid; gap: 6px; min-width: 0; }
-.srow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.sops { display: flex; flex-direction: column; align-items: flex-end; }
-.sops .el-button + .el-button { margin-left: 0; }
 @media (max-width: 640px) {
   .bom-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .step { grid-template-columns: 28px minmax(0, 1fr); }
-  .sops { grid-column: 2; flex-direction: row; justify-content: flex-end; }
 }
 </style>

@@ -387,8 +387,15 @@ class QmsPlmMesReportTest {
 
     // ---------- MES ----------
 
-    private static final MesService.ClearanceReq BEFORE = new MesService.ClearanceReq(ClearancePhase.BEFORE, "2 号车间", "上批面霜", true, true, true, null, DEMO);
-    private static final MesService.ClearanceReq AFTER = new MesService.ClearanceReq(ClearancePhase.AFTER, "2 号车间", null, true, true, true, null, DEMO);
+    @Autowired OwnSteps ownSteps;
+
+    private MesService.ClearanceReq before() {
+        return new MesService.ClearanceReq(ClearancePhase.BEFORE, ownSteps.area("2 号车间"), "上批面霜", true, true, true, null, DEMO);
+    }
+
+    private MesService.ClearanceReq after() {
+        return new MesService.ClearanceReq(ClearancePhase.AFTER, ownSteps.area("2 号车间"), null, true, true, true, null, DEMO);
+    }
 
     private MfgOrder issuedOwnOrder() {
         MfgOrder mo = orders.findByStatusIn(List.of(MoStatus.PLANNED)).stream().filter(m -> m.getMoType() == MoType.OWN).findFirst().orElseThrow();
@@ -418,9 +425,9 @@ class QmsPlmMesReportTest {
 
         var ok = new MesService.StepReq(null, null);
         assertThatThrownBy(() -> mes.recordStep(mo.getId(), 1, ok)).hasMessageContaining("开工前清场");
-        mes.clearance(mo.getId(), BEFORE, user("prod1"));
-        assertThatThrownBy(() -> mes.clearance(mo.getId(), BEFORE, user("prod1"))).hasMessageContaining("已确认");
-        assertThatThrownBy(() -> mes.clearance(mo.getId(), AFTER, user("prod1"))).hasMessageContaining("工序全部执行");
+        mes.clearance(mo.getId(), before(), user("prod1"));
+        assertThatThrownBy(() -> mes.clearance(mo.getId(), before(), user("prod1"))).hasMessageContaining("已确认");
+        assertThatThrownBy(() -> mes.clearance(mo.getId(), after(), user("prod1"))).hasMessageContaining("工序全部执行");
         assertThatThrownBy(() -> mes.recordStep(mo.getId(), 2, new MesService.StepReq(new BigDecimal("75"), null))).hasMessageContaining("按顺序");
 
         mes.recordStep(mo.getId(), 1, ok);
@@ -437,7 +444,7 @@ class QmsPlmMesReportTest {
         mes.review(mo.getId(), 4, user("qa1"));
         mes.recordStep(mo.getId(), 5, ok);
         assertThat(mes.record(mo.getId()).missing()).containsExactly("完工后清场未确认");
-        mes.clearance(mo.getId(), AFTER, user("qa1"));
+        mes.clearance(mo.getId(), after(), user("qa1"));
         assertThat(mes.record(mo.getId()).missing()).isEmpty();
         assertThat(production.complete(mo.getId(), completeReq(wh)).status()).isEqualTo(MoStatus.COMPLETED);
     }
@@ -447,7 +454,7 @@ class QmsPlmMesReportTest {
     @WithMockUser(username = "prod1", roles = "PRODUCTION")
     void outOfSpecIpcCreatesDeviationThatBlocksRelease() {
         MfgOrder mo = issuedOwnOrder();
-        mes.clearance(mo.getId(), BEFORE, user("prod1"));
+        mes.clearance(mo.getId(), before(), user("prod1"));
         mes.recordStep(mo.getId(), 1, new MesService.StepReq(null, null));
         mes.review(mo.getId(), 1, user("qa1"));
         // 超限必须写明现场情况
@@ -460,7 +467,7 @@ class QmsPlmMesReportTest {
         mes.recordStep(mo.getId(), 4, new MesService.StepReq(new BigDecimal("50"), null, equipmentId("EQ-FL-01")));
         mes.review(mo.getId(), 4, user("qa1"));
         mes.recordStep(mo.getId(), 5, new MesService.StepReq(null, null));
-        mes.clearance(mo.getId(), AFTER, user("qa1"));
+        mes.clearance(mo.getId(), after(), user("qa1"));
         var done = production.complete(mo.getId(), completeReq(ownWarehouse()));
 
         // 入库后偏差自动挂到成品批次上，没关闭不能上市放行
@@ -611,7 +618,7 @@ class QmsPlmMesReportTest {
     @WithMockUser(username = "prod1", roles = "PRODUCTION")
     void startedOrderCannotBeCancelled() {
         MfgOrder mo = issuedOwnOrder();
-        mes.clearance(mo.getId(), BEFORE, user("prod1"));
+        mes.clearance(mo.getId(), before(), user("prod1"));
         assertThatThrownBy(() -> production.cancel(mo.getId(), new ProductionService.CancelReq("不想做了"))).hasMessageContaining("不能取消");
         // 受托厂已回传生产中的，也不能取消
         MfgOrder oem = orders.findByStatusIn(List.of(MoStatus.ISSUED)).stream().filter(m -> m.getMoType() == MoType.OEM).findFirst().orElseThrow();
@@ -692,7 +699,7 @@ class QmsPlmMesReportTest {
     /** 走到需要设备的第 2 道工序前。 */
     private MfgOrder readyForEquipmentStep() {
         MfgOrder mo = issuedOwnOrder();
-        mes.clearance(mo.getId(), BEFORE, user("prod1"));
+        mes.clearance(mo.getId(), before(), user("prod1"));
         mes.recordStep(mo.getId(), 1, new MesService.StepReq(null, null));
         mes.review(mo.getId(), 1, user("qa1"));
         return mo;

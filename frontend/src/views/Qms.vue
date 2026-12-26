@@ -323,7 +323,7 @@
           <template #header>
             <div class="filters">
               <el-input v-model="et.keyword.value" placeholder="搜索编号、名称、位置" clearable />
-              <span class="muted small">校准过期或停用的设备不能写进批记录。校准不合格时设备自动停用，并生成重大偏差。</span>
+              <span class="muted small">没有合格校准、校准过期或停用的设备不能写进批记录。校准不合格的自动停用并生成重大偏差，重新校准合格才恢复；人工停用的由质量部门启用。</span>
             </div>
           </template>
           <el-table :data="et.paged.value" row-key="id" empty-text="还没有设备">
@@ -334,6 +334,7 @@
                   <div v-for="c in row.calibrations" :key="c.id">
                     <span class="mono">{{ c.calibratedDate }}</span> <el-tag :type="c.result === 'PASS' ? 'success' : 'danger'" size="small" disable-transitions>{{ c.resultLabel }}</el-tag>
                     <span v-if="c.certificateNo" class="mono small"> {{ c.certificateNo }}</span><span v-if="c.note" class="small"> {{ c.note }}</span> <span class="muted small">{{ c.doneBy }}</span>
+                    <el-button v-if="c.result === 'FAIL'" size="small" text type="primary" @click="openAffected(row, c)">看用过它的工单</el-button>
                   </div>
                   <div v-if="!row.calibrations.length" class="muted small">还没有校准记录</div>
                   <AttachmentList owner-type="EQUIPMENT" :owner-id="row.id" :can-upload="auth.canAttach()" title="校准证书、维修记录" />
@@ -380,8 +381,8 @@
         <el-form-item><el-checkbox v-model="eq.needsCalibration">需要定期校准</el-checkbox></el-form-item>
         <div v-if="eq.needsCalibration" class="grid2">
           <el-form-item label="校准周期（月）"><el-input-number id="eq-cycle" v-model="eq.cycleMonths" :min="1" :max="120" :controls="false" style="width:100%" /></el-form-item>
-          <el-form-item label="下次校准到期"><el-date-picker v-model="eq.nextDue" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
         </div>
+        <p v-if="eq.needsCalibration" class="muted small" style="margin:0">新增以后登记最近一次校准，合格后才能写进批记录。到期日按校准日期加周期算。</p>
       </el-form>
       <template #footer>
         <el-button @click="eq.visible = false">取消</el-button>
@@ -396,15 +397,25 @@
           <el-form-item label="校准日期"><el-date-picker v-model="cal.calibratedDate" value-format="YYYY-MM-DD" :clearable="false" style="width:100%" /></el-form-item>
           <el-form-item label="结论"><el-select v-model="cal.result" style="width:100%"><el-option value="PASS" label="合格" /><el-option value="FAIL" label="不合格" /></el-select></el-form-item>
           <el-form-item label="证书或报告编号"><el-input id="cal-cert" v-model="cal.certificateNo" class="mono" maxlength="60" /></el-form-item>
-          <el-form-item label="下次到期（不填按周期算）"><el-date-picker v-model="cal.nextDue" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
+          <el-form-item label="下次到期（不填按周期算，只能更早）"><el-date-picker v-model="cal.nextDue" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
         </div>
-        <el-alert v-if="cal.result === 'FAIL'" type="error" :closable="false" show-icon title="设备会自动停用，并生成重大偏差，列出上次合格以来用过它的工单。" style="margin-bottom:12px" />
+        <el-alert v-if="cal.result === 'FAIL'" type="error" :closable="false" show-icon title="会生成重大偏差，列出上次合格以来用过它的工单。这是最近一次校准的，设备同时停用，重新校准合格才能再用。" style="margin-bottom:12px" />
         <el-form-item :label="cal.result === 'FAIL' ? '不合格情况（必填）' : '备注（选填）'"><el-input id="cal-note" v-model="cal.note" type="textarea" :rows="2" maxlength="300" /></el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="cal.visible = false">取消</el-button>
         <el-button type="primary" :loading="cal.saving" @click="saveCal">登记校准结果</el-button>
       </template>
+    </el-dialog>
+
+    <!-- 校准不合格要评估的工单 -->
+    <el-dialog v-model="af.visible" :title="`用过${af.row?.name || ''}的工单`" width="720px">
+      <p v-if="af.cal" class="muted small" style="margin-top:0">{{ af.cal.affectedFrom ? `从上次校准合格（${af.cal.affectedFrom}）起` : '以前没有合格的校准，从开始使用起' }}，到{{ af.cal.affectedTo ? `下次校准合格（${af.cal.affectedTo}）` : '现在' }}为止，共 {{ af.rows.length }} 张。</p>
+      <el-table :data="af.rows" v-loading="af.loading" size="small" max-height="420" scrollbar-tabindex="0" empty-text="这段时间没有工单用过它">
+        <el-table-column label="生产单" min-width="170"><template #default="{ row }"><span class="mono">{{ row.moNo }}</span><div class="muted small">{{ row.productName }} · {{ row.statusLabel }}</div></template></el-table-column>
+        <el-table-column label="成品批号" min-width="130"><template #default="{ row }"><BatchNo v-if="row.outBatchNo" :no="row.outBatchNo" /><span v-else class="muted">—</span></template></el-table-column>
+        <el-table-column label="用在哪道工序" min-width="150"><template #default="{ row }">{{ row.steps }}<div class="muted small">{{ row.firstUsed }}{{ row.lastUsed !== row.firstUsed ? ` 至 ${row.lastUsed}` : '' }}</div></template></el-table-column>
+      </el-table>
     </el-dialog>
 
     <!-- 登记偏差 -->
@@ -417,6 +428,7 @@
           <el-form-item label="等级"><el-select v-model="dv.level" style="width:100%"><el-option v-for="(v, k) in LEVEL" :key="k" :value="k" :label="v" /></el-select></el-form-item>
         </div>
         <el-form-item label="关联批号（选填；重大及以上的偏差未关闭时，这批不能放行）"><el-input id="dv-batch" v-model="dv.batchNo" class="mono" placeholder="如 A3-261102-01" /></el-form-item>
+        <el-form-item label="关联生产单号（选填；还没入库的生产单填这个，入库后自动挂到成品批次）"><el-input id="dv-mo" v-model="dv.moNo" class="mono" placeholder="如 MO-261226-01" /></el-form-item>
         <el-form-item label="标题"><el-input id="dv-title" v-model="dv.title" maxlength="200" /></el-form-item>
         <el-form-item label="偏差描述"><el-input id="dv-desc" v-model="dv.description" type="textarea" :rows="3" maxlength="1000" show-word-limit /></el-form-item>
         <el-form-item label="应急处理（选填）"><el-input v-model="dv.immediateAction" type="textarea" :rows="2" maxlength="500" /></el-form-item>
@@ -612,6 +624,7 @@ import LoadError from '../components/LoadError.vue'
 import StatusTag from '../components/StatusTag.vue'
 import { useAuth } from '../stores/auth'
 import { daysFromToday, fmtTime, startOfBusinessDay, today } from '../utils/format'
+import { latestOnly } from '../utils/latest'
 import { useLoader } from '../utils/loader'
 import { textMatch, usePaged } from '../utils/table'
 
@@ -714,9 +727,9 @@ const loader = useLoader(async () => {
 const load = () => loader.run()
 
 // ---------- 偏差 ----------
-const dv = reactive({ visible: false, saving: false, occurredDate: '', dueDate: '', area: 'PRODUCTION', level: 'MINOR', batchNo: '', title: '', description: '', immediateAction: '' })
+const dv = reactive({ visible: false, saving: false, occurredDate: '', dueDate: '', area: 'PRODUCTION', level: 'MINOR', batchNo: '', moNo: '', title: '', description: '', immediateAction: '' })
 function openDeviation() {
-  Object.assign(dv, { visible: true, occurredDate: today(), dueDate: plusDays(30), area: 'PRODUCTION', level: 'MINOR', batchNo: '', title: '', description: '', immediateAction: '' })
+  Object.assign(dv, { visible: true, occurredDate: today(), dueDate: plusDays(30), area: 'PRODUCTION', level: 'MINOR', batchNo: '', moNo: '', title: '', description: '', immediateAction: '' })
 }
 async function saveDeviation() {
   dv.saving = true
@@ -947,14 +960,14 @@ async function destroyRetain() {
 }
 
 // ---------- 设备 ----------
-const eq = reactive({ visible: false, saving: false, code: '', name: '', location: '', needsCalibration: true, cycleMonths: 12, nextDue: '' })
-const openEquip = () => Object.assign(eq, { visible: true, code: '', name: '', location: '', needsCalibration: true, cycleMonths: 12, nextDue: plusDays(365) })
+const eq = reactive({ visible: false, saving: false, code: '', name: '', location: '', needsCalibration: true, cycleMonths: 12 })
+const openEquip = () => Object.assign(eq, { visible: true, code: '', name: '', location: '', needsCalibration: true, cycleMonths: 12 })
 async function saveEquip() {
   eq.saving = true
   try {
     const { visible, saving, ...body } = eq
-    await http.post('/equipment', { ...body, nextDue: body.nextDue || null })
-    ElMessage.success('设备已新增')
+    await http.post('/equipment', body)
+    ElMessage.success(eq.needsCalibration ? '设备已新增，登记合格的校准后才能使用' : '设备已新增')
     eq.visible = false
     load()
   } finally {
@@ -966,12 +979,26 @@ const openCal = (row) => Object.assign(cal, { visible: true, row, calibratedDate
 async function saveCal() {
   cal.saving = true
   try {
-    await http.post(`/equipment/${cal.row.id}/calibrations`, { calibratedDate: cal.calibratedDate, result: cal.result, certificateNo: cal.certificateNo, nextDue: cal.nextDue || null, note: cal.note })
-    ElMessage.success(cal.result === 'PASS' ? '校准结果已登记' : '已登记，设备已停用并生成偏差')
+    const r = await http.post(`/equipment/${cal.row.id}/calibrations`, { calibratedDate: cal.calibratedDate, result: cal.result, certificateNo: cal.certificateNo, nextDue: cal.nextDue || null, note: cal.note })
+    const done = cal.result === 'PASS' ? '校准结果已登记' : '已登记并生成偏差'
+    if (r.usable) ElMessage.success(done)
+    else ElMessage.warning(`${done}，设备现在${r.status === 'STOPPED' ? '停用中' : '校准已过期'}，不能写进批记录`)
     cal.visible = false
     load()
   } finally {
     cal.saving = false
+  }
+}
+const af = reactive({ visible: false, loading: false, row: null, cal: null, rows: [] })
+const affectedReq = latestOnly()
+async function openAffected(row, c) {
+  const current = affectedReq()
+  Object.assign(af, { visible: true, loading: true, row, cal: c, rows: [] })
+  try {
+    const rows = await http.get(`/equipment/${row.id}/calibrations/${c.id}/affected-orders`)
+    if (current()) af.rows = rows
+  } finally {
+    if (current()) af.loading = false
   }
 }
 async function stopEquip(row) {

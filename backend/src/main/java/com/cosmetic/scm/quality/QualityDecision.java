@@ -86,4 +86,7 @@ public class QualityDecision {
 
     /** 上市放行时选了几份出厂检验报告文件（明细在 release_file）。只有委托生产的批次记，自产、期初和 V91 以前的放行为空。 */
     private Integer reportFileCount;
+
+    /** 自产批次在系统里没有批生产记录的，放行时写明纸质记录在哪里、谁审核过。 */
+    private String batchRecordNote;
 }

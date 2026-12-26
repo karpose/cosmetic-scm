@@ -44,4 +44,9 @@ public class CalibrationRecord {
     private String doneBy;
 
     private LocalDateTime doneAt;
+
+    /** 不合格时要评估的使用范围：上一次合格的日期，到下一次合格的日期（补登旧记录时才有）。为空表示不限。 */
+    private LocalDate affectedFrom;
+
+    private LocalDate affectedTo;
 }

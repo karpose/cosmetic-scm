@@ -10,9 +10,10 @@
       <h1>批生产记录</h1>
       <table class="meta">
         <tr><th>产品</th><td>{{ mo.fgName }}（{{ mo.fgCode }}）</td><th>生产单</th><td>{{ mo.moNo }}</td></tr>
-        <tr><th>生产方</th><td>{{ mo.factoryName }}</td><th>配方版本</th><td>V{{ detail.formulaVersionNo ?? '—' }}</td></tr>
+        <tr><th>生产方</th><td>{{ mo.factoryName }}</td><th>配方 / 工艺版本</th><td>V{{ detail.formulaVersionNo ?? '—' }} / {{ rec.routingVersionNo ? `V${rec.routingVersionNo}` : '—' }}</td></tr>
         <tr><th>计划产量</th><td>{{ fmtQty(mo.plannedQty) }}</td><th>实际产量 / 收率</th><td>{{ mo.actualQty ? `${fmtQty(mo.actualQty)} / ${mo.yieldPct}%` : '—' }}</td></tr>
         <tr><th>成品批号</th><td>{{ mo.outBatchNo || '—' }}</td><th>状态</th><td>{{ mo.statusLabel }}</td></tr>
+        <tr v-if="mo.balanceNote"><th>物料平衡说明</th><td colspan="3">{{ mo.balanceNote }}</td></tr>
       </table>
 
       <h2>物料</h2>
@@ -29,10 +30,11 @@
 
       <h2>清场</h2>
       <table>
-        <thead><tr><th>阶段</th><th>区域 / 设备</th><th>确认人</th><th>时间</th></tr></thead>
+        <thead><tr><th>阶段</th><th>区域</th><th>上批产品</th><th>确认人</th><th>时间</th></tr></thead>
         <tbody>
-          <tr v-for="c in rec.clearances" :key="c.phase"><td>{{ c.phaseLabel }}</td><td>{{ c.area }}</td><td>{{ c.signedBy }}</td><td>{{ fmtTime(c.signedAt) }}</td></tr>
-          <tr v-if="!rec.clearances.length"><td colspan="4">未确认</td></tr>
+          <tr v-for="c in rec.clearances" :key="c.id"><td>{{ c.phaseLabel }}</td><td>{{ c.area }}</td><td>{{ c.prevProduct || '—' }}</td><td>{{ c.signedBy }}</td><td>{{ fmtTime(c.signedAt) }}</td></tr>
+          <tr v-for="c in rec.voided" :key="`v${c.id}`"><td>{{ c.phaseLabel }}（已作废）</td><td>{{ c.area }}</td><td>{{ c.voidReason }}</td><td>{{ c.signedBy }}；作废 {{ c.voidedBy }}</td><td>{{ fmtTime(c.signedAt) }}；作废 {{ fmtTime(c.voidedAt) }}</td></tr>
+          <tr v-if="!rec.clearances.length"><td colspan="5">未确认</td></tr>
         </tbody>
       </table>
 

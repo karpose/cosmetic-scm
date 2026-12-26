@@ -104,6 +104,8 @@ public class OrderReadiness {
     private final FactoryTests factoryTests;
     private final LabelChecks labels;
     private final MoFactoryReplyRepository factoryReplies;
+    private final OwnProductionRepository ownProduction;
+    private final com.cosmetic.scm.mes.RoutingStepRepository routing;
     private final TimeProvider time;
 
     @Value("${scm.oem.require-contract-for-order:false}")
@@ -265,6 +267,9 @@ public class OrderReadiness {
         if (m.getMoType() == MoType.OEM && m.getId() != null) {
             order(c, m, x);
         }
+        if (m.getMoType() == MoType.OWN) {
+            own(c, m, fg);
+        }
         factory(c, m, fg, f, x);
         product(c, fg, x);
         filingFactory(c, fg, f, x);
@@ -289,6 +294,20 @@ public class OrderReadiness {
         Gate first = c.out.stream().map(Check::gate).filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(null);
         return new View(m.getId(), m.getMoNo(), m.getStatus(), m.getStatus() == null ? null : m.getStatus().getLabel(), m.getMoType(), m.getPlannedDate(), made.getId(), made.getCode(),
                 made.getName(), f.getId(), f.getName(), m.getStage().getLabel(), c.out, c.out.stream().filter(k -> !k.ok()).count(), first, first == null ? null : first.getLabel());
+    }
+
+    /** 自产：开关打开着，有能用的工艺路线。发料以后批记录已经固化，不再提醒。 */
+    private void own(Collector c, MfgOrder m, Item fg) {
+        if (!ownProduction.current().isEnabled()) {
+            c.bad("OWN_PRODUCTION", "自有生产", "没有打开，不能下自产工单", "管理员", "/production?tab=orders", Gate.ORDER);
+        }
+        if (m.getStatus() == MoStatus.ISSUED) {
+            return;
+        }
+        com.cosmetic.scm.domain.rules.BatchRecordRule.routingProblem(fg.getName(), routing.findEffective(fg.getId()).stream()
+                .map(com.cosmetic.scm.mes.RoutingStep::isBulkStep).toList(), m.getStage()).ifPresentOrElse(
+                        p -> c.bad("ROUTING", "工艺路线", p, "生产计划维护，质量安全负责人签批", "/formulas?tab=routing", Gate.ISSUE),
+                        () -> c.ok("ROUTING", "工艺路线", "已签批，发料时生成批生产记录"));
     }
 
     /** 委托单自己的审批和受托厂接单。 */

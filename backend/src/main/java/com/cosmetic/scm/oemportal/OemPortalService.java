@@ -395,7 +395,7 @@ public class OemPortalService {
         BigDecimal total = mo.getActualQty() == null ? req.actualQty() : mo.getActualQty().add(req.actualQty());
         if (req.balanceNote() == null || req.balanceNote().isBlank()) {
             ProductionService.yieldProblem(total, mo.getPlannedQty(), more, mo.getActualQty() == null).ifPresent(p -> {
-                throw new BizException(p);
+                throw new BizException(p + "，请填写物料平衡说明");
             });
         }
         List<MaterialReq> mats = req.materials() == null ? List.of() : req.materials();

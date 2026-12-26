@@ -61,7 +61,13 @@ public class DeviationService {
                                @NotBlank(message = "请填写标题") @Size(max = 200) String title,
                                @NotBlank(message = "请填写偏差描述") @Size(max = 1000) String description,
                                @Size(max = 500) String immediateAction,
-                               @NotNull(message = "请选择调查期限") LocalDate dueDate) {
+                               @NotNull(message = "请选择调查期限") LocalDate dueDate,
+                               @Size(max = 40) String moNo) {
+
+        public DeviationReq(LocalDate occurredDate, DeviationArea area, DeviationLevel level, String batchNo, String title, String description,
+                            String immediateAction, LocalDate dueDate) {
+            this(occurredDate, area, level, batchNo, title, description, immediateAction, dueDate, null);
+        }
     }
 
     public record InvestigateReq(@NotBlank(message = "请填写根本原因") @Size(max = 1000) String rootCause) {
@@ -144,12 +150,27 @@ public class DeviationService {
             throw new BizException("发生日期不能晚于今天");
         }
         Batch batch = req.batchNo() == null || req.batchNo().isBlank() ? null : inventory.batchByNo(req.batchNo());
+        // 生产过程中还没有成品批号：挂在生产单上，完工时补上批次，没关闭不能放行
+        MfgOrder mo = null;
+        if (blankToNull(req.moNo()) != null) {
+            String no = req.moNo().trim();
+            Long moId = orders.findIdByMoNo(no).orElseThrow(() -> new BizException("找不到生产单 " + no + "，请核对单号"));
+            // 和完工入库排队：否则刚好同时完工时，这条偏差挂不到批次上
+            mo = orders.lockById(moId).orElseThrow();
+            if (mo.getStatus() == com.cosmetic.scm.domain.MoStatus.CANCELLED || mo.getStatus() == com.cosmetic.scm.domain.MoStatus.PLANNED) {
+                throw new BizException(no + " " + mo.getStatus().getLabel() + "，还没有生产，不用登记到生产单上");
+            }
+            if (batch == null && mo.getOutBatchId() != null) {
+                batch = batches.findById(mo.getOutBatchId()).orElseThrow();
+            }
+        }
         Deviation d = newDeviation(req.occurredDate(), req.area(), req.level(), req.title(), req.description(), req.dueDate());
         d.setBatchId(batch == null ? null : batch.getId());
+        d.setMoId(mo == null ? null : mo.getId());
         d.setImmediateAction(blankToNull(req.immediateAction()));
         deviations.save(d);
         audit.log("登记偏差", d.getDeviationNo(), req.level().getLabel() + "：" + d.getTitle()
-                + (batch == null ? "" : "，批次 " + batch.getBatchNo()), d.getDescription());
+                + (mo == null ? "" : "，生产单 " + mo.getMoNo()) + (batch == null ? "" : "，批次 " + batch.getBatchNo()), d.getDescription());
         return single(d);
     }
 

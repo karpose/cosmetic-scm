@@ -226,7 +226,7 @@
           <el-form-item label="名称"><el-input id="pt-name" v-model="partner.name" /></el-form-item>
           <el-form-item label="类型">
             <el-select id="pt-kind" v-model="partner.kind" style="width:100%">
-              <el-option v-for="(v, k) in PARTNER_KIND" :key="k" :value="k" :label="v" />
+              <el-option v-for="(v, k) in formKinds" :key="k" :value="k" :label="v" />
             </el-select>
           </el-form-item>
         </div>
@@ -338,6 +338,7 @@ import ListPager from '../components/ListPager.vue'
 import LoadError from '../components/LoadError.vue'
 import AttachmentList from '../components/AttachmentList.vue'
 import { useAuth } from '../stores/auth'
+import { useOwnProduction } from '../utils/own'
 import { useRefData } from '../utils/refdata'
 import { textMatch, usePaged } from '../utils/table'
 import { ITEM_TYPE, PARTNER_KIND, WAREHOUSE_KIND, fmtMoney, fmtQty } from '../utils/format'
@@ -357,6 +358,8 @@ const CheckTag = defineComponent({
 
 const auth = useAuth()
 const rd = useRefData()
+const { own, load: loadOwn } = useOwnProduction()
+loadOwn()
 const tab = ref(useRoute().query.tab === 'partners' ? 'partners' : 'items')
 const qsoFactory = ref(null)
 const boms = ref([])
@@ -372,6 +375,8 @@ const wh = reactive({ visible: false, saving: false, code: '', name: '', kind: '
 const bom = reactive({ visible: false, saving: false, spec: false, fgItemId: null, fgName: '', lines: [], checks: [] })
 // 供应商和受托厂在不在名录由审核结论决定
 const audited = computed(() => partner.kind === 'SUPPLIER' || partner.kind === 'OEM')
+// 没打开自有生产的，新建时不列自有工厂；已有的照样能改
+const formKinds = computed(() => Object.fromEntries(Object.entries(PARTNER_KIND).filter(([k]) => k !== 'OWN_FACTORY' || own.enabled || partner.kind === k)))
 const isFactory = computed(() => partner.kind === 'OEM' || partner.kind === 'OWN_FACTORY')
 const importOpen = ref(false)
 const error = ref('')

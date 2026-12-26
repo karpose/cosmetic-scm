@@ -282,6 +282,8 @@
                 :title="`${rel.batch?.partnerName} ${rel.factoryProblems.join('；')}`" description="不影响签批，请判断这批能不能放行；签批时系统会把这条记在放行记录里。" />
       <OemQsoReview :review="rel.batch?.qsoReview" :batch-id="rel.batch?.id" :can-edit="canQc" @changed="refreshReview(rel)" />
       <LabelMakerCheck v-if="rel.batch" :key="`rel-${rel.batch.id}`" :batch-id="rel.batch.id" @loaded="(c) => { rel.label = c }" />
+      <el-alert v-if="rel.record && !rel.record.hasRecord" type="warning" :closable="false" show-icon style="margin-top:12px" title="这批是自有工厂做的，系统里没有批生产记录" description="准予放行的，要在下面写明纸质批记录放在哪里、谁审核过。" />
+      <p v-else-if="rel.record" class="small" style="margin:12px 0 0">批生产记录：{{ rel.record.steps }} 道工序{{ rel.record.outOfLimit ? `，${rel.record.outOfLimit} 道过程检验超限` : '，过程检验都在限度内' }}；计划 {{ fmtQty(rel.record.plannedQty) }}，实际 {{ fmtQty(rel.record.actualQty) }}<template v-if="rel.record.balanceNote">；物料平衡说明：{{ rel.record.balanceNote }}</template>。<router-link :to="`/batch-record?mo=${rel.record.moId}`" target="_blank">打开批生产记录</router-link></p>
       <InspectionPanel v-if="rel.batch" :batch-id="rel.batch.id" :batch-no="rel.batch.batchNo" :can-record="canQc" :can-void="canRelease" @loaded="onRelPanel" />
       <ReleaseReports v-if="rel.batch && rel.decision === 'RELEASED'" :key="`rf-${rel.batch.id}`" v-model="rel.reportFileIds" :batch-id="rel.batch.id" :can-upload="canQc"
                       @loaded="(x) => { rel.reportRequired = x.required }" />
@@ -322,6 +324,9 @@
         </el-form-item>
         <el-form-item v-if="rel.decision === 'RELEASED' && rel.label && rel.label.status !== 'OK' && !rel.label.blocking" label="标签人工核对说明">
           <el-input id="rel-label-note" v-model="rel.labelNote" maxlength="300" placeholder="如：已对照成品实物，彩盒上标注的是这家受托厂" />
+        </el-form-item>
+        <el-form-item v-if="rel.decision === 'RELEASED' && rel.record && !rel.record.hasRecord" label="纸质批生产记录在哪里、谁审核的">
+          <el-input id="rel-record-note" v-model="rel.batchRecordNote" maxlength="300" placeholder="如：品质部 3 号文件柜 2026-012 号，李工 12 月 20 日审核" />
         </el-form-item>
         <el-form-item label="签批说明"><el-input id="rel-note" v-model="rel.note" type="textarea" :rows="2" /></el-form-item>
         <el-form-item label="签批密码（本人登录密码）"><el-input id="rel-password" v-model="rel.password" type="password" show-password autocomplete="current-password" /></el-form-item>
@@ -477,7 +482,7 @@ async function loadSample(batch) {
 const rel = reactive({
   visible: false, saving: false, batch: null, panel: null, decision: 'RELEASED', reportNo: '', note: '', password: '',
   oemReleaseReviewed: false, inspectionPassed: false, recordsComplete: false, consistentWithFiling: false,
-  retainQty: null, retainLocation: '', retainSiteId: null, sites: [], retainWarehouseId: null, warehouses: [], label: undefined, labelNote: '', factoryProblems: [], reportFileIds: [], reportRequired: false
+  retainQty: null, retainLocation: '', retainSiteId: null, sites: [], retainWarehouseId: null, warehouses: [], label: undefined, labelNote: '', factoryProblems: [], reportFileIds: [], reportRequired: false, record: null, batchRecordNote: ''
 })
 const rej = reactive({ visible: false, saving: false, batch: null, reportNo: '', note: '', password: '' })
 const relSite = computed(() => rel.sites.find((x) => x.id === rel.retainSiteId))
@@ -551,11 +556,12 @@ async function submitQc() {
 const releaseReq = latestOnly()
 async function openRelease(batch) {
   const current = releaseReq()
-  const [warehouses, sites, factoryProblems] = await Promise.all([
+  const [warehouses, sites, factoryProblems, record] = await Promise.all([
     http.get(`/batches/${batch.id}/retain-warehouses`),
     // 留样地点读不到时照样能放行：不选地点由后端按默认地点处理
     http.get('/qms/retain-sites', { silent: true }).catch(() => []),
-    http.get(`/quality/batches/${batch.id}/factory-problems`, { silent: true }).catch(() => [])
+    http.get(`/quality/batches/${batch.id}/factory-problems`, { silent: true }).catch(() => []),
+    http.get(`/quality/batches/${batch.id}/batch-record`, { silent: true }).catch(() => null)
   ])
   if (!current()) return
   const active = sites.filter((x) => x.active)
@@ -564,16 +570,18 @@ async function openRelease(batch) {
     visible: true, batch, panel: null, label: undefined, labelNote: '', decision: 'RELEASED', reportNo: '', note: '', password: '',
     oemReleaseReviewed: false, inspectionPassed: false, recordsComplete: false, consistentWithFiling: false,
     retainQty: null, retainLocation: '', retainSiteId: def?.id ?? null, sites: active,
-    retainWarehouseId: warehouses.length === 1 ? warehouses[0].id : null, warehouses, factoryProblems, reportFileIds: [], reportRequired: false
+    retainWarehouseId: warehouses.length === 1 ? warehouses[0].id : null, warehouses, factoryProblems, reportFileIds: [], reportRequired: false,
+    record: record || null, batchRecordNote: ''
   })
 }
 
 async function submitRelease() {
   if (!rel.note.trim() || !rel.password) return ElMessage.warning('请填写签批说明和签批密码')
   if (rel.decision === 'RELEASED' && rel.reportRequired && !rel.reportFileIds.length) return ElMessage.warning('请勾选看过的出厂检验报告文件，还没有的先上传')
+  if (rel.decision === 'RELEASED' && rel.record && !rel.record.hasRecord && !rel.batchRecordNote.trim()) return ElMessage.warning('这批没有系统里的批生产记录，请写明纸质记录在哪里、谁审核的')
   rel.saving = true
   try {
-    const { visible, saving, batch, panel, sites, warehouses, label, factoryProblems, reportRequired, ...body } = rel
+    const { visible, saving, batch, panel, sites, warehouses, label, factoryProblems, reportRequired, record, ...body } = rel
     await http.post(`/quality/batches/${rel.batch.id}/market-release`, body)
     ElMessage.success(rel.decision === 'RELEASED' ? '已上市放行，可以出库' : '已判定不予放行')
     rel.visible = false

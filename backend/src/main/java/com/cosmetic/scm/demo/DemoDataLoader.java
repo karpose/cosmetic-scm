@@ -67,7 +67,7 @@ import com.cosmetic.scm.salesreturn.ReturnService;
 import com.cosmetic.scm.salesreturn.ReturnService.ReturnLineReq;
 import com.cosmetic.scm.salesreturn.ReturnService.ReturnReq;
 import com.cosmetic.scm.mes.EquipmentService;
-import com.cosmetic.scm.mes.MesService;
+import com.cosmetic.scm.mes.RoutingService;
 import com.cosmetic.scm.plm.FilingService;
 import com.cosmetic.scm.plm.FormulaService;
 import com.cosmetic.scm.qms.DeviationService;
@@ -164,7 +164,9 @@ public class DemoDataLoader implements ApplicationRunner {
     private final com.cosmetic.scm.qms.RetainService retainLedger;
     private final com.cosmetic.scm.qms.RetainObservationService retainObservations;
     private final SupplierAuditService supplierAudits;
-    private final MesService mes;
+    private final RoutingService routings;
+    private final com.cosmetic.scm.mes.WorkAreaService workAreas;
+    private final com.cosmetic.scm.production.OwnProductionService ownProduction;
     private final EquipmentService equipment;
     private final InventoryService inventory;
     private final TimeProvider time;
@@ -703,14 +705,21 @@ public class DemoDataLoader implements ApplicationRunner {
 
         // ---------- 自产面霜：有工艺路线；已计划，待发料。发料后在生产单明细里填批生产记录 ----------
         for (String[] e : new String[][] {{"EQ-EM-01", "乳化锅 A（示例）", "2 号车间", "200"}, {"EQ-FL-01", "灌装机 1（示例）", "2 号车间", "120"}, {"EQ-SC-01", "电子秤 1（示例）", "称量间", "20"}}) {
-            as("admin", () -> equipment.create(new EquipmentService.EquipmentReq(e[0], e[1], e[2], true, 12, t.plusDays(Long.parseLong(e[3])))));
+            Long id = as("admin", () -> equipment.create(new EquipmentService.EquipmentReq(e[0], e[1], e[2], true, 12))).id();
+            as("qa1", () -> equipment.calibrate(id, new EquipmentService.CalibrationReq(t.plusDays(Long.parseLong(e[3])).minusMonths(12),
+                    com.cosmetic.scm.domain.CalibrationResult.PASS, "CAL-" + e[0], t.plusDays(Long.parseLong(e[3])), "示例校准记录")));
         }
-        as("admin", () -> mes.saveRouting(cream.getId(), new MesService.RoutingReq(List.of(
-                new MesService.RoutingStepReq("称量投料", "按配方逐项称量，双人核对物料和批号", true, null, null, null, null, false, true),
-                new MesService.RoutingStepReq("乳化", "水相、油相分别升温后混合，均质 10 分钟", false, "乳化温度", new BigDecimal("70"), new BigDecimal("80"), "℃", true, true),
-                new MesService.RoutingStepReq("冷却", "搅拌冷却后加入防腐体系", false, "料体 pH", new BigDecimal("5.0"), new BigDecimal("7.0"), null, false, true),
-                new MesService.RoutingStepReq("灌装", "首件确认后连续灌装，每 30 分钟抽检装量", true, "装量", new BigDecimal("49"), new BigDecimal("52"), "g", true),
-                new MesService.RoutingStepReq("包装贴标", "核对批号和限用日期后贴标装盒", false, null, null, null, null)))));
+        as("admin", () -> ownProduction.change(new com.cosmetic.scm.production.OwnProductionService.ChangeReq(true, "自有工厂做面霜（示例）", bootstrapAdminPassword), users.findByUsername("admin").orElseThrow()));
+        for (String area : List.of("2 号车间", "3 号车间")) {
+            as("admin", () -> workAreas.create(new com.cosmetic.scm.mes.WorkAreaService.AreaReq(area, "（示例）")));
+        }
+        var route = as("prod1", () -> routings.submit(cream.getId(), new RoutingService.SubmitReq(List.of(
+                new RoutingService.StepReq("称量投料", "按配方逐项称量，双人核对物料和批号", true, null, null, null, null, false, true),
+                new RoutingService.StepReq("乳化", "水相、油相分别升温后混合，均质 10 分钟", false, "乳化温度", new BigDecimal("70"), new BigDecimal("80"), "℃", true, true),
+                new RoutingService.StepReq("冷却", "搅拌冷却后加入防腐体系", false, "料体 pH", new BigDecimal("5.0"), new BigDecimal("7.0"), null, false, true),
+                new RoutingService.StepReq("灌装", "首件确认后连续灌装，每 30 分钟抽检装量", true, "装量", new BigDecimal("49"), new BigDecimal("52"), "g", true),
+                new RoutingService.StepReq("包装贴标", "核对批号和限用日期后贴标装盒", false, null, null, null, null)), "首版（示例）")));
+        as("qso1", () -> routings.decide(cream.getId(), route.get(0).id(), new RoutingService.DecideReq(true, null, DEMO_PASSWORD), qso));
         as("prod1", () -> production.create(new CreateMoReq(own.id(), cream.getId(), new BigDecimal("8000"), t.plusDays(7))));
 
         // ---------- 采购周期和起订量：登记了三种料和禾川的精华液；其他来源最近做过、买过但没登记，列表里会列出来 ----------

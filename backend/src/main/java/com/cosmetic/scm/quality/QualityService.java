@@ -106,6 +106,7 @@ public class QualityService {
     private final com.cosmetic.scm.oemsupervision.OemChangeRepository oemChanges;
     private final com.cosmetic.scm.attachment.AttachmentRepository attachments;
     private final ReleaseFileRepository releaseFiles;
+    private final com.cosmetic.scm.mes.BatchRecordStepRepository recordSteps;
     @org.springframework.beans.factory.annotation.Value("${scm.oem.require-report-file-for-release:true}")
     private boolean requireReportFile;
 
@@ -131,7 +132,15 @@ public class QualityService {
                              @Size(max = 100) String retainLocation,
                              @NotBlank(message = "请输入签批密码") String password,
                              Long retainSiteId, Long retainWarehouseId, @Size(max = 300) String labelNote,
-                             @Size(max = 20, message = "出厂检验报告最多选 20 个文件") List<Long> reportFileIds) {
+                             @Size(max = 20, message = "出厂检验报告最多选 20 个文件") List<Long> reportFileIds,
+                             @Size(max = 300) String batchRecordNote) {
+
+        public ReleaseReq(Decision decision, String reportNo, String note, boolean oemReleaseReviewed, boolean inspectionPassed, boolean recordsComplete,
+                          boolean consistentWithFiling, Integer retainQty, String retainLocation, String password, Long retainSiteId, Long retainWarehouseId,
+                          String labelNote, List<Long> reportFileIds) {
+            this(decision, reportNo, note, oemReleaseReviewed, inspectionPassed, recordsComplete, consistentWithFiling, retainQty, retainLocation, password,
+                    retainSiteId, retainWarehouseId, labelNote, reportFileIds, null);
+        }
 
         /** 不选留样地点：只登记了一个在用地点时用它，没有登记地点时留空。 */
         public ReleaseReq(Decision decision, String reportNo, String note, boolean oemReleaseReviewed, boolean inspectionPassed,
@@ -453,6 +462,7 @@ public class QualityService {
             String text = String.join("；", factoryProblems);
             d.setFactoryNote(text.length() > 300 ? text.substring(0, 300) : text);
         }
+        BatchRecordCheck record = req.decision() == Decision.RELEASED ? batchRecord(b) : null;
         Warehouse retainWarehouse = null;
         String filingNote = "";
         com.cosmetic.scm.qms.RetainSite site = null;
@@ -484,6 +494,13 @@ public class QualityService {
             }
             if (item.getFilingNo() == null || item.getFilingNo().isBlank()) {
                 throw new BizException(item.getName() + " 还没有登记备案或注册编号，不能上市放行");
+            }
+            // 自产的以系统里的批记录为准；升级前发料、当时没有工艺路线的，写明纸质记录在哪里才能放
+            if (record != null && !record.hasRecord()) {
+                if (req.batchRecordNote() == null || req.batchRecordNote().isBlank()) {
+                    throw new BizException(record.moNo() + " 在系统里没有批生产记录，请核对纸质批生产记录，写明存放位置和审核人后再放行");
+                }
+                d.setBatchRecordNote(req.batchRecordNote().trim());
             }
             requireNoOpenDeviation(b);
             requireReworkCauseClosed(b);
@@ -539,7 +556,7 @@ public class QualityService {
             }
             inventory.change(b, warehouseId, BigDecimal.valueOf(req.retainQty()).negate(), TxnType.RETAIN, b.getBatchNo());
             d.setRetainWarehouseId(warehouseId);
-            d.setChecklist((oem ? "受托厂放行已审核；" : "") + "出厂检验合格；批记录完整；与备案一致");
+            d.setChecklist((oem ? "受托厂放行已审核；" : "") + "出厂检验合格；批记录完整" + (record == null ? "" : record.hasRecord() ? "（系统记录 " + record.steps() + " 道工序）" : "（纸质记录）") + "；与备案一致");
             d.setRetainQty(req.retainQty());
             d.setRetainLocation(req.retainLocation().trim());
             d.setRetainUntil(ShelfLife.retainUntil(b.getExpDate()));
@@ -585,6 +602,10 @@ public class QualityService {
         }
         if (!filingNote.isEmpty()) {
             detail += "，" + filingNote;
+        }
+        if (record != null) {
+            detail += record.hasRecord() ? "，批生产记录 " + record.moNo() + "（" + record.steps() + " 道工序" + (record.outOfLimit() > 0 ? "，其中 " + record.outOfLimit() + " 道过程检验超限" : "") + "）"
+                    : "，系统里没有批生产记录，纸质记录：" + d.getBatchRecordNote();
         }
         if (d.getFactoryNote() != null) {
             detail += "，生产方提醒：" + d.getFactoryNote();
@@ -642,6 +663,24 @@ public class QualityService {
     @Transactional(readOnly = true)
     public List<String> factoryProblems(Long batchId) {
         return factoryProblems(batches.findById(batchId).orElseThrow(() -> BizException.notFound("批次")));
+    }
+
+    /** 自产批次的批生产记录情况，放行弹窗和放行共用。outOfLimit：过程检验超限的工序数。 */
+    public record BatchRecordCheck(Long moId, String moNo, boolean hasRecord, int steps, int outOfLimit, BigDecimal plannedQty, BigDecimal actualQty, String balanceNote) {
+    }
+
+    /** 不是自产的返回空。 */
+    @Transactional(readOnly = true)
+    public java.util.Optional<BatchRecordCheck> batchRecord(Long batchId) {
+        return java.util.Optional.ofNullable(batchRecord(batches.findById(batchId).orElseThrow(() -> BizException.notFound("批次"))));
+    }
+
+    private BatchRecordCheck batchRecord(Batch b) {
+        return orderOf(b).filter(m -> m.getMoType() == com.cosmetic.scm.domain.MoType.OWN).map(m -> {
+            var steps = recordSteps.findByMoIdOrderByStepNo(m.getId());
+            return new BatchRecordCheck(m.getId(), m.getMoNo(), !steps.isEmpty(), steps.size(), (int) steps.stream().filter(s -> Boolean.FALSE.equals(s.getIpcPass())).count(),
+                    m.getPlannedQty(), m.getActualQty(), m.getBalanceNote());
+        }).orElse(null);
     }
 
     private List<String> factoryProblems(Batch b) {

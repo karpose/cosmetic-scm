@@ -116,6 +116,12 @@ public class MfgOrder {
     /** 生产日期早于发料日期时的说明。 */
     private String mfgDateNote;
 
+    /** 完工时写的物料平衡说明，分批完工的是最近一批的。 */
+    private String balanceNote;
+
+    /** 自产工单发料时用的是哪一版工艺路线。 */
+    private Long routingVersionId;
+
     /** 委托单的审批，和生产状态分开。待审批的不能发料、打印，受托厂也看不到。 */
     @Enumerated(EnumType.STRING)
     private PoApproval approvalStatus = PoApproval.NONE;
