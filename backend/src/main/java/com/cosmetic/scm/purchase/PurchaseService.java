@@ -82,6 +82,7 @@ public class PurchaseService {
     private final PurchaseRuleRepository rules;
     private final ReceiptCheckService receiptChecks;
     private final SupplierReturnRepository supplierReturns;
+    private final RequestProgress requestProgress;
 
     /** makerName：要哪家企业生产的，选填；没填、名录里只有一家时用那一家。 */
     public record PoLineReq(@NotNull Long itemId, @NotNull @Positive @Qty BigDecimal qty,
@@ -146,13 +147,14 @@ public class PurchaseService {
                              BigDecimal remaining, BigDecimal unitPrice, BigDecimal taxRate, String makerName) {
     }
 
+    /** requestNos：由哪些采购申请转来的。 */
     public record PoView(Long id, String poNo, Long supplierId, String supplierName, LocalDate orderDate,
                          PoStatus status, String statusLabel, String createdBy, LocalDateTime createdAt,
                          List<PoLineView> lines, String closeReason, String closedBy, LocalDateTime closedAt,
                          LocalDate expectedDate, LocalDate promisedDate, LocalDateTime supplierConfirmedAt,
                          LocalDate lastReceivedOn, List<ShipmentView> shipments, boolean supplierHasPortal,
                          PoApproval approvalStatus, String approvalLabel, String approvalReason, String approvedBy,
-                         LocalDateTime approvedAt, String approvalNote, int revisionNo, boolean changePending) {
+                         LocalDateTime approvedAt, String approvalNote, int revisionNo, boolean changePending, List<String> requestNos) {
     }
 
     public record ShipmentLineView(Long id, Long poLineId, String itemCode, String itemName, String unit, BigDecimal qty,
@@ -318,7 +320,9 @@ public class PurchaseService {
         Map<Long, List<ShipmentView>> sm = shipmentViews(list.stream().map(PurchaseOrder::getId).toList(), lineMap, im, false);
         Set<Long> withPortal = users.partnersWithAccounts();
         Set<Long> changing = poChanges.findByStatusOrderById(PoChangeStatus.PENDING).stream().map(PoChange::getPoId).collect(Collectors.toSet());
-        return list.stream().map(po -> toView(po, byPo.getOrDefault(po.getId(), List.of()), im, pm, sm.getOrDefault(po.getId(), List.of()), withPortal, changing.contains(po.getId()))).toList();
+        Map<Long, List<String>> requestNos = requestProgress.requestNos(list.stream().map(PurchaseOrder::getId).toList());
+        return list.stream().map(po -> toView(po, byPo.getOrDefault(po.getId(), List.of()), im, pm, sm.getOrDefault(po.getId(), List.of()), withPortal, changing.contains(po.getId()),
+                requestNos.getOrDefault(po.getId(), List.of()))).toList();
     }
 
     @Transactional(readOnly = true)
@@ -417,7 +421,7 @@ public class PurchaseService {
         }
     }
 
-    private void requireMaterial(Item item) {
+    void requireMaterial(Item item) {
         if (item.getItemType() == ItemType.FG || item.getItemType() == ItemType.SF) {
             throw new BizException("采购单只能采购原料和包材，" + item.getName() + " 是" + item.getItemType().getLabel());
         }
@@ -592,6 +596,7 @@ public class PurchaseService {
         if (allDone) {
             settleShipments(poId, ShipmentStatus.CLOSED);
         }
+        requestProgress.settle(poId);
         List<String> warnings = supplierWarnings(po, received.stream().map(Received::item).distinct().toList());
         warnings.addAll(sourceWarnings(po, received, listed));
         warnings.addAll(notes);
@@ -769,10 +774,10 @@ public class PurchaseService {
     private PoView toView(PurchaseOrder po, List<PoLine> poLines, Map<Long, Item> im, Map<Long, Partner> pm) {
         Map<Long, PoLine> lineMap = poLines.stream().collect(Collectors.toMap(PoLine::getId, l -> l));
         return toView(po, poLines, im, pm, shipmentViews(List.of(po.getId()), lineMap, im, false).getOrDefault(po.getId(), List.of()), users.partnersWithAccounts(),
-                poChanges.existsByPoIdAndStatus(po.getId(), PoChangeStatus.PENDING));
+                poChanges.existsByPoIdAndStatus(po.getId(), PoChangeStatus.PENDING), requestProgress.requestNos(List.of(po.getId())).getOrDefault(po.getId(), List.of()));
     }
 
-    private PoView toView(PurchaseOrder po, List<PoLine> poLines, Map<Long, Item> im, Map<Long, Partner> pm, List<ShipmentView> sv, Set<Long> withPortal, boolean changePending) {
+    private PoView toView(PurchaseOrder po, List<PoLine> poLines, Map<Long, Item> im, Map<Long, Partner> pm, List<ShipmentView> sv, Set<Long> withPortal, boolean changePending, List<String> requestNos) {
         Partner s = pm.get(po.getSupplierId());
         // 单价只给采购和财务看。仓库收货、车间领料不需要知道价格
         boolean showPrice = com.cosmetic.scm.security.PriceAccess.allowed();
@@ -789,7 +794,7 @@ public class PurchaseService {
                 po.getExpectedDate(), po.getPromisedDate(), po.getSupplierConfirmedAt(), po.getLastReceivedOn(),
                 sv, withPortal.contains(po.getSupplierId()),
                 po.getApprovalStatus(), po.getApprovalStatus().getLabel(), po.getApprovalReason(), po.getApprovedBy(), po.getApprovedAt(),
-                po.getApprovalNote(), po.getRevisionNo(), changePending);
+                po.getApprovalNote(), po.getRevisionNo(), changePending, requestNos);
     }
 
     private static String plain(BigDecimal v) {

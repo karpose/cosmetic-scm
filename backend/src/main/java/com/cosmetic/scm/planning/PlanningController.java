@@ -50,6 +50,13 @@ public class PlanningController {
         return planning.materials(req);
     }
 
+    /** 这几种料现有、在途和已申请多少。提采购申请、转采购单时看。 */
+    @GetMapping("/materials-now")
+    public List<PlanningService.MaterialNow> materialsNow(@RequestParam List<Long> itemIds) {
+        FormulaAccess.require();
+        return planning.materialsNow(itemIds.stream().distinct().toList());
+    }
+
     @GetMapping("/kitting")
     public List<PlanningService.KittingOrderRow> kitting() {
         FormulaAccess.require();
