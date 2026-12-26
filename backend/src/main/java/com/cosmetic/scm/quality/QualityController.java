@@ -54,6 +54,12 @@ public class QualityController {
         return quality.labelCheck(id).map(org.springframework.http.ResponseEntity::ok).orElse(org.springframework.http.ResponseEntity.noContent().build());
     }
 
+    /** 自产批次的批生产记录情况；委托生产和期初的返回空。 */
+    @GetMapping("/batches/{id}/batch-record")
+    public QualityService.BatchRecordCheck batchRecord(@PathVariable Long id) {
+        return quality.batchRecord(id).orElse(null);
+    }
+
     /** 生产方现在不在合格名录、许可证过期或已停止委托的，放行弹窗提醒。 */
     @GetMapping("/batches/{id}/factory-problems")
     public List<String> factoryProblems(@PathVariable Long id) {

@@ -22,7 +22,7 @@ import com.cosmetic.scm.master.Partner;
 import com.cosmetic.scm.master.PartnerRepository;
 import com.cosmetic.scm.master.WarehouseRepository;
 import com.cosmetic.scm.mes.EquipmentRepository;
-import com.cosmetic.scm.mes.RoutingStepRepository;
+import com.cosmetic.scm.mes.RoutingVersionRepository;
 import com.cosmetic.scm.plm.ComplianceService;
 import com.cosmetic.scm.plm.FormulaVersionRepository;
 import com.cosmetic.scm.plm.AnnualReportChecks;
@@ -53,7 +53,8 @@ public class GoLiveService {
     private final FormulaVersionRepository formulas;
     private final ProductFilingRepository filings;
     private final com.cosmetic.scm.plm.FilingFactoryRepository filingFactories;
-    private final RoutingStepRepository routing;
+    private final RoutingVersionRepository routings;
+    private final com.cosmetic.scm.production.OwnProductionRepository ownProduction;
     private final EquipmentRepository equipment;
     private final BatchRepository batches;
     private final TimeProvider time;
@@ -152,8 +153,9 @@ public class GoLiveService {
             long n = all.stream().filter(p -> p.getKind() == kind).count();
             c.add(n == 0 ? new Check(g, title, "BLOCK", "还没有导入" + title, "/master") : new Check(g, title, "OK", n + " 家", "/master"));
         }
-        List<Partner> factories = all.stream().filter(p -> p.getKind() == PartnerKind.OEM || p.getKind() == PartnerKind.OWN_FACTORY).toList();
-        c.add(factories.isEmpty() ? new Check(g, "生产方", "BLOCK", "至少要有一个受托厂或自有工厂才能下生产单", "/master")
+        boolean ownOn = ownProduction.current().isEnabled();
+        List<Partner> factories = all.stream().filter(p -> p.getKind() == PartnerKind.OEM || ownOn && p.getKind() == PartnerKind.OWN_FACTORY).toList();
+        c.add(factories.isEmpty() ? new Check(g, "生产方", "BLOCK", ownOn ? "至少要有一个受托厂或自有工厂才能下生产单" : "至少要有一个受托厂才能下委托单（自己生产的，请管理员在“生产与委托”页打开自有生产）", "/master")
                 : new Check(g, "生产方", "OK", factories.size() + " 家", "/master"));
         List<Partner> bad = all.stream().filter(p -> p.getKind() != PartnerKind.CUSTOMER && !p.usable(today)).toList();
         boolean noVendors = all.stream().allMatch(p -> p.getKind() == PartnerKind.CUSTOMER);
@@ -299,7 +301,10 @@ public class GoLiveService {
     private void production(List<Check> c) {
         String g = "生产";
         List<Partner> allPartners = partners.findAll();
-        boolean ownFactory = allPartners.stream().anyMatch(p -> p.getKind() == PartnerKind.OWN_FACTORY);
+        boolean ownOn = ownProduction.current().isEnabled();
+        boolean ownFactory = ownOn && allPartners.stream().anyMatch(p -> p.getKind() == PartnerKind.OWN_FACTORY);
+        c.add(new Check(g, "自有生产", ownOn && !ownFactory ? "WARN" : "OK", !ownOn ? "没有打开，只做委托生产"
+                : ownFactory ? "已打开" : "已打开，但还没有登记自有工厂；只做委托生产的请关闭", "/production?tab=orders"));
         // 委托生产合同（检查要点委托生产版第 8 项）：合格名录里的受托厂都要有执行中的合同
         List<Partner> oems = allPartners.stream().filter(p -> p.getKind() == PartnerKind.OEM && p.isQualified()).toList();
         if (!oems.isEmpty()) {
@@ -310,14 +315,14 @@ public class GoLiveService {
                     : new Check(g, "委托生产合同", "WARN", noContract.size() + " 家受托厂还没有执行中的委托生产合同（签批后下委托单才有依据）：" + names(noContract), "/oem-contracts"));
         }
         if (ownFactory) {
-            List<Item> noRouting = items.findAll().stream().filter(i -> i.isActive() && i.getItemType() == ItemType.FG)
-                    .filter(i -> routing.findByFgItemIdOrderByStepNo(i.getId()).isEmpty()).toList();
-            c.add(noRouting.isEmpty() ? new Check(g, "工艺路线", "OK", "成品都已维护", "/formulas?tab=routing")
-                    : new Check(g, "工艺路线", "WARN", noRouting.size() + " 个成品没有工艺路线，自产时不会生成批生产记录（全部委托生产的可忽略）：" + codes(noRouting), "/formulas?tab=routing"));
+            java.util.Set<Long> routed = java.util.Set.copyOf(routings.effectiveItemIds());
+            List<Item> noRouting = items.findAll().stream().filter(i -> i.isActive() && i.getItemType() == ItemType.FG && !routed.contains(i.getId())).toList();
+            c.add(noRouting.isEmpty() ? new Check(g, "工艺路线", "OK", "成品都有签批过的工艺路线", "/formulas?tab=routing")
+                    : new Check(g, "工艺路线", "WARN", noRouting.size() + " 个成品没有签批过的工艺路线，自产时不能发料（全部委托生产的可忽略）：" + codes(noRouting), "/formulas?tab=routing"));
         }
         long total = equipment.count();
         long overdue = equipment.findAll().stream().filter(e -> e.isNeedsCalibration() && (e.getNextDue() == null || e.getNextDue().isBefore(time.today()))).count();
-        c.add(total == 0 ? new Check(g, "设备台账", ownFactory ? "WARN" : "OK", ownFactory ? "还没有维护设备，工序无法要求记录设备" : "没有自有工厂，可以不维护", "/qms?tab=equipment")
+        c.add(total == 0 ? new Check(g, "设备台账", ownFactory ? "WARN" : "OK", ownFactory ? "还没有维护设备，工序无法要求记录设备" : "没有自有生产，可以不维护", "/qms?tab=equipment")
                 : overdue > 0 ? new Check(g, "设备台账", "WARN", overdue + " 台校准已过期或没有校准记录，不能用于批记录", "/qms?tab=equipment")
                 : new Check(g, "设备台账", "OK", total + " 台，校准都有效", "/qms?tab=equipment"));
     }

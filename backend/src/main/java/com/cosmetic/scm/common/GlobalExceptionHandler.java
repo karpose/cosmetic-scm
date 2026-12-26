@@ -78,6 +78,7 @@ public class GlobalExceptionHandler {
             java.util.Map.entry("address", "地址"), java.util.Map.entry("channel", "渠道"), java.util.Map.entry("filingNo", "备案编号"),
             java.util.Map.entry("shelfMonths", "保质期"), java.util.Map.entry("minShelfPct", "剩余效期接收标准"), java.util.Map.entry("supplyMode", "供料方式"),
             java.util.Map.entry("qtyPer", "单耗"), java.util.Map.entry("contentPct", "含量"), java.util.Map.entry("quotePrice", "试算单价"), java.util.Map.entry("lines", "明细"), java.util.Map.entry("warehouseId", "仓库"),
+            java.util.Map.entry("areaId", "生产区域"), java.util.Map.entry("batchRecordNote", "纸质批记录说明"), java.util.Map.entry("moNo", "生产单号"), java.util.Map.entry("prevProduct", "上批产品"), java.util.Map.entry("enabled", "是否打开"), java.util.Map.entry("steps", "工序"), java.util.Map.entry("instruction", "操作要求"), java.util.Map.entry("ipcName", "过程检验项目"), java.util.Map.entry("ipcUnit", "单位"), java.util.Map.entry("cycleMonths", "校准周期（月）"), java.util.Map.entry("nextDue", "下次校准日期"),
             java.util.Map.entry("reason", "原因"), java.util.Map.entry("note", "说明"), java.util.Map.entry("area", "区域"),
             java.util.Map.entry("level", "等级"), java.util.Map.entry("sourceType", "来源"), java.util.Map.entry("actionType", "措施类型"),
             java.util.Map.entry("disposition", "处置方式"), java.util.Map.entry("decision", "结论"), java.util.Map.entry("filingType", "备案类型"),

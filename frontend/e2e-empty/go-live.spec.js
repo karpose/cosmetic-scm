@@ -422,7 +422,7 @@ test('受托厂账号：下单发料后在门户回传进度、传报告、申�
 
   await login(page, 'prod_zhao')
   await page.goto('/production')
-  await page.getByRole('button', { name: /新建生产/ }).click()
+  await page.getByRole('button', { name: /新建(生产|委托单)/ }).click()
   await choose(page, selectOf(page, 'mo-factory'), '禾川')
   await choose(page, selectOf(page, 'mo-fg'), 'FG-A')
   await expect(dialog(page).getByText(/依据委托生产合同 HT-/)).toBeVisible()
@@ -505,9 +505,27 @@ test('受托厂账号：下单发料后在门户回传进度、传报告、申�
 })
 
 test('自有工厂：工艺路线、设备、批记录，复核后入库', async ({ page }) => {
+  // 新系统默认没有打开自有生产：没有工艺路线页签，下单选不到自有工厂
   await login(page, 'md_zhou')
   await page.goto('/formulas?tab=routing')
-  await page.getByRole('tab', { name: '工艺路线' }).click()
+  await expect(page.getByRole('tab', { name: '注册与备案' }).or(page.getByRole('tab', { name: /备案/ })).first()).toBeVisible()
+  await expect(page.getByRole('tab', { name: '工艺路线' })).toHaveCount(0)
+  await login(page, 'admin')
+  await page.goto('/production')
+  await page.getByRole('button', { name: '新建委托单' }).click()
+  await selectOf(page, 'mo-factory').click()
+  await expect(page.locator('.el-select-dropdown__item:visible').filter({ hasText: '禾川受托' })).toBeVisible()
+  await expect(page.locator('.el-select-dropdown__item:visible').filter({ hasText: '自有工厂' })).toHaveCount(0)
+  await page.goto('/production')
+  await page.getByRole('button', { name: '自有生产：已关闭' }).click()
+  await page.locator('#own-reason').fill('自有工厂取得许可证，开始生产')
+  await page.locator('#own-pwd').fill(SIGN)
+  await dialog(page).getByRole('button', { name: '打开自有生产' }).click()
+  await toast(page, '自有生产已打开')
+  await expect(page.getByRole('button', { name: '新建生产 / 委托单' })).toBeVisible()
+
+  await login(page, 'md_zhou')
+  await page.goto('/formulas?tab=routing')
   await choose(page, selectOf(page, 'rt-fg'), 'FG-B')
   for (const [i, [name, critical]] of [['灌装', true], ['包装', false]].entries()) {
     await page.getByRole('button', { name: '添加工序' }).click()
@@ -515,12 +533,28 @@ test('自有工厂：工艺路线、设备、批记录，复核后入库', async
     await s.getByPlaceholder('工序名称').fill(name)
     if (critical) await s.getByText('关键工序').click()
   }
-  await page.getByRole('button', { name: '保存工艺路线' }).click()
-  await toast(page, '已保存')
+  await page.locator('#rt-note').fill('首版')
+  await page.getByRole('button', { name: '提交签批' }).click()
+  await toast(page, '已提交')
 
+  await login(page, 'qso_li')
+  await page.goto('/formulas?tab=routing')
+  await choose(page, selectOf(page, 'rt-fg'), 'FG-B')
+  await page.getByRole('button', { name: '签批工艺路线' }).click()
+  await page.locator('#rd-pwd').fill(SIGN)
+  await dialog(page).getByRole('button', { name: '批准工艺路线' }).click()
+  await toast(page, '工艺路线已生效')
+
+  // 清场要选登记过的生产区域
   await login(page, 'prod_zhao')
+  await page.goto('/formulas?tab=routing')
+  await page.getByRole('button', { name: '登记生产区域' }).click()
+  await page.locator('#wa-name').fill('1 号车间')
+  await dialog(page).getByRole('button', { name: '登记区域' }).click()
+  await toast(page, '区域已登记')
+
   await page.goto('/production')
-  await page.getByRole('button', { name: /新建生产/ }).click()
+  await page.getByRole('button', { name: /新建(生产|委托单)/ }).click()
   await choose(page, selectOf(page, 'mo-factory'), '自有工厂')
   await choose(page, selectOf(page, 'mo-fg'), 'FG-B')
   await page.locator('#mo-qty').fill('100')
@@ -539,7 +573,7 @@ test('自有工厂：工艺路线、设备、批记录，复核后入库', async
   const clear = async (name) => {
     await drawer.locator('.clr').filter({ hasText: name }).getByRole('button', { name: '确认清场' }).click()
     const d = dialog(page)
-    await page.locator('#cl-area').fill('1 号车间')
+    await expect(d).toContainText('1 号车间') // 只有一个空闲区域时自动选上
     for (const b of await d.locator('.el-checkbox').all()) await b.click()
     await page.locator('#cl-pwd').fill(SIGN)
     await d.getByRole('button', { name: '签批确认清场' }).click()
@@ -589,7 +623,7 @@ test('自有工厂：工艺路线、设备、批记录，复核后入库', async
   await toast(page, '已上市放行')
 })
 
-test('设备：新增到台账', async ({ page }) => {
+test('设备：新增到台账，登记校准后才能用', async ({ page }) => {
   await login(page, 'qa_zhang')
   await page.goto('/qms?tab=equipment')
   await page.getByRole('tab', { name: /设备/ }).click()
@@ -598,7 +632,12 @@ test('设备：新增到台账', async ({ page }) => {
   await page.locator('#eq-code').fill('EQ-1')
   await page.locator('#eq-name').fill('电子秤')
   await d.getByRole('button', { name: '新增设备' }).click()
-  await expect(row(page, 'EQ-1')).toBeVisible()
+  await expect(row(page, 'EQ-1')).toContainText('没有记录')
+  await row(page, 'EQ-1').getByRole('button', { name: '登记校准' }).click()
+  await page.locator('#cal-cert').fill('JL-2026-001')
+  await dialog(page).getByRole('button', { name: '登记校准结果' }).click()
+  await toast(page, '校准结果已登记')
+  await expect(row(page, 'EQ-1')).toContainText('周期 12 个月')
 })
 
 test('销售出库，按受托厂批号追溯，打印报告', async ({ page }) => {
@@ -952,7 +991,7 @@ test('受托厂寄存仓：发料记入寄存仓，补料和余料退库，签�
 
   await login(page, 'prod_zhao')
   await page.goto('/production')
-  await page.getByRole('button', { name: /新建生产/ }).click()
+  await page.getByRole('button', { name: /新建(生产|委托单)/ }).click()
   await choose(page, selectOf(page, 'mo-factory'), '禾川')
   await choose(page, selectOf(page, 'mo-fg'), 'FG-A')
   await page.locator('#mo-qty').fill('100')

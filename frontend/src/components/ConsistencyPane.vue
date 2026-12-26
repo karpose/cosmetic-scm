@@ -38,7 +38,7 @@
           <el-select v-model="cr.fgItemId" filterable style="width:100%"><el-option v-for="f in rd.finished.value" :key="f.id" :value="f.id" :label="`${f.code} ${f.name}`" /></el-select>
         </el-form-item>
         <el-form-item label="生产方">
-          <el-select v-model="cr.factoryId" filterable style="width:100%"><el-option v-for="f in rd.factories.value" :key="f.id" :value="f.id" :label="f.name" /></el-select>
+          <el-select v-model="cr.factoryId" filterable style="width:100%"><el-option v-for="f in orderFactories" :key="f.id" :value="f.id" :label="f.name" /></el-select>
         </el-form-item>
         <el-form-item label="工艺依据"><el-input id="cs-basis" v-model="cr.processBasis" type="textarea" :rows="2" maxlength="500" placeholder="生产方的工艺规程名称、编号和版本" /></el-form-item>
         <el-form-item label="说明（选填）"><el-input id="cs-note" v-model="cr.note" type="textarea" :rows="2" maxlength="500" /></el-form-item>
@@ -108,6 +108,7 @@ import { useAuth } from '../stores/auth'
 import { fmtTime } from '../utils/format'
 import { latestOnly } from '../utils/latest'
 import { useLoader } from '../utils/loader'
+import { useOwnProduction } from '../utils/own'
 import { useRefData } from '../utils/refdata'
 import { usePaged } from '../utils/table'
 import AttachmentList from './AttachmentList.vue'
@@ -121,6 +122,8 @@ const STATUS_TAG = { PENDING: 'warning', PASSED: 'success', FAILED: 'danger', WI
 
 const auth = useAuth()
 const rd = useRefData()
+const { load: loadOwn, orderFactories } = useOwnProduction(rd)
+loadOwn()
 const isQso = computed(() => auth.hasAny('QSO'))
 const canSubmit = computed(() => auth.hasAny('MASTER_DATA', 'PRODUCTION', 'QA', 'QSO'))
 const ledger = ref(null)

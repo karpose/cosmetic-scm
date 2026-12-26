@@ -83,6 +83,7 @@ public class PlanningService {
     private final StockRepository stocks;
     private final BatchRepository batches;
     private final MfgOrderRepository mfgOrders;
+    private final com.cosmetic.scm.production.OwnProductionRepository ownProduction;
     private final PurchaseOrderRepository purchaseOrders;
     private final PoLineRepository poLines;
     private final MasterService master;
@@ -227,6 +228,11 @@ public class PlanningService {
         }
         Map<Long, Partner> pm = lookup.partnerMap();
         Map<Long, BigDecimal> cost = master.unitCosts();
+        // 自有生产关着时不建议自有工厂，照着建单会被拦下
+        boolean ownOn = ownProduction.current().isEnabled();
+        if (!ownOn) {
+            lastFactory.values().removeIf(id -> pm.get(id).getKind() == PartnerKind.OWN_FACTORY);
+        }
 
         List<Item> goods = lookup.itemMap().values().stream().filter(i -> i.getItemType() == ItemType.FG && i.isActive())
                 .sorted((a, b) -> a.getCode().compareTo(b.getCode())).toList();
@@ -234,7 +240,7 @@ public class PlanningService {
         // 没做过的成品，只有一家登记了周期或起订量的，就用那一家
         for (Item fg : goods) {
             List<com.cosmetic.scm.sourcing.SupplyTerm> of = terms.ofItem(fg.getId());
-            if (of.size() == 1) {
+            if (of.size() == 1 && (ownOn || pm.get(of.get(0).getPartnerId()).getKind() != PartnerKind.OWN_FACTORY)) {
                 lastFactory.putIfAbsent(fg.getId(), of.get(0).getPartnerId());
             }
         }

@@ -55,6 +55,7 @@ public class OrderExceptionService {
     private final InvDocRepository docs;
     private final InvDocLineRepository docLines;
     private final OemReportRepository oemReports;
+    private final MaterialReturnRepository returns;
     private final DeviationRepository deviations;
     private final DeviationService deviationService;
     private final MasterLookup lookup;
@@ -129,6 +130,9 @@ public class OrderExceptionService {
         }
         if (oemReports.findFirstByMoIdAndStatus(moId, OemReportStatus.SUBMITTED).isPresent()) {
             throw new BizException("受托厂已申报完工，和整批报废对不上，请先核对并退回申报");
+        }
+        if (returns.countByMoIdAndStatus(moId, com.cosmetic.scm.domain.MaterialReturnStatus.PENDING) > 0) {
+            throw new BizException(mo.getMoNo() + " 还有余料退库没有确认，先确认能不能退回，再报废剩下的");
         }
         String reason = req.reason().trim();
         List<String> used = new ArrayList<>();

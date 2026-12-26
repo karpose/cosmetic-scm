@@ -5,12 +5,17 @@
       <el-button v-if="rec.hasRecord" size="small" :icon="Printer" @click="printIt">打印批记录</el-button>
     </div>
     <p v-if="!rec.hasRecord" class="muted small">
-      {{ rec.moStatus === 'PLANNED' ? '发料后按工艺路线生成批生产记录。' : '这张单没有批生产记录：发料时成品还没有维护工艺路线。' }}
+      {{ rec.moStatus === 'PLANNED' ? '发料后按签批过的工艺路线生成批生产记录。' : '这张单没有批生产记录：发料时成品还没有工艺路线。上市放行时要写明纸质批记录放在哪里、谁审核过。' }}
     </p>
     <template v-else>
       <el-alert v-if="rec.missing.length && rec.moStatus === 'ISSUED'" type="warning" :closable="false" show-icon title="完工入库前还需要完成" style="margin-bottom:10px">
         <div v-for="m in rec.missing" :key="m" class="small">{{ m }}</div>
       </el-alert>
+
+      <el-alert v-if="rec.materialProblems.length && open" type="error" :closable="false" show-icon title="这张单用的物料有问题，继续做之前先问质量部门" style="margin-bottom:10px">
+        <div v-for="m in rec.materialProblems" :key="m" class="small">{{ m }}</div>
+      </el-alert>
+      <p v-if="rec.routingVersionNo" class="muted small" style="margin:0 0 8px">按第 {{ rec.routingVersionNo }} 版工艺路线生成</p>
 
       <div class="clr" :class="{ done: before }">
         <el-icon><component :is="before ? CircleCheckFilled : Clock" /></el-icon>
@@ -40,8 +45,11 @@
       <div class="clr" :class="{ done: after }">
         <el-icon><component :is="after ? CircleCheckFilled : Clock" /></el-icon>
         <div class="grow"><b>完工后清场</b><div v-if="after" class="muted small">{{ after.area }} · {{ after.signedBy }} · {{ fmtTime(after.signedAt) }}</div></div>
-        <el-button v-if="!after && running && canClear" size="small" :disabled="!allStepsDone" @click="openClearance('AFTER')">确认清场</el-button>
+        <el-button v-if="!after && before && canClear && (running || scrapped)" size="small" :disabled="running && !allStepsDone" @click="openClearance('AFTER')">确认清场</el-button>
+        <el-button v-if="after && running && canVoid" size="small" text @click="openVoid">作废清场</el-button>
       </div>
+      <p v-if="scrapped && before && !after" class="small bad" style="margin:0">这张单已整批报废，完工后清场没做之前，{{ before.area }}不能给别的单子用。</p>
+      <div v-for="c in rec.voided" :key="c.id" class="muted small">已作废的{{ c.phaseLabel }}：{{ c.area }}，{{ c.signedBy }} · {{ fmtTime(c.signedAt) }}；{{ c.voidedBy }} 于 {{ fmtTime(c.voidedAt) }} 作废，{{ c.voidReason }}</div>
     </template>
 
     <!-- 执行工序 -->
@@ -69,8 +77,14 @@
     <!-- 清场 -->
     <el-dialog v-model="cl.visible" :title="cl.phase === 'BEFORE' ? '开工前清场确认' : '完工后清场确认'" width="480px" append-to-body>
       <el-form label-position="top" @submit.prevent>
-        <el-form-item label="生产区域或设备"><el-input id="cl-area" v-model="cl.area" maxlength="100" /></el-form-item>
-        <el-form-item v-if="cl.phase === 'BEFORE'" label="上批产品（选填）"><el-input v-model="cl.prevProduct" maxlength="100" /></el-form-item>
+        <el-form-item v-if="cl.phase === 'BEFORE'" label="生产区域">
+          <el-select id="cl-area" v-model="cl.areaId" placeholder="选择生产区域" style="width:100%">
+            <el-option v-for="a in areas" :key="a.id" :value="a.id" :label="`${a.name}${a.usedBy ? `（在做 ${a.usedBy}）` : ''}`" :disabled="!!a.usedBy" />
+          </el-select>
+          <div v-if="!areas.length" class="muted small">还没有生产区域，先到<router-link to="/formulas?tab=routing">工艺路线页</router-link>登记</div>
+        </el-form-item>
+        <p v-else class="small" style="margin-top:0">生产区域：<b>{{ before?.area }}</b></p>
+        <el-form-item v-if="cl.phase === 'BEFORE'" label="上批产品（不填的按这个区域上一张单自动带出）"><el-input id="cl-prev" v-model="cl.prevProduct" maxlength="100" /></el-form-item>
         <el-form-item label="确认事项">
           <div class="checks">
             <el-checkbox v-model="cl.materialsCleared">{{ cl.phase === 'BEFORE' ? '上批' : '本批' }}物料、中间产品已清离现场</el-checkbox>
@@ -83,6 +97,19 @@
       <template #footer>
         <el-button @click="cl.visible = false">取消</el-button>
         <el-button type="primary" :loading="cl.saving" @click="saveClearance">签批确认清场</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 作废完工后清场 -->
+    <el-dialog v-model="vd.visible" title="作废完工后清场" width="440px" append-to-body>
+      <el-form label-position="top" @submit.prevent>
+        <p class="muted small" style="margin-top:0">清场以后还要补料、退料的才作废。处理完要重新清场，原来的记录会留着。</p>
+        <el-form-item label="作废原因"><el-input id="vd-reason" v-model="vd.reason" maxlength="300" /></el-form-item>
+        <el-form-item label="签批密码"><el-input id="vd-pwd" v-model="vd.password" type="password" show-password autocomplete="current-password" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="vd.visible = false">取消</el-button>
+        <el-button type="primary" :loading="vd.saving" @click="saveVoid">作废清场</el-button>
       </template>
     </el-dialog>
 
@@ -120,7 +147,10 @@ const router = useRouter()
 const rec = ref(null)
 const canOperate = computed(() => auth.hasAny('PRODUCTION'))
 const canClear = computed(() => auth.hasAny('PRODUCTION', 'QA', 'QSO'))
+const canVoid = computed(() => auth.hasAny('QA', 'QSO'))
 const running = computed(() => rec.value?.moStatus === 'ISSUED')
+const scrapped = computed(() => rec.value?.moStatus === 'SCRAPPED')
+const open = computed(() => running.value || rec.value?.moStatus === 'PLANNED')
 const before = computed(() => rec.value?.clearances.find((c) => c.phase === 'BEFORE'))
 const after = computed(() => rec.value?.clearances.find((c) => c.phase === 'AFTER'))
 const nextStep = computed(() => rec.value?.steps.find((s) => s.status === 'PENDING')?.stepNo)
@@ -168,9 +198,15 @@ async function saveStep() {
   }
 }
 
-const cl = reactive({ visible: false, saving: false, phase: 'BEFORE', area: '', prevProduct: '', materialsCleared: false, equipmentCleaned: false, documentsCleared: false, password: '' })
-const openClearance = (phase) => Object.assign(cl, { visible: true, phase, area: before.value?.area || '', prevProduct: '', materialsCleared: false, equipmentCleaned: false, documentsCleared: false, password: '' })
+const cl = reactive({ visible: false, saving: false, phase: 'BEFORE', areaId: null, prevProduct: '', materialsCleared: false, equipmentCleaned: false, documentsCleared: false, password: '' })
+const areas = ref([])
+async function openClearance(phase) {
+  if (phase === 'BEFORE') areas.value = (await http.get('/mes/areas')).filter((a) => a.active)
+  const free = areas.value.filter((a) => !a.usedBy)
+  Object.assign(cl, { visible: true, phase, areaId: phase === 'AFTER' ? before.value.areaId : free.length === 1 ? free[0].id : null, prevProduct: '', materialsCleared: false, equipmentCleaned: false, documentsCleared: false, password: '' })
+}
 async function saveClearance() {
+  if (!cl.areaId && cl.phase === 'BEFORE') return ElMessage.warning('请选择生产区域')
   cl.saving = true
   try {
     const { visible, saving, ...body } = cl
@@ -179,6 +215,20 @@ async function saveClearance() {
     cl.visible = false
   } finally {
     cl.saving = false
+  }
+}
+
+const vd = reactive({ visible: false, saving: false, reason: '', password: '' })
+const openVoid = () => Object.assign(vd, { visible: true, saving: false, reason: '', password: '' })
+async function saveVoid() {
+  if (!vd.reason.trim() || !vd.password) return ElMessage.warning('请填写作废原因和签批密码')
+  vd.saving = true
+  try {
+    applied(await http.post(`/mes/records/${props.moId}/final-clearance/void`, { reason: vd.reason, password: vd.password }))
+    ElMessage.success('清场已作废，处理完请重新清场')
+    vd.visible = false
+  } finally {
+    vd.saving = false
   }
 }
 

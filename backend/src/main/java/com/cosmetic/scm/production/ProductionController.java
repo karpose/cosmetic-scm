@@ -29,6 +29,7 @@ public class ProductionController {
     private final com.cosmetic.scm.common.ShortCache cache;
     private final OrderReadiness readiness;
     private final OrderExceptionService exceptions;
+    private final MaterialReturnService returns;
     private final ProcessingFeeService fees;
     private final OrderApprovalService approvals;
     private final OrderChangeService orderChanges;
@@ -221,6 +222,20 @@ public class ProductionController {
     @PreAuthorize("hasAnyRole('ADMIN','PRODUCTION','WAREHOUSE')")
     public MoDetail returnMaterial(@PathVariable Long id, @Valid @RequestBody ProductionService.ReturnMaterialReq req) {
         return production.returnMaterial(id, req);
+    }
+
+    /** 自产余料退库等质量部门确认的。数量能推出配方用量。 */
+    @GetMapping("/material-returns")
+    public List<MaterialReturnService.ReturnView> pendingReturns() {
+        FormulaAccess.require();
+        return returns.pending();
+    }
+
+    @PostMapping("/{id}/material-returns/{returnId}/decision")
+    @PreAuthorize("hasAnyRole('QA','QSO')")
+    public MoDetail decideReturn(@PathVariable Long id, @PathVariable Long returnId, @Valid @RequestBody MaterialReturnService.DecideReq req) {
+        returns.decide(id, returnId, req, signature.verify(req.password()));
+        return detail(id);
     }
 
     @GetMapping("/oem-consignment")

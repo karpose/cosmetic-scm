@@ -153,7 +153,7 @@
         <el-table-column label="生产方" width="170">
           <template #default="{ row }">
             <el-select aria-label="生产方" v-model="factory[row.itemId]" size="small" placeholder="选择生产方">
-              <el-option v-for="f in rd.factories.value" :key="f.id" :value="f.id" :label="f.name" :disabled="!f.usable" />
+              <el-option v-for="f in orderFactories" :key="f.id" :value="f.id" :label="f.name" :disabled="!f.usable" />
             </el-select>
           </template>
         </el-table-column>
@@ -219,6 +219,7 @@ import LoadError from '../components/LoadError.vue'
 import { useAuth } from '../stores/auth'
 import { daysFromToday, fmtMoney, fmtQty } from '../utils/format'
 import { useLoader } from '../utils/loader'
+import { useOwnProduction } from '../utils/own'
 import { useRefData } from '../utils/refdata'
 import { useSourceCheck } from '../utils/sources'
 import { arrivalOf, lotNote, roundOrder, useSupplyTerms } from '../utils/supplyTerms'
@@ -226,6 +227,8 @@ import { arrivalOf, lotNote, roundOrder, useSupplyTerms } from '../utils/supplyT
 const auth = useAuth()
 const router = useRouter()
 const rd = useRefData()
+const { load: loadOwn, orderFactories } = useOwnProduction(rd)
+loadOwn()
 const tab = ref('replenish')
 const kitting = ref([])
 const kittingLoading = ref(false)

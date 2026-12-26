@@ -11,9 +11,9 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-/** 工艺路线模板的一道工序。修改只影响之后发料的工单。 */
+/** 某个工艺路线版本的一道工序，提交后不改。发料时固化到批记录，之后换版本不影响已发料的工单。 */
 @Entity
-@Table(name = "routing_step")
+@Table(name = "routing_version_step")
 @Getter
 @Setter
 @NoArgsConstructor
@@ -23,7 +23,7 @@ public class RoutingStep {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    private Long fgItemId;
+    private Long versionId;
 
     private Integer stepNo;
 

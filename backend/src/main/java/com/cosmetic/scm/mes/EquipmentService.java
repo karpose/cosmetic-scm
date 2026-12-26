@@ -4,6 +4,8 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -13,11 +15,14 @@ import lombok.RequiredArgsConstructor;
 
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.CalibrationResult;
 import com.cosmetic.scm.domain.DeviationArea;
 import com.cosmetic.scm.domain.DeviationLevel;
 import com.cosmetic.scm.domain.EquipmentStatus;
+import com.cosmetic.scm.domain.EquipmentStopKind;
+import com.cosmetic.scm.domain.rules.CalibrationRule;
 import com.cosmetic.scm.production.MfgOrder;
 import com.cosmetic.scm.production.MfgOrderRepository;
 import com.cosmetic.scm.qms.DeviationService;
@@ -28,8 +33,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * 设备台账与校准。校准过期或停用的设备不能写进批记录（见 MesService）。
- * 校准不合格时设备自动停用，并生成重大偏差，列出上次合格以来用过它的工单，由质量部评估影响；
- * 系统不自动冻结批次，因为影响范围要人判断。
+ * 到期日和能不能用只看校准日期最近的一次，补登以前的记录不改变现在的状态。
+ * 校准不合格时设备自动停用，并生成重大偏差，写明要评估哪一段时间的使用，用过它的工单在校准记录里逐张列出；
+ * 系统不自动冻结批次，因为影响范围要人判断。校准不合格停用的，之后校准合格就恢复；人工停用的，只能由质量部门启用。
  */
 @Service
 @RequiredArgsConstructor
@@ -38,10 +44,15 @@ public class EquipmentService {
     /** 校准到期前多少天开始提醒。 */
     public static final int DUE_WARN_DAYS = 30;
 
+    /** 偏差描述里最多写几张工单，全部的在校准记录里查。 */
+    private static final int LISTED = 10;
+
     private final EquipmentRepository equipment;
     private final CalibrationRecordRepository calibrations;
     private final BatchRecordStepRepository steps;
     private final MfgOrderRepository orders;
+    private final com.cosmetic.scm.inventory.BatchRepository batches;
+    private final com.cosmetic.scm.master.MasterLookup lookup;
     private final DeviationService deviations;
     private final AuditService audit;
     private final TimeProvider time;
@@ -51,8 +62,7 @@ public class EquipmentService {
                                @NotBlank(message = "请填写设备名称") @Size(max = 100) String name,
                                @Size(max = 100) String location,
                                boolean needsCalibration,
-                               @Min(1) Integer cycleMonths,
-                               LocalDate nextDue) {
+                               @Min(1) Integer cycleMonths) {
     }
 
     public record CalibrationReq(@NotNull(message = "请选择校准日期") LocalDate calibratedDate,
@@ -66,7 +76,12 @@ public class EquipmentService {
     }
 
     public record CalibrationView(Long id, LocalDate calibratedDate, CalibrationResult result, String resultLabel,
-                                  String certificateNo, LocalDate nextDue, String note, String doneBy, LocalDateTime doneAt) {
+                                  String certificateNo, LocalDate nextDue, String note, String doneBy, LocalDateTime doneAt,
+                                  LocalDate affectedFrom, LocalDate affectedTo) {
+    }
+
+    /** 校准不合格要评估的一张工单：评估范围内用过这台设备的工序。 */
+    public record AffectedOrder(Long moId, String moNo, String productName, String statusLabel, String outBatchNo, String steps, LocalDate firstUsed, LocalDate lastUsed) {
     }
 
     /** dueState: NONE（不需校准）/ OK / DUE（快到期）/ OVERDUE；usable：现在能不能写进批记录。 */
@@ -94,16 +109,16 @@ public class EquipmentService {
         e.setLocation(req.location() == null || req.location().isBlank() ? null : req.location().trim());
         e.setNeedsCalibration(req.needsCalibration());
         e.setCycleMonths(req.needsCalibration() ? req.cycleMonths() : null);
-        e.setNextDue(req.needsCalibration() ? req.nextDue() : null);
         e.setStatus(EquipmentStatus.IN_USE);
         e.setCreatedBy(currentUser.usernameOrSystem());
         e.setCreatedAt(time.now());
         equipment.save(e);
-        audit.log("新增设备", e.getCode(), e.getName() + (e.getNextDue() == null ? "" : "，校准到期 " + e.getNextDue()));
+        audit.log("新增设备", e.getCode(), e.getName() + (e.isNeedsCalibration() ? "，校准周期 " + e.getCycleMonths() + " 个月，登记校准后才能用" : "，不需要校准"));
         return toView(e);
     }
 
     @Transactional
+    @LocksFirst
     public EquipmentView calibrate(Long id, CalibrationReq req) {
         Equipment e = require(id);
         if (!e.isNeedsCalibration()) {
@@ -119,14 +134,12 @@ public class EquipmentService {
         if (!pass && (req.note() == null || req.note().isBlank())) {
             throw new BizException("校准不合格请写明情况");
         }
-        LocalDate next = !pass ? null
-                : req.nextDue() != null ? req.nextDue() : req.calibratedDate().plusMonths(e.getCycleMonths());
-        if (next != null && !next.isAfter(req.calibratedDate())) {
-            throw new BizException("下次校准日期要晚于本次校准日期");
+        if (pass) {
+            CalibrationRule.dueProblem(req.calibratedDate(), e.getCycleMonths(), req.nextDue()).ifPresent(p -> {
+                throw new BizException(p);
+            });
         }
-        // 要在写入这次记录之前取：评估范围从上一次合格开始
-        LocalDate lastPass = calibrations.findByEquipmentIdOrderByCalibratedDateDescIdDesc(id).stream()
-                .filter(c -> c.getResult() == CalibrationResult.PASS).map(CalibrationRecord::getCalibratedDate).findFirst().orElse(null);
+        LocalDate next = !pass ? null : req.nextDue() != null ? req.nextDue() : CalibrationRule.dueLimit(req.calibratedDate(), e.getCycleMonths());
         CalibrationRecord c = new CalibrationRecord();
         c.setEquipmentId(id);
         c.setCalibratedDate(req.calibratedDate());
@@ -137,36 +150,71 @@ public class EquipmentService {
         c.setDoneBy(currentUser.usernameOrSystem());
         c.setDoneAt(time.now());
         calibrations.save(c);
+        List<CalibrationRule.Record> all = calibrations.findByEquipmentIdOrderByCalibratedDateDescIdDesc(id).stream()
+                .map(x -> new CalibrationRule.Record(x.getId(), x.getCalibratedDate(), x.getResult() == CalibrationResult.PASS)).toList();
+        CalibrationRule.Record mine = new CalibrationRule.Record(c.getId(), c.getCalibratedDate(), pass);
+        // 补登的旧记录不改变现在的到期日和状态
+        boolean latest = CalibrationRule.latest(all).filter(mine::equals).isPresent();
+        String effect;
         if (pass) {
-            e.setNextDue(next);
-            e.setStatus(EquipmentStatus.IN_USE);
-            e.setStopReason(null);
+            if (latest) {
+                e.setNextDue(next);
+                if (e.getStatus() == EquipmentStatus.STOPPED && e.getStopKind() == EquipmentStopKind.CALIBRATION) {
+                    e.setStatus(EquipmentStatus.IN_USE);
+                    e.setStopReason(null);
+                    e.setStopKind(null);
+                }
+            }
+            effect = !latest ? "，补登的旧记录，现在的到期日不变" : "，下次 " + next + (e.getStatus() == EquipmentStatus.STOPPED ? "，设备仍停用（" + e.getStopReason() + "），由质量部门启用" : "");
         } else {
-            e.setStatus(EquipmentStatus.STOPPED);
-            e.setStopReason("校准不合格（" + req.calibratedDate() + "）");
-            raiseDeviation(e, req, lastPass);
+            CalibrationRule.Range range = CalibrationRule.affected(all, mine);
+            c.setAffectedFrom(range.from());
+            c.setAffectedTo(range.to());
+            calibrations.save(c);
+            if (latest) {
+                // 原来就人工停用的，校准合格以后仍要质量部门启用
+                boolean manual = e.getStatus() == EquipmentStatus.STOPPED && e.getStopKind() != EquipmentStopKind.CALIBRATION;
+                String reason = "校准不合格（" + req.calibratedDate() + "）" + (manual && e.getStopReason() != null ? "；原停用原因：" + e.getStopReason() : "");
+                e.setStopReason(reason.length() > 300 ? reason.substring(0, 300) : reason);
+                e.setStopKind(manual ? EquipmentStopKind.MANUAL : EquipmentStopKind.CALIBRATION);
+                e.setStatus(EquipmentStatus.STOPPED);
+            }
+            raiseDeviation(e, req, range, latest);
+            effect = latest ? "，设备已停用" : "，补登的旧记录，之后校准过，现在的状态不变";
         }
         equipment.save(e);
         audit.log(pass ? "设备校准合格" : "设备校准不合格", e.getCode(), e.getName() + (c.getCertificateNo() == null ? "" : "，证书 " + c.getCertificateNo())
-                + (next == null ? "，设备已停用" : "，下次 " + next), c.getNote());
+                + effect, c.getNote());
         return toView(e);
     }
 
     @Transactional
+    @LocksFirst
     public EquipmentView stop(Long id, StopReq req) {
         Equipment e = require(id);
         e.setStatus(EquipmentStatus.STOPPED);
         e.setStopReason(req.reason().trim());
+        e.setStopKind(EquipmentStopKind.MANUAL);
         equipment.save(e);
         audit.log("停用设备", e.getCode(), e.getName(), e.getStopReason());
         return toView(e);
     }
 
+    /** 最近一次校准不合格的不能直接启用，要先校准合格。 */
     @Transactional
+    @LocksFirst
     public EquipmentView resume(Long id) {
         Equipment e = require(id);
+        if (e.getStatus() != EquipmentStatus.STOPPED) {
+            throw new BizException(e.getName() + " 正在使用中，不用启用");
+        }
+        calibrations.findByEquipmentIdOrderByCalibratedDateDescIdDesc(id).stream().findFirst()
+                .filter(c -> e.isNeedsCalibration() && c.getResult() == CalibrationResult.FAIL).ifPresent(c -> {
+                    throw new BizException(e.getName() + " 最近一次校准（" + c.getCalibratedDate() + "）不合格，修好后重新校准、登记合格结果才能启用");
+                });
         e.setStatus(EquipmentStatus.IN_USE);
         e.setStopReason(null);
+        e.setStopKind(null);
         equipment.save(e);
         audit.log("启用设备", e.getCode(), e.getName());
         return toView(e);
@@ -188,21 +236,44 @@ public class EquipmentService {
         return null;
     }
 
-    private void raiseDeviation(Equipment e, CalibrationReq req, LocalDate lastPass) {
-        List<String> used = steps.findByEquipmentId(e.getId()).stream()
-                .filter(s -> s.getDoneAt() != null && (lastPass == null || !s.getDoneAt().toLocalDate().isBefore(lastPass)))
-                .map(BatchRecordStep::getMoId).distinct()
-                .map(moId -> orders.findById(moId).map(MfgOrder::getMoNo).orElse("—")).toList();
-        String scope = used.isEmpty() ? "上次合格以来没有批记录用过这台设备。"
-                : "上次合格" + (lastPass == null ? "" : "（" + lastPass + "）") + "以来用过的工单：" + String.join("、", used) + "，请评估影响。";
-        String description = req.note().trim() + "。" + scope;
+    private void raiseDeviation(Equipment e, CalibrationReq req, CalibrationRule.Range range, boolean stopped) {
+        List<AffectedOrder> used = usedIn(e.getId(), range);
+        String span = range.from() == null && range.to() == null ? "从来没有合格的校准记录"
+                : (range.from() == null ? "" : "从上次合格（" + range.from() + "）起") + (range.to() == null ? "" : "到下次合格（" + range.to() + "）为止");
+        String scope = used.isEmpty() ? span + "，没有批记录用过这台设备。"
+                : span + "，用过的工单有 " + used.size() + " 张，请逐张评估影响："
+                + used.stream().limit(LISTED).map(AffectedOrder::moNo).collect(Collectors.joining("、"))
+                + (used.size() > LISTED ? " 等，全部名单在“设备与校准”这条校准记录里" : "") + "。";
         deviations.create(new DeviationService.DeviationReq(req.calibratedDate(), DeviationArea.QC, DeviationLevel.MAJOR, null,
-                e.getName() + "（" + e.getCode() + "）校准不合格", description.length() > 1000 ? description.substring(0, 1000) : description,
-                "设备已自动停用", time.today().plusDays(15)));
+                e.getName() + "（" + e.getCode() + "）校准不合格", scope + "不合格情况：" + req.note().trim(),
+                stopped ? "设备已自动停用" : "补登的旧记录，设备之后校准过", time.today().plusDays(15)));
+    }
+
+    /** 某次校准不合格要评估的全部工单。 */
+    @Transactional(readOnly = true)
+    public List<AffectedOrder> affectedOrders(Long equipmentId, Long calibrationId) {
+        CalibrationRecord c = calibrations.findById(calibrationId).filter(x -> x.getEquipmentId().equals(equipmentId) && x.getResult() == CalibrationResult.FAIL)
+                .orElseThrow(() -> BizException.notFound("不合格的校准记录"));
+        return usedIn(equipmentId, new CalibrationRule.Range(c.getAffectedFrom(), c.getAffectedTo()));
+    }
+
+    private List<AffectedOrder> usedIn(Long equipmentId, CalibrationRule.Range range) {
+        Map<Long, List<BatchRecordStep>> byOrder = steps.findByEquipmentId(equipmentId).stream()
+                .filter(s -> s.getDoneAt() != null && range.covers(s.getDoneAt().toLocalDate()))
+                .collect(Collectors.groupingBy(BatchRecordStep::getMoId, java.util.TreeMap::new, Collectors.toList()));
+        Map<Long, MfgOrder> found = orders.findAllById(byOrder.keySet()).stream().collect(Collectors.toMap(MfgOrder::getId, m -> m));
+        Map<Long, String> outs = batches.findAllById(found.values().stream().map(MfgOrder::getOutBatchId).filter(java.util.Objects::nonNull).toList()).stream()
+                .collect(Collectors.toMap(com.cosmetic.scm.inventory.Batch::getId, com.cosmetic.scm.inventory.Batch::getBatchNo));
+        return byOrder.entrySet().stream().map(x -> {
+            MfgOrder m = found.get(x.getKey());
+            List<LocalDate> days = x.getValue().stream().map(s -> s.getDoneAt().toLocalDate()).sorted().toList();
+            return new AffectedOrder(m.getId(), m.getMoNo(), lookup.item(m.getFgItemId()).getName(), m.getStatus().getLabel(), outs.get(m.getOutBatchId()),
+                    x.getValue().stream().map(s -> s.getStepNo() + " " + s.getName()).collect(Collectors.joining("、")), days.get(0), days.get(days.size() - 1));
+        }).toList();
     }
 
     private Equipment require(Long id) {
-        return equipment.findById(id).orElseThrow(() -> BizException.notFound("设备"));
+        return equipment.lockById(id).orElseThrow(() -> BizException.notFound("设备"));
     }
 
     private EquipmentView toView(Equipment e) {
@@ -210,7 +281,7 @@ public class EquipmentService {
         String state = !e.isNeedsCalibration() ? "NONE" : days == null ? "OVERDUE" : days < 0 ? "OVERDUE" : days <= DUE_WARN_DAYS ? "DUE" : "OK";
         List<CalibrationView> history = calibrations.findByEquipmentIdOrderByCalibratedDateDescIdDesc(e.getId()).stream()
                 .map(c -> new CalibrationView(c.getId(), c.getCalibratedDate(), c.getResult(), c.getResult().getLabel(), c.getCertificateNo(),
-                        c.getNextDue(), c.getNote(), c.getDoneBy(), c.getDoneAt())).toList();
+                        c.getNextDue(), c.getNote(), c.getDoneBy(), c.getDoneAt(), c.getAffectedFrom(), c.getAffectedTo())).toList();
         return new EquipmentView(e.getId(), e.getCode(), e.getName(), e.getLocation(), e.isNeedsCalibration(), e.getCycleMonths(), e.getNextDue(),
                 days, state, e.getStatus(), e.getStatus().getLabel(), e.getStopReason(), unusableReason(e) == null, history);
     }

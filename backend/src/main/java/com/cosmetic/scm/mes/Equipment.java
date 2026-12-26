@@ -45,6 +45,9 @@ public class Equipment {
 
     private String stopReason;
 
+    @Enumerated(EnumType.STRING)
+    private com.cosmetic.scm.domain.EquipmentStopKind stopKind;
+
     private String createdBy;
 
     private LocalDateTime createdAt;

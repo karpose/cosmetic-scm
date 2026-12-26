@@ -41,4 +41,16 @@ public class LineClearance {
     private String signedBy;
 
     private LocalDateTime signedAt;
+
+    /** 登记在“生产区域”里的区域；area 是当时的名称。 */
+    private Long areaId;
+
+    /** 单子 id/阶段，保证一个阶段只有一条有效记录；作废后置空。 */
+    private String dupKey;
+
+    private String voidedBy;
+
+    private LocalDateTime voidedAt;
+
+    private String voidReason;
 }

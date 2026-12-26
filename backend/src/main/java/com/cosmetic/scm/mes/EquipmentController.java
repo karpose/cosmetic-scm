@@ -44,6 +44,12 @@ public class EquipmentController {
         return equipment.calibrate(id, req);
     }
 
+    /** 校准不合格要评估的全部工单。 */
+    @GetMapping("/{id}/calibrations/{calibrationId}/affected-orders")
+    public List<EquipmentService.AffectedOrder> affectedOrders(@PathVariable Long id, @PathVariable Long calibrationId) {
+        return equipment.affectedOrders(id, calibrationId);
+    }
+
     @PostMapping("/{id}/stop")
     @PreAuthorize(CAN_MANAGE)
     public EquipmentView stop(@PathVariable Long id, @Valid @RequestBody StopReq req) {
