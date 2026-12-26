@@ -7,7 +7,7 @@
         <p v-else>按已出库、有单价的行生成客户应收对账单，跟进销项发票、回款和逾期催收，查看客户授信。登记发票、审批和回款由财务办理。这里只做业务台账登记，不代替财务记账。</p>
       </div>
       <div class="toolbar">
-        <ExportButton :report="activeTab === 'ledger' ? 'invoice-ledger' : activeTab === 'ar' ? 'ar-statements' : activeTab === 'ar-collection' ? 'ar-collection' : activeTab === 'charges' ? 'oem-charges' : activeTab === 'aging' ? (ag.side === 'AR' ? 'ar-aging' : 'ap-aging') : 'statements'" />
+        <ExportButton :report="activeTab === 'ledger' ? 'invoice-ledger' : activeTab === 'ar' ? 'ar-statements' : activeTab === 'ar-collection' ? 'ar-collection' : activeTab === 'charges' ? 'oem-charges' : activeTab === 'prepayments' ? 'prepayments' : activeTab === 'aging' ? (ag.side === 'AR' ? 'ar-aging' : 'ap-aging') : 'statements'" />
         <ExportButton v-if="canAr && activeTab === 'ar'" report="ar-invoice-ledger" label="导出销项台账" />
         <el-button v-if="canAr && activeTab === 'ar'" @click="openCreditSummary">客户授信概览</el-button>
         <el-button v-if="canFinance && activeTab === 'statements'" @click="exportVouchers">导出应付凭证</el-button>
@@ -34,6 +34,11 @@
         <div class="kpi-val mono">{{ summary.apPendingSyncCount }} <span class="kpi-unit">单</span></div>
         <div class="kpi-sub">已审批但尚未完成外部制证</div>
       </div>
+      <div class="kpi-card" @click="activeTab = 'prepayments'">
+        <div class="kpi-label">预付款余额</div>
+        <div class="kpi-val mono">{{ fmtMoney(summary.apPrepaidBalance) }}</div>
+        <div class="kpi-sub">已付还没抵扣 {{ summary.apPrepaidCount }} 笔</div>
+      </div>
       </template>
       <div v-if="summary.arOpenAmount != null" class="kpi-card" :class="{ danger: summary.arOverdueCount > 0 }" @click="activeTab = 'ar'; loadAr()">
         <div class="kpi-label">待回款客户应收</div>
@@ -45,6 +50,7 @@
     <el-tabs v-if="!selectedNo" v-model="activeTab" class="seg" @tab-change="onTabChange">
       <el-tab-pane v-if="canAp" label="对账单" name="statements" />
       <el-tab-pane v-if="canAp" label="受托厂扣款" name="charges" />
+      <el-tab-pane v-if="canAp" label="预付款" name="prepayments" />
       <el-tab-pane v-if="canAp" label="进项发票台账" name="ledger" />
       <el-tab-pane v-if="canAr" label="客户应收对账" name="ar" />
       <el-tab-pane v-if="canAr" label="应收催收看板" name="ar-collection" />
@@ -52,6 +58,7 @@
     </el-tabs>
 
     <OemCharges v-if="activeTab === 'charges' && !selectedNo" />
+    <Prepayments v-else-if="activeTab === 'prepayments' && !selectedNo" @changed="load" />
 
     <el-card v-else-if="activeTab === 'ledger' && !selectedNo" shadow="never" body-style="padding:0 0 8px">
       <template #header>
@@ -285,7 +292,7 @@
             <el-button v-if="row.status === 'APPROVED' && canFinance && Number(row.totalAmount) > 0" size="small" type="primary" @click="openCash(row, false)">登记付款</el-button>
             <el-button v-if="row.status === 'APPROVED' && canFinance && Number(row.totalAmount) < 0" size="small" type="warning" @click="openCash(row, true)">登记退款</el-button>
             <el-button v-if="(row.status === 'APPROVED' || row.status === 'PAID') && canFinance" size="small" text @click="openFinanceSync(row)">财务凭证</el-button>
-            <el-button v-if="row.status === 'APPROVED' && canFinance && Number(row.paidAmount) === 0 && row.financeSyncStatus !== 'SYNCED'" size="small" text @click="openWithdraw(row)">撤回审批</el-button>
+            <el-button v-if="canFinance && cashFree(row) && row.financeSyncStatus !== 'SYNCED'" size="small" text @click="openWithdraw(row)">撤回审批</el-button>
             <el-button v-if="canVoid(row) && canBuy" size="small" text @click="voidStatement(row)">作废</el-button>
           </template>
         </el-table-column>
@@ -361,7 +368,7 @@
           <el-descriptions-item label="含税货款"><span class="mono">{{ fmtMoney(dt.s.goodsAmount) }}</span>（税额 <span class="mono">{{ fmtMoney(dt.s.taxAmount) }}</span>）</el-descriptions-item>
           <el-descriptions-item label="调整"><span class="mono">{{ fmtMoney(dt.s.adjustment) }}</span> {{ dt.s.adjustmentNote || '' }}</el-descriptions-item>
           <el-descriptions-item label="合计"><b class="mono" :class="{ late: Number(dt.s.totalAmount) < 0 }">{{ fmtMoney(dt.s.totalAmount) }}</b></el-descriptions-item>
-          <el-descriptions-item :label="Number(dt.s.totalAmount) < 0 ? '已收退款 / 待收' : '已付 / 未付'"><span class="mono">{{ fmtMoney(Math.abs(Number(dt.s.paidAmount))) }} / {{ fmtMoney(Math.abs(Number(dt.s.unpaid))) }}</span></el-descriptions-item>
+          <el-descriptions-item :label="Number(dt.s.totalAmount) < 0 ? '已收退款 / 待收' : '已付 / 未付'"><span class="mono">{{ fmtMoney(Math.abs(Number(dt.s.paidAmount))) }} / {{ fmtMoney(Math.abs(Number(dt.s.unpaid))) }}</span><div v-if="Number(dt.s.prepaidUsed)" class="muted small">其中预付款抵扣 {{ fmtMoney(dt.s.prepaidUsed) }}</div></el-descriptions-item>
           <el-descriptions-item label="制单">{{ dt.s.createdBy }} · {{ fmtTime(dt.s.createdAt) }}</el-descriptions-item>
           <el-descriptions-item label="供应商确认">{{ dt.s.confirmedBy ? `${dt.s.confirmedBy} · ${fmtTime(dt.s.confirmedAt)}` : '-' }}<div v-if="dt.s.confirmReference" class="muted small">采购凭回签单确认：{{ dt.s.confirmedOn }} · {{ dt.s.confirmReference }}</div></el-descriptions-item>
           <el-descriptions-item label="发票汇总">{{ dt.s.invoiceNo ? `${dt.s.invoiceNo} · ${dt.s.invoiceDate} · ${fmtMoney(dt.s.invoiceAmount)}` : '-' }}</el-descriptions-item>
@@ -399,7 +406,7 @@
           <b class="small">收付款记录</b>
           <div v-for="(p, i) in dt.s.payments" :key="i" class="small">
             <el-tag size="small" :type="p.paymentType === 'REFUND' ? 'warning' : 'success'" disable-transitions>{{ p.paymentTypeLabel || '付款' }}</el-tag>
-            <span class="mono" style="margin-left:6px">{{ p.payDate }} · {{ fmtMoney(Math.abs(Number(p.amount))) }}</span>
+            <span class="mono" style="margin-left:6px">{{ p.payDate }} · {{ p.paymentType === 'PREPAY' && Number(p.amount) < 0 ? '-' : '' }}{{ fmtMoney(Math.abs(Number(p.amount))) }}</span>
             <span class="muted"> · {{ p.referenceNo || '无凭证号' }}<span v-if="p.extPaymentNo" class="mono">（水单 {{ p.extPaymentNo }}）</span> · {{ p.createdBy }}</span>
           </div>
         </div>
@@ -458,6 +465,11 @@
         <ul v-if="ap.s?.invoices.length" class="small">
           <li v-for="inv in ap.s.invoices" :key="inv.id">{{ inv.invoiceNo }} · {{ inv.invoiceDate }} · 税率 {{ fmtQty(inv.taxRate) }}% · {{ fmtMoney(inv.amount) }}</li>
         </ul>
+        <div v-if="autoOffset > 0" class="small prepaid">
+          <p v-for="o in ap.prepaid.filter((x) => Number(x.suggested) > 0)" :key="o.prepaymentId">预付款 <span class="mono">{{ o.prepayNo }}</span>（{{ o.orderNo }}）自动抵扣 <b class="mono">{{ fmtMoney(o.suggested) }}</b></p>
+          <p>审批后还要付 <b class="mono">{{ fmtMoney(Number(ap.s.totalAmount) - autoOffset) }}</b>。</p>
+        </div>
+        <p v-else-if="ap.prepaid.length" class="muted small">这家还有 {{ ap.prepaid.length }} 笔预付款余额，对应别的单子，不会自动抵扣。要抵的审批后在“登记付款”里选。</p>
         <p v-if="ap.s?.createdBy === auth.user?.username" class="late small">这张对账单是您生成的，审批要由另一位财务签批。</p>
         <el-form-item label="签批密码"><el-input id="ap-password" v-model="ap.password" type="password" show-password autocomplete="current-password" /></el-form-item>
       </el-form>
@@ -496,7 +508,7 @@
 
     <el-dialog v-model="wd.visible" :title="`撤回审批：${wd.s?.statementNo || ''}`" width="480px" :close-on-click-modal="false">
       <el-form label-position="top" @submit.prevent>
-        <p class="muted small" style="margin-top:0">撤回后回到已登记发票，可以重新审批、退回发票，或由采购作废重做。</p>
+        <p class="muted small" style="margin-top:0">撤回后回到已登记发票，可以重新审批、退回发票，或由采购作废重做。<template v-if="Number(wd.s?.prepaidUsed) > 0">抵扣的预付款 {{ fmtMoney(wd.s.prepaidUsed) }} 会放回余额。</template></p>
         <el-form-item label="撤回原因"><el-input id="wd-reason" v-model="wd.reason" type="textarea" :rows="3" maxlength="300" show-word-limit /></el-form-item>
         <el-form-item label="签批密码"><el-input id="wd-password" v-model="wd.password" type="password" show-password autocomplete="current-password" /></el-form-item>
       </el-form>
@@ -512,6 +524,13 @@
         <p class="muted small" style="margin-top:0">
           {{ pa.isRefund ? `红字冲减对账单，待供应商退回 ${fmtMoney(Math.abs(Number(pa.s?.unpaid || 0)))}。` : `只做登记，实际付款在银行或财务系统完成。未付 ${fmtMoney(pa.s?.unpaid)}。` }}
         </p>
+        <div v-if="pa.prepaid.length" class="small prepaid">
+          <p>这家还有预付款余额，可以先抵扣，剩下的再付：</p>
+          <p v-for="o in pa.prepaid" :key="o.prepaymentId" class="prepaid-row">
+            <span><span class="mono">{{ o.prepayNo }}</span>（{{ o.orderNo }}）余额 <b class="mono">{{ fmtMoney(o.balance) }}</b></span>
+            <el-button size="small" :loading="pa.offsetting === o.prepaymentId" :disabled="!!pa.offsetting" @click="offsetPrepaid(o)">抵扣</el-button>
+          </p>
+        </div>
         <el-form-item :label="pa.isRefund ? '退款日期' : '付款日期'"><el-date-picker id="pa-date" v-model="pa.payDate" type="date" value-format="YYYY-MM-DD" style="width:100%" :disabled-date="(d) => d > startOfToday" /></el-form-item>
         <el-form-item :label="pa.isRefund ? '收到退款金额（正数）' : '付款金额'"><el-input-number id="pa-amount" v-model="pa.amount" :min="0" :precision="2" :controls="false" style="width:100%" /></el-form-item>
         <el-form-item label="银行流水/凭证号（选填）"><el-input id="pa-ref" v-model="pa.referenceNo" maxlength="60" /></el-form-item>
@@ -635,6 +654,7 @@ import ListCapHint from '../components/ListCapHint.vue'
 import ListPager from '../components/ListPager.vue'
 import LoadError from '../components/LoadError.vue'
 import OemCharges from '../components/OemCharges.vue'
+import Prepayments from '../components/Prepayments.vue'
 import StatementInvoiceReturns from '../components/StatementInvoiceReturns.vue'
 import StatementReceiptDisputes from '../components/StatementReceiptDisputes.vue'
 import StatusTag from '../components/StatusTag.vue'
@@ -822,9 +842,11 @@ watch([selectedNo, followUp, syncFilter], () => {
   load()
 })
 const startOfToday = startOfBusinessDay()
+// 只用预付款抵过、没有真正付过钱的，还能撤回审批
+const cashFree = (s) => (s.status === 'APPROVED' || (s.status === 'PAID' && Number(s.prepaidUsed) > 0)) && Number(s.paidAmount) === Number(s.prepaidUsed)
 const canVoid = (s) => ['SENT', 'DISPUTED', 'CONFIRMED', 'INVOICED'].includes(s.status)
 onMounted(() => {
-  if (route.query.tab === 'charges' && canAp.value) activeTab.value = 'charges'
+  if (['charges', 'prepayments'].includes(route.query.tab) && canAp.value) activeTab.value = route.query.tab
   else if (route.query.tab === 'ar-collection' && canAr.value) { activeTab.value = 'ar-collection'; loadArCollection() }
   else if ((route.query.tab === 'ar' || !canAp.value) && canAr.value) { activeTab.value = 'ar'; loadAr() }
   load(); rd.load()
@@ -928,7 +950,9 @@ async function submitInvoice() {
   }
 }
 
-const ap = reactive({ visible: false, saving: false, s: null, password: '' })
+const ap = reactive({ visible: false, saving: false, s: null, password: '', prepaid: [] })
+const autoOffset = computed(() => ap.prepaid.reduce((sum, o) => sum + Math.round(Number(o.suggested) * 100), 0) / 100)
+const prepaidOptions = (s) => (Number(s.unpaid) > 0 ? http.get(`/prepayments/statements/${s.id}`) : [])
 async function openApprove(row) {
   const s = await currentStatement(row)
   if (!s) return
@@ -936,14 +960,14 @@ async function openApprove(row) {
     ElMessage.warning('对账单状态已更新')
     return load()
   }
-  Object.assign(ap, { visible: true, saving: false, s, password: '' })
+  Object.assign(ap, { visible: true, saving: false, s, password: '', prepaid: await prepaidOptions(s) })
 }
 async function submitApprove() {
   if (!ap.password) return ElMessage.warning('请输入签批密码')
   ap.saving = true
   try {
-    await http.post(`/statements/${ap.s.id}/approve`, { password: ap.password, invoiceReviewVersion: ap.s.invoiceReviewVersion })
-    ElMessage.success('已审批')
+    const done = await http.post(`/statements/${ap.s.id}/approve`, { password: ap.password, invoiceReviewVersion: ap.s.invoiceReviewVersion })
+    ElMessage.success(Number(done.prepaidUsed) > 0 ? `已审批，预付款抵扣 ${fmtMoney(done.prepaidUsed)}` : '已审批')
     ap.visible = false
     load()
   } finally {
@@ -998,7 +1022,7 @@ async function submitWithdraw() {
   }
 }
 
-const pa = reactive({ visible: false, saving: false, isRefund: false, s: null, payDate: null, amount: undefined, referenceNo: '' })
+const pa = reactive({ visible: false, saving: false, isRefund: false, s: null, payDate: null, amount: undefined, referenceNo: '', prepaid: [], offsetting: null })
 async function openCash(row, isRefund) {
   const s = await currentStatement(row)
   if (!s) return
@@ -1006,7 +1030,23 @@ async function openCash(row, isRefund) {
     ElMessage.warning('对账单状态已更新')
     return load()
   }
-  Object.assign(pa, { visible: true, saving: false, isRefund, s, payDate: today(), amount: Math.abs(Number(s.unpaid)), referenceNo: '' })
+  Object.assign(pa, { visible: true, saving: false, isRefund, s, payDate: today(), amount: Math.abs(Number(s.unpaid)), referenceNo: '', prepaid: isRefund ? [] : await prepaidOptions(s), offsetting: null })
+}
+async function offsetPrepaid(o) {
+  const amount = Math.min(Number(o.balance), Number(pa.s.unpaid))
+  try {
+    await ElMessageBox.confirm(`用 ${o.prepayNo}（${o.orderNo}）的余额抵扣 ${fmtMoney(amount)}，抵扣后这张对账单还要付 ${fmtMoney(Number(pa.s.unpaid) - amount)}。`, '抵扣预付款', { confirmButtonText: '确认抵扣', cancelButtonText: '不抵扣' })
+  } catch { return }
+  pa.offsetting = o.prepaymentId
+  try {
+    const s = await http.post(`/prepayments/statements/${pa.s.id}`, { prepaymentId: o.prepaymentId, amount })
+    ElMessage.success(`已抵扣 ${fmtMoney(amount)}`)
+    load()
+    if (Number(s.unpaid) > 0) Object.assign(pa, { s, amount: Number(s.unpaid), prepaid: await prepaidOptions(s) })
+    else pa.visible = false
+  } finally {
+    pa.offsetting = null
+  }
 }
 async function submitPay() {
   if (!pa.payDate || !(pa.amount > 0)) return ElMessage.warning('请填写日期和金额')
@@ -1067,7 +1107,7 @@ async function exportVouchers() {
 </script>
 
 <style scoped>
-.kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin-bottom: 12px; }
 .kpi-card { background: var(--el-bg-color); border: 1px solid var(--el-border-color-light); border-radius: 8px; padding: 12px 14px; cursor: pointer; transition: border-color 0.15s; }
 .kpi-card:hover { border-color: var(--el-color-primary-light-5); }
 .kpi-card.danger { border-color: var(--el-color-danger-light-5); background: var(--el-color-danger-light-9); }
@@ -1079,4 +1119,7 @@ async function exportVouchers() {
 .late { color: var(--el-color-danger); }
 @media (max-width: 900px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .total { margin: 4px 0 0; font-size: 15px; }
+.prepaid { margin-bottom: 12px; }
+.prepaid p { margin: 0 0 4px; }
+.prepaid-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 </style>

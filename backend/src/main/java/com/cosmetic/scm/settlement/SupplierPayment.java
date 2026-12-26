@@ -14,7 +14,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-/** 付款与退款记录。paymentType: PAY（向供应商付款）或 REFUND（退货冲减大于货款时供应商退款）。 */
+/** 付款与退款记录。对账单和预付款共用一张表：预付款的付款、退回没有 statementId，抵扣（PREPAY）两个都有。 */
 @Entity
 @Table(name = "supplier_payment")
 @Getter
@@ -26,9 +26,13 @@ public class SupplierPayment {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    /** 预付款的付款和退回为空。 */
     private Long statementId;
 
-    /** PAY=付款，REFUND=供应商退款。 */
+    /** 对账单直接收付的为空。 */
+    private Long prepaymentId;
+
+    /** PAY=付款，REFUND=供应商退款，PREPAY=用预付款抵扣（撤回审批时另记一条负数）。 */
     private String paymentType = "PAY";
 
     private LocalDate payDate;

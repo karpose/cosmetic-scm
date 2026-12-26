@@ -5106,7 +5106,7 @@ test('无障碍：所有页面 axe 无违规，侧栏可以用键盘走', async 
   await page.evaluate(() => localStorage.clear())
   await audit('/login')
   await login(page, 'admin', 'Admin@123456')
-  const pages = ['/', '/analytics', '/planning', '/purchase', '/purchase?tab=terms', '/compliance', '/compliance?tab=evidence', '/compliance?tab=regulatory', '/compliance?tab=materials', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/supplier-files', '/supplier-files?tab=licenses', '/supplier-files?tab=changes', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/supplier-returns?tab=replacements', '/sourcing', '/settlement', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
+  const pages = ['/', '/analytics', '/planning', '/purchase', '/purchase?tab=terms', '/compliance', '/compliance?tab=evidence', '/compliance?tab=regulatory', '/compliance?tab=materials', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/supplier-files', '/supplier-files?tab=licenses', '/supplier-files?tab=changes', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/supplier-returns?tab=replacements', '/sourcing', '/settlement', '/settlement?tab=prepayments', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
     '/dealer-orders', '/integration', '/trace', '/quality-events', '/quality-events?tab=staff', '/quality-events?tab=causeChecks', '/quality-events?tab=drills', '/qms', '/qms?tab=approved', '/qms?tab=keyMaterials', '/qms?tab=rawSamples', '/qms?tab=retainSites', '/purchase-rules', '/serials', '/audit', '/master', '/formulas', '/formulas?tab=standards', '/formulas?tab=products', '/golive', '/users', '/notifications']
   for (const p of pages) await audit(p)
   // 深色单独算一遍对比度，抽业务最常用的几页
@@ -6627,4 +6627,104 @@ test('分段委托：料体配制单、半成品检验放行、灌装单用料�
   expect((await api(page, `/mfg-orders/${fill.id}`)).mo.shelfFrom).toBe('BULK')
   await sign('改为从配制日期算', '改为：成品有效期从料体配制日期算', '改回默认')
   await expect(shelf).toContainText('现在：从料体配制日期算')
+})
+
+test('预付款：采购申请、财务签批付款，对账单审批时自动抵扣，剩下的登记退回', async ({ page }) => {
+  test.setTimeout(180_000)
+  const axe = async (el) => {
+    await sleep(300)
+    await page.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' })
+    return el.evaluate(async (e) => (await window.axe.run(e, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((v) => `${v.id}：${v.nodes[0].target[0]}`))
+  }
+  const row = (text) => page.locator('.el-table__row').filter({ hasText: text })
+  const option = (text) => page.locator('.el-select-dropdown__item:visible').filter({ hasText: text })
+  const post = (url, body) => page.evaluate(async ([url, body]) => {
+    const r = await fetch(`/api${url}`, { method: 'POST', headers: { Authorization: `Bearer ${localStorage.getItem('scm_token')}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    if (!r.ok) throw new Error(`${url} ${r.status} ${await r.text()}`)
+    return r.json()
+  }, [url, body])
+
+  // 用新建的供应商：前面的用例给示例供应商开过门户账号，开了就不能凭回签单确认对账。这里下单 1000 元
+  await login(page, 'admin', 'Admin@123456')
+  const supplierId = (await post('/partners', { code: 'SUP-PP-E2E', name: '预付款供应商', kind: 'SUPPLIER' })).id
+  await qualify(page, supplierId)
+  await login(page, 'purchase1')
+  const item = (await api(page, '/items')).find((i) => i.code === 'RM-GLY-002').id
+  const wh = (await api(page, '/warehouses')).find((w) => w.code === 'WH-MAIN').id
+  const po = await post('/purchase-orders', { supplierId, lines: [{ itemId: item, qty: 100, unitPrice: 10, taxRate: 13 }] })
+
+  await page.goto('/settlement?tab=prepayments')
+  await page.getByRole('button', { name: '申请预付款' }).click()
+  const cr = dialog(page, '申请预付款')
+  await cr.locator('.el-select').first().click()
+  await option('预付款供应商').click()
+  await cr.locator('.el-select').nth(1).click()
+  await option(po.poNo).click()
+  await expect(cr).toContainText('最多还能预付')
+  await cr.getByRole('button', { name: '合计的 30%' }).click()
+  await expect(cr.locator('#pp-amount')).toHaveValue('300.00')
+  await cr.locator('#pp-terms').fill('下单付三成定金')
+  expect(await axe(cr)).toEqual([])
+  await cr.getByRole('button', { name: '提交财务审批' }).click()
+  await toast(page, '等财务审批')
+  await expect(row(po.poNo)).toContainText('待审批')
+  await expect(row(po.poNo).getByRole('button', { name: '审批' })).toHaveCount(0)
+  expect(await axe(page.locator('main'))).toEqual([])
+
+  // 财务从总览进来，签批、登记付款
+  await login(page, 'finance1')
+  await page.locator('li').filter({ hasText: '预付款待审批' }).filter({ hasText: po.poNo }).getByRole('button', { name: '去处理' }).click()
+  await row(po.poNo).getByRole('button', { name: '审批' }).click()
+  const ap = dialog(page, '审批预付款')
+  await ap.locator('#pp-password').fill(DEMO)
+  await ap.getByRole('button', { name: '签批审批' }).click()
+  await toast(page, '已审批，等付款')
+  await row(po.poNo).getByRole('button', { name: '登记付款' }).click()
+  const pay = dialog(page, '登记预付款付款')
+  await pay.locator('#pp-ref').fill('BANK-PP-E2E')
+  expect(await axe(pay)).toEqual([])
+  await pay.getByRole('button', { name: '登记付款' }).click()
+  await toast(page, '已登记付款')
+  await expect(row(po.poNo)).toContainText('已付款')
+
+  // 到货 20 kg 放行，这张单在对账单里是 200 元
+  await login(page, 'purchase1')
+  const got = await post(`/purchase-orders/${po.id}/receipts`, { lines: [{ poLineId: po.lines[0].id, qty: 20, extBatchNo: 'MP-PP-E2E', warehouseId: wh }] })
+  await login(page, 'qa1')
+  const batch = (await api(page, `/batches?keyword=${got.batchNos[0]}`)).find((b) => b.batchNo === got.batchNos[0])
+  await post(`/quality/batches/${batch.id}/material-decision`, { decision: 'RELEASED', reportNo: 'COA-PP-E2E', note: '合格', password: DEMO })
+  await login(page, 'purchase1')
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })
+  const st = await post('/statements', { supplierId, periodTo: today })
+  await post(`/statements/${st.id}/offline-confirm`, { confirmedOn: today, reference: '回签', password: DEMO })
+  await post(`/statements/${st.id}/invoice`, { invoiceNo: 'PP-E2E-1', invoiceDate: today, amount: st.totalAmount })
+
+  // 审批前先看到会抵多少，审批后自动抵扣
+  await login(page, 'finance1')
+  await page.goto('/settlement')
+  await row(st.statementNo).getByRole('button', { name: '审批' }).click()
+  const sa = dialog(page, '审批：')
+  await expect(sa).toContainText('自动抵扣 ¥200.00')
+  expect(await axe(sa)).toEqual([])
+  await sa.locator('#ap-password').fill(DEMO)
+  await sa.getByRole('button', { name: '签批审批' }).click()
+  await toast(page, '预付款抵扣')
+  await row(st.statementNo).getByRole('link', { name: st.statementNo }).click()
+  await expect(dialog(page, '对账单：')).toContainText('预付款抵扣')
+  await dialog(page, '对账单：').getByRole('button', { name: '关闭', exact: true }).click()
+
+  // 剩下的 100 登记对方退回
+  await page.goto('/settlement?tab=prepayments')
+  await expect(row(po.poNo)).toContainText('已抵')
+  await row(po.poNo).getByRole('button', { name: '登记退回' }).click()
+  const rf = dialog(page, '登记预付款退回')
+  await expect(rf.locator('#pp-refund')).toHaveValue('100.00')
+  await rf.getByRole('button', { name: '登记退回' }).click()
+  await toast(page, '已登记退回')
+  await expect(row(po.poNo)).toContainText('已抵扣和退回')
+  await row(po.poNo).getByRole('link').click()
+  const dt = dialog(page, '预付款：')
+  await expect(dt).toContainText(st.statementNo)
+  await expect(dt).toContainText('BANK-PP-E2E')
+  expect(await axe(dt)).toEqual([])
 })

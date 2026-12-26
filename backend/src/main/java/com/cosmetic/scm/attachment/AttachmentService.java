@@ -115,6 +115,7 @@ public class AttachmentService {
     private final com.cosmetic.scm.supplierfile.SupplierChangeRepository supplierChanges;
     private final com.cosmetic.scm.supplierreturn.SupplierReturnRepository supplierReturns;
     private final com.cosmetic.scm.settlement.OemChargeRepository oemCharges;
+    private final com.cosmetic.scm.settlement.SupplierPrepaymentRepository prepayments;
     private final com.cosmetic.scm.production.OemMaterialDisposalRepository oemDisposals;
     private final com.cosmetic.scm.staff.HealthCheckRepository healthChecks;
     private final com.cosmetic.scm.staff.TrainingSessionRepository trainingSessions;
@@ -186,8 +187,8 @@ public class AttachmentService {
         if (ownerType == OwnerType.SUPPLIER_CONTRACT && !com.cosmetic.scm.security.Capability.VIEW_SUPPLIER_CONTRACT_FILE.granted()) {
             throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "采购合同扫描件只有采购、财务、管理员和质量部门能看");
         }
-        if ((ownerType == OwnerType.SUPPLIER_STATEMENT || ownerType == OwnerType.OEM_CHARGE) && !com.cosmetic.scm.security.PriceAccess.allowed()) {
-            throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "没有权限查看对账单和扣款的附件");
+        if ((ownerType == OwnerType.SUPPLIER_STATEMENT || ownerType == OwnerType.OEM_CHARGE || ownerType == OwnerType.PREPAYMENT) && !com.cosmetic.scm.security.PriceAccess.allowed()) {
+            throw new BizException(org.springframework.http.HttpStatus.FORBIDDEN, "没有权限查看对账单、扣款和预付款的附件");
         }
     }
 
@@ -390,7 +391,7 @@ public class AttachmentService {
         String auditDetail = name + "（" + (bytes.length / 1024) + " KB，SHA-256 "
                 + a.getSha256().substring(0, 12) + "…）";
         // 对账单的发票文件名可能带金额，审计里按角色遮盖
-        if (ownerType == OwnerType.SUPPLIER_STATEMENT) {
+        if (ownerType == OwnerType.SUPPLIER_STATEMENT || ownerType == OwnerType.PREPAYMENT) {
             audit.logMoney("上传附件", ownerType.getLabel() + " #" + ownerId, auditDetail, a.getNote());
         } else {
             audit.log("上传附件", ownerType.getLabel() + " #" + ownerId, auditDetail, a.getNote());
@@ -464,6 +465,7 @@ public class AttachmentService {
             case SUPPLIER_CHANGE -> supplierChanges;
             case SUPPLIER_RETURN -> supplierReturns;
             case OEM_CHARGE -> oemCharges;
+            case PREPAYMENT -> prepayments;
             case OEM_DISPOSAL -> oemDisposals;
             case HEALTH_CHECK -> healthChecks;
             case TRAINING_SESSION -> trainingSessions;
