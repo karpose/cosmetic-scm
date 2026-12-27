@@ -84,4 +84,9 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select x from PurchaseOrder x where x.id = :id")
     Optional<PurchaseOrder> lockById(@Param("id") Long id);
+
+    /** 按采购行锁它所在的采购单。只在写事务里用。 */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select x from PurchaseOrder x where x.id = (select l.poId from PoLine l where l.id = :lineId)")
+    Optional<PurchaseOrder> lockByLineId(@Param("lineId") Long lineId);
 }

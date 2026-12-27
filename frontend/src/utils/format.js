@@ -54,7 +54,7 @@ export const WAREHOUSE_KIND = { OWN: '自有仓', OEM: '代工厂寄存仓', PLA
 export const STATUS_TAG = {
   DONE: 'success', SENT: 'primary', VOID: 'info', DISPUTED: 'danger', CONFIRMED: 'warning', INVOICED: 'warning', PAID: 'success', AWARDED: 'success',
   QUARANTINE: 'warning', PENDING_RELEASE: 'primary', RELEASED: 'success', REJECTED: 'danger', FROZEN: 'danger',
-  OPEN: 'warning', PARTIAL: 'primary', RECEIVED: 'success',
+  OPEN: 'warning', PARTIAL: 'primary', RECEIVED: 'success', TO_ORDER: 'warning', PART_ORDERED: 'warning', ORDERED: 'primary',
   PLANNED: 'info', ISSUED: 'primary', COMPLETED: 'success', SCRAPPED: 'danger',
   CLOSED: 'info', PENDING: 'warning', RESTOCK: 'success', SCRAP: 'danger',
   TRANSFER: 'primary', ADJUST: 'warning',

@@ -127,6 +127,7 @@ public class DemoDataLoader implements ApplicationRunner {
     private final com.cosmetic.scm.plm.RawMaterialService rawMaterials;
     private final com.cosmetic.scm.approvedlist.ApprovedMaterialService approvedMaterials;
     private final com.cosmetic.scm.sourcing.SupplyTermService supplyTerms;
+    private final com.cosmetic.scm.purchase.PurchaseRequestService purchaseRequests;
     private final com.cosmetic.scm.keymaterial.KeyMaterialService keyMaterials;
     private final com.cosmetic.scm.keymaterial.RawSampleService rawSamples;
     private final QualityService quality;
@@ -727,6 +728,10 @@ public class DemoDataLoader implements ApplicationRunner {
         term("purchase1", hc.id(), gly, 7, null, "25", null);
         term("purchase1", mp.id(), btl, 25, "5000", "500", "整箱 500 个（示例）");
         term("prod1", a3.id(), serum, 20, "3000", "1000", "含排产和灌装（示例）");
+
+        // ---------- 采购申请：拍摄和送样要用的彩盒，待采购批准 ----------
+        as("prod1", () -> purchaseRequests.create(new com.cosmetic.scm.purchase.PurchaseRequestService.SaveReq(t.plusDays(14), "拍摄和送样用（示例）", null,
+                List.of(new com.cosmetic.scm.purchase.PurchaseRequestService.LineReq(box2.getId(), new BigDecimal("500"), null)))));
     }
 
     private void term(String user, Long partnerId, Item item, int leadDays, String min, String multiple, String note) {

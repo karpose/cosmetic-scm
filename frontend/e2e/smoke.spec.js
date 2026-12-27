@@ -513,6 +513,94 @@ test('采购周期和起订量：登记、下单提醒，补货建议按起订�
   await expect(box).toContainText('低于起订量 2,000 个')
 })
 
+test('采购申请：生产部提出，采购退回再批准，合并转成采购单，取消后回到待下单', async ({ page }) => {
+  const day = (n) => new Date(Date.now() + (n * 24 + 8) * 3600 * 1000).toISOString().slice(0, 10)
+  const row = (text) => page.locator('.el-table__row').filter({ hasText: text })
+  await login(page, 'prod1')
+  await page.goto('/purchase?tab=requests')
+  await expect(row('拍摄和送样用')).toContainText('待批准')
+  await expect(row('拍摄和送样用').getByRole('button', { name: '批准' })).toHaveCount(0)
+  await page.getByRole('button', { name: '提交采购申请' }).click()
+  const add = dialog(page, '提交采购申请')
+  await add.getByRole('button', { name: '提交采购申请' }).click()
+  await toast(page, '请填写哪天前要用和用途')
+  await add.locator('#pq-needed').fill(day(20))
+  await page.keyboard.press('Enter')
+  await add.locator('#pq-reason').fill('新年礼盒备料')
+  await add.locator('.line .el-select').click()
+  await page.getByRole('option', { name: /精华彩盒/ }).click()
+  await expect(add).toContainText('已申请还没下单 500 个')
+  await add.locator('#pq-qty-0').fill('9000')
+  await add.getByRole('button', { name: '提交采购申请' }).click()
+  await toast(page, '等采购批准')
+  await expect(row('新年礼盒备料')).toContainText('也在申请这种料')
+
+  // 采购退回，申请人改好重新提交
+  await login(page, 'purchase1')
+  await page.goto('/purchase?tab=requests')
+  await row('新年礼盒备料').getByRole('button', { name: '退回' }).click()
+  const back = dialog(page, '退回采购申请')
+  await back.locator('#pq-note').fill('数量写多了')
+  await back.getByRole('button', { name: '退回申请' }).click()
+  await toast(page, '已退回给申请人')
+  await login(page, 'prod1')
+  await page.goto('/purchase?tab=requests')
+  await row('新年礼盒备料').getByRole('button', { name: '修改重提' }).click()
+  const fix = dialog(page, '改好重新提交')
+  await expect(fix).toContainText('退回原因：数量写多了')
+  await fix.locator('#pq-qty-0').fill('1900')
+  await fix.getByRole('button', { name: '保存并提交申请' }).click()
+  await toast(page, '等采购批准')
+
+  // 批准一张，另一张下单时一并批准；两张的彩盒合成一行，按起订量和倍数取整
+  await login(page, 'purchase1')
+  await page.goto('/purchase?tab=requests')
+  await row('新年礼盒备料').getByRole('button', { name: '批准' }).click()
+  const yes = dialog(page, '批准采购申请')
+  await expect(yes).toContainText('别重复买')
+  await yes.getByRole('button', { name: '批准申请' }).click()
+  await toast(page, '可以下单了')
+  await expect(row('新年礼盒备料')).toContainText('待下单')
+  await row('新年礼盒备料').locator('.el-checkbox').click()
+  await row('拍摄和送样用').locator('.el-checkbox').click()
+  await page.getByRole('button', { name: '生成采购单（已选 2 张）' }).click()
+  const buy = dialog(page, '生成采购单')
+  await expect(buy).toContainText('申请没下单的 2,400 个')
+  await expect(buy).toContainText('还没批准的 1 张会一并批准')
+  await expect(buy.locator('.group .el-select')).toContainText('明瓶包装')
+  await expect(buy.getByLabel('精华彩盒 v2 采购数量')).toHaveValue('2400')
+  await buy.getByRole('button', { name: '按供应商生成采购单' }).click()
+  await toast(page, '已生成采购单')
+  await expect(row('新年礼盒备料')).toContainText('已下单待到货')
+  await expect(row('拍摄和送样用')).toContainText('已下单待到货')
+
+  // 采购单写着来自哪些申请；取消后申请回到待下单，可以关联到别的采购单或关闭
+  await page.getByRole('tab', { name: '采购单列表' }).click()
+  const po = row('来自申请').first()
+  await expect(po).toContainText('精华彩盒')
+  await po.getByRole('button', { name: '取消' }).click()
+  await page.locator('.el-message-box input').fill('供应商没货')
+  await page.getByRole('button', { name: '取消采购单' }).click()
+  await toast(page, '已取消')
+  await page.getByRole('tab', { name: '采购申请' }).click()
+  await expect(row('新年礼盒备料')).toContainText('待下单')
+  for (const text of ['新年礼盒备料', '拍摄和送样用']) {
+    await row(text).getByRole('button', { name: /更多操作/ }).click()
+    await page.getByRole('menuitem', { name: '关闭，剩下的不买' }).click()
+    const stop = dialog(page, '关闭采购申请')
+    await stop.locator('#pq-note').fill('改用现有库存')
+    await stop.getByRole('button', { name: '关闭申请' }).click()
+    await toast(page, '没下单的不再采购')
+    await expect(row(text)).toContainText('已关闭')
+  }
+
+  // 销售看不到采购申请
+  await login(page, 'sales1')
+  await page.goto('/purchase?tab=requests')
+  await expect(page.getByRole('tab', { name: '采购单列表' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: '采购申请' })).toHaveCount(0)
+})
+
 test('消费者扫码无需登录，召回中的批次提示停止使用', async ({ page }) => {
   await login(page, 'qa1')
   // 示例数据给第一批精华液生成了码；前面的用例已对这批发起召回
@@ -5118,7 +5206,7 @@ test('无障碍：所有页面 axe 无违规，侧栏可以用键盘走', async 
   await page.evaluate(() => localStorage.clear())
   await audit('/login')
   await login(page, 'admin', 'Admin@123456')
-  const pages = ['/', '/analytics', '/planning', '/purchase', '/purchase?tab=terms', '/compliance', '/compliance?tab=evidence', '/compliance?tab=regulatory', '/compliance?tab=materials', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/supplier-files', '/supplier-files?tab=licenses', '/supplier-files?tab=changes', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/supplier-returns?tab=replacements', '/sourcing', '/settlement', '/settlement?tab=prepayments', '/settlement?tab=fees', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
+  const pages = ['/', '/analytics', '/planning', '/purchase', '/purchase?tab=requests', '/purchase?tab=terms', '/compliance', '/compliance?tab=evidence', '/compliance?tab=regulatory', '/compliance?tab=materials', '/stability', '/specs', '/specs?tab=oem', '/specs?tab=factory', '/npd', '/docs', '/self-checks', '/qms?tab=records', '/qso', '/qso?tab=reports', '/qso?tab=evaluation', '/org', '/staff', '/staff?tab=plans', '/staff?tab=sessions', '/oem-contracts', '/oem-contracts?tab=orders', '/supplier-files', '/supplier-files?tab=licenses', '/supplier-files?tab=changes', '/oem-supervision', '/oem-supervision?tab=factories', '/oem-supervision?tab=orders', '/storage-env', '/storage-env?tab=records', '/storage-env?tab=excursions', '/storage-env?tab=transport', '/changes', '/artworks', '/supplier-returns', '/supplier-returns?tab=replacements', '/sourcing', '/settlement', '/settlement?tab=prepayments', '/settlement?tab=fees', '/production', '/production?tab=readiness', '/quality', '/stock', '/inventory-ops', '/scan', '/sales', '/sales?tab=records', '/sales?tab=unpriced', '/returns',
     '/dealer-orders', '/integration', '/trace', '/quality-events', '/quality-events?tab=staff', '/quality-events?tab=causeChecks', '/quality-events?tab=drills', '/qms', '/qms?tab=approved', '/qms?tab=keyMaterials', '/qms?tab=rawSamples', '/qms?tab=retainSites', '/purchase-rules', '/serials', '/audit', '/master', '/formulas', '/formulas?tab=standards', '/formulas?tab=products', '/golive', '/users', '/notifications']
   for (const p of pages) await audit(p)
   // 深色单独算一遍对比度，抽业务最常用的几页

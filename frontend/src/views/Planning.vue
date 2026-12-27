@@ -82,7 +82,10 @@
           </template>
         </el-table-column>
         <el-table-column label="" width="95" fixed="right">
-          <template #default="{ row }"><router-link to="/production" class="small">去发料 →</router-link></template>
+          <template #default="{ row }">
+            <el-button v-if="canApply(auth) && toRequest(row).length" size="small" :aria-label="`${row.moNo} 申请采购`" @click="requestFor(row)">申请采购</el-button>
+            <router-link v-else to="/production" class="small">去发料 →</router-link>
+          </template>
         </el-table-column>
       </el-table>
     </el-card>
@@ -167,6 +170,7 @@
           <span class="toolbar">
             <span class="muted small">需要采购 {{ toBuy.length }} 种，涉及 {{ supplierGroups.length }} 家供应商</span>
             <el-button v-if="canPo" type="primary" :disabled="!toBuy.length" :loading="creatingPo" @click="createPos">按供应商生成采购单</el-button>
+            <el-button v-else-if="canApply(auth)" type="primary" :disabled="!toBuy.length" @click="requestMaterials">提交采购申请</el-button>
           </span>
         </div>
       </template>
@@ -175,7 +179,7 @@
         <el-table-column label="用于" min-width="150"><template #default="{ row }"><div v-for="u in row.usedBy" :key="u" class="small">{{ u }}</div></template></el-table-column>
         <el-table-column label="本次需求" width="105" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.gross) }}</span></template></el-table-column>
         <el-table-column label="已计划占用" width="105" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.openOrders) }}</span></template></el-table-column>
-        <el-table-column label="在库 / 待检 / 在途" width="160" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.onHand) }} / {{ fmtQty(row.quarantine) }} / {{ fmtQty(row.onOrder) }}</span></template></el-table-column>
+        <el-table-column label="在库 / 待检 / 在途" width="160" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.onHand) }} / {{ fmtQty(row.quarantine) }} / {{ fmtQty(row.onOrder) }}</span><div v-if="Number(row.requested) > 0" class="small"><router-link to="/purchase?tab=requests" class="link">已申请 {{ fmtQty(row.requested) }}</router-link></div></template></el-table-column>
         <el-table-column label="协议价 / 标准成本" width="145" align="right">
           <template #default="{ row }">
             <template v-if="row.contractPrice != null">
@@ -205,6 +209,7 @@
       </el-table>
     </el-card>
     </template>
+    <PurchaseRequestDialog ref="applying" :rd="rd" @saved="onRequested" />
   </div>
 </template>
 
@@ -216,10 +221,12 @@ import { CircleCheckFilled, WarningFilled } from '@element-plus/icons-vue'
 import http from '../api'
 import ExportButton from '../components/ExportButton.vue'
 import LoadError from '../components/LoadError.vue'
+import PurchaseRequestDialog from '../components/PurchaseRequestDialog.vue'
 import { useAuth } from '../stores/auth'
-import { daysFromToday, fmtMoney, fmtQty } from '../utils/format'
+import { daysFromToday, fmtMoney, fmtQty, today } from '../utils/format'
 import { useLoader } from '../utils/loader'
 import { useOwnProduction } from '../utils/own'
+import { canApply } from '../utils/purchaseRequest'
 import { useRefData } from '../utils/refdata'
 import { useSourceCheck } from '../utils/sources'
 import { arrivalOf, lotNote, roundOrder, useSupplyTerms } from '../utils/supplyTerms'
@@ -366,6 +373,28 @@ async function createPos() {
   } finally {
     creatingPo.value = false
   }
+}
+
+// ---------- 采购申请：不能下采购单的岗位在这里提给采购 ----------
+const applying = ref(null)
+const tidy = (v, type) => (type === 'PK' ? Math.ceil(v) : Math.round(v * 10000) / 10000)
+function requestMaterials() {
+  applying.value.open({
+    reason: `补货：${chosen.value.map((r) => r.name).join('、')}`.slice(0, 300),
+    lines: toBuy.value.map((r) => ({ itemId: r.itemId, qty: buy[r.itemId] }))
+  })
+}
+// 缺口扣掉待检和在途后还差的物料；料体不采购，要下配制单
+const toRequest = (row) => (row.shortages || []).map((s) => {
+  const type = rd.materials.value.find((i) => i.id === s.itemId)?.itemType
+  return { itemId: s.itemId, qty: type ? tidy(Number(s.shortQty) - Number(s.quarantineQty) - Number(s.onOrderQty), type) : 0 }
+}).filter((l) => l.qty > 0)
+function requestFor(row) {
+  applying.value.open({ moId: row.moId, reason: `${row.fgName} 备料`, neededBy: row.needBy && row.needBy >= today() ? row.needBy : null, lines: toRequest(row) })
+}
+function onRequested() {
+  loadKitting()
+  if (m.rows) calcMaterials()
 }
 
 onMounted(() => Promise.all([loader.run(false), loadKitting(), rd.load()]))

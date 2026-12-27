@@ -68,7 +68,7 @@ class TodoProviderTest {
                 "OemContractTodoProvider", "OemSupervisionTodoProvider", "OemSupplyTodoProvider", "OemMaterialTodoProvider",
                 "StorageTodoProvider", "TransportTodoProvider", "BatchCorrectionTodoProvider", "RetainSiteTodoProvider", "RetainObservationTodoProvider",
                 "RecordTodoProvider", "RecallReportTodoProvider", "RecallDrillTodoProvider", "ComplaintTodoProvider", "CauseCheckTodoProvider", "SelfCheckTodoProvider", "PlmControlTodoProvider", "QualitySpecTodoProvider",
-                "SupplierPriceTodoProvider", "PoPriceTodoProvider", "ReplacementTodoProvider", "ReceiptCheckTodoProvider", "SupplierFileTodoProvider", "SupplierAuditTodoProvider", "FeeChangeTodoProvider", "OemOrderTodoProvider", "MesTodoProvider", "OemChargeTodoProvider", "PrepaymentTodoProvider", "ApprovedMaterialTodoProvider", "PurchaseFeeTodoProvider", "KeyMaterialTodoProvider", "StabilityTodoProvider");
+                "SupplierPriceTodoProvider", "PurchaseRequestTodoProvider", "PoPriceTodoProvider", "ReplacementTodoProvider", "ReceiptCheckTodoProvider", "SupplierFileTodoProvider", "SupplierAuditTodoProvider", "FeeChangeTodoProvider", "OemOrderTodoProvider", "MesTodoProvider", "OemChargeTodoProvider", "PrepaymentTodoProvider", "ApprovedMaterialTodoProvider", "PurchaseFeeTodoProvider", "KeyMaterialTodoProvider", "StabilityTodoProvider");
         // 示例数据里有的类型：主线的发货在前，各模块的在中间，缺单价和退货等在后
         assertThat(dashboard.summary().todos()).extracting(DashboardService.Todo::kind).containsSubsequence(
                 "SHIPMENT", "COMPLIANCE_MISSING", "DOC_APPROVE", "ARTWORK_REVIEW", "SALES_RECORD_GAPS", "OEM_CONTRACT_APPROVE",
@@ -119,6 +119,9 @@ class TodoProviderTest {
         assertRoles("NPD_LATE", Role.MASTER_DATA);
         assertRoles("PRICE_EXPIRING", Role.PURCHASE, Role.FINANCE);
         assertRoles("PO_PRICE_CHANGE", Role.PURCHASE, Role.FINANCE);
+        assertRoles("PURCHASE_REQUEST_APPROVE", Role.PURCHASE);
+        assertRoles("PURCHASE_REQUEST_ORDER", Role.PURCHASE);
+        assertRoles("PURCHASE_REQUEST_RETURNED", Role.PRODUCTION, Role.WAREHOUSE, Role.QA, Role.QSO);
         assertRoles("REPLACEMENT_LATE", Role.PURCHASE);
         assertRoles("REPLACEMENT_SHIPPED", Role.WAREHOUSE, Role.PURCHASE);
         assertRoles("RECEIPT_CHECK", Role.WAREHOUSE, Role.PURCHASE);

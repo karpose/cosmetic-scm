@@ -8,6 +8,7 @@
       <div class="toolbar">
         <ExportButton v-if="tab === 'expedite'" report="purchase-expedite" label="导出催货清单" />
         <ExportButton v-else-if="tab === 'receipts'" report="receipt-checks" label="导出验收记录" />
+        <ExportButton v-else-if="tab === 'requests'" report="purchase-requests" label="导出采购申请" />
         <ExportButton v-else-if="tab === 'terms'" report="supply-terms" label="导出周期和起订量" />
         <ExportButton v-else report="purchases" />
         <el-button v-if="canSeePrice" @click="openPriceList">协议价</el-button>
@@ -76,11 +77,13 @@
     <el-tabs v-model="tab" class="seg">
       <el-tab-pane label="采购单列表" name="orders" />
       <el-tab-pane :label="`在途催货看板（${urgentExpediteCount} 项紧急）`" name="expedite" />
+      <el-tab-pane v-if="auth.canSeeFormula()" label="采购申请" name="requests" />
       <el-tab-pane label="来料验收" name="receipts" />
       <el-tab-pane label="周期和起订量" name="terms" />
     </el-tabs>
 
     <ReceiptCheckPane v-if="tab === 'receipts'" ref="receiptPane" :narrow="narrow" />
+    <PurchaseRequestPane v-else-if="tab === 'requests'" :narrow="narrow" :rd="rd" @ordered="load()" />
     <SupplyTermPane v-else-if="tab === 'terms'" :narrow="narrow" :rd="rd" />
     <el-card v-else-if="tab === 'expedite'" shadow="never" body-style="padding:0 0 8px">
       <template #header>
@@ -138,7 +141,7 @@
       </template>
       <LoadError v-if="loadError" :message="loadError" :loading="loading" @retry="load()" />
       <el-table v-else :data="t.paged.value" v-loading="loading" empty-text="还没有采购单">
-        <el-table-column label="单号" width="150"><template #default="{ row }"><span class="mono">{{ row.poNo }}</span><div v-if="row.revisionNo > 1" class="muted small">第 {{ row.revisionNo }} 版</div></template></el-table-column>
+        <el-table-column label="单号" width="150"><template #default="{ row }"><span class="mono">{{ row.poNo }}</span><div v-if="row.revisionNo > 1" class="muted small">第 {{ row.revisionNo }} 版</div><div v-if="row.requestNos?.length" class="muted small">来自申请 {{ row.requestNos.join('、') }}</div></template></el-table-column>
         <el-table-column prop="supplierName" label="供应商" min-width="140" />
         <el-table-column label="日期" width="110"><template #default="{ row }"><span class="mono">{{ row.orderDate }}</span></template></el-table-column>
         <el-table-column label="物料（已收 / 订购）" min-width="220">
@@ -400,6 +403,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
 import AttachmentList from '../components/AttachmentList.vue'
 import PurchaseApprovals from '../components/PurchaseApprovals.vue'
+import PurchaseRequestPane from '../components/PurchaseRequestPane.vue'
 import ReceiptCheckFields from '../components/ReceiptCheckFields.vue'
 import ReceiptCheckPane from '../components/ReceiptCheckPane.vue'
 import PurchaseChangeDialog from '../components/PurchaseChangeDialog.vue'
@@ -428,7 +432,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 const rd = useRefData()
 const tab = ref('orders')
 const receiptPane = ref(null)
-watch(() => route.query.tab, (v) => { if (['expedite', 'receipts', 'terms'].includes(v)) tab.value = v }, { immediate: true })
+watch(() => route.query.tab, (v) => { if (['expedite', 'receipts', 'terms'].includes(v) || (v === 'requests' && auth.canSeeFormula())) tab.value = v }, { immediate: true })
 const orders = ref([])
 const expedite = ref([])
 const expRisk = ref('')
@@ -439,7 +443,7 @@ const filterBy = ref('')
 const filterOptions = computed(() => [...new Map(orders.value.map((r) => [r.status, r.statusLabel])).entries()]
   .map(([value, label]) => ({ value, label })))
 const t = usePaged(orders, {
-  match: textMatch('poNo', 'supplierName', (r) => r.lines.map((l) => l.itemName + l.itemCode).join(' ')),
+  match: textMatch('poNo', 'supplierName', (r) => r.lines.map((l) => l.itemName + l.itemCode).join(' '), (r) => (r.requestNos || []).join(' ')),
   extra: (r) => !filterBy.value || r.status === filterBy.value
 })
 const et = usePaged(expedite, {
