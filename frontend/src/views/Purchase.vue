@@ -32,10 +32,10 @@
         <div class="kpi-val mono">{{ summary.openShipmentsCount }}</div>
         <div class="kpi-sub">供应商已发运、待仓库核对收货</div>
       </div>
-      <div class="kpi-card" :class="{ danger: summary.unresolvedDisputesCount > 0, warn: summary.unresolvedDisputesCount === 0 && summary.unconfirmedPortalCount > 0 }">
+      <div class="kpi-card" :class="{ danger: summary.unresolvedDisputesCount > 0 || summary.rejectedPortalCount > 0, warn: summary.unresolvedDisputesCount === 0 && !summary.rejectedPortalCount && summary.unconfirmedPortalCount > 0 }">
         <div class="kpi-label">待处理收货异议</div>
         <div class="kpi-val mono">{{ summary.unresolvedDisputesCount }}</div>
-        <div class="kpi-sub">门户待供应商确认 {{ summary.unconfirmedPortalCount }} 单</div>
+        <div class="kpi-sub">门户待供应商确认 {{ summary.unconfirmedPortalCount }} 单<template v-if="summary.rejectedPortalCount"> · <span class="late">已拒单 {{ summary.rejectedPortalCount }} 单</span></template></div>
       </div>
     </div>
 
@@ -91,6 +91,7 @@
           <el-input v-model="et.keyword.value" placeholder="搜索单号、供应商、物料" clearable />
           <el-radio-group v-model="expRisk" size="small">
             <el-radio-button value="">全部（{{ expedite.length }}）</el-radio-button>
+            <el-radio-button v-if="expedite.some((r) => r.riskLevel === 'REJECTED')" value="REJECTED">供应商拒单</el-radio-button>
             <el-radio-button value="OVERDUE">已超期</el-radio-button>
             <el-radio-button value="DUE_SOON">7天内到期</el-radio-button>
             <el-radio-button value="IN_TRANSIT">已发货待收</el-radio-button>
@@ -102,7 +103,7 @@
       <el-table :data="et.paged.value" v-loading="loading" size="small" empty-text="当前没有未收齐的在途采购行">
         <el-table-column label="交付风险" width="105">
           <template #default="{ row }">
-            <el-tag size="small" :type="row.riskLevel === 'OVERDUE' ? 'danger' : row.riskLevel === 'DUE_SOON' ? 'warning' : row.riskLevel === 'IN_TRANSIT' ? 'primary' : 'info'" disable-transitions>{{ row.riskLabel }}</el-tag>
+            <el-tag size="small" :type="row.riskLevel === 'OVERDUE' || row.riskLevel === 'REJECTED' ? 'danger' : row.riskLevel === 'DUE_SOON' ? 'warning' : row.riskLevel === 'IN_TRANSIT' ? 'primary' : 'info'" disable-transitions>{{ row.riskLabel }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="采购单 / 供应商" min-width="170">
@@ -157,7 +158,11 @@
           <template #default="{ row }">
             <div v-if="dueOf(row)" class="mono" :class="{ late: isLate(row) }">{{ dueOf(row) }}</div>
             <div v-if="dueOf(row)" class="muted small">{{ row.promisedDate ? '供应商回复' : '采购期望' }}</div>
-            <div v-if="isOpen(row) && !waiting(row) && row.supplierHasPortal && !row.supplierConfirmedAt" class="muted small">供应商未确认</div>
+            <template v-if="row.supplierRejectedAt">
+              <el-tag size="small" type="danger" disable-transitions>供应商已拒单</el-tag>
+              <div v-if="row.supplierRejectReason" class="late small">{{ row.supplierRejectReason }}</div>
+            </template>
+            <div v-else-if="isOpen(row) && !waiting(row) && row.supplierHasPortal && !row.supplierConfirmedAt" class="muted small">供应商未确认</div>
             <el-tag v-if="openShipments(row).length" size="small" type="primary" disable-transitions>已发货待收 {{ openShipments(row).length }}</el-tag>
             <el-dropdown v-if="canCreate && receiptDisputesOf(row).length" trigger="click" @command="openReceiptDispute">
               <el-button size="small" text>收货异议（{{ receiptDisputesOf(row).length }}）</el-button>
@@ -450,7 +455,7 @@ const et = usePaged(expedite, {
   match: textMatch('poNo', 'supplierName', 'itemCode', 'itemName', 'expediteAction'),
   extra: (r) => !expRisk.value || r.riskLevel === expRisk.value
 })
-const urgentExpediteCount = computed(() => expedite.value.filter((r) => r.riskLevel === 'OVERDUE' || r.riskLevel === 'DUE_SOON').length)
+const urgentExpediteCount = computed(() => expedite.value.filter((r) => r.riskLevel === 'REJECTED' || r.riskLevel === 'OVERDUE' || r.riskLevel === 'DUE_SOON').length)
 async function openReceiveById(poId) {
   const po = await http.get(`/purchase-orders/${poId}`).catch(() => null)
   if (!po) return

@@ -16,4 +16,6 @@ public interface RfqSupplierRepository extends JpaRepository<RfqSupplier, Long> 
     List<RfqSupplier> findByRfqIdIn(Collection<Long> rfqIds);
 
     List<RfqSupplier> findBySupplierId(Long supplierId);
+
+    boolean existsByRfqIdAndSupplierId(Long rfqId, Long supplierId);
 }

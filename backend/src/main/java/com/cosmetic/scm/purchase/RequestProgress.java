@@ -74,7 +74,7 @@ public class RequestProgress {
     }
 
     /** 每行还没下单的数量。 */
-    Map<Long, BigDecimal> remaining(Collection<PurchaseRequestLine> of) {
+    public Map<Long, BigDecimal> remaining(Collection<PurchaseRequestLine> of) {
         Map<Long, List<Share>> shares = shares(of.stream().map(PurchaseRequestLine::getId).toList());
         return of.stream().collect(Collectors.toMap(PurchaseRequestLine::getId, l -> l.getQty().subtract(ordered(shares.get(l.getId()))).max(BigDecimal.ZERO)));
     }
@@ -93,7 +93,7 @@ public class RequestProgress {
     }
 
     /** 采购单收货以后，申请的料都到齐的标成已到齐。调用前已经锁了采购单，锁顺序是采购单 → 申请。 */
-    void settle(Long poId) {
+    public void settle(Long poId) {
         for (Long id : links.findRequestIdsByPoId(poId)) {
             PurchaseRequest r = requests.lockById(id).orElseThrow();
             if (r.getStatus() != RequestStatus.APPROVED) {

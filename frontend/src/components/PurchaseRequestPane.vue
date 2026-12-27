@@ -7,6 +7,7 @@
           <el-option v-for="s in STAGES" :key="s.value" :value="s.value" :label="`${s.label}（${rows.filter(s.in).length}）`" />
         </el-select>
         <el-button v-if="canBuy" type="primary" :disabled="!picked.length" @click="openOrder(picked)">生成采购单{{ picked.length ? `（已选 ${picked.length} 张）` : '' }}</el-button>
+        <el-button v-if="canBuy" :disabled="!picked.length" @click="openRfq(picked)">发起询价</el-button>
         <el-button v-if="canApply(auth)" :type="canBuy ? 'default' : 'primary'" @click="dialog.open()">提交采购申请</el-button>
       </div>
       <p class="muted small" style="margin:8px 0 0">要买什么料、哪天前要，在这里提。采购批准后转成采购单，下了多少、到了多少自动更新，全部到齐自动结束；采购单取消了会回到待下单。</p>
@@ -17,6 +18,7 @@
       <el-table-column label="申请单 / 用途" min-width="180">
         <template #default="{ row }">
           <span class="mono">{{ row.requestNo }}</span><div class="muted small">{{ row.reason }}</div>
+          <div v-if="row.rfqNos?.length" class="muted small">询价 <span class="mono">{{ row.rfqNos.join('、') }}</span></div>
           <div v-if="row.moNo" class="muted small">备料 <span class="mono">{{ row.moNo }}</span>（{{ row.moText }}）</div>
           <div v-if="row.moStopped && isOpen(row)" class="late small">关联的生产单已经结束，先确认还要不要买</div>
           <template v-if="narrow">
@@ -45,7 +47,7 @@
           <el-button v-if="canBuy && row.status === 'PENDING' && !own(row)" size="small" text @click="openAct('return', row)">退回</el-button>
           <el-button v-if="canBuy && row.status === 'APPROVED' && orderable(row)" size="small" type="primary" @click="openOrder([row])">下单</el-button>
           <el-button v-if="own(row) && ['PENDING', 'RETURNED'].includes(row.status)" size="small" @click="dialog.open({ row })">{{ row.status === 'RETURNED' ? '修改重提' : '修改' }}</el-button>
-          <el-dropdown v-if="menu(row).length" trigger="click" @command="(c) => (c === 'link' ? openLink(row) : openAct(c, row))">
+          <el-dropdown v-if="menu(row).length" trigger="click" @command="(c) => (c === 'link' ? openLink(row) : c === 'attach' ? openAttach(row) : openAct(c, row))">
             <el-button size="small" text :aria-label="`${row.requestNo} 更多操作`">更多</el-button>
             <template #dropdown>
               <el-dropdown-menu><el-dropdown-item v-for="m in menu(row)" :key="m.command" :command="m.command">{{ m.label }}</el-dropdown-item></el-dropdown-menu>
@@ -120,6 +122,34 @@
         <el-button type="primary" :loading="lk.saving" :disabled="lk.loading || !lk.options.length" @click="submitLink">关联采购单</el-button>
       </template>
     </el-dialog>
+
+    <!-- 一键发起询价 -->
+    <el-dialog v-model="rfq.visible" title="从采购申请发起询价" width="640px" :close-on-click-modal="false" append-to-body>
+      <p class="muted small" style="margin-top:0">同一种料的未下单申请合并为一行，定标生成采购单后自动回填到采购申请进度。<template v-if="rfq.pending"> 还没批准的 {{ rfq.pending }} 张会一并批准。</template></p>
+      <el-form label-position="top" @submit.prevent>
+        <div class="rfq-grid">
+          <el-form-item label="询价标题"><el-input id="pr-rfq-title" v-model="rfq.title" maxlength="120" /></el-form-item>
+          <el-form-item label="报价截止日期"><el-date-picker id="pr-rfq-deadline" v-model="rfq.deadline" type="date" value-format="YYYY-MM-DD" :disabled-date="(d) => d < startOfBusinessDay()" style="width:100%" /></el-form-item>
+        </div>
+        <el-form-item label="邀请的供应商">
+          <el-select id="pr-rfq-suppliers" v-model="rfq.supplierIds" multiple filterable placeholder="选择合格供应商" style="width:100%">
+            <el-option v-for="s in rd.suppliers.value" :key="s.id" :value="s.id" :disabled="!s.usable" :label="s.name + (s.usable ? '' : '（不可下单）')" />
+          </el-select>
+        </el-form-item>
+        <div v-for="g in rfq.groups" :key="g.itemId" class="group">
+          <b>{{ g.itemName }}</b> <span class="muted small mono">{{ g.itemCode }} · {{ fmtQty(g.qty) }} {{ g.unit }}（{{ g.nos.join('、') }}）</span>
+        </div>
+      </el-form>
+      <template #footer>
+        <el-button @click="rfq.visible = false">取消</el-button>
+        <el-button type="primary" :loading="rfq.saving" @click="submitRfq">发起询价</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 采购申请附件 -->
+    <el-dialog v-model="att.visible" :title="`附件：${att.row?.requestNo || ''}`" width="580px" append-to-body>
+      <AttachmentList v-if="att.row" owner-type="PURCHASE_REQUEST" :owner-id="att.row.id" :can-upload="canApply(auth)" title="采购申请附件（规格书、打样要求、COA 样本等）" empty-text="还没有上传附件" />
+    </el-dialog>
   </el-card>
 </template>
 
@@ -127,6 +157,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import http from '../api'
+import AttachmentList from './AttachmentList.vue'
 import ListCapHint from './ListCapHint.vue'
 import ListPager from './ListPager.vue'
 import LoadError from './LoadError.vue'
@@ -134,7 +165,7 @@ import PurchaseRequestDialog from './PurchaseRequestDialog.vue'
 import PurchaseRequestLines from './PurchaseRequestLines.vue'
 import StatusTag from './StatusTag.vue'
 import { useAuth } from '../stores/auth'
-import { fmtQty, fmtTime, startOfBusinessDay, today } from '../utils/format'
+import { daysFromToday, fmtQty, fmtTime, startOfBusinessDay, today } from '../utils/format'
 import { latestOnly } from '../utils/latest'
 import { canApply, stockText, useMaterialsNow } from '../utils/purchaseRequest'
 import { useSourceCheck } from '../utils/sources'
@@ -169,7 +200,7 @@ const left = (r) => r.lines.filter((l) => Number(l.remaining) > 0)
 const isLate = (r) => isOpen(r) && r.stage !== 'ORDERED' && r.neededBy < today()
 const orderable = (r) => (r.status === 'APPROVED' || (r.status === 'PENDING' && !own(r))) && left(r).length > 0
 function menu(r) {
-  const out = []
+  const out = [{ command: 'attach', label: '附件' }]
   if (canBuy.value && orderable(r)) out.push({ command: 'link', label: '关联已有采购单' })
   if (canBuy.value && r.status === 'APPROVED' && left(r).length) out.push({ command: 'close', label: '关闭，剩下的不买' })
   if (own(r) && (isOpen(r) || r.status === 'RETURNED') && !r.lines.some((l) => Number(l.ordered) > 0)) out.push({ command: 'withdraw', label: '撤回申请' })
@@ -310,9 +341,55 @@ async function submitLink() {
     lk.saving = false
   }
 }
+
+// ---------- 从申请一键发起询价 ----------
+const rfq = reactive({ visible: false, saving: false, pending: 0, title: '', deadline: null, supplierIds: [], groups: [] })
+async function openRfq(list) {
+  await props.rd.ready()
+  const groups = new Map()
+  for (const r of list) {
+    for (const l of left(r)) {
+      const g = groups.get(l.itemId) || { itemId: l.itemId, itemCode: l.itemCode, itemName: l.itemName, unit: l.unit, ids: [], nos: [], qty: 0 }
+      g.ids.push(l.id)
+      if (!g.nos.includes(r.requestNo)) g.nos.push(r.requestNo)
+      g.qty = Math.round((g.qty + Number(l.remaining)) * 10000) / 10000
+      groups.set(l.itemId, g)
+    }
+  }
+  const all = [...groups.values()]
+  const nos = [...new Set(list.map((r) => r.requestNo))]
+  Object.assign(rfq, {
+    visible: true, saving: false, pending: list.filter((r) => r.status === 'PENDING').length,
+    title: `采购申请询价（${nos.slice(0, 2).join('、')}${nos.length > 2 ? '等' : ''}）`,
+    deadline: daysFromToday(7), supplierIds: [], groups: all
+  })
+}
+async function submitRfq() {
+  if (!rfq.title.trim() || !rfq.deadline) return ElMessage.warning('请填写询价标题和报价截止日期')
+  if (!rfq.supplierIds.length) return ElMessage.warning('请选择邀请的供应商')
+  rfq.saving = true
+  try {
+    const r = await http.post('/rfqs', {
+      title: rfq.title, deadline: rfq.deadline, supplierIds: rfq.supplierIds,
+      lines: rfq.groups.map((g) => ({ itemId: g.itemId, qty: g.qty, requestLineIds: g.ids }))
+    })
+    ElMessage.success(`已发起询价 ${r.rfqNo}，定标后采购单将自动回填申请进度`)
+    rfq.visible = false
+    load()
+  } finally {
+    rfq.saving = false
+  }
+}
+
+// ---------- 采购申请附件 ----------
+const att = reactive({ visible: false, row: null })
+function openAttach(row) {
+  Object.assign(att, { visible: true, row })
+}
 </script>
 
 <style scoped>
+.rfq-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
 .late { color: var(--el-color-danger); }
 .warn { color: var(--el-color-warning); }
 .item + .item { margin-top: 6px; }

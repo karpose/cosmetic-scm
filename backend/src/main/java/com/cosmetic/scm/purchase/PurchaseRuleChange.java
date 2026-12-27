@@ -45,6 +45,9 @@ public class PurchaseRuleChange {
     /** 分段委托的成品有效期从哪天算。 */
     public static final String SHELF_FROM = "SHELF_FROM";
 
+    /** 起订量与订货倍数是否强制校验。 */
+    public static final String SUPPLY_TERM = "SUPPLY_TERM";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;

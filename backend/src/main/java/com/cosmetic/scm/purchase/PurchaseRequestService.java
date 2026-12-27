@@ -66,6 +66,8 @@ public class PurchaseRequestService {
     private final PurchaseOrderRepository orders;
     private final PoLineRepository poLines;
     private final MfgOrderRepository mfgOrders;
+    private final com.cosmetic.scm.sourcing.RfqRequestLinkRepository rfqLinks;
+    private final com.cosmetic.scm.sourcing.RfqRepository rfqs;
     private final MasterLookup lookup;
     private final DocNoService docNo;
     private final AuditService audit;
@@ -118,7 +120,7 @@ public class PurchaseRequestService {
     public record RequestView(Long id, String requestNo, LocalDate neededBy, String reason, RequestStatus status, String stage, String statusLabel,
                               Long moId, String moNo, String moText, boolean moStopped, String requestedBy, LocalDateTime requestedAt,
                               String decidedBy, LocalDateTime decidedAt, String decisionNote, String closedBy, LocalDateTime closedAt, String closeReason,
-                              LocalDateTime doneAt, List<LineView> lines) {
+                              LocalDateTime doneAt, List<LineView> lines, List<String> rfqNos) {
     }
 
     @Transactional(readOnly = true)
@@ -487,7 +489,23 @@ public class PurchaseRequestService {
         }
         List<PurchaseRequestLine> all = lines.findByRequestIdInOrderByRequestIdAscLineNoAsc(list.stream().map(PurchaseRequest::getId).toList());
         Map<Long, List<PurchaseRequestLine>> byRequest = all.stream().collect(Collectors.groupingBy(PurchaseRequestLine::getRequestId));
-        Map<Long, List<Share>> shares = progress.shares(all.stream().map(PurchaseRequestLine::getId).toList());
+        List<Long> allLineIds = all.stream().map(PurchaseRequestLine::getId).toList();
+        Map<Long, List<Share>> shares = progress.shares(allLineIds);
+        Map<Long, List<String>> rfqNosByRequest = new HashMap<>();
+        if (!allLineIds.isEmpty()) {
+            List<com.cosmetic.scm.sourcing.RfqRequestLink> rLinks = rfqLinks.findByRequestLineIdIn(allLineIds);
+            if (!rLinks.isEmpty()) {
+                Map<Long, Long> lineToReq = all.stream().collect(Collectors.toMap(PurchaseRequestLine::getId, PurchaseRequestLine::getRequestId));
+                Map<Long, com.cosmetic.scm.sourcing.Rfq> rfqMap = rfqs.findAllById(rLinks.stream().map(com.cosmetic.scm.sourcing.RfqRequestLink::getRfqId).distinct().toList())
+                        .stream().collect(Collectors.toMap(com.cosmetic.scm.sourcing.Rfq::getId, Function.identity()));
+                for (var rl : rLinks) {
+                    var rfq = rfqMap.get(rl.getRfqId());
+                    if (rfq != null && rfq.getStatus() != com.cosmetic.scm.domain.RfqStatus.CANCELLED) {
+                        rfqNosByRequest.computeIfAbsent(lineToReq.get(rl.getRequestLineId()), k -> new ArrayList<>()).add(rfq.getRfqNo());
+                    }
+                }
+            }
+        }
         Map<Long, MfgOrder> mos = mfgOrders.findAllById(list.stream().map(PurchaseRequest::getMoId).filter(Objects::nonNull).distinct().toList()).stream()
                 .collect(Collectors.toMap(MfgOrder::getId, Function.identity()));
         Map<Long, Item> im = lookup.itemMap();
@@ -516,7 +534,8 @@ public class PurchaseRequestService {
             String stage = stage(r, lv);
             return new RequestView(r.getId(), r.getRequestNo(), r.getNeededBy(), r.getReason(), r.getStatus(), stage, STAGE_LABELS.getOrDefault(stage, r.getStatus().getLabel()),
                     r.getMoId(), mo == null ? null : mo.getMoNo(), mo == null ? null : im.get(mo.getFgItemId()).getName() + "，" + mo.getStatus().getLabel(), mo != null && stopped(mo),
-                    r.getRequestedBy(), r.getRequestedAt(), r.getDecidedBy(), r.getDecidedAt(), r.getDecisionNote(), r.getClosedBy(), r.getClosedAt(), r.getCloseReason(), r.getDoneAt(), lv);
+                    r.getRequestedBy(), r.getRequestedAt(), r.getDecidedBy(), r.getDecidedAt(), r.getDecisionNote(), r.getClosedBy(), r.getClosedAt(), r.getCloseReason(), r.getDoneAt(), lv,
+                    rfqNosByRequest.getOrDefault(r.getId(), List.of()).stream().distinct().sorted().toList());
         }).toList();
     }
 

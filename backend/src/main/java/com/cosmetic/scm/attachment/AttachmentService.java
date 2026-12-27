@@ -120,6 +120,9 @@ public class AttachmentService {
     private final com.cosmetic.scm.production.OemMaterialDisposalRepository oemDisposals;
     private final com.cosmetic.scm.staff.HealthCheckRepository healthChecks;
     private final com.cosmetic.scm.staff.TrainingSessionRepository trainingSessions;
+    private final com.cosmetic.scm.purchase.PurchaseRequestRepository purchaseRequests;
+    private final com.cosmetic.scm.sourcing.RfqRepository rfqs;
+    private final com.cosmetic.scm.sourcing.RfqSupplierRepository rfqSuppliers;
 
     @Value("${scm.storage.max-file-mb:20}")
     private int maxFileMb;
@@ -176,7 +179,7 @@ public class AttachmentService {
         }
         // 备案资料和安全评估里有完整配方，原料安全信息里有组成，余料处理有发料数量
         if (ownerType == OwnerType.PRODUCT_FILING || ownerType == OwnerType.RAW_MATERIAL || ownerType == OwnerType.COMPLIANCE_DOC
-                || ownerType == OwnerType.OEM_DISPOSAL) {
+                || ownerType == OwnerType.OEM_DISPOSAL || ownerType == OwnerType.PURCHASE_REQUEST) {
             com.cosmetic.scm.security.FormulaAccess.require();
         }
         if (ownerType == OwnerType.QSO_REPORT || ownerType == OwnerType.QSO_EVALUATION || ownerType == OwnerType.DEPT_ASSESSMENT) {
@@ -291,10 +294,25 @@ public class AttachmentService {
         attachments.save(copy);
     }
 
+    /** 受邀供应商只读查看品牌方上传的询价资料附件（规格书、图纸等），不含任何报价信息。 */
+    @Transactional(readOnly = true)
+    public List<AttachmentView> listForSupplierRfq(Long rfqId) {
+        if (!rfqSuppliers.existsByRfqIdAndSupplierId(rfqId, currentUser.portalPartnerId())) {
+            throw BizException.notFound("询价单");
+        }
+        return list(OwnerType.RFQ, rfqId);
+    }
+
     @Transactional(readOnly = true)
     public Download downloadForSupplier(Long id) {
         Attachment a = attachments.findById(id).orElseThrow(() -> BizException.notFound("附件"));
         Long mine = currentUser.portalPartnerId();
+        if (a.getOwnerType() == OwnerType.RFQ) {
+            if (!rfqSuppliers.existsByRfqIdAndSupplierId(a.getOwnerId(), mine)) {
+                throw BizException.notFound("附件");
+            }
+            return read(a);
+        }
         boolean ownerIsMine = switch (a.getOwnerType()) {
             case PURCHASE_ORDER -> purchaseOrders.findById(a.getOwnerId()).filter(p -> mine.equals(p.getSupplierId())).isPresent();
             case PARTNER -> mine.equals(a.getOwnerId());
@@ -472,6 +490,8 @@ public class AttachmentService {
             case OEM_DISPOSAL -> oemDisposals;
             case HEALTH_CHECK -> healthChecks;
             case TRAINING_SESSION -> trainingSessions;
+            case PURCHASE_REQUEST -> purchaseRequests;
+            case RFQ -> rfqs;
         };
     }
 

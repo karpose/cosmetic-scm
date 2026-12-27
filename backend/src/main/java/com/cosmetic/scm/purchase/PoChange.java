@@ -43,4 +43,8 @@ public class PoChange {
 
     /** 生效后是第几版。 */
     private Integer revisionNo;
+
+    /** 改期望到货日时记录改前改后，没改则均为空。 */
+    private java.time.LocalDate oldExpectedDate;
+    private java.time.LocalDate newExpectedDate;
 }

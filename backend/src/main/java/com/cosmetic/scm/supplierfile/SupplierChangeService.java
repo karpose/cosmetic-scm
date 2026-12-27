@@ -65,21 +65,29 @@ public class SupplierChangeService {
     public record CreateReq(@NotNull(message = "请选择供应商") Long supplierId,
                             @NotEmpty(message = "请勾选哪方面变了") Set<@NotNull(message = "请勾选哪方面变了") SupplierChangeType> types,
                             @NotNull(message = "请选择怎么知道的") SupplierChangeSource source, @NotNull(message = "请选择发现日期") LocalDate foundOn,
-                            @NotBlank(message = "请写明变化情况") @Size(max = 1000, message = "变化情况最多 1000 字") String description) {
+                            @NotBlank(message = "请写明变化情况") @Size(max = 1000, message = "变化情况最多 1000 字") String description,
+                            Boolean pauseOrder) {
+        public CreateReq(Long supplierId, Set<SupplierChangeType> types, SupplierChangeSource source, LocalDate foundOn, String description) {
+            this(supplierId, types, source, foundOn, description, Boolean.FALSE);
+        }
     }
 
     /** result 只能是 NO_IMPACT、CORRECT、REAUDIT。 */
     public record AssessReq(@NotNull(message = "请选择评估结论") SupplierChangeStatus result,
                             @NotBlank(message = "请写明评估意见") @Size(max = 1000, message = "评估意见最多 1000 字") String opinion, @Valid CapaPart capa,
-                            @NotBlank(message = "请输入签批密码") String password) {
+                            @NotBlank(message = "请输入签批密码") String password,
+                            Boolean pauseOrder) {
+        public AssessReq(SupplierChangeStatus result, String opinion, CapaPart capa, String password) {
+            this(result, opinion, capa, password, null);
+        }
     }
 
     public record CancelReq(@NotBlank(message = "请写明撤回原因") @Size(max = 300, message = "撤回原因最多 300 个字") String reason) {
     }
 
-    /** waitingAudit：要重新审核，还没登记审核。 */
+    /** waitingAudit：要重新审核，还没登记审核。pauseOrder：待评估或待重审期间暂停新下单。 */
     public record ChangeView(Long id, String changeNo, Long supplierId, String supplierName, List<SupplierChangeType> types, String typeLabels,
-                             SupplierChangeSource source, String sourceLabel, LocalDate foundOn, String description, SupplierChangeStatus status,
+                             SupplierChangeSource source, String sourceLabel, LocalDate foundOn, String description, boolean pauseOrder, SupplierChangeStatus status,
                              String statusLabel, boolean waitingAudit, String createdBy, LocalDateTime createdAt, String opinion, String capaNo,
                              String capaStatusLabel, String assessedBy, LocalDateTime assessedAt, String cancelReason, String cancelledBy, LocalDateTime cancelledAt) {
     }
@@ -119,11 +127,13 @@ public class SupplierChangeService {
         c.setSource(req.source());
         c.setFoundOn(req.foundOn());
         c.setDescription(req.description().trim());
+        c.setPauseOrder(Boolean.TRUE.equals(req.pauseOrder()));
         c.setStatus(SupplierChangeStatus.PENDING);
         c.setCreatedBy(currentUser.usernameOrSystem());
         c.setCreatedAt(time.now());
         changes.save(c);
-        audit.log("登记供应商条件变化", c.getChangeNo(), s.getName() + "，" + labels(c) + "，" + c.getSource().getLabel(), c.getDescription());
+        audit.log("登记供应商条件变化", c.getChangeNo(), s.getName() + "，" + labels(c) + "，" + c.getSource().getLabel()
+                + (c.isPauseOrder() ? "（已暂停新下单）" : ""), c.getDescription());
         return view(c);
     }
 
@@ -150,11 +160,19 @@ public class SupplierChangeService {
             extra = "，CAPA " + capa.capaNo();
         }
         c.setStatus(req.result());
+        if (req.result() == SupplierChangeStatus.REAUDIT) {
+            if (req.pauseOrder() != null) {
+                c.setPauseOrder(req.pauseOrder());
+            }
+        } else {
+            c.setPauseOrder(false);
+        }
         c.setOpinion(req.opinion().trim());
         c.setAssessedBy(signer.getUsername());
         c.setAssessedAt(time.now());
         changes.save(c);
-        audit.log("评估供应商条件变化", c.getChangeNo(), s.getName() + "，" + req.result().getLabel() + extra, c.getOpinion());
+        audit.log("评估供应商条件变化", c.getChangeNo(), s.getName() + "，" + req.result().getLabel() + extra
+                + (c.isPauseOrder() ? "（重审前暂停新下单）" : ""), c.getOpinion());
         return view(c);
     }
 
@@ -201,7 +219,7 @@ public class SupplierChangeService {
             Capa x = c.getCapaId() == null ? null : cm.get(c.getCapaId());
             boolean waiting = c.getStatus() == SupplierChangeStatus.REAUDIT && !SupplierFiles.reaudited(c, audited.get(c.getSupplierId()));
             return new ChangeView(c.getId(), c.getChangeNo(), c.getSupplierId(), pm.get(c.getSupplierId()).getName(), types(c), labels(c), c.getSource(),
-                    c.getSource().getLabel(), c.getFoundOn(), c.getDescription(), c.getStatus(), c.getStatus().getLabel(), waiting, c.getCreatedBy(), c.getCreatedAt(),
+                    c.getSource().getLabel(), c.getFoundOn(), c.getDescription(), c.isPauseOrder(), c.getStatus(), c.getStatus().getLabel(), waiting, c.getCreatedBy(), c.getCreatedAt(),
                     c.getOpinion(), x == null ? null : x.getCapaNo(), x == null ? null : x.getStatus().getLabel(), c.getAssessedBy(), c.getAssessedAt(),
                     c.getCancelReason(), c.getCancelledBy(), c.getCancelledAt());
         }).toList();

@@ -74,6 +74,18 @@
       <el-card shadow="never">
         <template #header>
           <div class="head">
+            <b>起订量与订货倍数不合时怎么处理</b>
+            <el-button v-if="canRaiseFree" size="small" @click="openSupplyTerm">{{ data.enforceSupplyTerm ? '改为只提醒' : '改为不能下单' }}</el-button>
+          </div>
+        </template>
+        <p class="now">现在：<b>{{ data.enforceSupplyTerm ? '不能下单' : '只提醒' }}</b></p>
+        <p class="muted small">在采购目录登记了供应商物料的起订量（MOQ）或订货倍数后，下单及采购单加量不满足条件时默认记录提醒；开启拦住后将禁止下单与加量变更。{{ canRaiseFree ? '' : '由财务或管理员修改。' }}</p>
+        <PurchaseRuleHistory :rows="data.supplyTermChanges" />
+      </el-card>
+
+      <el-card shadow="never">
+        <template #header>
+          <div class="head">
             <b>允许超收多少</b>
             <el-button v-if="canRaiseFree" size="small" @click="openOver">修改超收比例</el-button>
           </div>
@@ -288,6 +300,18 @@
       <template #footer>
         <el-button @click="rf.visible = false">取消</el-button>
         <el-button type="primary" :loading="rf.saving" @click="submitRaiseFree">签批修改</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="st.visible" :title="st.enforce ? '改为：不合起订量或订货倍数的不能下单' : '改为：不合起订量或订货倍数的只提醒'" width="560px">
+      <p class="muted small" style="margin-top:0">{{ st.enforce ? '签批后，新建采购单及采购单加量变更低于起订量或不是订货倍数时将直接拦截。' : '签批后，不满足起订量或订货倍数时仅记录审计提醒，不拦截下单。' }}</p>
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="修改原因"><el-input id="st-reason" v-model="st.reason" type="textarea" :rows="2" maxlength="300" /></el-form-item>
+        <el-form-item label="签批密码"><el-input id="st-password" v-model="st.password" type="password" show-password autocomplete="current-password" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="st.visible = false">取消</el-button>
+        <el-button type="primary" :loading="st.saving" @click="submitSupplyTerm">签批修改</el-button>
       </template>
     </el-dialog>
   </div>
@@ -512,6 +536,23 @@ async function submitApproval() {
     ap.visible = false
   } finally {
     ap.saving = false
+  }
+}
+
+const st = reactive({ visible: false, saving: false, enforce: true, reason: '', password: '' })
+function openSupplyTerm() {
+  Object.assign(st, { visible: true, saving: false, enforce: !data.value.enforceSupplyTerm, reason: '', password: '' })
+}
+async function submitSupplyTerm() {
+  if (!st.reason.trim() || !st.password) return ElMessage.warning('请填写修改原因和签批密码')
+  st.saving = true
+  try {
+    const { enforce, reason, password } = st
+    data.value = await http.post('/purchase-rules/supply-term', { enforce, reason, password })
+    ElMessage.success(enforce ? '已改为不能下单' : '已改为只提醒')
+    st.visible = false
+  } finally {
+    st.saving = false
   }
 }
 </script>

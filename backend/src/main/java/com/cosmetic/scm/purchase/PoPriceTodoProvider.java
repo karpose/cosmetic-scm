@@ -27,7 +27,11 @@ import org.springframework.stereotype.Component;
 public class PoPriceTodoProvider implements TodoProvider {
 
     private static final Set<Role> SIGNERS = Set.of(Role.PURCHASE, Role.FINANCE);
-    private static final Map<String, Set<Role>> ROUTES = Map.of("PO_APPROVAL", SIGNERS, "PO_CHANGE", SIGNERS, "PO_PRICE_CHANGE", SIGNERS);
+    private static final Map<String, Set<Role>> ROUTES = Map.of(
+            "PO_APPROVAL", SIGNERS,
+            "PO_CHANGE", SIGNERS,
+            "PO_PRICE_CHANGE", SIGNERS,
+            "PO_SUPPLIER_REJECTED", Set.of(Role.PURCHASE));
 
     private final PoPriceChangeRepository changes;
     private final PoChangeRepository poChanges;
@@ -39,6 +43,10 @@ public class PoPriceTodoProvider implements TodoProvider {
         for (PurchaseOrder po : orders.findByApprovalStatusOrderById(PoApproval.PENDING)) {
             out.add(new Todo("PO_APPROVAL", "采购单待审批", "warn", po.getPoNo(), po.getPoNo(),
                     po.getApprovalReason() + "，下单人 " + po.getCreatedBy(), "/purchase"));
+        }
+        for (PurchaseOrder po : orders.findByStatusInAndSupplierRejectedAtIsNotNullOrderById(List.of(com.cosmetic.scm.domain.PoStatus.OPEN, com.cosmetic.scm.domain.PoStatus.PARTIAL))) {
+            out.add(new Todo("PO_SUPPLIER_REJECTED", "供应商已拒单", "danger", po.getPoNo(), po.getPoNo(),
+                    "拒单原因：" + po.getSupplierRejectReason(), "/purchase"));
         }
         List<PoChange> pendingChanges = poChanges.findByStatusOrderById(PoChangeStatus.PENDING);
         List<PoPriceChange> pendingPrices = changes.findByStatusOrderById(PriceChangeStatus.PENDING);

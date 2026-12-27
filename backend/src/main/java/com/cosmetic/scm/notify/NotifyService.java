@@ -75,6 +75,7 @@ public class NotifyService {
     private final com.cosmetic.scm.sourcing.RfqService rfqs;
     private final com.cosmetic.scm.settlement.SupplierStatementRepository statements;
     private final SupplierReturnRepository supplierReturns;
+    private final com.cosmetic.scm.supplierfile.SupplierLicenseRepository supplierLicenses;
     private final List<PortalReminder> portalReminders;
 
     @Value("${scm.notify.enabled:false}")
@@ -221,8 +222,16 @@ public class NotifyService {
             items.add(new Todo("SUP_LICENSE", expired ? "资质已过期" : "资质快到期", expired ? "bad" : "warn", p.getName(),
                     p.getLicenseNo() == null ? "—" : p.getLicenseNo(), "有效期至 " + p.getLicenseExpiry() + "，请上传新证", "/portal/supplier"));
         }
+        for (com.cosmetic.scm.supplierfile.SupplierLicense lic : supplierLicenses.findCurrentOf(List.of(partnerId))) {
+            if (lic.getExpiresOn() != null && !lic.getExpiresOn().isAfter(today.plusDays(MasterService.LICENSE_WARN_DAYS))) {
+                boolean expired = lic.getExpiresOn().isBefore(today);
+                items.add(new Todo("SUP_FILE_LICENSE", expired ? "档案证照已过期" : "档案证照快到期", expired ? "bad" : "warn",
+                        lic.getLicenseType().getLabel(), lic.getLicenseNo() == null ? "—" : lic.getLicenseNo(),
+                        "有效期至 " + lic.getExpiresOn() + (expired && lic.isRequired() ? "（下单必需，请尽快更新）" : "，请上传新证"), "/portal/supplier"));
+            }
+        }
         for (PurchaseOrder po : purchaseOrders.findBySupplierIdAndStatusInOrderById(partnerId, List.of(PoStatus.OPEN, PoStatus.PARTIAL))) {
-            if (!po.visibleToSupplier()) {
+            if (!po.visibleToSupplier() || po.getSupplierRejectedAt() != null) {
                 continue;
             }
             if (po.getSupplierConfirmedAt() == null) {

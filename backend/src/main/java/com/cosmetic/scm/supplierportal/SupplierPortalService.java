@@ -75,6 +75,8 @@ public class SupplierPortalService {
     private final BatchRepository batches;
     private final PurchaseService purchase;
     private final com.cosmetic.scm.purchase.PoRevisions poRevisions;
+    private final com.cosmetic.scm.supplierfile.SupplierLicenseRepository supplierLicenses;
+    private final com.cosmetic.scm.supplierfile.SupplierFiles supplierFiles;
     private final SupplierAuditService supplierAudits;
     private final MasterLookup lookup;
     private final DocNoService docNo;
@@ -83,6 +85,9 @@ public class SupplierPortalService {
     private final CurrentUser currentUser;
 
     public record PromiseReq(@NotNull(message = "请选择交期") LocalDate promisedDate, @Size(max = 300) String note) {
+    }
+
+    public record RejectReq(@NotBlank(message = "请填写拒单原因") @Size(max = 300, message = "拒单原因最多 300 个字") String reason) {
     }
 
     public record ShipmentLineReq(@NotNull Long poLineId, @NotNull @Positive @Qty BigDecimal qty,
@@ -113,16 +118,22 @@ public class SupplierPortalService {
 
     public record SupplierOrderView(Long id, String poNo, LocalDate orderDate, LocalDate expectedDate, PoStatus status,
                                     String statusLabel, LocalDate promisedDate, LocalDateTime confirmedAt,
+                                    LocalDateTime rejectedAt, String rejectReason,
                                     List<OrderLineView> lines, List<ShipmentView> shipments, List<PromiseView> promises,
                                     List<ReceiptBatchView> receipts, Map<Long, List<ReceiptDifference>> receiptDifferences,
                                     int revisionNo, List<String> revisions) {
+    }
+
+    public record LicenseItem(String typeLabel, String licenseNo, LocalDate expiresOn, Long daysLeft,
+                              boolean required, boolean expired, boolean expiringSoon) {
     }
 
     /** 门户看到的本单位情况。评分是品牌方内部的，不给供应商看。 */
     public record ProfileView(String code, String name, String licenseNo, LocalDate licenseExpiry, Long licenseDaysLeft,
                               String licenseScope, boolean qualified, LocalDate lastAuditDate, String lastAuditResult,
                               LocalDate nextAuditDate, long received, long rejected, long dueTotal, long onTime,
-                              String taxId, String bankName, String bankAccount, Integer defaultCreditDays, BigDecimal defaultTaxRate) {
+                              String taxId, String bankName, String bankAccount, Integer defaultCreditDays, BigDecimal defaultTaxRate,
+                              List<LicenseItem> licenses, String contractStatus) {
     }
 
     @Transactional(readOnly = true)
@@ -135,11 +146,21 @@ public class SupplierPortalService {
         Long id = currentUser.portalPartnerId();
         Partner p = lookup.partner(id);
         SupplierAuditService.PartnerRow r = supplierAudits.rowOf(id);
-        Long days = p.getLicenseExpiry() == null ? null : ChronoUnit.DAYS.between(time.today(), p.getLicenseExpiry());
+        LocalDate today = time.today();
+        Long days = p.getLicenseExpiry() == null ? null : ChronoUnit.DAYS.between(today, p.getLicenseExpiry());
+        List<LicenseItem> licItems = supplierLicenses.findCurrentOf(List.of(id)).stream().map(l -> {
+            Long d = l.getExpiresOn() == null ? null : ChronoUnit.DAYS.between(today, l.getExpiresOn());
+            boolean exp = d != null && d < 0;
+            boolean soon = d != null && d >= 0 && d <= 30;
+            return new LicenseItem(l.getLicenseType().getLabel(), l.getLicenseNo(), l.getExpiresOn(), d, l.isRequired(), exp, soon);
+        }).toList();
+        String gap = supplierFiles.contractGaps(List.of(id)).get(id);
+        String contractStatus = gap == null ? "有效" : gap;
         return new ProfileView(p.getCode(), p.getName(), p.getLicenseNo(), p.getLicenseExpiry(), days, p.getLicenseScope(),
                 p.isQualified(), r.lastAuditDate(), r.lastResultLabel(), r.nextAuditDate(), r.received(), r.rejected(),
                 r.dueTotal(), r.onTime(),
-                p.getTaxId(), p.getBankName(), p.getBankAccount(), p.getDefaultCreditDays(), p.getDefaultTaxRate());
+                p.getTaxId(), p.getBankName(), p.getBankAccount(), p.getDefaultCreditDays(), p.getDefaultTaxRate(),
+                licItems, contractStatus);
     }
 
     /** 回复交期：第一次算确认订单，之后修改要写原因。准时率一直按第一次的交期算。 */
@@ -170,6 +191,9 @@ public class SupplierPortalService {
                 po.setFirstPromisedDate(req.promisedDate());
             }
         }
+        po.setSupplierRejectedAt(null);
+        po.setSupplierRejectedBy(null);
+        po.setSupplierRejectReason(null);
         po.setPromisedDate(req.promisedDate());
         orders.save(po);
         PoPromiseLog log = new PoPromiseLog();
@@ -184,6 +208,26 @@ public class SupplierPortalService {
         } else {
             audit.log("供应商修改交期", po.getPoNo(), before + " 改为 " + req.promisedDate(), note);
         }
+        return views(List.of(po)).get(0);
+    }
+
+    /** 供应商拒单：仅限尚未收货且无待收送货通知的采购单；拒单后品牌方可协商变更或取消。 */
+    @Transactional
+    public SupplierOrderView reject(Long poId, RejectReq req) {
+        PurchaseOrder po = mineLocked(poId);
+        if (po.getStatus() != PoStatus.OPEN) {
+            throw new BizException("采购单 " + po.getPoNo() + " 已开始收货或已结束，不能拒单；余量调整请联系采购方");
+        }
+        if (!shipments.findIdsByPoIdAndStatus(poId, ShipmentStatus.OPEN).isEmpty()) {
+            throw new BizException("采购单 " + po.getPoNo() + " 已有待收货的送货通知，请先取消送货通知后再拒单");
+        }
+        po.setSupplierConfirmedAt(null);
+        po.setSupplierConfirmedBy(null);
+        po.setSupplierRejectedAt(time.now());
+        po.setSupplierRejectedBy(currentUser.usernameOrSystem());
+        po.setSupplierRejectReason(req.reason().trim());
+        orders.save(po);
+        audit.log("供应商拒单", po.getPoNo(), lookup.partner(po.getSupplierId()).getName(), po.getSupplierRejectReason());
         return views(List.of(po)).get(0);
     }
 
@@ -322,6 +366,7 @@ public class SupplierPortalService {
             }).toList();
             return new SupplierOrderView(po.getId(), po.getPoNo(), po.getOrderDate(), po.getExpectedDate(), po.getStatus(),
                     po.getStatus().getLabel(), po.getPromisedDate(), po.getSupplierConfirmedAt(),
+                    po.getSupplierRejectedAt(), po.getSupplierRejectReason(),
                     byPo.getOrDefault(po.getId(), List.of()).stream()
                             .sorted((a, b) -> Integer.compare(a.getLineNo(), b.getLineNo()))
                             .map(l -> {

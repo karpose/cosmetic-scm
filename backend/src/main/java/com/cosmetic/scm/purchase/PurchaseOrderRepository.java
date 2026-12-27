@@ -48,6 +48,8 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
 
     List<PurchaseOrder> findByApprovalStatusOrderById(PoApproval approval);
 
+    List<PurchaseOrder> findByStatusInAndSupplierRejectedAtIsNotNullOrderById(Collection<PoStatus> statuses);
+
     List<PurchaseOrder> findBySupplierIdAndStatusInOrderById(Long supplierId, Collection<PoStatus> statuses);
 
     /** 已超过交期（供应商回复的优先，否则看采购期望）还没到齐的单子，待审批的不算。 */

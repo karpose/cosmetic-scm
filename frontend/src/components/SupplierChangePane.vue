@@ -16,6 +16,7 @@
       <el-table-column label="评估" :min-width="narrow ? 110 : 150">
         <template #default="{ row }">
           <el-tag :type="TAG[row.status]" size="small" disable-transitions>{{ row.statusLabel }}</el-tag>
+          <el-tag v-if="row.pauseOrder && (row.status === 'PENDING' || row.waitingAudit)" type="danger" size="small" disable-transitions style="margin-left:4px">暂停新下单</el-tag>
           <div v-if="row.capaNo" class="muted small">CAPA {{ row.capaNo }}（{{ row.capaStatusLabel }}）</div>
           <div v-if="row.waitingAudit" class="small bad">还没登记审核</div>
         </template>
@@ -47,6 +48,7 @@
           <el-form-item label="发现日期"><el-date-picker id="sg-date" v-model="ed.foundOn" value-format="YYYY-MM-DD" :disabled-date="(d) => d > endOfToday" style="width:100%" /></el-form-item>
         </div>
         <el-form-item label="变化情况"><el-input id="sg-desc" v-model="ed.description" type="textarea" :rows="4" maxlength="1000" placeholder="变了什么、从什么时候开始、影响哪些物料" /></el-form-item>
+        <el-form-item><el-checkbox v-model="ed.pauseOrder">暂停对该供应商下新采购单（待评估或重审期间拦住新下单）</el-checkbox></el-form-item>
         <p class="muted small">保存后可以在详情里上传供应商来函、检查照片等材料。</p>
       </el-form>
       <template #footer>
@@ -71,6 +73,7 @@
             <el-form-item label="整改期限"><el-date-picker id="sg-due" v-model="as.dueDate" value-format="YYYY-MM-DD" :disabled-date="(d) => d < startOfToday" style="width:100%" /></el-form-item>
           </div>
         </template>
+        <el-form-item v-if="as.result === 'REAUDIT'"><el-checkbox v-model="as.pauseOrder">重审完成前暂停对该供应商下新采购单</el-checkbox></el-form-item>
         <el-form-item label="签批密码"><el-input id="sg-pwd" v-model="as.password" type="password" show-password autocomplete="current-password" @keydown.enter.prevent="saveAssess" /></el-form-item>
         <p class="muted small">评估人不能是登记人。</p>
       </el-form>
@@ -82,7 +85,7 @@
 
     <el-dialog append-to-body v-model="dt.visible" :title="`供应商条件变化 ${dt.row?.changeNo || ''}`" width="640px">
       <template v-if="dt.row">
-        <p style="margin-top:0"><el-tag :type="TAG[dt.row.status]" size="small" disable-transitions>{{ dt.row.statusLabel }}</el-tag> {{ dt.row.supplierName }}，{{ dt.row.foundOn }} 发现（{{ dt.row.sourceLabel }}）</p>
+        <p style="margin-top:0"><el-tag :type="TAG[dt.row.status]" size="small" disable-transitions>{{ dt.row.statusLabel }}</el-tag> <el-tag v-if="dt.row.pauseOrder && (dt.row.status === 'PENDING' || dt.row.waitingAudit)" type="danger" size="small" disable-transitions>暂停新下单</el-tag> {{ dt.row.supplierName }}，{{ dt.row.foundOn }} 发现（{{ dt.row.sourceLabel }}）</p>
         <p class="small pre"><b>{{ dt.row.typeLabels }}：</b>{{ dt.row.description }}</p>
         <p class="muted small">{{ dt.row.createdBy }} {{ fmtTime(dt.row.createdAt) }} 登记</p>
         <template v-if="dt.row.assessedBy">
@@ -135,10 +138,10 @@ onMounted(() => { load(); window.addEventListener('resize', onResize) })
 onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 defineExpose({ load })
 
-const ed = reactive({ visible: false, saving: false, supplierId: null, types: [], source: null, foundOn: '', description: '' })
+const ed = reactive({ visible: false, saving: false, supplierId: null, types: [], source: null, foundOn: '', description: '', pauseOrder: false })
 async function openCreate() {
   await rd.ready()
-  Object.assign(ed, { visible: true, saving: false, supplierId: null, types: [], source: null, foundOn: today(), description: '' })
+  Object.assign(ed, { visible: true, saving: false, supplierId: null, types: [], source: null, foundOn: today(), description: '', pauseOrder: false })
 }
 async function saveCreate() {
   if (ed.saving) return
@@ -147,7 +150,7 @@ async function saveCreate() {
   if (!ed.description.trim()) return ElMessage.warning('请写明变化情况')
   ed.saving = true
   try {
-    const r = await http.post('/supplier-files/changes', { supplierId: ed.supplierId, types: ed.types, source: ed.source, foundOn: ed.foundOn, description: ed.description })
+    const r = await http.post('/supplier-files/changes', { supplierId: ed.supplierId, types: ed.types, source: ed.source, foundOn: ed.foundOn, description: ed.description, pauseOrder: ed.pauseOrder })
     ElMessage.success(`${r.changeNo} 已登记，等质量部门评估`)
     ed.visible = false
     load()
@@ -156,9 +159,9 @@ async function saveCreate() {
   }
 }
 
-const as = reactive({ visible: false, saving: false, row: null, result: '', opinion: '', capa: '', owner: '', dueDate: '', password: '' })
+const as = reactive({ visible: false, saving: false, row: null, result: '', opinion: '', capa: '', owner: '', dueDate: '', password: '', pauseOrder: false })
 function openAssess(row) {
-  Object.assign(as, { visible: true, saving: false, row, result: '', opinion: '', capa: '', owner: '', dueDate: daysFromToday(30), password: '' })
+  Object.assign(as, { visible: true, saving: false, row, result: '', opinion: '', capa: '', owner: '', dueDate: daysFromToday(30), password: '', pauseOrder: !!row.pauseOrder })
 }
 async function saveAssess() {
   if (as.saving) return
@@ -169,6 +172,7 @@ async function saveAssess() {
   as.saving = true
   try {
     const r = await http.post(`/supplier-files/changes/${as.row.id}/assess`, { result: as.result, opinion: as.opinion, password: as.password,
+      pauseOrder: as.result === 'REAUDIT' ? as.pauseOrder : false,
       capa: as.result === 'CORRECT' ? { actionType: 'CORRECTIVE', description: as.capa, owner: as.owner, dueDate: as.dueDate } : null })
     ElMessage.success(`${r.changeNo} 已评估：${r.statusLabel}`)
     as.visible = false

@@ -79,6 +79,7 @@ public class PurchaseService {
     private final com.cosmetic.scm.sourcing.SupplyTerms supplyTerms;
     private final PoApprovals approvals;
     private final PoChangeRepository poChanges;
+    private final PoPriceChangeRepository poPriceChanges;
     private final PurchaseRuleRepository rules;
     private final ReceiptCheckService receiptChecks;
     private final SupplierReturnRepository supplierReturns;
@@ -152,6 +153,7 @@ public class PurchaseService {
                          PoStatus status, String statusLabel, String createdBy, LocalDateTime createdAt,
                          List<PoLineView> lines, String closeReason, String closedBy, LocalDateTime closedAt,
                          LocalDate expectedDate, LocalDate promisedDate, LocalDateTime supplierConfirmedAt,
+                         LocalDateTime supplierRejectedAt, String supplierRejectedBy, String supplierRejectReason,
                          LocalDate lastReceivedOn, List<ShipmentView> shipments, boolean supplierHasPortal,
                          PoApproval approvalStatus, String approvalLabel, String approvalReason, String approvedBy,
                          LocalDateTime approvedAt, String approvalNote, int revisionNo, boolean changePending, List<String> requestNos) {
@@ -168,7 +170,8 @@ public class PurchaseService {
 
     public record PoSummary(
             int totalCount, int openCount, int partialCount, int receivedCount, int closedOrCancelledCount,
-            int overdueCount, int openShipmentsCount, int unresolvedDisputesCount, int unconfirmedPortalCount, int pendingApprovalCount) {
+            int overdueCount, int openShipmentsCount, int unresolvedDisputesCount, int unconfirmedPortalCount,
+            int pendingApprovalCount, int rejectedPortalCount) {
     }
 
     public record ExpediteRow(Long poId, String poNo, Long supplierId, String supplierName, String supplierContact,
@@ -198,17 +201,20 @@ public class PurchaseService {
                 closedOrCancelled += n;
             }
         }
-        int overdueCount = 0, unconfirmedPortal = 0, pendingApproval = 0;
+        int overdueCount = 0, unconfirmedPortal = 0, pendingApproval = 0, rejectedPortal = 0;
         for (PurchaseOrder po : orders.findByStatusIn(List.of(PoStatus.OPEN, PoStatus.PARTIAL))) {
             if (po.getApprovalStatus() == PoApproval.PENDING) {
                 pendingApproval++;
                 continue;
             }
+            if (po.getSupplierRejectedAt() != null) {
+                rejectedPortal++;
+            }
             LocalDate due = po.getPromisedDate() != null ? po.getPromisedDate() : po.getExpectedDate();
             if (due != null && due.isBefore(today)) {
                 overdueCount++;
             }
-            if (withPortal.contains(po.getSupplierId()) && po.getSupplierConfirmedAt() == null) {
+            if (withPortal.contains(po.getSupplierId()) && po.getSupplierConfirmedAt() == null && po.getSupplierRejectedAt() == null) {
                 unconfirmedPortal++;
             }
         }
@@ -216,7 +222,7 @@ public class PurchaseService {
         int unresolvedDisputes = (int) shipments.countByReceiptResolvedAtIsNullAndReceiptDisputedAtIsNotNull();
         return new PoSummary(
                 total, openCount, partialCount, receivedCount, closedOrCancelled,
-                overdueCount, openShipments, unresolvedDisputes, unconfirmedPortal, pendingApproval);
+                overdueCount, openShipments, unresolvedDisputes, unconfirmedPortal, pendingApproval, rejectedPortal);
     }
 
     @Transactional(readOnly = true)
@@ -261,6 +267,10 @@ public class PurchaseService {
                 risk = "APPROVAL";
                 riskLabel = "待审批";
                 action = "还没批准，供应商看不到这张单，请先联系审批人";
+            } else if (po.getSupplierRejectedAt() != null) {
+                risk = "REJECTED";
+                riskLabel = "供应商已拒单";
+                action = "供应商已拒单（" + po.getSupplierRejectReason() + "），请协商变更采购单或取消改单";
             } else if (daysLeft != null && daysLeft < 0) {
                 risk = "OVERDUE";
                 riskLabel = "已超期";
@@ -302,6 +312,7 @@ public class PurchaseService {
 
     private static int expediteOrder(String risk) {
         return switch (risk) {
+            case "REJECTED" -> -1;
             case "OVERDUE" -> 0;
             case "DUE_SOON" -> 1;
             case "IN_TRANSIT" -> 2;
@@ -362,13 +373,20 @@ public class PurchaseService {
         }
         var listed = approvedSources.ofSuppliers(List.of(supplier.getId()));
         List<String> reminders = new ArrayList<>(requireOrderable(supplier, req.lines(), listed));
-        // 起订量、订货倍数和采购周期只提醒；没填期望到货日的按最长的周期算
+        // 起订量、订货倍数按采购规则决定只提醒或强制拦住；没填期望到货日的按最长的周期算
         var terms = supplyTerms.of(supplier.getId(), seen);
         Integer lead = seen.stream().map(id -> terms.lead(supplier.getId(), id)).filter(java.util.Objects::nonNull).max(Integer::compare).orElse(null);
+        List<String> lotProblems = new ArrayList<>();
         req.lines().forEach(l -> {
             Item item = lookup.item(l.itemId());
-            reminders.addAll(terms.problems(supplier.getId(), item.getId(), item.getName(), l.qty(), item.getUnit()));
+            lotProblems.addAll(terms.problems(supplier.getId(), item.getId(), item.getName(), l.qty(), item.getUnit()));
         });
+        if (!lotProblems.isEmpty()) {
+            if (rules.current().isEnforceSupplyTerm()) {
+                throw new BizException(String.join("；", lotProblems) + "，按当前采购规则不能下单");
+            }
+            reminders.addAll(lotProblems);
+        }
         LocalDate expected = req.expectedDate() != null || lead == null ? req.expectedDate() : today.plusDays(lead);
         String early = com.cosmetic.scm.sourcing.SupplyTerms.tooEarly("期望到货日", expected, today, lead);
         if (early != null) {
@@ -506,6 +524,14 @@ public class PurchaseService {
             c.setDecidedBy(po.getClosedBy());
             c.setDecidedAt(po.getClosedAt());
             c.setDecisionNote("采购单已" + (partial ? "关闭" : "取消"));
+        }
+        if (!partial) {
+            for (PoPriceChange pc : poPriceChanges.findByPoIdAndStatus(poId, com.cosmetic.scm.domain.PriceChangeStatus.PENDING)) {
+                pc.setStatus(com.cosmetic.scm.domain.PriceChangeStatus.REJECTED);
+                pc.setDecidedBy(po.getClosedBy());
+                pc.setDecidedAt(po.getClosedAt());
+                pc.setDecisionNote("采购单已取消");
+            }
         }
         audit.log(partial ? "关闭采购单" : "取消采购单", po.getPoNo(), lookup.partner(po.getSupplierId()).getName(), po.getCloseReason());
         return toView(po, lines.findByPoIdOrderByLineNo(poId), lookup.itemMap(), lookup.partnerMap());
@@ -791,7 +817,8 @@ public class PurchaseService {
                 }).toList();
         return new PoView(po.getId(), po.getPoNo(), po.getSupplierId(), s == null ? null : s.getName(),
                 po.getOrderDate(), po.getStatus(), po.getStatus().getLabel(), po.getCreatedBy(), po.getCreatedAt(), lv, po.getCloseReason(), po.getClosedBy(), po.getClosedAt(),
-                po.getExpectedDate(), po.getPromisedDate(), po.getSupplierConfirmedAt(), po.getLastReceivedOn(),
+                po.getExpectedDate(), po.getPromisedDate(), po.getSupplierConfirmedAt(),
+                po.getSupplierRejectedAt(), po.getSupplierRejectedBy(), po.getSupplierRejectReason(), po.getLastReceivedOn(),
                 sv, withPortal.contains(po.getSupplierId()),
                 po.getApprovalStatus(), po.getApprovalStatus().getLabel(), po.getApprovalReason(), po.getApprovedBy(), po.getApprovedAt(),
                 po.getApprovalNote(), po.getRevisionNo(), changePending, requestNos);

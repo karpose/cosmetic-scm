@@ -13,6 +13,8 @@ public interface PoPriceChangeRepository extends JpaRepository<PoPriceChange, Lo
 
     List<PoPriceChange> findByStatusOrderById(PriceChangeStatus status);
 
+    List<PoPriceChange> findByPoIdAndStatus(Long poId, PriceChangeStatus status);
+
     boolean existsByPoIdAndStatus(Long poId, PriceChangeStatus status);
 
     /** 只查采购单 id：签批先锁采购单，再读申请。 */
