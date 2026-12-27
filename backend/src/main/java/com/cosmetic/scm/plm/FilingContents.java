@@ -9,6 +9,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import com.cosmetic.scm.common.BizException;
+import com.cosmetic.scm.domain.FilingApplyKind;
 import com.cosmetic.scm.domain.FilingChangeItem;
 import com.cosmetic.scm.domain.PartnerKind;
 import com.cosmetic.scm.master.Partner;
@@ -30,6 +31,12 @@ public class FilingContents {
     private final FilingChangeRepository changes;
     private final FilingFactoryRepository factories;
     private final PartnerRepository partners;
+
+    /** 只认该版本的首次办理或明确包含配方的变更，延续和其他事项不能替代。 */
+    boolean coversFormula(ProductFiling f) {
+        return f.getApplyKind() == FilingApplyKind.INITIAL || (f.getApplyKind() == FilingApplyKind.CHANGE
+                && changes.existsByFilingIdAndChangeItem(f.getId(), FilingChangeItem.FORMULA));
+    }
 
     public record ChangeReq(@NotNull(message = "请选择变更事项") FilingChangeItem item,
                             @NotBlank(message = "请写明每个事项从什么改成什么") @Size(max = 500) String detail) {

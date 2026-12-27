@@ -48,6 +48,8 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ArtworkService {
 
+    private final com.cosmetic.scm.common.PlmPolicies policies;
+
     /** V71 以前的评审清单，只用来显示旧版本勾过的项目。 */
     private static final Map<String, String> LEGACY_CHECKLIST = new LinkedHashMap<>();
 
@@ -190,7 +192,7 @@ public class ArtworkService {
             throw new BizException(pk.getName() + " 已有一版设计稿待签批，签批或退回后再提交");
         }
         int nextVersion = artworks.maxVersion(pk.getId()) + 1;
-        if (change == null && requireChange && nextVersion > 1) {
+        if (change == null && (requireChange || policies.enabled("CHANGE_FOR_ARTWORK")) && nextVersion > 1) {
             throw new BizException(pk.getName() + " 已有设计稿，改版要先关联一项已批准的标签、包材或配方变更，请先到“变更控制”提出并批准");
         }
         List<LabelArtworkMaker> marked = toMakers(req.makerMark(), req.makers());

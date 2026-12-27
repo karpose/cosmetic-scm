@@ -61,11 +61,14 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class FilingService {
 
+    private final com.cosmetic.scm.common.PlmPolicies policies;
+
     /** 注册证到期前多少天开始提醒。 */
     public static final int EXPIRY_WARN_DAYS = 180;
 
     private final ProductFilingRepository filings;
     private final FormulaVersionRepository versions;
+    private final FormulaService formulas;
     private final ItemRepository items;
     private final FormulaLineRepository lines;
     private final FilingReviews reviews;
@@ -189,8 +192,16 @@ public class FilingService {
         }
         if (req.formulaVersionId() != null) {
             FormulaVersion v = versions.findById(req.formulaVersionId()).orElseThrow(() -> BizException.notFound("配方版本"));
+            if (v.getStatus() == FormulaStatus.DISCARDED) {
+                throw new BizException("不能按已作废的配方办理备案");
+            }
             if (!v.getFgItemId().equals(fg.getId())) {
                 throw new BizException("V" + v.getVersionNo() + " 不是 " + fg.getName() + " 的配方版本");
+            }
+            if (req.applyKind() != FilingApplyKind.INITIAL && formulas.requiresRefiling(v)
+                    && (req.applyKind() != FilingApplyKind.CHANGE || req.changes() == null
+                    || req.changes().stream().noneMatch(c -> c.item() == FilingChangeItem.FORMULA))) {
+                throw new BizException("原料发生变化，请办理首次注册备案或包含配方的变更");
             }
         }
         ProductFiling base = currentOf(fg.getId());
@@ -393,6 +404,10 @@ public class FilingService {
         if (r.isPassed() && !attachments.existsByOwnerTypeAndOwnerId(OwnerType.PRODUCT_FILING, id)) {
             throw new BizException("还没有上传备案资料，不能审核通过。请先在这条备案的附件里上传资料");
         }
+        if (r.isPassed()) requireFacts(id);
+        if (r.isPassed() && f.getFormulaVersionId() != null) {
+            requireFormulaScope(f, versions.findById(f.getFormulaVersionId()).orElseThrow(() -> BizException.notFound("配方版本")));
+        }
         f.setStatus(r.isPassed() ? FilingStatus.APPROVED : FilingStatus.REJECTED);
         f.setReviewedBy(r.isPassed() ? signer.getUsername() : null);
         f.setReviewedAt(r.isPassed() ? now : null);
@@ -464,14 +479,13 @@ public class FilingService {
             throw new BizException("提交日期不能早于审核通过的日期 " + f.getReviewedAt().toLocalDate());
         }
         if (f.getFormulaVersionId() != null) {
-            FormulaVersion v = versions.findById(f.getFormulaVersionId()).orElseThrow(() -> BizException.notFound("配方版本"));
-            if (v.getStatus() == FormulaStatus.DISCARDED) {
-                throw new BizException("配方 V" + v.getVersionNo() + " 已作废，请撤回这条备案");
-            }
+            FormulaVersion v = versions.lockById(f.getFormulaVersionId()).orElseThrow(() -> BizException.notFound("配方版本"));
+            requireFormulaScope(f, v);
             if (!Objects.equals(f.getReviewedFormula(), formulaHash(f))) {
                 throw new BizException("审核通过后配方 V" + v.getVersionNo() + " 又改过，请重新送审");
             }
         }
+        requireFacts(id);
         f.setSubmittedDate(req.submittedDate());
         f.setStatus(FilingStatus.SUBMITTED);
         filings.save(f);
@@ -512,6 +526,12 @@ public class FilingService {
     }
 
     /** 产品执行的标准：看这条备案记下的那一版，还没审核通过的看最近签批的一版。 */
+    private void requireFacts(Long id) {
+        if (!policies.enabled("FILING_REQUIRE_FACTS")) return;
+        String missing = facts(id).stream().filter(f -> !f.ok()).map(ReviewFact::itemLabel).collect(Collectors.joining("、"));
+        if (!missing.isEmpty()) throw new BizException("备案资料未齐：" + missing);
+    }
+
     private ReviewFact standardFact(ProductFiling f, Item fg, FormulaVersion v, String spec) {
         String quality = "；" + (spec == null ? "没有生效的质量标准" : spec);
         ProductStandard s = f.getStandardId() != null ? standardRepo.findById(f.getStandardId()).orElseThrow() : latestStandard(fg.getId()).orElse(null);
@@ -547,6 +567,15 @@ public class FilingService {
         return new ReviewFact(item, item.getLabel(), ok, detail);
     }
 
+    private void requireFormulaScope(ProductFiling f, FormulaVersion v) {
+        if (v.getStatus() == FormulaStatus.DISCARDED) {
+            throw new BizException("配方 V" + v.getVersionNo() + " 已作废，请撤回这条备案");
+        }
+        if (!contents.coversFormula(f) && formulas.requiresRefiling(v)) {
+            throw new BizException("原料发生变化，请办理首次注册备案或包含配方的变更");
+        }
+    }
+
     private String formulaHash(ProductFiling f) {
         return f.getFormulaVersionId() == null ? null : FormulaDigest.of(lines.findByVersionIdOrderByLineNo(f.getFormulaVersionId()));
     }
@@ -568,6 +597,10 @@ public class FilingService {
         Item fg = lookup.item(f.getFgItemId());
         if (f.getStatus() != FilingStatus.SUBMITTED) {
             throw new BizException("这条备案当前为" + f.getStatus().getLabel() + "，不能登记完成");
+        }
+        if (f.getFormulaVersionId() != null) {
+            FormulaVersion v = versions.findById(f.getFormulaVersionId()).orElseThrow(() -> BizException.notFound("配方版本"));
+            requireFormulaScope(f, v);
         }
         if (f.getFormulaVersionId() != null && !FormulaDigest.matches(f, lines.findByVersionIdOrderByLineNo(f.getFormulaVersionId()))) {
             throw new BizException("提交备案后配方又改过，和审核通过的资料不一致。请撤回这条备案，按现在的配方重新送审和提交");
@@ -599,17 +632,17 @@ public class FilingService {
         f.setStatus(FilingStatus.FILED);
         f.setCompletedAt(time.now());
         filings.save(f);
-        fg.setFilingNo(f.getFilingNo());
-        items.save(fg);
-        // 同一产品的其他规格用同一个编号
-        specIds.forEach(sid -> {
-            Item spec = lookup.item(sid);
-            spec.setFilingNo(f.getFilingNo());
-            items.save(spec);
-        });
+        syncCurrentNumber(fg.getId(), specIds);
         audit.log("备案完成", fg.getCode(), f.getFilingType().getLabel() + " " + f.getFilingNo()
                 + (f.getExpiryDate() == null ? "" : "，有效期至 " + f.getExpiryDate()));
         return toView(f);
+    }
+
+    /** 乱序补录时按现行记录同步，避免历史编号覆盖所有规格。调用方已锁住整个产品。 */
+    private void syncCurrentNumber(Long fgItemId, List<Long> specIds) {
+        String number = currentOf(fgItemId).getFilingNo();
+        lookup.item(fgItemId).setFilingNo(number);
+        specIds.forEach(id -> lookup.item(id).setFilingNo(number));
     }
 
     private void checkDates(FilingType type, LocalDate filedDate, LocalDate expiryDate) {
@@ -625,9 +658,9 @@ public class FilingService {
     }
 
     /** 主数据、导入或升级时自动生成的记录没有日期，核对后补登一次；登记过日期的不能再改。 */
-    @LocksFirst
     @Transactional
     public FilingView fillDates(Long id, DatesReq req) {
+        List<Long> specIds = items.lockProduct(filings.findFgItemIdById(id).orElseThrow(() -> BizException.notFound("备案记录")));
         ProductFiling f = require(id);
         if (f.getStatus() != FilingStatus.FILED || f.getFiledDate() != null) {
             throw new BizException("只有自动生成、还没有完成日期的备案记录可以补登");
@@ -638,6 +671,7 @@ public class FilingService {
         f.setFiledDate(req.filedDate());
         f.setExpiryDate(req.expiryDate());
         filings.save(f);
+        syncCurrentNumber(f.getFgItemId(), specIds);
         audit.log("补登备案日期", lookup.item(f.getFgItemId()).getCode(), f.getFilingNo() + "，"
                 + (before == f.getFilingType() ? before.getLabel() : before.getLabel() + " → " + f.getFilingType().getLabel()) + "，完成日期 " + f.getFiledDate()
                 + (f.getExpiryDate() == null ? "" : "，有效期至 " + f.getExpiryDate()));

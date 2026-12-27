@@ -1109,7 +1109,7 @@ public class ReportService {
 
     private Table npdProjectsReport() {
         List<List<Object>> rows = new ArrayList<>();
-        npdService.listAll().forEach(p -> rows.add(row(
+        npdService.list().forEach(p -> rows.add(row(
                 p.projectNo(), p.name(), p.category(), p.filingTypeLabel(), p.statusLabel(),
                 p.targetLaunch(), p.late() ? "已超期" : "正常", p.fgCode(), p.fgName(),
                 p.trials(), p.pilotPassed() ? "通过" : "未通过", p.claims(),

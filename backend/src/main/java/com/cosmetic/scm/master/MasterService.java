@@ -179,6 +179,9 @@ public class MasterService {
         if (filingChanged && !filings.findByFgItemIdAndStatusOrderByIdDesc(id, FilingStatus.CANCELLED).isEmpty()) {
             throw new BizException(item.getName() + " 的注册备案已经注销，重新办理请到“配方与备案 → 备案登记”");
         }
+        if (filingChanged && filings.findByFgItemIdOrderByIdDesc(id).stream().anyMatch(f -> f.getStatus().isOpen())) {
+            throw new BizException(item.getName() + " 有在办的注册备案，不能通过主数据补录编号，请在备案登记中办理");
+        }
         Map<String, Object> before = itemFields(item);
         if (item.getItemType() == ItemType.SF) {
             if (req.bulkOfItemId() != null && !req.bulkOfItemId().equals(item.getBulkOfItemId())) {

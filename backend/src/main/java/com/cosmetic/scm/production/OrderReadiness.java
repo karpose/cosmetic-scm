@@ -78,6 +78,8 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class OrderReadiness {
 
+    private final com.cosmetic.scm.common.PlmPolicies policies;
+
     private static final List<MoStatus> OPEN = List.of(MoStatus.PLANNED, MoStatus.ISSUED);
 
     private final MfgOrderRepository orders;
@@ -419,7 +421,7 @@ public class OrderReadiness {
         if (st == ConsistencyRule.State.OK) {
             c.ok("CONSISTENCY", title, detail);
         } else {
-            boolean blocks = st == ConsistencyRule.State.FAILED || (requireConsistency && st.isUncovered());
+            boolean blocks = st == ConsistencyRule.State.FAILED || ((requireConsistency || policies.enabled("CONSISTENCY_REQUIRE_REVIEW")) && st.isUncovered());
             c.bad("CONSISTENCY", title, detail, owner, route, blocks ? new Gate[] {Gate.ISSUE} : new Gate[0]);
         }
     }
@@ -473,7 +475,7 @@ public class OrderReadiness {
         if (missing.isEmpty()) {
             c.ok("DOCS", "安全评估和标签资料", "都已签批");
         } else {
-            c.bad("DOCS", "安全评估和标签资料", "这个配方版本还缺已签批的" + String.join("、", missing), "质量", "/compliance", requireDocs ? new Gate[] {Gate.RELEASE} : new Gate[0]);
+            c.bad("DOCS", "安全评估和标签资料", "这个配方版本还缺已签批的" + String.join("、", missing), "质量", "/compliance", (requireDocs || policies.enabled("COMPLIANCE_REQUIRE_DOCS")) ? new Gate[] {Gate.RELEASE} : new Gate[0]);
         }
     }
 

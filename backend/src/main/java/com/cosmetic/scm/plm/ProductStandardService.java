@@ -48,6 +48,18 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ProductStandardService {
 
+    private final com.cosmetic.scm.common.PlmPolicies policies;
+    private final ChangeRequestRepository processChanges;
+
+    public record ProcessOption(Long id, String changeNo, String title) {}
+
+    @Transactional(readOnly = true)
+    public List<ProcessOption> processOptions() {
+        return processChanges.findByStatusInOrderById(List.of(com.cosmetic.scm.domain.ChangeStatus.APPROVED)).stream()
+                .filter(c -> c.getChangeType() == com.cosmetic.scm.domain.ChangeType.PROCESS)
+                .map(c -> new ProcessOption(c.getId(), c.getChangeNo(), c.getTitle())).toList();
+    }
+
     private final ProductStandardRepository standards;
     private final ProductStandardIngredientRepository ingredients;
     private final ProductStandardLineRepository lines;
@@ -97,7 +109,7 @@ public class ProductStandardService {
     public record StandardView(Long id, Long fgItemId, String fgCode, String fgName, String standardNo, int versionNo, boolean current, Long formulaVersionId, Integer formulaVersionNo,
                                StandardStatus status, String statusLabel, List<IngredientView> ingredients, String processSummary, List<LineView> lines, String usageMethod,
                                String warnings, String storageCondition, Integer shelfMonths, String shelfNote, String changeNote, String rejectNote,
-                               String createdBy, LocalDateTime createdAt, String signedBy, LocalDateTime signedAt) {
+                               String createdBy, LocalDateTime createdAt, String signedBy, LocalDateTime signedAt, Long changeId) {
     }
 
     @Transactional(readOnly = true)
@@ -119,6 +131,17 @@ public class ProductStandardService {
     @LocksFirst
     @Transactional
     public StandardView create(CreateReq req) {
+        return create(req,null);
+    }
+
+    @LocksFirst
+    @Transactional
+    public StandardView create(CreateReq req, Long changeId) {
+        if (changeId != null) {
+            processChanges.lockById(changeId).filter(c -> c.getChangeType() == com.cosmetic.scm.domain.ChangeType.PROCESS
+                    && c.getStatus() == com.cosmetic.scm.domain.ChangeStatus.APPROVED)
+                    .orElseThrow(() -> new BizException("请关联实施中的工艺变更"));
+        }
         Item fg = items.lockById(req.fgItemId()).orElseThrow(() -> BizException.notFound("成品"));
         if (fg.getItemType() != ItemType.FG) {
             throw new BizException(fg.getName() + " 不是成品");
@@ -137,7 +160,14 @@ public class ProductStandardService {
         List<Item> raw = checks.rawMaterials(v.getId());
         Map<Long, String> purposes = purposes(req.ingredients(), raw, v);
         requireLines(req.lines());
+        if (changeId == null && policies.enabled("CHANGE_FOR_PROCESS") && standards
+                .findFirstByFgItemIdAndStatusOrderByVersionNoDesc(fg.getId(), StandardStatus.APPROVED)
+                .filter(old -> !old.getProcessSummary().equals(req.processSummary().trim())).isPresent()) {
+            throw new BizException("生产工艺改版需要关联实施中的工艺变更");
+        }
         ProductStandard s = new ProductStandard();
+        s.setChangeId(changeId);
+        if (changeId != null) audit.log("关联工艺变更",fg.getCode(),"变更 #" + changeId);
         s.setFgItemId(fg.getId());
         s.setVersionNo(standards.maxVersion(fg.getId()) + 1);
         s.setFormulaVersionId(v.getId());
@@ -281,7 +311,7 @@ public class ProductStandardService {
             return new StandardView(s.getId(), fg.getId(), fg.getCode(), fg.getName(), fg.getFilingNo(), s.getVersionNo(), current.contains(s.getId()), s.getFormulaVersionId(),
                     versionNos.get(s.getFormulaVersionId()), s.getStatus(), s.getStatus().getLabel(), ing.getOrDefault(s.getId(), List.of()), s.getProcessSummary(),
                     ls.getOrDefault(s.getId(), List.of()), s.getUsageMethod(), s.getWarnings(), s.getStorageCondition(), s.getShelfMonths(), s.getShelfNote(), s.getChangeNote(),
-                    s.getRejectNote(), s.getCreatedBy(), s.getCreatedAt(), s.getSignedBy(), s.getSignedAt());
+                    s.getRejectNote(), s.getCreatedBy(), s.getCreatedAt(), s.getSignedBy(), s.getSignedAt(), s.getChangeId());
         }).toList();
     }
 

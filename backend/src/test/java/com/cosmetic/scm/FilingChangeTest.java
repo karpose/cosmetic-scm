@@ -162,6 +162,32 @@ class FilingChangeTest {
     }
 
     @Test
+    void masterCannotOverridePendingRegistration() throws Exception {
+        long fg = product();
+        ok(call(qa, "/api/plm/filings", filing(fg, "SPECIAL", "INITIAL", null, List.of(a3))));
+        String admin = login("admin");
+        JsonNode item = read(admin, "/api/items");
+        var row = java.util.stream.StreamSupport.stream(item.spliterator(), false)
+                .filter(i -> i.get("id").asLong() == fg).findFirst().orElseThrow();
+        ((com.fasterxml.jackson.databind.node.ObjectNode) row).put("filingNo", "历史备案测试");
+        rejected(mvc.perform(put("/api/items/" + fg).header("Authorization", "Bearer " + admin)
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(row))), "在办的注册备案");
+        rejected(order(fg, a3), "注册还没有完成");
+    }
+
+    @Test
+    void olderInitialDoesNotReplaceCurrentNumber() throws Exception {
+        long fg = product();
+        long a = submitted(filing(fg, "GENERAL", "INITIAL", null, List.of(a3)));
+        complete(a, "现行A", time.today(), null);
+        long b = submitted(filing(fg, "GENERAL", "INITIAL", null, List.of(own)));
+        complete(b, "历史B", time.today().minusDays(10), null);
+        assertThat(view(fg, a).get("current").asBoolean()).isTrue();
+        assertThat(view(fg, b).get("current").asBoolean()).isFalse();
+        assertThat(jdbc.queryForObject("select filing_no from item where id=?", String.class, fg)).isEqualTo("现行A");
+    }
+
+    @Test
     void applicationsMustSayWhatChangesAndWhichFactories() throws Exception {
         long fg = product();
         rejected(call(qa, "/api/plm/filings", filing(fg, "GENERAL", "CHANGE", change("LABEL"), null)), "没有已完成的注册备案");

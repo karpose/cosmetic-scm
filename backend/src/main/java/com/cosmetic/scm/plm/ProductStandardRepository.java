@@ -15,6 +15,8 @@ import org.springframework.data.repository.query.Param;
 
 public interface ProductStandardRepository extends JpaRepository<ProductStandard, Long> {
 
+    boolean existsByChangeIdAndStatus(Long changeId, StandardStatus status);
+
     List<ProductStandard> findByFgItemIdOrderByVersionNoDesc(Long fgItemId);
 
     List<ProductStandard> findByFgItemIdInAndStatusIn(Collection<Long> fgItemIds, Collection<StandardStatus> statuses);

@@ -454,7 +454,7 @@ const COVERAGE = {
   OK: { tag: 'success', label: '依据够' },
   SHORT: { tag: 'danger', label: '依据短于保质期' },
   RUNNING: { tag: 'primary', label: '试验进行中' },
-  STALE: { tag: 'warning', label: '配方变了，要重新做' },
+  STALE: { tag: 'warning', label: '缺少与当前配方一致的依据，请复核' },
   NONE: { tag: 'info', label: '没有结论' }
 }
 const WINDOW_DAYS = 7

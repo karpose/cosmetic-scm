@@ -81,6 +81,20 @@ class V76NpdRiskBoardTest {
         var proposedDetail = as("qa1", () -> npdService.create(new NpdService.CreateReq(
                 "V76 夜间精华油", "精华", FilingType.GENERAL, "抗皱紧致", today.plusDays(60), "V76 待立项测试")));
 
+        // 300 条较新的已取消记录不能把之前的在研项目挤出列表、风险和导出。
+        npdRepo.saveAll(java.util.stream.IntStream.range(0, 300).mapToObj(i -> {
+            NpdProject p = new NpdProject();
+            p.setProjectNo("OLD-CANCEL-" + i);
+            p.setName("已取消");
+            p.setCategory("乳液");
+            p.setFilingType(FilingType.GENERAL);
+            p.setTargetLaunch(today);
+            p.setStatus(com.cosmetic.scm.domain.NpdStatus.CANCELLED);
+            p.setCreatedBy("qa1");
+            p.setCreatedAt(time.now());
+            return p;
+        }).toList());
+        assertThat(npdService.list()).extracting(NpdService.ProjectRow::id).contains(overdueDetail.project().id());
         String qaToken = login("qa1");
         JsonNode board = json.readTree(mvc.perform(get("/api/npd/risk-board")
                         .header("Authorization", "Bearer " + qaToken))

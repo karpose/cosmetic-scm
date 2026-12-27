@@ -38,7 +38,7 @@
 
     <el-card v-if="readiness.length" shadow="never" body-style="padding:0 0 8px" style="margin-bottom:14px">
       <template #header><b>新品上市门禁就绪度矩阵</b></template>
-      <el-table :data="readiness" size="small">
+      <el-table :data="readyPage.paged.value" size="small">
         <el-table-column label="项目" min-width="160"><template #default="{ row }"><a href="#" class="mono" @click.prevent="openDetail(row.projectId)">{{ row.projectNo }}</a> {{ row.name }}</template></el-table-column>
         <el-table-column prop="statusLabel" label="状态" width="95" />
         <el-table-column label="计划上市" width="130"><template #default="{ row }"><span class="mono" :class="{ late: row.late }">{{ row.targetLaunch }}</span><div class="muted small">{{ row.daysLeft >= 0 ? `剩余 ${row.daysLeft} 天` : `超期 ${Math.abs(row.daysLeft)} 天` }}</div></template></el-table-column>
@@ -50,6 +50,7 @@
           </template>
         </el-table-column>
       </el-table>
+      <ListPager v-model:page="readyPage.page.value" v-model:size="readyPage.size.value" :total="readyPage.total.value" />
     </el-card>
 
     <el-tabs v-model="activeTab" class="seg">
@@ -73,7 +74,7 @@
           在研新品 <b class="mono">{{ riskBoard.totalActiveCount }}</b> 项 · 已超期 <b class="mono" :class="{ late: riskBoard.overdueCount > 0 }">{{ riskBoard.overdueCount }}</b> · 30天临期缺口 <b class="mono" :class="{ late: riskBoard.atRiskCount > 0 }">{{ riskBoard.atRiskCount }}</b> · 待审批 <b class="mono">{{ riskBoard.pendingApprovalCount }}</b> · 门禁齐套待提 <b class="mono">{{ riskBoard.readyToLaunchCount }}</b>
         </div>
       </template>
-      <el-table :data="filteredRiskRows" v-loading="loader.loading.value" size="small" empty-text="当前无在研新品风险事项">
+      <el-table :data="riskPage.paged.value" v-loading="loader.loading.value" size="small" empty-text="当前无在研新品风险事项">
         <el-table-column label="风险分级" width="130" align="center">
           <template #default="{ row }">
             <el-tag size="small" :type="row.riskLevel === 'OVERDUE' ? 'danger' : row.riskLevel === 'AT_RISK' ? 'warning' : row.riskLevel === 'READY_TO_LAUNCH' ? 'success' : row.riskLevel === 'PENDING_APPROVAL' ? 'primary' : 'info'" disable-transitions>{{ row.riskLabel }}</el-tag>
@@ -96,6 +97,7 @@
           <template #default="{ row }"><el-button size="small" @click="openDetail(row.projectId)">处理</el-button></template>
         </el-table-column>
       </el-table>
+      <ListPager v-model:page="riskPage.page.value" v-model:size="riskPage.size.value" :total="riskPage.total.value" />
     </el-card>
     <el-card v-else shadow="never" body-style="padding:0 0 8px">
       <template #header>
@@ -109,11 +111,11 @@
         <el-table-column label="产品" min-width="200"><template #default="{ row }">{{ row.name }}<div class="muted small">{{ row.category }}<template v-if="row.claims"> · {{ row.claims }}</template></div></template></el-table-column>
         <el-table-column label="关联成品" min-width="150"><template #default="{ row }"><template v-if="row.fgCode">{{ row.fgName }}<div class="muted small mono">{{ row.fgCode }}</div></template><span v-else class="muted">—</span></template></el-table-column>
         <el-table-column label="计划上市" width="120"><template #default="{ row }"><span :class="{ late: row.late }">{{ row.targetLaunch }}</span><div v-if="row.late" class="late small">已超期</div></template></el-table-column>
-        <el-table-column label="试制" width="100"><template #default="{ row }">{{ row.trials }} 次<div v-if="row.pilotPassed" class="muted small">有中试通过</div></template></el-table-column>
+        <el-table-column label="试制" width="100"><template #default="{ row }">{{ row.trials }} 次<div v-if="row.pilotPassed" class="muted small">当前配方中试通过</div></template></el-table-column>
         <el-table-column label="状态" width="120"><template #default="{ row }"><StatusTag :status="row.status" :label="row.statusLabel" /></template></el-table-column>
         <el-table-column label="" width="90" :fixed="narrow ? false : 'right'"><template #default="{ row }"><el-button size="small" text @click="openDetail(row.id)">详情</el-button></template></el-table-column>
       </el-table>
-      <ListCapHint :count="projects.length" />
+
       <ListPager v-model:page="pg.page.value" v-model:size="pg.size.value" :total="pg.total.value" />
     </el-card>
 
@@ -179,6 +181,7 @@
           <el-table-column label="情况" min-width="220"><template #default="{ row }">{{ row.summary }}<div class="muted small">{{ [row.batchSize, row.recordedBy].filter(Boolean).join(' · ') }}</div></template></el-table-column>
         </el-table>
 
+        <NpdDevelopment v-if="dt.visible && auth.hasAny('ADMIN','MASTER_DATA','QA','QSO','PRODUCTION','FINANCE','PURCHASE')" :key="p.id" :project="p" :trials="dt.data.trials" @open="openDetail" @refresh="refreshWork" />
         <div style="margin-top:12px"><AttachmentList owner-type="NPD_PROJECT" :owner-id="p.id" :can-upload="auth.canAttach()" title="立项和试制资料" /></div>
       </template>
       <template #footer>
@@ -223,7 +226,7 @@
           </el-radio-group>
         </el-form-item>
         <el-form-item label="试制情况"><el-input id="nt-summary" v-model="tr.summary" type="textarea" :rows="3" maxlength="500" placeholder="外观、肤感、工艺问题、下一步调整" /></el-form-item>
-        <p class="muted small">上市检查要有一次按当前生效配方版本做的中试，结论为通过。记录后不能改。</p>
+        <p class="muted small">中试记录保存后不能修改。上市检查只认可当前生效版本且配方内容一致的通过记录。</p>
       </el-form>
       <template #footer>
         <el-button @click="tr.visible = false">取消</el-button>
@@ -251,7 +254,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
 import AttachmentList from '../components/AttachmentList.vue'
 import ExportButton from '../components/ExportButton.vue'
-import ListCapHint from '../components/ListCapHint.vue'
+import NpdDevelopment from '../components/NpdDevelopment.vue'
 import ListPager from '../components/ListPager.vue'
 import LoadError from '../components/LoadError.vue'
 import StatusTag from '../components/StatusTag.vue'
@@ -282,6 +285,8 @@ const filteredRiskRows = computed(() => {
   const list = riskBoard.value?.rows || []
   return riskFilter.value === 'ALL' ? list : list.filter((r) => r.riskLevel === riskFilter.value)
 })
+const readyPage = usePaged(readiness)
+const riskPage = usePaged(filteredRiskRows)
 const openOnly = ref(true)
 const loader = useLoader(async () => {
   const [p, v, r, s, rb] = await Promise.all([
@@ -338,6 +343,10 @@ async function openDetail(id) {
   const current = detailReq()
   const d = await http.get(`/npd/projects/${id}`)
   if (current()) show(d)
+}
+async function refreshWork(id) {
+  await openDetail(id)
+  await load()
 }
 function applyDetail(d) {
   dt.data = d
