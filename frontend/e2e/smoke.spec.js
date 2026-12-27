@@ -5203,6 +5203,9 @@ test('上线准备：批量导入首版配方，上线检查列出还缺什么',
   await expect(sup.getByText('90 天').first()).toBeVisible()
   await expect(sup.getByText('SCM_OEM_SUPERVISION_INTERVAL_DAYS')).toBeVisible()
   await expect(controls.getByRole('button')).toHaveCount(0)
+  // 研发与备案管控是独立的签批区域，质量安全负责人可以发起申请
+  const policy = page.locator('.plm-policy .el-table__row').filter({ hasText: '配方改版关联变更单' })
+  await expect(policy.getByRole('button', { name: '申请开启' })).toBeEnabled()
 })
 
 test('导入选错文件时说清楚：错表头、Excel 工作簿；分号分隔和 UTF-16 能读', async ({ page }) => {

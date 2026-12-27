@@ -103,7 +103,7 @@ onMounted(load)
 .ic.BLOCK { color: var(--el-color-danger); }
 .body { flex: 1; min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
 .t { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.controls { margin-top: 12px; }
+.plm-policy, .controls { margin-top: 12px; }
 .tag { margin-left: 6px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
 </style>

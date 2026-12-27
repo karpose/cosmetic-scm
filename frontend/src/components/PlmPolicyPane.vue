@@ -1,5 +1,5 @@
 <template>
-  <el-card shadow="never" class="controls">
+  <el-card shadow="never" class="plm-policy">
     <b>研发与备案管控</b>
     <p class="muted">质量人员提出申请，另一位质量安全负责人签批后即时生效。部署配置已强制的项目不能在此关闭。</p>
     <el-table :data="rows" size="small">
