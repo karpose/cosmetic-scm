@@ -81,7 +81,7 @@ public class QualityController {
     @PostMapping("/batches/{id}/market-release")
     @PreAuthorize("hasRole('QSO')")
     public BatchView marketRelease(@PathVariable Long id, @Valid @RequestBody ReleaseReq req) {
-        return quality.marketRelease(id, req, signature.verify(req.password()));
+        return quality.marketRelease(id, req, signature.verifyQso(req.password(), com.cosmetic.scm.domain.QsoDuty.RELEASE));
     }
 
     @PostMapping("/freeze")
@@ -93,6 +93,6 @@ public class QualityController {
     @PostMapping("/batches/{id}/unfreeze")
     @PreAuthorize("hasRole('QSO')")
     public BatchView unfreeze(@PathVariable Long id, @Valid @RequestBody UnfreezeReq req) {
-        return quality.unfreeze(id, req, signature.verify(req.password()));
+        return quality.unfreeze(id, req, signature.verifyQso(req.password(), com.cosmetic.scm.domain.QsoDuty.RELEASE));
     }
 }

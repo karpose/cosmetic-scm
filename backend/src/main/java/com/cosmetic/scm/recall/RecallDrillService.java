@@ -160,7 +160,7 @@ public class RecallDrillService {
     public Overview overview() {
         LocalDate last = lastReviewed();
         boolean shipped = allocations.count() > 0;
-        return new Overview(views(drills.findTop300ByOrderByIdDesc()), intervalMonths, last,
+        return new Overview(views(drills.findAllByOrderByIdDesc()), intervalMonths, last,
                 RecallDrillRule.due(shipped, last, time.today(), intervalMonths), shipped);
     }
 

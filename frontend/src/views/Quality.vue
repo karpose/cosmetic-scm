@@ -34,11 +34,13 @@
 
     <el-tabs v-model="tab" class="seg">
       <el-tab-pane label="检验与放行队列" name="queue" />
+      <el-tab-pane label="OOS 超标调查" name="oos" />
       <el-tab-pane :label="`不合格品处置闭环（${pendingNcrCount}）`" name="ncr" />
       <el-tab-pane label="批次更正" name="corrections" />
     </el-tabs>
 
-    <BatchCorrections v-if="tab === 'corrections'" ref="corrections" @changed="load" />
+    <OosPanel v-if="tab === 'oos'" />
+    <BatchCorrections v-else-if="tab === 'corrections'" ref="corrections" @changed="load" />
     <el-card v-else-if="tab === 'ncr'" shadow="never" body-style="padding:0 0 8px">
       <template #header>
         <div class="filters">
@@ -183,6 +185,11 @@
         <el-table-column prop="signedByName" label="签批人" width="150" />
         <el-table-column label="时间" width="140"><template #default="{ row }"><span class="mono small">{{ fmtTime(row.signedAt) }}</span></template></el-table-column>
         <el-table-column label="说明" min-width="200"><template #default="{ row }">{{ row.note }}<div v-if="row.factoryNote" class="muted small">放行时生产方：{{ row.factoryNote }}</div></template></el-table-column>
+        <el-table-column label="" width="96" fixed="right">
+          <template #default="{ row }">
+            <el-button v-if="row.stage === 'MARKET_RELEASE' && row.decision === 'RELEASED' && row.batchId" size="small" link type="primary" @click="$router.push({ path: '/coa-print', query: { batchId: row.batchId } })">打印 COA</el-button>
+          </template>
+        </el-table-column>
       </el-table>
     </el-card>
     </template>
@@ -365,6 +372,7 @@
 <script setup>
 import OemQsoReview from '../components/OemQsoReview.vue'
 import BatchCorrections from '../components/BatchCorrections.vue'
+import OosPanel from '../components/OosPanel.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -389,7 +397,7 @@ const rework = ref()
 const canRework = computed(() => auth.hasAny('ADMIN', 'PRODUCTION', 'QA'))
 const tab = ref('queue')
 watch(() => route.query.tab, value => {
-  tab.value = ['ncr', 'corrections'].includes(value) ? value : 'queue'
+  tab.value = ['ncr', 'corrections', 'oos'].includes(value) ? value : 'queue'
 }, { immediate: true })
 const loading = ref(false)
 const q = reactive({ quarantine: [], pendingRelease: [], frozen: [], outdated: [], recent: [] })

@@ -36,7 +36,7 @@ public class RecallController {
     @PostMapping
     @PreAuthorize("hasRole('QSO')")
     public RecallView create(@Valid @RequestBody RecallReq req) {
-        return recalls.create(req, signature.verify(req.password()));
+        return recalls.create(req, signature.verifyQso(req.password(), null));
     }
 
     @PostMapping("/notices/{noticeId}/notify")
@@ -61,12 +61,12 @@ public class RecallController {
     @PostMapping("/{id}/lift-stop")
     @PreAuthorize("hasRole('QSO')")
     public RecallView liftStop(@PathVariable Long id, @Valid @RequestBody RecallService.LiftReq req) {
-        return recalls.liftStop(id, req, signature.verify(req.password()));
+        return recalls.liftStop(id, req, signature.verifyQso(req.password(), null));
     }
 
     @PostMapping("/{id}/close")
     @PreAuthorize("hasRole('QSO')")
     public RecallView close(@PathVariable Long id, @Valid @RequestBody CloseReq req) {
-        return recalls.close(id, req, signature.verify(req.password()));
+        return recalls.close(id, req, signature.verifyQso(req.password(), null));
     }
 }

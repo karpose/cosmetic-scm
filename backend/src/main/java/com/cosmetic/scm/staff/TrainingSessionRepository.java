@@ -16,6 +16,8 @@ public interface TrainingSessionRepository extends JpaRepository<TrainingSession
 
     List<TrainingSession> findTop300ByOrderByTrainedOnDescIdDesc();
 
+    List<TrainingSession> findAllByOrderByTrainedOnDescIdDesc();
+
     List<TrainingSession> findByTrainedOnBetweenOrderByTrainedOnDescIdDesc(LocalDate from, LocalDate to);
 
     /** 引用这一项的培训，含已作废的。 */

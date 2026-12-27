@@ -100,7 +100,7 @@ public class QsoReportService {
         Check check = check(today);
         String signAs = receiverOf(currentUser.usernameOrSystem(), today).map(Receiver::title).orElse(null);
         LocalDate next = check.last() == null || !check.last().periodTo().isBefore(today) ? null : check.last().periodTo().plusDays(1);
-        return new Ledger(reports.findTop300ByOrderByReportOnDescIdDesc().stream().map(QsoReportService::view).toList(), check, intervalMonths, signAs, next);
+        return new Ledger(reports.findAllByOrderByReportOnDescIdDesc().stream().map(QsoReportService::view).toList(), check, intervalMonths, signAs, next);
     }
 
     @Transactional(readOnly = true)

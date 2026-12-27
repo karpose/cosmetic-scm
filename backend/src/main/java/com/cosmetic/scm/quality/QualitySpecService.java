@@ -117,7 +117,11 @@ public class QualitySpecService {
     }
 
     public record InspectReq(@NotNull(message = "请选择检验日期") LocalDate inspectedDate, @NotEmpty(message = "请填写检验结果") List<@Valid ResultReq> results, @Size(max = 500) String note,
-                             @Size(max = 200, message = "取样情况最多 200 字") String sampleNote, @Size(max = 60, message = "供方报告编号最多 60 字") String coaNo) {
+                             @Size(max = 200, message = "取样情况最多 200 字") String sampleNote, @Size(max = 60, message = "供方报告编号最多 60 字") String coaNo,
+                             @Size(max = 20) String inspectKind) {
+        public InspectReq(LocalDate inspectedDate, List<ResultReq> results, String note, String sampleNote, String coaNo) {
+            this(inspectedDate, results, note, sampleNote, coaNo, null);
+        }
     }
 
     public record LineView(Long id, int lineNo, String name, String method, String unit, BigDecimal minValue, BigDecimal maxValue, String criteria, String limitText, boolean judgedBySystem,
@@ -134,7 +138,7 @@ public class QualitySpecService {
 
     public record InspectionView(Long id, String inspectionNo, Long specId, String specNo, int specVersion, LocalDate inspectedDate, String inspector, String note, boolean passed,
                                  InspectionStatus status, String statusLabel, String voidReason, String voidedBy, Long deviationId, String deviationNo, LocalDateTime createdAt, List<ResultView> results,
-                                 String sampleNote, String coaNo) {
+                                 String sampleNote, String coaNo, String inspectKind) {
     }
 
     /**
@@ -160,7 +164,7 @@ public class QualitySpecService {
 
     @Transactional(readOnly = true)
     public List<SpecView> list() {
-        return views(specs.findTop300ByOrderByIdDesc());
+        return listAll();
     }
 
     @Transactional(readOnly = true)
@@ -274,7 +278,7 @@ public class QualitySpecService {
     public SpecView approve(Long id, ApproveReq req) {
         QualitySpec s = specs.lockById(id).orElseThrow(() -> BizException.notFound("质量标准"));
         requirePending(s, "签批");
-        AppUser signer = signature.verify(req.password());
+        AppUser signer = signature.verifyQso(req.password(), null);
         if (signer.getUsername().equals(s.getCreatedBy())) {
             throw new BizException("签批人不能是提交人");
         }
@@ -378,8 +382,16 @@ public class QualitySpecService {
     @Transactional
     public Panel record(Long batchId, InspectReq req) {
         Batch b = batches.lockById(batchId).orElseThrow(() -> BizException.notFound("批次"));
+        String kind = blankToNull(req.inspectKind()) == null ? "ROUTINE" : req.inspectKind().trim().toUpperCase();
+        if (!List.of("ROUTINE", "POST_RELEASE", "RETAIN_RETEST").contains(kind)) {
+            throw new BizException("不支持的检验类型：" + kind);
+        }
         // 状态不对的在锁供方之前就退出：对账会先锁供方、再碰已放行的批次，顺序反过来会死锁
-        requireBeforeRelease(b, "录入检验结果");
+        if ("ROUTINE".equals(kind)) {
+            requireBeforeRelease(b, "录入检验结果");
+        } else if ("POST_RELEASE".equals(kind) && b.getStatus() == BatchStatus.REJECTED) {
+            throw new BizException("批次 " + b.getBatchNo() + " 已判定不合格，不能录入放行后复检");
+        }
         // 连续采用供方报告的批数是算出来的，同一供方的录入要串行；这把锁也要在所有普通查询之前。顺序固定是批次 → 供方
         if (b.getPartnerId() != null) {
             partners.lockById(b.getPartnerId()).orElseThrow(() -> BizException.notFound("往来单位"));
@@ -467,6 +479,7 @@ public class QualitySpecService {
         i.setSampleNote(sampleNote);
         i.setCoaNo(fromCoa > 0 ? coaNo : null);
         i.setUsedCoa(fromCoa > 0);
+        i.setInspectKind(kind);
         inspections.save(i);
         out.forEach(x -> x.setInspectionId(i.getId()));
         results.saveAll(out);
@@ -573,7 +586,7 @@ public class QualitySpecService {
             return new InspectionView(i.getId(), i.getInspectionNo(), s.getId(), s.getSpecNo(), s.getVersionNo(), i.getInspectedDate(), i.getInspector(), i.getNote(), i.isPassed(),
                     i.getStatus(), i.getStatus().getLabel(), i.getVoidReason(), i.getVoidedBy(), i.getDeviationId(), devNos.get(i.getDeviationId()), i.getCreatedAt(),
                     byInspection.getOrDefault(i.getId(), List.of()).stream().map(r -> new ResultView(r.getSpecLineId(), r.getValueNum(), r.getValueText(), r.isPassed(), r.getSource())).toList(),
-                    i.getSampleNote(), i.getCoaNo());
+                    i.getSampleNote(), i.getCoaNo(), i.getInspectKind());
         }).toList();
     }
 

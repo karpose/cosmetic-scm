@@ -79,6 +79,12 @@ public class DocChangeController {
         return docs.revise(id, req);
     }
 
+    @PostMapping("/docs/{id}/revisions/{revId}/review")
+    @PreAuthorize("hasAnyRole('QA','QSO')")
+    public DocControlService.DocDetail reviewRevision(@PathVariable Long id, @PathVariable Long revId, @Valid @RequestBody DocControlService.NoteReq req) {
+        return docs.reviewRevision(id, revId, req);
+    }
+
     @PostMapping("/docs/{id}/revisions/{revId}/approve")
     @PreAuthorize("hasRole('QSO')")
     public DocControlService.DocDetail approveRevision(@PathVariable Long id, @PathVariable Long revId, @Valid @RequestBody DocControlService.ApproveReq req) {

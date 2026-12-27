@@ -639,7 +639,7 @@ public class StorageMonitorService {
 
     @Transactional(readOnly = true)
     public List<ExcursionView> excursions() {
-        return excursionViews(excursions.findTop300ByOrderByIdDesc());
+        return excursionViews(excursions.findAllByOrderByIdDesc());
     }
 
     @Transactional(readOnly = true)

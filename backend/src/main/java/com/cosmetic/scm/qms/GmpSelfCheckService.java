@@ -61,7 +61,10 @@ public class GmpSelfCheckService {
     private final CurrentUser currentUser;
 
     public record CreateReq(@NotNull(message = "请选择自查期间的开始日期") LocalDate periodFrom, @NotNull(message = "请选择自查期间的结束日期") LocalDate periodTo,
-                            @Size(max = 500) String scope) {
+                            @Size(max = 500) String scope, @Size(max = 40) String edition) {
+        public CreateReq(LocalDate periodFrom, LocalDate periodTo, String scope) {
+            this(periodFrom, periodTo, scope, null);
+        }
     }
 
     public record ItemReq(@NotNull(message = "请选择检查结果") SelfCheckResult result, @Size(max = 1000) String finding, @Size(max = 1000) String evidence) {
@@ -160,17 +163,21 @@ public class GmpSelfCheckService {
         if (req.periodFrom().plusDays(MAX_PERIOD_DAYS).isBefore(req.periodTo().plusDays(1))) {
             throw new BizException("自查期间最长一年");
         }
+        String edition = blankToNull(req.edition()) == null ? GmpChecklist.EDITION : req.edition().trim();
+        if (!GmpChecklist.isValidEdition(edition)) {
+            throw new BizException("不支持的自查版本：" + edition);
+        }
         if (anyOpen()) {
             throw new BizException("已有一份自查在进行，签批或作废后再发起");
         }
         GmpSelfCheck c = new GmpSelfCheck();
         c.setCheckNo(checkNo);
-        c.setEdition(GmpChecklist.EDITION);
+        c.setEdition(edition);
         c.setPeriodFrom(req.periodFrom());
         c.setPeriodTo(req.periodTo());
         c.setScope(blankToNull(req.scope()));
         c.setStatus(SelfCheckStatus.DRAFT);
-        c.setOpenKey(GmpChecklist.EDITION);
+        c.setOpenKey(edition);
         c.setCreatedBy(currentUser.usernameOrSystem());
         c.setCreatedAt(time.now());
         try {
@@ -179,21 +186,21 @@ public class GmpSelfCheckService {
         } catch (DataIntegrityViolationException e) {
             throw new BizException("已有一份自查在进行，签批或作废后再发起");
         }
-        for (GmpChecklist.Item def : GmpChecklist.ITEMS) {
+        for (GmpChecklist.Item def : GmpChecklist.items(edition)) {
             GmpSelfCheckItem it = new GmpSelfCheckItem();
             it.setCheckId(c.getId());
             it.setItemNo(def.no());
             it.setResult(SelfCheckResult.PENDING);
             items.save(it);
         }
-        audit.log("发起 GMP 自查", c.getCheckNo(), GmpChecklist.EDITION_LABEL + "，期间 " + c.getPeriodFrom() + " 至 " + c.getPeriodTo());
+        audit.log("发起 GMP 自查", c.getCheckNo(), GmpChecklist.editionLabel(edition) + "，期间 " + c.getPeriodFrom() + " 至 " + c.getPeriodTo());
         return detailOf(c);
     }
 
     @Transactional
     public CheckDetail recordItem(Long id, int no, ItemReq req) {
         GmpSelfCheck c = lockDraft(id, "登记结果");
-        GmpChecklist.Item def = definition(no);
+        GmpChecklist.Item def = definition(c.getEdition(), no);
         GmpSelfCheckItem it = items.findByCheckIdAndItemNo(c.getId(), no).orElseThrow();
         String finding = blankToNull(req.finding());
         switch (req.result()) {
@@ -236,7 +243,7 @@ public class GmpSelfCheckService {
     @Transactional
     public CheckDetail createCapa(Long id, int no, CapaReq req) {
         GmpSelfCheck c = lockDraft(id, "转 CAPA");
-        GmpChecklist.Item def = definition(no);
+        GmpChecklist.Item def = definition(c.getEdition(), no);
         GmpSelfCheckItem it = items.findByCheckIdAndItemNo(c.getId(), no).orElseThrow();
         if (it.getResult() != SelfCheckResult.FLAWED && it.getResult() != SelfCheckResult.NONCOMPLIANT) {
             throw new BizException("第 " + no + " 项没有判存在瑕疵或不符合，不用转 CAPA");
@@ -268,7 +275,7 @@ public class GmpSelfCheckService {
         if (!noCapa.isEmpty()) {
             throw new BizException("第 " + join(noCapa) + " 项存在瑕疵或不符合，还没有转 CAPA");
         }
-        SelfCheckConclusion conclusion = GmpJudgement.judge(lines(list));
+        SelfCheckConclusion conclusion = GmpJudgement.judge(lines(c.getEdition(), list));
         c.setStatus(SelfCheckStatus.SUBMITTED);
         c.setConclusion(conclusion);
         c.setSummary(req.summary().trim());
@@ -277,7 +284,7 @@ public class GmpSelfCheckService {
         c.setSubmittedAt(time.now());
         c.setRejectNote(null);
         checks.save(c);
-        Counts n = counts(list);
+        Counts n = counts(c.getEdition(), list);
         audit.log("提交 GMP 自查", c.getCheckNo(), conclusion.getLabel() + "：符合 " + n.compliant() + "，存在瑕疵 " + n.flawed() + "，不符合 " + n.noncompliant()
                 + "，不适用 " + n.notApplicable(), c.getSummary());
         return detailOf(c);
@@ -287,7 +294,7 @@ public class GmpSelfCheckService {
     public CheckDetail approve(Long id, ApproveReq req) {
         GmpSelfCheck c = lock(id);
         requireStatus(c, SelfCheckStatus.SUBMITTED, "签批");
-        AppUser signer = signature.verify(req.password());
+        AppUser signer = signature.verifyQso(req.password(), null);
         if (signer.getUsername().equals(c.getSubmittedBy())) {
             throw new BizException("签批人不能是提交人");
         }
@@ -415,18 +422,19 @@ public class GmpSelfCheckService {
         }
     }
 
-    private static GmpChecklist.Item definition(int no) {
-        if (no < 1 || no > GmpChecklist.ITEMS.size()) {
+    private static GmpChecklist.Item definition(String edition, int no) {
+        List<GmpChecklist.Item> all = GmpChecklist.items(edition);
+        if (no < 1 || no > all.size()) {
             throw BizException.notFound("检查项目");
         }
-        return GmpChecklist.item(no);
+        return GmpChecklist.item(edition, no);
     }
 
-    private static List<GmpJudgement.Line> lines(List<GmpSelfCheckItem> list) {
-        return list.stream().map(i -> new GmpJudgement.Line(GmpChecklist.item(i.getItemNo()).level(), i.getResult())).toList();
+    private static List<GmpJudgement.Line> lines(String edition, List<GmpSelfCheckItem> list) {
+        return list.stream().map(i -> new GmpJudgement.Line(GmpChecklist.item(edition, i.getItemNo()).level(), i.getResult())).toList();
     }
 
-    private static Counts counts(List<GmpSelfCheckItem> list) {
+    private static Counts counts(String edition, List<GmpSelfCheckItem> list) {
         int[] n = new int[5];
         for (GmpSelfCheckItem i : list) {
             switch (i.getResult()) {
@@ -438,7 +446,7 @@ public class GmpSelfCheckService {
                 default -> throw new IllegalStateException();
             }
         }
-        GmpJudgement.Counts j = GmpJudgement.count(lines(list));
+        GmpJudgement.Counts j = GmpJudgement.count(lines(edition, list));
         return new Counts(list.size(), n[0], n[1], n[2], n[3], n[4], j.rule2(), j.rule3());
     }
 
@@ -454,9 +462,9 @@ public class GmpSelfCheckService {
 
     private CheckRow row(GmpSelfCheck c, List<GmpSelfCheckItem> list) {
         boolean open = c.getStatus() == SelfCheckStatus.DRAFT;
-        SelfCheckConclusion concl = open ? GmpJudgement.judge(lines(list)) : c.getConclusion();
-        return new CheckRow(c.getId(), c.getCheckNo(), GmpChecklist.EDITION_LABEL, c.getPeriodFrom(), c.getPeriodTo(), c.getScope(), c.getStatus(), c.getStatus().getLabel(),
-                concl, concl == null ? null : concl.getLabel(), counts(list), c.getCreatedBy(), c.getCreatedAt(), c.getSubmittedBy(), c.getSubmittedAt(),
+        SelfCheckConclusion concl = open ? GmpJudgement.judge(lines(c.getEdition(), list)) : c.getConclusion();
+        return new CheckRow(c.getId(), c.getCheckNo(), GmpChecklist.editionLabel(c.getEdition()), c.getPeriodFrom(), c.getPeriodTo(), c.getScope(), c.getStatus(), c.getStatus().getLabel(),
+                concl, concl == null ? null : concl.getLabel(), counts(c.getEdition(), list), c.getCreatedBy(), c.getCreatedAt(), c.getSubmittedBy(), c.getSubmittedAt(),
                 c.getApprovedBy(), c.getApprovedAt(), c.mustReport() && c.getReceivedOn() == null, c.mustReport() && c.getFeedbackOn() == null);
     }
 
@@ -466,7 +474,7 @@ public class GmpSelfCheckService {
         capas.findAllById(list.stream().map(GmpSelfCheckItem::getCapaId).filter(java.util.Objects::nonNull).toList()).forEach(x -> capaMap.put(x.getId(), x));
         List<ItemView> views = new ArrayList<>();
         for (GmpSelfCheckItem i : list) {
-            GmpChecklist.Item d = GmpChecklist.item(i.getItemNo());
+            GmpChecklist.Item d = GmpChecklist.item(c.getEdition(), i.getItemNo());
             Capa capa = i.getCapaId() == null ? null : capaMap.get(i.getCapaId());
             views.add(new ItemView(d.no(), d.clause(), d.category(), d.level(), d.level().getLabel(), d.title(), d.points(), d.autoCheck(), i.getResult(),
                     i.getResult().getLabel(), i.getFinding(), i.getEvidence(), i.getCapaId(), capa == null ? null : capa.getCapaNo(),

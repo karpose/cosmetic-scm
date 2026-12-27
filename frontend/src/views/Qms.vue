@@ -83,12 +83,23 @@
               <template #default="{ row }"><span class="mono" :class="{ bad: row.overdue }">{{ row.dueDate }}</span><div v-if="row.overdue" class="bad small">已超期</div></template>
             </el-table-column>
             <el-table-column label="状态" width="90"><template #default="{ row }"><StatusTag :status="row.status" :label="row.statusLabel" /></template></el-table-column>
-            <el-table-column label="" width="240" fixed="right">
+            <el-table-column label="" width="310" fixed="right">
               <template #default="{ row }">
                 <template v-if="row.status === 'OPEN' && isQa">
                   <el-button size="small" @click="openInvestigate(row)">调查</el-button>
                   <el-button size="small" @click="openCapa(row)">加 CAPA</el-button>
                   <el-button size="small" type="primary" @click="openCloseDeviation(row)">关闭</el-button>
+                  <el-dropdown trigger="click" style="margin-left:6px" @command="(cmd) => onDevAction(cmd, row)">
+                    <el-button size="small">更多</el-button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="escalate">升级等级</el-dropdown-item>
+                        <el-dropdown-item command="extend">申请延期</el-dropdown-item>
+                        <el-dropdown-item command="linkBatches">关联多批次</el-dropdown-item>
+                        <el-dropdown-item command="void" divided>作废偏差</el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
                 </template>
               </template>
             </el-table-column>
@@ -126,9 +137,10 @@
             <el-table-column prop="owner" label="负责人" width="130" />
             <el-table-column label="期限" width="120"><template #default="{ row }"><span class="mono" :class="{ bad: row.overdue }">{{ row.dueDate }}</span><div v-if="row.overdue" class="bad small">已超期</div></template></el-table-column>
             <el-table-column label="状态" width="90"><template #default="{ row }"><StatusTag :status="CAPA_TAG[row.status]" :label="row.statusLabel" /></template></el-table-column>
-            <el-table-column label="" width="130" fixed="right">
+            <el-table-column label="" width="190" fixed="right">
               <template #default="{ row }">
                 <el-button v-if="row.status === 'OPEN' && canReport" size="small" @click="finishCapa(row)">登记完成</el-button>
+                <el-button v-if="row.status === 'OPEN' && isQa" size="small" text @click="extendCapa(row)">延期</el-button>
                 <el-button v-if="row.status === 'DONE' && isQa" size="small" type="primary" @click="openVerify(row)">验证</el-button>
               </template>
             </el-table-column>
@@ -228,6 +240,9 @@
             <el-table-column v-if="isQa" label="" width="100" fixed="right"><template #default="{ row }"><el-button size="small" @click="openAudit(row)">登记审核</el-button></template></el-table-column>
           </el-table>
         </el-card>
+        <div style="margin-top:14px">
+          <AuditPlanPanel :partners="partners" />
+        </div>
         <el-card shadow="never" body-style="padding:0 0 8px" style="margin-top:14px">
           <template #header><b>审核记录</b></template>
           <el-table :data="at.paged.value" empty-text="还没有审核记录">
@@ -301,11 +316,22 @@
               </template>
             </el-table-column>
             <el-table-column label="状态" width="90"><template #default="{ row }"><StatusTag :status="row.status === 'HELD' ? 'RELEASED' : 'CLOSED'" :label="row.statusLabel" /></template></el-table-column>
-            <el-table-column v-if="isQa" label="" width="150" fixed="right">
+            <el-table-column v-if="isQa" label="" width="220" fixed="right">
               <template #default="{ row }">
                 <template v-if="row.status === 'HELD'">
                   <el-button size="small" @click="openUse(row)">领用</el-button>
                   <el-button size="small" :disabled="!row.expired" @click="openDestroy(row)">销毁</el-button>
+                  <el-dropdown trigger="click" style="margin-left:6px" @command="(cmd) => onRetainAction(cmd, row)">
+                    <el-button size="small">更多</el-button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="return">归还留样</el-dropdown-item>
+                        <el-dropdown-item command="transfer">移库换位</el-dropdown-item>
+                        <el-dropdown-item command="reqDestroy" :disabled="!row.expired" divided>申请双人监销</el-dropdown-item>
+                        <el-dropdown-item command="cfmDestroy" :disabled="!row.expired">确认双人监销</el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
                 </template>
               </template>
             </el-table-column>
@@ -353,9 +379,10 @@
               </template>
             </el-table-column>
             <el-table-column label="状态" width="90"><template #default="{ row }"><StatusTag :status="row.status === 'IN_USE' ? 'RELEASED' : 'REJECTED'" :label="row.statusLabel" /></template></el-table-column>
-            <el-table-column v-if="canEquip" label="" width="190" fixed="right">
+            <el-table-column v-if="canEquip" label="" width="240" fixed="right">
               <template #default="{ row }">
-                <el-button v-if="row.needsCalibration" size="small" @click="openCal(row)">登记校准</el-button>
+                <el-button v-if="row.needsCalibration" size="small" @click="openCal(row)">校准</el-button>
+                <el-button size="small" @click="openMaint(row)">维护</el-button>
                 <el-button v-if="row.status === 'IN_USE'" size="small" text @click="stopEquip(row)">停用</el-button>
                 <el-button v-else-if="isQa" size="small" text @click="resumeEquip(row)">启用</el-button>
               </template>
@@ -365,10 +392,50 @@
         </el-card>
       </el-tab-pane>
 
+      <el-tab-pane label="重大风险报告" name="majorRisks" lazy>
+        <MajorRiskPanel />
+      </el-tab-pane>
+
       <el-tab-pane v-if="canManageRecords" label="记录管理" name="records" lazy>
         <RecordManagementPane />
       </el-tab-pane>
     </el-tabs>
+
+    <!-- 设备维护/维修/清洁记录 -->
+    <el-dialog v-model="mt.visible" :title="`设备维护记录 · ${mt.row?.name || ''}`" width="680px">
+      <el-form label-position="top" @submit.prevent>
+        <div class="grid2">
+          <el-form-item label="类型">
+            <el-select v-model="mt.kind" style="width:100%">
+              <el-option value="PM" label="预防性维护（PM）" />
+              <el-option value="REPAIR" label="故障维修" />
+              <el-option value="CLEAN" label="清洁消毒" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="执行日期"><el-date-picker v-model="mt.recordDate" value-format="YYYY-MM-DD" :clearable="false" style="width:100%" /></el-form-item>
+          <el-form-item label="下次维护日期（选填）"><el-date-picker v-model="mt.nextDue" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
+          <el-form-item label="执行人"><el-input v-model="mt.performer" maxlength="60" /></el-form-item>
+        </div>
+        <el-form-item label="维护内容"><el-input v-model="mt.content" type="textarea" :rows="2" maxlength="500" /></el-form-item>
+        <div class="grid2">
+          <el-form-item label="结果">
+            <el-select v-model="mt.result" style="width:100%">
+              <el-option value="PASS" label="合格 / 正常" />
+              <el-option value="FAIL" label="不合格 / 异常" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="复核人（选填）"><el-input v-model="mt.verifiedBy" maxlength="60" /></el-form-item>
+        </div>
+        <el-button type="primary" size="small" :loading="mt.saving" @click="saveMaint">登记记录</el-button>
+      </el-form>
+      <el-table :data="mt.rows" v-loading="mt.loading" size="small" style="margin-top:12px" empty-text="暂无维护记录">
+        <el-table-column prop="recordDate" label="日期" width="105" />
+        <el-table-column prop="kindLabel" label="类型" width="110" />
+        <el-table-column prop="content" label="内容" min-width="180" />
+        <el-table-column prop="result" label="结果" width="100" />
+        <el-table-column prop="performer" label="执行人" width="90" />
+      </el-table>
+    </el-dialog>
 
     <!-- 新增设备 -->
     <el-dialog v-model="eq.visible" title="新增设备" width="520px">
@@ -611,6 +678,8 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
 import ApprovedMaterialPane from '../components/ApprovedMaterialPane.vue'
+import AuditPlanPanel from '../components/AuditPlanPanel.vue'
+import MajorRiskPanel from '../components/MajorRiskPanel.vue'
 import BatchNo from '../components/BatchNo.vue'
 import AttachmentList from '../components/AttachmentList.vue'
 import ExportButton from '../components/ExportButton.vue'
@@ -640,7 +709,7 @@ const plusDays = daysFromToday
 const auth = useAuth()
 const route = useRoute()
 const canManageRecords = computed(() => auth.hasAny('ADMIN', 'QSO'))
-const tab = ref(EXPORTS[route.query.tab] || (route.query.tab === 'records' && canManageRecords.value) ? route.query.tab : 'deviations')
+const tab = ref(EXPORTS[route.query.tab] || route.query.tab === 'majorRisks' || (route.query.tab === 'records' && canManageRecords.value) ? route.query.tab : 'deviations')
 const isQa = computed(() => auth.hasAny('QA', 'QSO'))
 const canReport = computed(() => auth.hasAny('ADMIN', 'PURCHASE', 'WAREHOUSE', 'PRODUCTION', 'QA', 'QSO', 'SALES'))
 
@@ -1016,6 +1085,99 @@ async function resumeEquip(row) {
   await http.post(`/equipment/${row.id}/resume`)
   ElMessage.success('设备已启用')
   load()
+}
+
+// ---------- V109: 偏差/CAPA/留样/设备扩展操作 ----------
+async function onDevAction(cmd, row) {
+  if (cmd === 'escalate') {
+    const nextLevel = row.level === 'MINOR' ? 'MAJOR' : 'CRITICAL'
+    const r = await ElMessageBox.prompt(`将升级为 ${LEVEL[nextLevel]}，请填写升级理由`, `升级偏差 ${row.deviationNo}`, { inputPattern: /\S/, inputErrorMessage: '请填写理由' }).catch(() => null)
+    if (!r) return
+    await http.post(`/qms/deviations/${row.id}/escalate`, { level: nextLevel, reason: r.value })
+    ElMessage.success('偏差等级已升级')
+    load()
+  } else if (cmd === 'extend') {
+    const d = await ElMessageBox.prompt('请输入新调查期限（YYYY-MM-DD）', `延期 ${row.deviationNo}`, { inputValue: plusDays(15), inputPattern: /^\d{4}-\d{2}-\d{2}$/, inputErrorMessage: '日期格式 YYYY-MM-DD' }).catch(() => null)
+    if (!d) return
+    const r = await ElMessageBox.prompt('请填写延期原因', `延期 ${row.deviationNo}`, { inputPattern: /\S/, inputErrorMessage: '请填写原因' }).catch(() => null)
+    if (!r) return
+    await http.post(`/qms/deviations/${row.id}/extend`, { newDueDate: d.value, reason: r.value })
+    ElMessage.success('调查期限已延期')
+    load()
+  } else if (cmd === 'linkBatches') {
+    const b = await ElMessageBox.prompt('请输入关联批号（多个用逗号分隔）', `关联多批次 · ${row.deviationNo}`, { inputPattern: /\S/, inputErrorMessage: '请输入批号' }).catch(() => null)
+    if (!b) return
+    const batchNos = b.value.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean)
+    await http.post(`/qms/deviations/${row.id}/link-batches`, { batchNos })
+    ElMessage.success('已关联批次')
+    load()
+  } else if (cmd === 'void') {
+    const r = await ElMessageBox.prompt('请填写作废原因', `作废偏差 ${row.deviationNo}`, { inputPattern: /\S/, inputErrorMessage: '请填写原因' }).catch(() => null)
+    if (!r) return
+    const p = await ElMessageBox.prompt('请输入签批密码', `确认作废 ${row.deviationNo}`, { inputType: 'password', inputPattern: /\S/, inputErrorMessage: '请输入密码' }).catch(() => null)
+    if (!p) return
+    await http.post(`/qms/deviations/${row.id}/void`, { reason: r.value, password: p.value })
+    ElMessage.success('偏差已作废')
+    load()
+  }
+}
+
+async function extendCapa(row) {
+  const d = await ElMessageBox.prompt('请输入新完成期限（YYYY-MM-DD）', `延期 ${row.capaNo}`, { inputValue: plusDays(15), inputPattern: /^\d{4}-\d{2}-\d{2}$/, inputErrorMessage: '日期格式 YYYY-MM-DD' }).catch(() => null)
+  if (!d) return
+  const r = await ElMessageBox.prompt('请填写延期原因', `延期 ${row.capaNo}`, { inputPattern: /\S/, inputErrorMessage: '请填写原因' }).catch(() => null)
+  if (!r) return
+  await http.post(`/qms/capas/${row.id}/extend`, { newDueDate: d.value, reason: r.value })
+  ElMessage.success('CAPA 期限已延期')
+  load()
+}
+
+async function onRetainAction(cmd, row) {
+  if (cmd === 'return') {
+    const q = await ElMessageBox.prompt('请输入归还数量（整数）', `归还留样 ${row.batchNo}`, { inputValue: '1', inputPattern: /^[1-9]\d*$/, inputErrorMessage: '请输入正整数' }).catch(() => null)
+    if (!q) return
+    const r = await ElMessageBox.prompt('请填写归还说明', `归还留样 ${row.batchNo}`, { inputPattern: /\S/, inputErrorMessage: '请填写说明' }).catch(() => null)
+    if (!r) return
+    await http.post(`/qms/retains/${row.id}/return`, { qty: Number(q.value), reason: r.value })
+    ElMessage.success('已登记留样归还')
+    load()
+  } else if (cmd === 'transfer') {
+    const loc = await ElMessageBox.prompt('请输入新存放位置', `移库换位 · ${row.batchNo}`, { inputValue: row.location || '', inputPattern: /\S/, inputErrorMessage: '请输入位置' }).catch(() => null)
+    if (!loc) return
+    const r = await ElMessageBox.prompt('请填写移库原因', `移库换位 · ${row.batchNo}`, { inputPattern: /\S/, inputErrorMessage: '请填写原因' }).catch(() => null)
+    if (!r) return
+    await http.post(`/qms/retains/${row.id}/transfer`, { siteId: row.siteId || null, location: loc.value, reason: r.value })
+    ElMessage.success('已登记移库换位')
+    load()
+  } else if (cmd === 'reqDestroy') {
+    const r = await ElMessageBox.prompt('请填写销毁方式与原因', `申请双人监销 · ${row.batchNo}`, { inputPattern: /\S/, inputErrorMessage: '请填写说明' }).catch(() => null)
+    if (!r) return
+    await http.post(`/qms/retains/${row.id}/request-destroy`, { reason: r.value })
+    ElMessage.success('已发起监销申请，待另一名质量人员复核确认')
+    load()
+  } else if (cmd === 'cfmDestroy') {
+    const p = await ElMessageBox.prompt('请输入监督复核人签批密码', `确认双人监销 · ${row.batchNo}`, { inputType: 'password', inputPattern: /\S/, inputErrorMessage: '请输入密码' }).catch(() => null)
+    if (!p) return
+    await http.post(`/qms/retains/${row.id}/confirm-destroy`, { password: p.value })
+    ElMessage.success('双人监销已确认完成')
+    load()
+  }
+}
+
+const mt = reactive({ visible: false, loading: false, saving: false, row: null, rows: [], kind: 'PM', recordDate: today(), nextDue: '', content: '', result: 'PASS', performer: '', verifiedBy: '' })
+async function openMaint(row) {
+  Object.assign(mt, { visible: true, loading: true, saving: false, row, rows: [], kind: 'PM', recordDate: today(), nextDue: '', content: '', result: 'PASS', performer: '', verifiedBy: '' })
+  try { mt.rows = await http.get(`/equipment/${row.id}/maintenance`) } finally { mt.loading = false }
+}
+async function saveMaint() {
+  if (!mt.content.trim() || !mt.performer.trim()) return ElMessage.warning('请填写维护内容与执行人')
+  mt.saving = true
+  try {
+    await http.post(`/equipment/${mt.row.id}/maintenance`, { kind: mt.kind, recordDate: mt.recordDate, nextDue: mt.nextDue || null, content: mt.content, result: mt.result || null, performer: mt.performer, verifiedBy: mt.verifiedBy || null })
+    ElMessage.success('维护记录已保存')
+    mt.content = ''
+    mt.rows = await http.get(`/equipment/${mt.row.id}/maintenance`)
+  } finally { mt.saving = false }
 }
 
 onMounted(load)

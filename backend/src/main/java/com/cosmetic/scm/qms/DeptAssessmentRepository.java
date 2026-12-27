@@ -15,6 +15,8 @@ public interface DeptAssessmentRepository extends JpaRepository<DeptAssessment, 
 
     List<DeptAssessment> findTop300ByOrderByAssessedOnDescIdDesc();
 
+    List<DeptAssessment> findAllByOrderByAssessedOnDescIdDesc();
+
     List<DeptAssessment> findByAssessedOnBetweenOrderByAssessedOnDescIdDesc(LocalDate from, LocalDate to);
 
     boolean existsByPeriodFromAndPeriodToAndVoidedAtIsNull(LocalDate periodFrom, LocalDate periodTo);

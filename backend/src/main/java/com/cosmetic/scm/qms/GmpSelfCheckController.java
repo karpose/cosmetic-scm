@@ -29,10 +29,18 @@ public class GmpSelfCheckController {
         return selfChecks.list();
     }
 
-    /** 检查项目定义（24 项），页面在发起前展示用。 */
+    /** 检查项目定义（支持委托生产版 24 项与实际生产版 67 项），页面在发起前展示用。 */
     @GetMapping("/checklist")
-    public List<GmpChecklist.Item> checklist() {
-        return GmpChecklist.ITEMS;
+    public List<GmpChecklist.Item> checklist(@org.springframework.web.bind.annotation.RequestParam(required = false) String edition) {
+        return GmpChecklist.items(edition);
+    }
+
+    /** 可选的 GMP 检查要点版本列表。 */
+    @GetMapping("/editions")
+    public List<java.util.Map<String, Object>> editions() {
+        return List.of(
+                java.util.Map.of("code", GmpChecklist.EDITION, "label", GmpChecklist.EDITION_LABEL, "count", GmpChecklist.ITEMS.size()),
+                java.util.Map.of("code", GmpChecklist.EDITION_ACTUAL, "label", GmpChecklist.EDITION_ACTUAL_LABEL, "count", GmpChecklist.ACTUAL_ITEMS.size()));
     }
 
     @GetMapping("/{id}")

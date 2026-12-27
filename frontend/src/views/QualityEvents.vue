@@ -104,13 +104,15 @@
                 <div v-if="row.recallNo"><el-link type="danger" class="small" @click="showRecall(row.recallId)">召回 {{ row.recallNo }}</el-link></div>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="220" fixed="right">
+            <el-table-column label="操作" width="290" fixed="right">
               <template #default="{ row }">
                 <el-button size="small" @click="handle(row)">{{ row.status === 'OPEN' ? '处理' : '详情' }}</el-button>
                 <template v-if="row.status === 'OPEN'">
-                  <el-button v-if="isQa && row.category === 'ADVERSE' && row.reportState !== 'DONE'" size="small" @click="openReport(row)">登记上报</el-button>
+                  <el-button v-if="isQa && row.category === 'ADVERSE' && row.reportState !== 'DONE'" size="small" @click="openReport(row)">上报</el-button>
+                  <el-button v-if="isQa" size="small" @click="createComplaintCapa(row)">转 CAPA</el-button>
                   <el-button v-if="isQso && !row.recallId && row.batchNo" size="small" type="danger" plain @click="openRecall(row)">召回</el-button>
                   <el-button v-if="isQa" size="small" type="primary" plain @click="openClose(row)">关闭</el-button>
+                  <el-button v-if="isQa" size="small" text type="danger" @click="voidComplaint(row)">作废</el-button>
                 </template>
               </template>
             </el-table-column>
@@ -359,6 +361,18 @@
           <div v-else class="muted">该批次还没有出库记录，在库冻结即可，无需召回。</div>
           <div class="muted small">{{ impact.customers.join('、') }}</div>
         </div>
+        <div class="form-grid">
+          <el-form-item label="召回分级">
+            <el-select v-model="rc.recallLevel" style="width:100%">
+              <el-option value="LEVEL_1" label="一级召回（24小时内上报监管）" />
+              <el-option value="LEVEL_2" label="二级召回（48小时内上报监管）" />
+              <el-option value="LEVEL_3" label="三级召回（72小时内上报监管）" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="关联同源批号（选填，逗号分隔）">
+            <el-input v-model="rc.extraBatchNos" placeholder="如 B-02, B-03（同步冻结）" />
+          </el-form-item>
+        </div>
         <el-form-item label="召回原因"><el-input v-model="rc.reason" type="textarea" :rows="3" maxlength="500" show-word-limit /></el-form-item>
         <div class="rc-opts">
           <el-checkbox v-model="rc.qualityIssue">因产品质量问题召回（要向所在地省级药品监督管理部门报告召回和处理情况）</el-checkbox>
@@ -400,8 +414,11 @@
           <el-descriptions-item label="原因" :span="2">{{ dr.recall.reason }}<span class="muted small">（{{ dr.recall.qualityIssue ? '因产品质量问题' : '非产品质量问题' }}）</span></el-descriptions-item>
           <el-descriptions-item v-if="dr.recall.disposition" label="回收处理" :span="2">{{ dr.recall.disposition }}</el-descriptions-item>
           <el-descriptions-item v-if="dr.recall.complaintNo" label="来源投诉" :span="2">{{ dr.recall.complaintNo }}</el-descriptions-item>
+          <el-descriptions-item v-if="dr.recall.recallLevel" label="召回分级">{{ dr.recall.recallLevel }}<span v-if="dr.recall.reportDeadline" class="muted small">（上报截止 {{ fmtTime(dr.recall.reportDeadline) }}）</span></el-descriptions-item>
+          <el-descriptions-item v-if="dr.recall.extraBatchNos" label="关联同源批号">{{ dr.recall.extraBatchNos }}</el-descriptions-item>
           <el-descriptions-item v-if="dr.recall.conclusion" label="召回总结" :span="2">{{ dr.recall.conclusion }}（{{ dr.recall.closedByName }} · {{ fmtTime(dr.recall.closedAt) }}）</el-descriptions-item>
         </el-descriptions>
+        <div v-if="isQa" style="margin-top:8px"><el-button size="small" plain @click="createRecallCapa(dr.recall)">由此召回发起 CAPA</el-button></div>
 
         <el-alert v-if="dr.recall.openingBatch" type="warning" show-icon :closable="false" style="margin-bottom:12px"
                   title="这是期初导入的批次：上线前发给哪些客户不在系统里，下面的名单可能不全。请到旧系统或台账核对，线下通知后写进召回总结。" />
@@ -508,7 +525,7 @@ import ComplaintDrawer from '../components/ComplaintDrawer.vue'
 import VigilanceStaffPane from '../components/VigilanceStaffPane.vue'
 import RecallDrillPane from '../components/RecallDrillPane.vue'
 import { useAuth } from '../stores/auth'
-import { ADVERSE_REPORT_DAYS, COMPLAINT_CATEGORY, COMPLAINT_CHANNELS, SEVERITY, fmtQty, fmtTime, today } from '../utils/format'
+import { ADVERSE_REPORT_DAYS, COMPLAINT_CATEGORY, COMPLAINT_CHANNELS, SEVERITY, daysFromToday, fmtQty, fmtTime, today } from '../utils/format'
 import { latestOnly } from '../utils/latest'
 import { useLoader } from '../utils/loader'
 import { useRefData } from '../utils/refdata'
@@ -655,8 +672,36 @@ async function submitClose() {
   }
 }
 
+async function voidComplaint(row) {
+  const res = await ElMessageBox.prompt('请填写作废原因', `作废投诉 ${row.complaintNo}`, { inputPattern: /\S/, inputErrorMessage: '请填写原因' }).catch(() => null)
+  if (!res) return
+  const pwd = await ElMessageBox.prompt('请输入签批密码', `确认作废 ${row.complaintNo}`, { inputType: 'password', inputPattern: /\S/, inputErrorMessage: '请输入密码' }).catch(() => null)
+  if (!pwd) return
+  await http.post(`/complaints/${row.id}/void`, { reason: res.value, password: pwd.value })
+  ElMessage.success('投诉已作废')
+  load()
+}
+
+async function createComplaintCapa(row) {
+  const desc = await ElMessageBox.prompt('请填写纠正预防措施内容', `由投诉 ${row.complaintNo} 发起 CAPA`, { inputType: 'textarea', inputPattern: /\S/, inputErrorMessage: '请填写措施内容' }).catch(() => null)
+  if (!desc) return
+  const owner = await ElMessageBox.prompt('请填写负责人', `CAPA 负责人 · ${row.complaintNo}`, { inputPattern: /\S/, inputErrorMessage: '请填写负责人' }).catch(() => null)
+  if (!owner) return
+  await http.post(`/qms/complaints/${row.id}/capa`, { sourceType: 'COMPLAINT', actionType: 'CORRECTIVE', description: desc.value, owner: owner.value, dueDate: daysFromToday(30) })
+  ElMessage.success('已从投诉发起 CAPA')
+}
+
+async function createRecallCapa(recall) {
+  const desc = await ElMessageBox.prompt('请填写纠正预防措施内容', `由召回 ${recall.recallNo} 发起 CAPA`, { inputType: 'textarea', inputPattern: /\S/, inputErrorMessage: '请填写措施内容' }).catch(() => null)
+  if (!desc) return
+  const owner = await ElMessageBox.prompt('请填写负责人', `CAPA 负责人 · ${recall.recallNo}`, { inputPattern: /\S/, inputErrorMessage: '请填写负责人' }).catch(() => null)
+  if (!owner) return
+  await http.post(`/qms/recalls/${recall.id}/capa`, { sourceType: 'RECALL', actionType: 'CORRECTIVE', description: desc.value, owner: owner.value, dueDate: daysFromToday(30) })
+  ElMessage.success('已从召回发起 CAPA')
+}
+
 // ---------- 召回 ----------
-const rc = reactive({ visible: false, saving: false, complaint: null, batchNo: '', reason: '', password: '', preview: null, qualityIssue: true, stopProduction: true })
+const rc = reactive({ visible: false, saving: false, complaint: null, batchNo: '', recallLevel: 'LEVEL_2', extraBatchNos: '', reason: '', password: '', preview: null, qualityIssue: true, stopProduction: true })
 const impact = computed(() => {
   const byCustomer = {}
   for (const s of rc.preview?.shipments || []) byCustomer[s.customerName] = (byCustomer[s.customerName] || 0) + Number(s.qty)
@@ -665,7 +710,7 @@ const impact = computed(() => {
 
 function openRecall(complaint = null) {
   Object.assign(rc, {
-    visible: true, saving: false, complaint, batchNo: complaint?.batchNo || '', password: '', preview: null, qualityIssue: true, stopProduction: true,
+    visible: true, saving: false, complaint, batchNo: complaint?.batchNo || '', recallLevel: 'LEVEL_2', extraBatchNos: '', password: '', preview: null, qualityIssue: true, stopProduction: true,
     reason: complaint ? `${complaint.categoryLabel}投诉 ${complaint.complaintNo}：${complaint.description}` : ''
   })
   previewRecall()
@@ -691,9 +736,10 @@ async function previewRecall() {
 async function submitRecall() {
   rc.saving = true
   try {
+    const extra = rc.extraBatchNos.split(/[,，\s]+/).map(s => s.trim()).filter(Boolean)
     const r = await http.post('/recalls', {
       batchNo: rc.batchNo.trim(), complaintId: rc.complaint?.id || null, reason: rc.reason, password: rc.password,
-      qualityIssue: rc.qualityIssue, stopProduction: rc.stopProduction
+      qualityIssue: rc.qualityIssue, stopProduction: rc.stopProduction, recallLevel: rc.recallLevel, extraBatchNos: extra
     })
     ElMessage.success(`召回 ${r.recallNo} 已发起，批次已冻结${r.stopProduction ? '，已停止生产' : ''}`)
     rc.visible = false

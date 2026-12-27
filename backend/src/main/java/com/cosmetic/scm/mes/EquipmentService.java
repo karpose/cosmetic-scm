@@ -49,6 +49,7 @@ public class EquipmentService {
 
     private final EquipmentRepository equipment;
     private final CalibrationRecordRepository calibrations;
+    private final EquipmentMaintenanceRepository maintenance;
     private final BatchRecordStepRepository steps;
     private final MfgOrderRepository orders;
     private final com.cosmetic.scm.inventory.BatchRepository batches;
@@ -75,6 +76,20 @@ public class EquipmentService {
     public record StopReq(@NotBlank(message = "请填写停用原因") @Size(max = 300) String reason) {
     }
 
+    public record MaintenanceReq(@NotBlank(message = "请选择记录类型（PM/REPAIR/CLEAN）") @Size(max = 20) String kind,
+                                 @NotNull(message = "请选择实施日期") LocalDate recordDate,
+                                 LocalDate nextDue,
+                                 @NotBlank(message = "请填写维保/维修/清洁内容") @Size(max = 1000) String content,
+                                 @NotBlank(message = "请填写结果（PASS/FAIL）") @Size(max = 40) String result,
+                                 @NotBlank(message = "请填写实施人") @Size(max = 64) String performer,
+                                 @Size(max = 64) String verifiedBy) {
+    }
+
+    public record MaintenanceView(Long id, Long equipmentId, String kind, String kindLabel,
+                                  LocalDate recordDate, LocalDate nextDue, String content, String result,
+                                  String performer, String verifiedBy, String createdBy, LocalDateTime createdAt) {
+    }
+
     public record CalibrationView(Long id, LocalDate calibratedDate, CalibrationResult result, String resultLabel,
                                   String certificateNo, LocalDate nextDue, String note, String doneBy, LocalDateTime doneAt,
                                   LocalDate affectedFrom, LocalDate affectedTo) {
@@ -92,7 +107,46 @@ public class EquipmentService {
 
     @Transactional(readOnly = true)
     public List<EquipmentView> list() {
-        return equipment.findAllByOrderByCode().stream().map(this::toView).toList();
+        Map<Long, List<CalibrationRecord>> calByEq = calibrations.findAllByOrderByCalibratedDateDescIdDesc().stream()
+                .collect(Collectors.groupingBy(CalibrationRecord::getEquipmentId));
+        return equipment.findAllByOrderByCode().stream()
+                .map(e -> toView(e, calByEq.getOrDefault(e.getId(), List.of()))).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<MaintenanceView> listMaintenance(Long equipmentId) {
+        equipment.findById(equipmentId).orElseThrow(() -> BizException.notFound("设备"));
+        return maintenance.findByEquipmentIdOrderByRecordDateDescIdDesc(equipmentId).stream().map(this::toMaintenanceView).toList();
+    }
+
+    @Transactional
+    public MaintenanceView addMaintenance(Long equipmentId, MaintenanceReq req) {
+        Equipment e = equipment.findById(equipmentId).orElseThrow(() -> BizException.notFound("设备"));
+        String kind = req.kind().trim().toUpperCase();
+        if (!List.of("PM", "REPAIR", "CLEAN").contains(kind)) {
+            throw new BizException("不支持的记录类型：" + kind + "（可选 PM/REPAIR/CLEAN）");
+        }
+        String res = req.result().trim().toUpperCase();
+        if (!List.of("PASS", "FAIL").contains(res)) {
+            throw new BizException("结果仅支持 PASS 或 FAIL");
+        }
+        if (req.recordDate().isAfter(time.today())) {
+            throw new BizException("实施日期不能晚于今天");
+        }
+        EquipmentMaintenance m = new EquipmentMaintenance();
+        m.setEquipmentId(e.getId());
+        m.setKind(kind);
+        m.setRecordDate(req.recordDate());
+        m.setNextDue(req.nextDue());
+        m.setContent(req.content().trim());
+        m.setResult(res);
+        m.setPerformer(req.performer().trim());
+        m.setVerifiedBy(req.verifiedBy() == null || req.verifiedBy().isBlank() ? null : req.verifiedBy().trim());
+        m.setCreatedBy(currentUser.usernameOrSystem());
+        m.setCreatedAt(time.now());
+        maintenance.save(m);
+        audit.log("登记设备" + maintenanceTypeLabel(kind), e.getCode(), e.getName() + "，结果：" + ("PASS".equals(res) ? "合格" : "不合格"), m.getContent());
+        return toMaintenanceView(m);
     }
 
     @Transactional
@@ -277,12 +331,31 @@ public class EquipmentService {
     }
 
     private EquipmentView toView(Equipment e) {
+        return toView(e, calibrations.findByEquipmentIdOrderByCalibratedDateDescIdDesc(e.getId()));
+    }
+
+    private EquipmentView toView(Equipment e, List<CalibrationRecord> records) {
         Long days = e.getNextDue() == null ? null : ChronoUnit.DAYS.between(time.today(), e.getNextDue());
         String state = !e.isNeedsCalibration() ? "NONE" : days == null ? "OVERDUE" : days < 0 ? "OVERDUE" : days <= DUE_WARN_DAYS ? "DUE" : "OK";
-        List<CalibrationView> history = calibrations.findByEquipmentIdOrderByCalibratedDateDescIdDesc(e.getId()).stream()
+        List<CalibrationView> history = records.stream()
                 .map(c -> new CalibrationView(c.getId(), c.getCalibratedDate(), c.getResult(), c.getResult().getLabel(), c.getCertificateNo(),
                         c.getNextDue(), c.getNote(), c.getDoneBy(), c.getDoneAt(), c.getAffectedFrom(), c.getAffectedTo())).toList();
         return new EquipmentView(e.getId(), e.getCode(), e.getName(), e.getLocation(), e.isNeedsCalibration(), e.getCycleMonths(), e.getNextDue(),
                 days, state, e.getStatus(), e.getStatus().getLabel(), e.getStopReason(), unusableReason(e) == null, history);
+    }
+
+    private MaintenanceView toMaintenanceView(EquipmentMaintenance m) {
+        return new MaintenanceView(m.getId(), m.getEquipmentId(), m.getKind(), maintenanceTypeLabel(m.getKind()),
+                m.getRecordDate(), m.getNextDue(), m.getContent(), m.getResult(), m.getPerformer(), m.getVerifiedBy(),
+                m.getCreatedBy(), m.getCreatedAt());
+    }
+
+    private static String maintenanceTypeLabel(String type) {
+        return switch (type) {
+            case "PM" -> "预防性维护";
+            case "REPAIR" -> "维修记录";
+            case "CLEAN" -> "清洁消毒";
+            default -> type;
+        };
     }
 }

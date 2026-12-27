@@ -122,7 +122,7 @@ public class TrainingService {
 
     @Transactional(readOnly = true)
     public Ledger ledger() {
-        return new Ledger(planViews(plans.findAllByOrderByPlanYearDesc()), sessionViews(sessions.findTop300ByOrderByTrainedOnDescIdDesc()),
+        return new Ledger(planViews(plans.findAllByOrderByPlanYearDesc()), sessionViews(sessions.findAllByOrderByTrainedOnDescIdDesc()),
                 Arrays.stream(TrainingKind.values()).map(k -> new Option(k.name(), k.getLabel())).toList(),
                 Arrays.stream(TrainingCategory.values()).map(k -> new Option(k.name(), k.getLabel())).toList(),
                 Arrays.stream(TrainingMethod.values()).map(k -> new Option(k.name(), k.getLabel())).toList());

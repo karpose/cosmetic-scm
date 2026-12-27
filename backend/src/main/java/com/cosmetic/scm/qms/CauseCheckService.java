@@ -136,7 +136,7 @@ public class CauseCheckService {
 
     @Transactional(readOnly = true)
     public List<CheckView> list() {
-        return views(checks.findTop300ByOrderByIdDesc());
+        return views(checks.findAllByOrderByIdDesc());
     }
 
     @Transactional(readOnly = true)

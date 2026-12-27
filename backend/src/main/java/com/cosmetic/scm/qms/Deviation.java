@@ -66,4 +66,21 @@ public class Deviation {
     private String createdBy;
 
     private LocalDateTime createdAt;
+
+    private String investigatedBy;
+
+    private LocalDateTime investigatedAt;
+
+    private String voidReason;
+
+    private String voidedBy;
+
+    private LocalDateTime voidedAt;
+
+    /** 关联的多个批号（逗号分隔），用于温湿度超限、设备校准不合格等多批次影响评估。 */
+    private String extraBatchNos;
+
+    private int extensionCount;
+
+    private String extensionNote;
 }

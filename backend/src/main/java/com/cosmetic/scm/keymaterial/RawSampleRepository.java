@@ -26,6 +26,8 @@ public interface RawSampleRepository extends JpaRepository<RawSample, Long> {
 
     List<RawSample> findTop300ByOrderByIdDesc();
 
+    List<RawSample> findAllByOrderByIdDesc();
+
     List<RawSample> findByCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderById(LocalDateTime from, LocalDateTime to);
 
     /** 保存期已满、还没处理的。 */

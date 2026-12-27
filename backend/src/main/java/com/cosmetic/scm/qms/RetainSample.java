@@ -47,4 +47,13 @@ public class RetainSample {
     private String createdBy;
 
     private LocalDateTime createdAt;
+
+    /** 双人监销：申请人、申请时间、销毁原因及监销人。 */
+    private String destroyRequestedBy;
+
+    private LocalDateTime destroyRequestedAt;
+
+    private String destroyReason;
+
+    private String destroyWitness;
 }

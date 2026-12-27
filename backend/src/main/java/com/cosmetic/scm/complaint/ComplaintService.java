@@ -116,6 +116,10 @@ public class ComplaintService {
                            @NotBlank(message = "请输入签批密码") String password) {
     }
 
+    public record VoidReq(@NotBlank(message = "请填写作废原因") @Size(max = 300) String reason,
+                          @NotBlank(message = "请输入签批密码") String password) {
+    }
+
     /** reportState: NONE（非不良反应）/ DONE / PENDING / OVERDUE */
     public record ComplaintView(Long id, String complaintNo, LocalDate receivedDate, String channel, Long customerId,
                                 String customerName, String consumer, Long itemId, String itemName, Long batchId,
@@ -130,12 +134,12 @@ public class ComplaintService {
                                 boolean personVisible, String affectedPerson, String symptoms, LocalDate occurredOn, LocalDate usedFrom,
                                 LocalDate usedTo, String medical, String filingNo, List<String> missingRecord, boolean needsCauseCheck,
                                 LocalDate analysisDeadline, Long causeCheckId, String causeCheckNo, String causeCheckStatusLabel,
-                                LocalDate analysisReportedOn) {
+                                LocalDate analysisReportedOn, String voidReason, String voidedBy, LocalDateTime voidedAt) {
     }
 
     @Transactional(readOnly = true)
     public List<ComplaintView> list() {
-        return toViews(complaints.findTop300ByOrderByIdDesc());
+        return toViews(complaints.findAllByOrderByIdDesc());
     }
 
     /** 不良反应监测记录导出，按获知（受理）日期过滤。 */
@@ -380,6 +384,28 @@ public class ComplaintService {
         return single(c);
     }
 
+    @LocksFirst
+    @Transactional
+    public ComplaintView voidComplaint(Long id, VoidReq req, AppUser signer) {
+        Complaint c = complaint(id);
+        if (c.getStatus() != CaseStatus.OPEN) {
+            throw new BizException("投诉 " + c.getComplaintNo() + " 当前为" + c.getStatus().getLabel() + "，不能作废");
+        }
+        if (c.getReportedDate() != null) {
+            throw new BizException("投诉 " + c.getComplaintNo() + " 已登记不良反应监测上报，不能作废");
+        }
+        if (c.getRecallId() != null) {
+            throw new BizException("投诉 " + c.getComplaintNo() + " 已关联召回，不能作废");
+        }
+        c.setStatus(CaseStatus.VOIDED);
+        c.setVoidReason(req.reason().trim());
+        c.setVoidedBy(signer.getDisplayName());
+        c.setVoidedAt(time.now());
+        complaints.save(c);
+        audit.log("作废投诉", c.getComplaintNo(), "签批人 " + signer.getDisplayName(), c.getVoidReason());
+        return single(c);
+    }
+
     /** 不良反应上报截止日，已上报的按上报当时的严重程度；非不良反应返回 null。 */
     public static LocalDate reportDeadline(Complaint c) {
         if (c.getCategory() != ComplaintCategory.ADVERSE) {
@@ -493,7 +519,8 @@ public class ComplaintService {
                     person, person ? c.getAffectedPerson() : null, c.getSymptoms(), c.getOccurredOn(), c.getUsedFrom(), c.getUsedTo(),
                     person ? c.getMedical() : null, im.get(c.getItemId()).getFilingNo(), ComplaintChecks.missingRecord(c),
                     ComplaintChecks.needsCauseCheck(c), ComplaintChecks.analysisDeadline(c), k == null ? null : k.getId(),
-                    k == null ? null : k.getCheckNo(), k == null ? null : k.getStatus().getLabel(), k == null ? null : k.getAuthorityOn());
+                    k == null ? null : k.getCheckNo(), k == null ? null : k.getStatus().getLabel(), k == null ? null : k.getAuthorityOn(),
+                    c.getVoidReason(), c.getVoidedBy(), c.getVoidedAt());
         }).toList();
     }
 

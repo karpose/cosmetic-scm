@@ -97,4 +97,10 @@ public class ComplaintController {
     public ComplaintView close(@PathVariable Long id, @Valid @RequestBody CloseReq req) {
         return complaints.close(id, req, signature.verify(req.password()));
     }
+
+    @PostMapping("/{id}/void")
+    @PreAuthorize("hasAnyRole('QA','QSO')")
+    public ComplaintView voidComplaint(@PathVariable Long id, @Valid @RequestBody ComplaintService.VoidReq req) {
+        return complaints.voidComplaint(id, req, signature.verify(req.password()));
+    }
 }

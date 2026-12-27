@@ -70,6 +70,10 @@ public class DocControlService {
     private final DocCopyRepository copies;
     private final DocAssessmentRepository assessments;
     private final UserRepository users;
+    private final com.cosmetic.scm.staff.TrainingSessionRepository trainingSessions;
+    private final com.cosmetic.scm.staff.TrainingAttendeeRepository trainingAttendees;
+    private final com.cosmetic.scm.staff.StaffMemberRepository staffMembers;
+    private final com.cosmetic.scm.common.DocNoService docNo;
     private final SignatureService signature;
     private final AuditService audit;
     private final TimeProvider time;
@@ -102,10 +106,13 @@ public class DocControlService {
     public record ProceduresReq(java.util.Set<String> procedures) {
     }
 
-    /** assessRequired 为空表示不改。 */
-    public record RolesReq(java.util.Set<Role> trainRoles, Boolean assessRequired) {
+    /** assessRequired 为空表示不改。targetDeptIds / targetUsernames 可选精准下发对象。 */
+    public record RolesReq(java.util.Set<Role> trainRoles, Boolean assessRequired, String targetDeptIds, String targetUsernames) {
         public RolesReq(java.util.Set<Role> trainRoles) {
-            this(trainRoles, null);
+            this(trainRoles, null, null, null);
+        }
+        public RolesReq(java.util.Set<Role> trainRoles, Boolean assessRequired) {
+            this(trainRoles, assessRequired, null, null);
         }
     }
 
@@ -136,7 +143,8 @@ public class DocControlService {
     }
 
     public record RevisionView(Long id, int revNo, String changeSummary, LocalDate effectiveDate, RevisionStatus status, String statusLabel, boolean current, boolean upcoming,
-                               String rejectNote, String draftedBy, LocalDateTime draftedAt, String approvedBy, LocalDateTime approvedAt) {
+                               String rejectNote, String draftedBy, LocalDateTime draftedAt, String approvedBy, LocalDateTime approvedAt,
+                               String reviewedBy, LocalDateTime reviewedAt, String reviewNote) {
     }
 
     /** copiesOut：在用的纸质副本；copiesToRetrieve：其中已经不是现行版本（或文件已作废）要收回的；retrieveDue：最早的回收期限。 */
@@ -336,12 +344,29 @@ public class DocControlService {
         return detailOf(d);
     }
 
+    /** 审核会签（QA/部门审核）：签批前可留痕审核意见，审核人不能是起草人。 */
+    @Transactional
+    public DocDetail reviewRevision(Long docId, Long revId, NoteReq req) {
+        ControlledDoc d = lockActive(docId, "审核");
+        DocRevision r = pendingRevision(d, revId);
+        String me = currentUser.usernameOrSystem();
+        if (me.equals(r.getDraftedBy())) {
+            throw new BizException("审核人不能是起草人");
+        }
+        r.setReviewedBy(me);
+        r.setReviewedAt(time.now());
+        r.setReviewNote(req.note().trim());
+        revisions.save(r);
+        audit.log("审核受控文件", d.getDocCode(), "第 " + r.getRevNo() + " 版审核通过", r.getReviewNote());
+        return detailOf(d);
+    }
+
     /** 签批：先锁文件（路径里带文件 id），再看版本。没有附件不能签。 */
     @Transactional
     public DocDetail approve(Long docId, Long revId, ApproveReq req) {
         ControlledDoc d = lockActive(docId, "签批");
         DocRevision r = pendingRevision(d, revId);
-        AppUser signer = signature.verify(req.password());
+        AppUser signer = signature.verifyQso(req.password(), null);
         if (signer.getUsername().equals(r.getDraftedBy())) {
             throw new BizException("签批人不能是起草人");
         }
@@ -413,10 +438,16 @@ public class DocControlService {
         String old = d.getTrainRoles();
         boolean oldAssess = d.isAssessRequired();
         d.setTrainRoles(joinRoles(req.trainRoles()));
+        if (req.targetDeptIds() != null) {
+            d.setTargetDeptIds(blankToNull(req.targetDeptIds()));
+        }
+        if (req.targetUsernames() != null) {
+            d.setTargetUsernames(blankToNull(req.targetUsernames()));
+        }
         boolean assess = req.assessRequired() == null ? d.isAssessRequired() : req.assessRequired();
-        if (d.getTrainRoles() == null && assess) {
+        if (d.getTrainRoles() == null && d.getTargetDeptIds() == null && d.getTargetUsernames() == null && assess) {
             if (Boolean.TRUE.equals(req.assessRequired())) {
-                throw new BizException("先设需要确认的岗位，才能要求考核");
+                throw new BizException("先设需要确认的岗位或人员，才能要求考核");
             }
             // 岗位清空了，考核也就没有对象
             assess = false;
@@ -577,6 +608,7 @@ public class DocControlService {
                 throw new BizException(name + " 没通过，请写明原因和补考安排");
             }
         }
+        List<AssessLine> passedLines = new java.util.ArrayList<>();
         for (AssessLine l : req.results()) {
             String u = l.username().trim();
             DocAssessment a = new DocAssessment();
@@ -590,8 +622,12 @@ public class DocControlService {
             a.setAssessedBy(me);
             a.setCreatedAt(time.now());
             assessments.save(a);
+            if (l.passed()) {
+                passedLines.add(l);
+            }
             (l.passed() ? passedNames : failedNames).add(nameOf(required.get(u)) + (l.score() == null ? "" : " " + l.score() + " 分"));
         }
+        syncPassedToTraining(d, r, req, me, passedLines);
         audit.log("登记受控文件考核", d.getDocCode(), "第 " + r.getRevNo() + " 版，" + req.assessedOn() + " " + req.method().getLabel()
                 + (passedNames.isEmpty() ? "" : "，通过：" + String.join("、", passedNames)) + (failedNames.isEmpty() ? "" : "，未通过：" + String.join("、", failedNames)));
         return detailOf(d);
@@ -711,12 +747,66 @@ public class DocControlService {
         return cur.isPresent() ? cur : upcoming(revs);
     }
 
+    private void syncPassedToTraining(ControlledDoc d, DocRevision r, AssessReq req, String me, List<AssessLine> passedLines) {
+        if (passedLines.isEmpty()) {
+            return;
+        }
+        Map<String, com.cosmetic.scm.staff.StaffMember> byUser = staffMembers.findByLeftOnIsNullOrderByStaffNoAsc().stream()
+                .filter(s -> s.getUsername() != null && !s.getUsername().isBlank())
+                .collect(Collectors.toMap(com.cosmetic.scm.staff.StaffMember::getUsername, s -> s, (a, b) -> a));
+        List<AssessLine> matched = passedLines.stream().filter(l -> byUser.containsKey(l.username().trim())).toList();
+        if (matched.isEmpty()) {
+            return;
+        }
+        com.cosmetic.scm.staff.TrainingSession ts = new com.cosmetic.scm.staff.TrainingSession();
+        ts.setSessionNo(docNo.next("TR", req.assessedOn()));
+        ts.setKind(com.cosmetic.scm.domain.TrainingKind.OTHER);
+        ts.setCategory(com.cosmetic.scm.domain.TrainingCategory.KNOWLEDGE);
+        ts.setTopic(d.getDocCode() + " V" + r.getRevNo() + " " + d.getTitle());
+        ts.setContent("受控文件考核通过自动同步（" + d.getDocCode() + " 第 " + r.getRevNo() + " 版）");
+        ts.setMethod(com.cosmetic.scm.domain.TrainingMethod.SELF_STUDY);
+        ts.setTrainedOn(req.assessedOn());
+        ts.setHours(java.math.BigDecimal.ONE);
+        ts.setTrainer(me);
+        ts.setAssessMethod(req.method().getLabel());
+        ts.setCreatedBy(me);
+        ts.setCreatedAt(time.now());
+        trainingSessions.save(ts);
+        for (AssessLine l : matched) {
+            var st = byUser.get(l.username().trim());
+            com.cosmetic.scm.staff.TrainingAttendee att = new com.cosmetic.scm.staff.TrainingAttendee();
+            att.setSessionId(ts.getId());
+            att.setStaffId(st.getId());
+            att.setStaffName(st.getName());
+            att.setPostName(st.getPostName());
+            att.setPassed(true);
+            att.setScore(l.score() == null ? null : String.valueOf(l.score()));
+            trainingAttendees.save(att);
+        }
+    }
+
     private List<com.cosmetic.scm.security.AppUser> requiredUsers(ControlledDoc d) {
         List<Role> roles = parseRoles(d.getTrainRoles());
-        if (roles.isEmpty()) {
+        java.util.Set<String> extraUsers = new java.util.HashSet<>();
+        if (d.getTargetUsernames() != null && !d.getTargetUsernames().isBlank()) {
+            for (String u : d.getTargetUsernames().split(",")) {
+                if (!u.isBlank()) {
+                    extraUsers.add(u.trim());
+                }
+            }
+        }
+        if (d.getTargetDeptIds() != null && !d.getTargetDeptIds().isBlank()) {
+            java.util.Set<Long> deptIds = java.util.Arrays.stream(d.getTargetDeptIds().split(",")).filter(s -> !s.isBlank())
+                    .map(s -> Long.valueOf(s.trim())).collect(Collectors.toSet());
+            staffMembers.findByLeftOnIsNullOrderByStaffNoAsc().stream()
+                    .filter(s -> s.getDepartmentId() != null && deptIds.contains(s.getDepartmentId()) && s.getUsername() != null)
+                    .forEach(s -> extraUsers.add(s.getUsername()));
+        }
+        if (roles.isEmpty() && extraUsers.isEmpty()) {
             return List.of();
         }
-        return users.findAll().stream().filter(u -> u.isEnabled() && !u.isPortal() && roles.stream().anyMatch(u::hasRole))
+        return users.findAll().stream().filter(u -> u.isEnabled() && !u.isPortal()
+                        && (roles.stream().anyMatch(u::hasRole) || extraUsers.contains(u.getUsername())))
                 .sorted(Comparator.comparing(com.cosmetic.scm.security.AppUser::getUsername)).toList();
     }
 
@@ -865,6 +955,7 @@ public class DocControlService {
                     d.isAssessRequired(), (int) views.stream().filter(v -> Boolean.TRUE.equals(v.passed())).count());
         }
         return new DocDetail(rows(List.of(d)).get(0), revs.stream().map(r -> new RevisionView(r.getId(), r.getRevNo(), r.getChangeSummary(), r.getEffectiveDate(), r.getStatus(), r.getStatus().getLabel(),
-                r.getId().equals(cur), r.getId().equals(up), r.getRejectNote(), r.getDraftedBy(), r.getDraftedAt(), r.getApprovedBy(), r.getApprovedAt())).toList(), ack, copyViews(d, revs));
+                r.getId().equals(cur), r.getId().equals(up), r.getRejectNote(), r.getDraftedBy(), r.getDraftedAt(), r.getApprovedBy(), r.getApprovedAt(),
+                r.getReviewedBy(), r.getReviewedAt(), r.getReviewNote())).toList(), ack, copyViews(d, revs));
     }
 }

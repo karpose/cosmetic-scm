@@ -68,7 +68,10 @@ public class ChangeService {
 
     public record CreateReq(@NotBlank(message = "请填写变更标题") @Size(max = 120) String title, @NotNull(message = "请选择变更类型") ChangeType changeType,
                             @NotBlank(message = "请写明变更原因") @Size(max = 500) String reason, @NotBlank(message = "请写明变更内容") @Size(max = 1000) String description,
-                            @Size(max = 300) String scope) {
+                            @Size(max = 300) String scope, Long linkedDocId, Long linkedSpecId, Long linkedRoutingId, Long linkedPartnerId) {
+        public CreateReq(String title, ChangeType changeType, String reason, String description, String scope) {
+            this(title, changeType, reason, description, scope, null, null, null, null);
+        }
     }
 
     public record ActionReq(@NotBlank(message = "请填写行动内容") @Size(max = 300) String content, @NotBlank(message = "请填写负责人") @Size(max = 64) String owner,
@@ -93,7 +96,8 @@ public class ChangeService {
 
     public record ChangeRow(Long id, String changeNo, String title, ChangeType changeType, String changeTypeLabel, String reason, String description, String scope,
                             ChangeStatus status, String statusLabel, RiskLevel risk, String riskLabel, String impact, int actionsTotal, int actionsOpen, int actionsOverdue,
-                            String createdBy, LocalDateTime createdAt, String assessedBy, String approvedBy, String rejectNote, String closeNote, String closedBy, LocalDateTime closedAt) {
+                            String createdBy, LocalDateTime createdAt, String assessedBy, String approvedBy, String rejectNote, String closeNote, String closedBy, LocalDateTime closedAt,
+                            Long linkedDocId, Long linkedSpecId, Long linkedRoutingId, Long linkedPartnerId) {
     }
 
     public record LinkedFormula(Long versionId, String fgCode, String fgName, int versionNo, String status, String statusLabel) {
@@ -290,6 +294,10 @@ public class ChangeService {
         c.setReason(req.reason().trim());
         c.setDescription(req.description().trim());
         c.setScope(blankToNull(req.scope()));
+        c.setLinkedDocId(req.linkedDocId());
+        c.setLinkedSpecId(req.linkedSpecId());
+        c.setLinkedRoutingId(req.linkedRoutingId());
+        c.setLinkedPartnerId(req.linkedPartnerId());
         c.setStatus(ChangeStatus.SUBMITTED);
         c.setCreatedBy(currentUser.usernameOrSystem());
         c.setCreatedAt(time.now());
@@ -338,7 +346,7 @@ public class ChangeService {
     public ChangeDetail approve(Long id, ApproveReq req) {
         ChangeRequest c = lock(id);
         requireStatus(c, ChangeStatus.ASSESSED, "批准");
-        AppUser signer = signature.verify(req.password());
+        AppUser signer = signature.verifyQso(req.password(), null);
         if (signer.getUsername().equals(c.getCreatedBy())) {
             throw new BizException("批准人不能是申请人");
         }
@@ -403,7 +411,7 @@ public class ChangeService {
         if (linkedStandards.existsByChangeIdAndStatus(id, com.cosmetic.scm.domain.StandardStatus.PENDING)) {
             throw new BizException("关联的工艺标准待签批，不能关闭变更");
         }
-        AppUser signer = signature.verify(req.password());
+        AppUser signer = signature.verifyQso(req.password(), null);
         if (signer.getUsername().equals(c.getCreatedBy())) {
             throw new BizException("关闭人不能是申请人");
         }
@@ -500,7 +508,8 @@ public class ChangeService {
             int overdue = c.getStatus() == ChangeStatus.APPROVED ? (int) mine.stream().filter(a -> !a.isDone() && a.getDueDate().isBefore(today)).count() : 0;
             return new ChangeRow(c.getId(), c.getChangeNo(), c.getTitle(), c.getChangeType(), c.getChangeType().getLabel(), c.getReason(), c.getDescription(), c.getScope(),
                     c.getStatus(), c.getStatus().getLabel(), c.getRisk(), c.getRisk() == null ? null : c.getRisk().getLabel(), c.getImpact(), mine.size(), open, overdue,
-                    c.getCreatedBy(), c.getCreatedAt(), c.getAssessedBy(), c.getApprovedBy(), c.getRejectNote(), c.getCloseNote(), c.getClosedBy(), c.getClosedAt());
+                    c.getCreatedBy(), c.getCreatedAt(), c.getAssessedBy(), c.getApprovedBy(), c.getRejectNote(), c.getCloseNote(), c.getClosedBy(), c.getClosedAt(),
+                    c.getLinkedDocId(), c.getLinkedSpecId(), c.getLinkedRoutingId(), c.getLinkedPartnerId());
         }).toList();
     }
 

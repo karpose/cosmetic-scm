@@ -17,6 +17,8 @@ public interface BackupDrillRepository extends JpaRepository<BackupDrill, Long> 
 
     List<BackupDrill> findTop300ByOrderByRecordDateDescIdDesc();
 
+    List<BackupDrill> findAllByOrderByRecordDateDescIdDesc();
+
     List<BackupDrill> findByRecordDateBetweenOrderByRecordDateDescIdDesc(LocalDate from, LocalDate to);
 
     @Query("select max(r.recordDate) from BackupDrill r where r.voidedAt is null and r.successful = true and r.recordDate <= :day")

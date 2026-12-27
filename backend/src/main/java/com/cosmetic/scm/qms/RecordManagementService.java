@@ -9,6 +9,8 @@ import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
+import com.cosmetic.scm.domain.DeviationArea;
+import com.cosmetic.scm.domain.DeviationLevel;
 import com.cosmetic.scm.domain.Role;
 import com.cosmetic.scm.security.AppUser;
 import com.cosmetic.scm.security.CurrentUser;
@@ -27,6 +29,8 @@ import org.springframework.transaction.annotation.Transactional;
 public class RecordManagementService {
     private final AccessReviewRepository reviews;
     private final BackupDrillRepository drills;
+    private final AuditLogReviewRepository auditReviews;
+    private final DeviationService deviations;
     private final UserRepository users;
     private final CurrentUser current;
     private final AuditService audit;
@@ -47,9 +51,17 @@ public class RecordManagementService {
             @PositiveOrZero(message = "用时不能为负数") Integer durationMinutes,
             @NotNull(message = "请选择执行人") Long performerId) {}
 
+    public record AuditReviewReq(@NotNull(message = "请选择审阅日期") LocalDate reviewDate,
+            @NotNull(message = "请选择审阅期间开始日期") LocalDate periodFrom,
+            @NotNull(message = "请选择审阅期间结束日期") LocalDate periodTo,
+            @NotNull(message = "请选择是否发现异常") Boolean abnormalFound,
+            @Size(max = 2000) String findings,
+            @NotBlank(message = "请填写审阅结论与处理结果") @Size(max = 2000) String resolution) {}
+
     public record VoidReq(@NotBlank(message = "请填写作废原因") @Size(max = 500, message = "作废原因最多 500 字") String reason) {}
     public record Account(Long id, String username, String displayName, List<String> roles) {}
-    public record Ledger(List<AccessReview> reviews, List<BackupDrill> drills, List<Account> accounts, RecordChecks.Result status) {}
+    public record Ledger(List<AccessReview> reviews, List<BackupDrill> drills, List<AuditLogReview> auditReviews,
+                         List<Account> accounts, RecordChecks.Result status) {}
 
     private List<Account> accounts() {
         return users.enabledInternalCandidates().stream().filter(u -> !u.isPortal())
@@ -61,14 +73,17 @@ public class RecordManagementService {
     @Transactional(readOnly = true)
     public Ledger ledger(Integer year) {
         LocalDate today = time.today();
+        List<AuditLogReview> allAuditReviews = auditReviews.findAllByOrderByReviewDateDescIdDesc();
         if (year == null) {
-            return new Ledger(reviews.findTop300ByOrderByRecordDateDescIdDesc(),
-                    drills.findTop300ByOrderByRecordDateDescIdDesc(), accounts(), checks.asOf(today));
+            return new Ledger(reviews.findAllByOrderByRecordDateDescIdDesc(),
+                    drills.findAllByOrderByRecordDateDescIdDesc(), allAuditReviews, accounts(), checks.asOf(today));
         }
         if (year < 1000 || year > today.getYear()) throw new BizException("请选择有效的历史年份");
         LocalDate from = LocalDate.of(year, 1, 1);
         LocalDate to = LocalDate.of(year, 12, 31);
-        return new Ledger(reviews(from, to), drills(from, to), accounts(), checks.asOf(today));
+        return new Ledger(reviews(from, to), drills(from, to),
+                allAuditReviews.stream().filter(x -> !x.getReviewDate().isBefore(from) && !x.getReviewDate().isAfter(to)).toList(),
+                accounts(), checks.asOf(today));
     }
 
     List<AccessReview> reviews(LocalDate from, LocalDate to) {
@@ -132,7 +147,41 @@ public class RecordManagementService {
         r.setSuccessful(req.successful());
         r.setDurationMinutes(req.durationMinutes());
         drills.save(r);
-        audit.log("登记备份恢复演练", "backup_drill#" + r.getId(), r.getRecordDate() + (r.isSuccessful() ? " 成功" : " 失败"));
+        String devNote = "";
+        if (!r.isSuccessful()) {
+            var dev = deviations.create(new DeviationService.DeviationReq(r.getRecordDate(), DeviationArea.OTHER,
+                    DeviationLevel.MAJOR, null, "电子记录备份恢复演练失败（" + r.getBackupRef() + "）",
+                    "恢复环境：" + r.getRestoreEnv() + "；核对内容：" + r.getChecksDone(),
+                    "已记录演练失败并启动原因排查", time.today().plusDays(15)));
+            devNote = "，已自动生成重大偏差 " + dev.deviationNo();
+        }
+        audit.log("登记备份恢复演练", "backup_drill#" + r.getId(), r.getRecordDate() + (r.isSuccessful() ? " 成功" : " 失败") + devNote);
+        return r;
+    }
+
+    @Transactional
+    public AuditLogReview createAuditReview(AuditReviewReq req) {
+        if (req.reviewDate().isAfter(time.today())) {
+            throw new BizException("审阅日期不能晚于今天");
+        }
+        if (req.periodFrom().isAfter(req.periodTo())) {
+            throw new BizException("审阅开始日期不能晚于结束日期");
+        }
+        if (req.abnormalFound() && (req.findings() == null || req.findings().isBlank())) {
+            throw new BizException("发现异常时请写明异常情况");
+        }
+        AuditLogReview r = new AuditLogReview();
+        r.setReviewDate(req.reviewDate());
+        r.setPeriodFrom(req.periodFrom());
+        r.setPeriodTo(req.periodTo());
+        r.setAbnormalFound(req.abnormalFound());
+        r.setFindings(req.findings() == null || req.findings().isBlank() ? null : req.findings().trim());
+        r.setResolution(req.resolution().trim());
+        r.setReviewer(reviewer());
+        r.setCreatedAt(time.now());
+        auditReviews.save(r);
+        audit.log("登记审计日志定期审阅", "audit_review#" + r.getId(),
+                r.getPeriodFrom() + " 至 " + r.getPeriodTo() + (r.isAbnormalFound() ? "，发现异常" : "，无异常"), r.getResolution());
         return r;
     }
 
