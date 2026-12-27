@@ -13,6 +13,8 @@ export const ROLE_LABELS = {
   SALES: '销售',
   VIEWER: '只读',
   FINANCE: '财务',
+  RD: '研发',
+  RA: '法规注册',
   OEM_PORTAL: '代工厂门户',
   DEALER: '经销商门户',
   SUPPLIER_PORTAL: '供应商门户'
@@ -36,11 +38,11 @@ export const useAuth = defineStore('auth', {
     },
     // 能上传附件：除只读外的内部岗位（与后端 AttachmentController 一致）
     canAttach() {
-      return this.hasAny('ADMIN', 'MASTER_DATA', 'PURCHASE', 'WAREHOUSE', 'PRODUCTION', 'QA', 'QSO', 'SALES', 'FINANCE')
+      return this.hasAny('ADMIN', 'MASTER_DATA', 'PURCHASE', 'WAREHOUSE', 'PRODUCTION', 'QA', 'QSO', 'SALES', 'FINANCE', 'RD', 'RA')
     },
     // 能看配方和用量：除销售、只读外的内部岗位（与后端 Capability.VIEW_FORMULA 一致）
     canSeeFormula() {
-      return this.hasAny('ADMIN', 'MASTER_DATA', 'PURCHASE', 'WAREHOUSE', 'PRODUCTION', 'QA', 'QSO', 'FINANCE')
+      return this.hasAny('ADMIN', 'MASTER_DATA', 'PURCHASE', 'WAREHOUSE', 'PRODUCTION', 'QA', 'QSO', 'FINANCE', 'RD', 'RA')
     },
     async login(username, password) {
       const resp = await http.post('/auth/login', { username, password })

@@ -80,7 +80,14 @@ public class FormulaCostService {
     public record CostReq(Long fgItemId,
                           @Positive(message = "要大于 0") @Digits(integer = 14, fraction = 4, message = "最多 14 位整数、4 位小数") BigDecimal netG,
                           Basis basis,
-                          @NotEmpty(message = "至少一行物料") @Size(max = 300, message = "一次最多 300 行") @Valid List<LineReq> lines) {
+                          @NotEmpty(message = "至少一行物料") @Size(max = 300, message = "一次最多 300 行") @Valid List<LineReq> lines,
+                          @DecimalMin(value = "0", message = "损耗率不能为负") @DecimalMax(value = "100", message = "损耗率不能超过 100%") BigDecimal lossPct,
+                          @DecimalMin(value = "0", message = "包材成本不能为负") BigDecimal packagingCost,
+                          @DecimalMin(value = "0", message = "加工费不能为负") BigDecimal processingFee,
+                          @DecimalMin(value = "0", message = "目标售价不能为负") BigDecimal targetPrice) {
+        public CostReq(Long fgItemId, BigDecimal netG, Basis basis, List<LineReq> lines) {
+            this(fgItemId, netG, basis, lines, null, null, null, null);
+        }
     }
 
     /** source：QUOTE、STANDARD、AGREEMENT、PURCHASE，缺价为空；problem 说明这一行为什么没算进去。 */
@@ -95,7 +102,9 @@ public class FormulaCostService {
      */
     public record CostView(Basis basis, BigDecimal netG, List<LineView> lines, BigDecimal rawCost, BigDecimal rawPerKg,
                            BigDecimal rawContentPct, boolean complete, Integer currentVersionNo,
-                           BigDecimal currentRawCost, BigDecimal rawDelta) {
+                           BigDecimal currentRawCost, BigDecimal rawDelta,
+                           BigDecimal lossPct, BigDecimal lossCost, BigDecimal packagingCost, BigDecimal processingFee,
+                           BigDecimal totalUnitCost, BigDecimal targetPrice, BigDecimal grossMarginPct) {
     }
 
     private record Price(BigDecimal value, String source, String label, String detail) {
@@ -168,9 +177,12 @@ public class FormulaCostService {
                     .map(l -> line(l.getItemId(), l.getQtyPer(), prices)).toList(), netG);
             currentCost = c.complete() ? c.rawCost() : null;
         }
+        FormulaCost.Comprehensive comp = FormulaCost.comprehensive(r.rawCost(), r.complete(), req.lossPct(), req.packagingCost(), req.processingFee(), req.targetPrice());
         return new CostView(basis, netG, views, r.rawCost(), r.rawPerKg(), contentTotal, r.complete(),
                 current == null ? null : current.getVersionNo(), currentCost,
-                currentCost == null || !r.complete() ? null : r.rawCost().subtract(currentCost));
+                currentCost == null || !r.complete() ? null : r.rawCost().subtract(currentCost),
+                req.lossPct(), comp.lossCost(), comp.packagingCost(), comp.processingFee(),
+                comp.totalUnitCost(), req.targetPrice(), comp.grossMarginPct());
     }
 
     private static boolean isRaw(Item m) {

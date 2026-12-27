@@ -17,6 +17,8 @@ public interface ComplianceDocRepository extends JpaRepository<ComplianceDoc, Lo
 
     List<ComplianceDoc> findTop300ByOrderByIdDesc();
 
+    List<ComplianceDoc> findAllByOrderByIdDesc();
+
     long countByStatus(ComplianceDocStatus status);
 
     List<ComplianceDoc> findByFgItemIdInAndStatusIn(Collection<Long> fgItemIds, Collection<ComplianceDocStatus> statuses);

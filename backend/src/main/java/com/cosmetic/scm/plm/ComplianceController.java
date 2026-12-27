@@ -74,13 +74,13 @@ public class ComplianceController {
     }
 
     @PutMapping("/products/{fgItemId}/claims")
-    @PreAuthorize("hasAnyRole('MASTER_DATA','QA','QSO')")
+    @PreAuthorize("hasAnyRole('MASTER_DATA','QA','QSO','RA')")
     public void saveClaims(@PathVariable Long fgItemId, @Valid @RequestBody ComplianceService.ClaimsReq req) {
         compliance.saveClaims(fgItemId, req);
     }
 
     @PostMapping("/docs/{id}/summary")
-    @PreAuthorize("hasAnyRole('MASTER_DATA','QA','QSO')")
+    @PreAuthorize("hasAnyRole('MASTER_DATA','QA','QSO','RA')")
     public DocView publishSummary(@PathVariable Long id, @Valid @RequestBody ComplianceService.SummaryReq req) {
         return compliance.publishSummary(id, req);
     }
@@ -92,7 +92,7 @@ public class ComplianceController {
     }
 
     @PostMapping("/docs")
-    @PreAuthorize("hasAnyRole('MASTER_DATA','QA','QSO')")
+    @PreAuthorize("hasAnyRole('MASTER_DATA','QA','QSO','RA','RD')")
     public DocView create(@Valid @RequestBody CreateReq req) {
         return compliance.create(req);
     }

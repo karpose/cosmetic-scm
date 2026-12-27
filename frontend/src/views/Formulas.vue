@@ -11,6 +11,7 @@
         <ExportButton v-if="tab === 'filings'" report="filings" label="导出备案台账" />
         <ExportButton v-if="tab === 'where-used'" report="where-used" label="导出反查清单" />
         <el-button v-if="tab === 'versions' && isQso && firstPending" type="primary" @click="openFirst">批量签批首版配方（{{ firstPending }}）</el-button>
+        <el-button v-if="tab === 'filings'" @click="openWorkdays">节假日历</el-button>
         <el-button v-if="tab === 'filings' && canFile" type="primary" @click="openFiling()">备案资料送审</el-button>
       </div>
     </div>
@@ -277,6 +278,29 @@
         <el-table-column label="浓度变化" width="150" align="right"><template #default="{ row }"><span class="mono">{{ row.fromPct != null || row.toPct != null ? `${row.fromPct ?? '—'}% → ${row.toPct ?? '—'}%` : '—' }}</span></template></el-table-column>
       </el-table>
     </el-dialog>
+
+    <!-- 年度法定节假日历 -->
+    <el-dialog v-model="wd.visible" title="年度法定节假日与调休上班日历" width="640px">
+      <p class="muted small" style="margin-top:0">维护后自动用于特妆注册证延续（90/30 工作日）及跨区留样通知（5 工作日）顺延计算。</p>
+      <div v-if="canEditWorkday" class="toolbar" style="margin-bottom:10px">
+        <el-date-picker v-model="wd.calDate" type="date" value-format="YYYY-MM-DD" placeholder="日期" style="width:150px" />
+        <el-select v-model="wd.kind" style="width:130px">
+          <el-option value="HOLIDAY" label="法定节假日" />
+          <el-option value="WORKDAY" label="调休上班" />
+        </el-select>
+        <el-input v-model="wd.name" placeholder="名称（如 国庆节）" maxlength="60" style="flex:1;min-width:120px" />
+        <el-button type="primary" :loading="wd.saving" @click="saveWorkday">保存</el-button>
+      </div>
+      <el-table :data="wd.rows" size="small" max-height="320" empty-text="暂未配置节假日，默认按周一至周五计算">
+        <el-table-column prop="calDate" label="日期" width="120" />
+        <el-table-column prop="kindLabel" label="类型" width="110" />
+        <el-table-column prop="name" label="说明" min-width="160" />
+        <el-table-column v-if="canEditWorkday" label="" width="75">
+          <template #default="{ row }"><el-button size="small" text type="danger" @click="deleteWorkday(row.calDate)">删除</el-button></template>
+        </el-table-column>
+      </el-table>
+      <template #footer><el-button @click="wd.visible = false">关闭</el-button></template>
+    </el-dialog>
   </div>
 </template>
 
@@ -318,8 +342,9 @@ const { own, load: loadOwn } = useOwnProduction()
 const tab = ref(['filings', 'standards', 'products', 'annual', 'consistency', 'routing', ...(auth.canSeeFormula() ? ['cost'] : [])].includes(route.query.tab) ? route.query.tab : 'versions')
 // 没打开自有生产时没有工艺路线页签
 loadOwn().then(() => { if (tab.value === 'routing' && !own.enabled) tab.value = 'versions' })
-const canEdit = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA'))
-const canFile = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA', 'QA', 'QSO'))
+const canEdit = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA', 'RD'))
+const canFile = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA', 'RD', 'RA', 'QA', 'QSO'))
+const canEditWorkday = computed(() => auth.hasAny('ADMIN', 'QA', 'QSO', 'RA'))
 const isQso = computed(() => auth.hasAny('QSO'))
 const canSee = computed(() => auth.canSeeFormula())
 const nextLabel = (row) => (row.status === 'REVIEWING' ? isQso.value : canFile.value) && NEXT[row.status] || '详情'
@@ -545,6 +570,30 @@ async function loadWhereUsed() {
   if (!wu.itemId) { wu.rows = []; return }
   wu.loading = true
   try { wu.rows = await http.get(`/plm/where-used/${wu.itemId}`) } finally { wu.loading = false }
+}
+
+// ---------- 法定节假日历 ----------
+const wd = reactive({ visible: false, saving: false, calDate: '', kind: 'HOLIDAY', name: '', rows: [] })
+async function openWorkdays() {
+  wd.visible = true
+  wd.rows = await http.get('/plm/workdays')
+}
+async function saveWorkday() {
+  if (!wd.calDate) return ElMessage.warning('请选择日期')
+  wd.saving = true
+  try {
+    await http.post('/plm/workdays', { calDate: wd.calDate, kind: wd.kind, name: wd.name || null })
+    ElMessage.success('已保存节假日历')
+    wd.calDate = ''
+    wd.name = ''
+    wd.rows = await http.get('/plm/workdays')
+  } finally {
+    wd.saving = false
+  }
+}
+async function deleteWorkday(date) {
+  await http.delete(`/plm/workdays/${date}`)
+  wd.rows = await http.get('/plm/workdays')
 }
 
 onMounted(() => {

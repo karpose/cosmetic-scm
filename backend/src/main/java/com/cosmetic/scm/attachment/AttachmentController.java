@@ -37,7 +37,7 @@ public class AttachmentController {
     }
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','PURCHASE','WAREHOUSE','PRODUCTION','QA','QSO','SALES','FINANCE')")
+    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','PURCHASE','WAREHOUSE','PRODUCTION','QA','QSO','SALES','FINANCE','RD','RA')")
     public AttachmentView upload(@RequestParam OwnerType ownerType, @RequestParam Long ownerId,
                                  @RequestParam(required = false) String note, @RequestPart("file") MultipartFile file) {
         if (ownerType == OwnerType.BACKUP_DRILL) return attachments.uploadForDrill(ownerId, file, note);

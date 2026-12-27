@@ -35,19 +35,19 @@ public class NpdController {
     private final NpdDevelopment development;
 
     @GetMapping("/projects/{id}/development")
-    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','PRODUCTION','QA','QSO','FINANCE','PURCHASE')")
+    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','PRODUCTION','QA','QSO','FINANCE','PURCHASE','RD','RA')")
     public NpdDevelopment.Board development(@PathVariable Long id) {
         return development.board(id);
     }
 
     @PostMapping("/projects/{id}/development")
-    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','PRODUCTION','QA','QSO','FINANCE','PURCHASE')")
+    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','PRODUCTION','QA','QSO','FINANCE','PURCHASE','RD','RA')")
     public void plan(@PathVariable Long id, @Valid @RequestBody NpdDevelopment.Plan req) {
         development.add(id, req);
     }
 
     @PostMapping("/projects/{id}/development/{entry}")
-    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','PRODUCTION','QA','QSO')")
+    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','PRODUCTION','QA','QSO','RD','RA')")
     public void decide(@PathVariable Long id, @PathVariable Long entry, @Valid @RequestBody NpdDevelopment.Decision req) {
         development.decide(id,entry,req);
     }
@@ -80,7 +80,7 @@ public class NpdController {
     }
 
     @PostMapping("/projects")
-    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','QA','QSO')")
+    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','QA','QSO','RD')")
     public Detail create(@Valid @RequestBody CreateReq req) {
         return npd.create(req);
     }
@@ -98,19 +98,19 @@ public class NpdController {
     }
 
     @PostMapping("/projects/{id}/link")
-    @PreAuthorize("hasAnyRole('MASTER_DATA','QA','QSO')")
+    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','QA','QSO','RD')")
     public Detail link(@PathVariable Long id, @Valid @RequestBody LinkReq req) {
         return npd.link(id, req);
     }
 
     @PostMapping("/projects/{id}/trials")
-    @PreAuthorize("hasAnyRole('MASTER_DATA','QA','QSO','PRODUCTION')")
+    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','QA','QSO','PRODUCTION','RD')")
     public Detail addTrial(@PathVariable Long id, @Valid @RequestBody TrialReq req) {
         return npd.addTrial(id, req);
     }
 
     @PostMapping("/projects/{id}/submit")
-    @PreAuthorize("hasAnyRole('MASTER_DATA','QA','QSO')")
+    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','QA','QSO','RD','RA')")
     public Detail submit(@PathVariable Long id) {
         return npd.submitLaunch(id);
     }

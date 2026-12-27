@@ -79,25 +79,25 @@ public class StabilityController {
     }
 
     @PostMapping("/studies")
-    @PreAuthorize("hasAnyRole('MASTER_DATA','QA','QSO')")
+    @PreAuthorize("hasAnyRole('MASTER_DATA','QA','QSO','RD')")
     public StudyDetail create(@Valid @RequestBody CreateReq req) {
         return stability.create(req);
     }
 
     @PostMapping("/studies/{id}/pulls/{pullId}/record")
-    @PreAuthorize("hasAnyRole('QA','QSO')")
+    @PreAuthorize("hasAnyRole('QA','QSO','RD')")
     public StudyDetail record(@PathVariable Long id, @PathVariable Long pullId, @Valid @RequestBody RecordReq req) {
         return stability.record(id, pullId, req);
     }
 
     @PostMapping("/studies/{id}/pulls/{pullId}/skip")
-    @PreAuthorize("hasAnyRole('QA','QSO')")
+    @PreAuthorize("hasAnyRole('QA','QSO','RD')")
     public StudyDetail skip(@PathVariable Long id, @PathVariable Long pullId, @Valid @RequestBody NoteReq req) {
         return stability.skip(id, pullId, req);
     }
 
     @PostMapping("/studies/{id}/conclude")
-    @PreAuthorize("hasAnyRole('QA','QSO')")
+    @PreAuthorize("hasAnyRole('QA','QSO','RD')")
     public StudyDetail conclude(@PathVariable Long id, @Valid @RequestBody ConcludeReq req) {
         return stability.conclude(id, req);
     }

@@ -71,13 +71,13 @@ public class ProductController {
     }
 
     @GetMapping("/standards/process-options")
-    @PreAuthorize("hasAnyRole('ADMIN','QA','QSO','MASTER_DATA')")
+    @PreAuthorize("hasAnyRole('ADMIN','QA','QSO','MASTER_DATA','RD','RA')")
     public List<ProductStandardService.ProcessOption> processOptions() {
         return standards.processOptions();
     }
 
     @PostMapping("/standards")
-    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','QA','QSO')")
+    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','QA','QSO','RD','RA')")
     public StandardView create(@Valid @RequestBody ProductStandardService.CreateReq req,
             @org.springframework.web.bind.annotation.RequestParam(required=false) Long changeId) {
         return standards.create(req,changeId);

@@ -17,6 +17,8 @@ public interface ControlledDocRepository extends JpaRepository<ControlledDoc, Lo
 
     List<ControlledDoc> findTop300ByOrderByDocCodeAsc();
 
+    List<ControlledDoc> findAllByOrderByDocCodeAsc();
+
     List<ControlledDoc> findByStatus(DocStatus status);
 
     boolean existsByDocCode(String docCode);

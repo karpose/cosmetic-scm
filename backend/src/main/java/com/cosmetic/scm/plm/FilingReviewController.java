@@ -29,7 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class FilingReviewController {
 
-    private static final String FILERS = "hasAnyRole('ADMIN','MASTER_DATA','QA','QSO')";
+    private static final String FILERS = "hasAnyRole('ADMIN','MASTER_DATA','QA','QSO','RA')";
 
     private final FilingService filings;
     private final AnnualReportService annual;

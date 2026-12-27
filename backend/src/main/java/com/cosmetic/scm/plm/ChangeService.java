@@ -150,7 +150,7 @@ public class ChangeService {
 
     @Transactional(readOnly = true)
     public List<ChangeRow> list() {
-        return rows(changes.findTop300ByOrderByIdDesc());
+        return rows(changes.findAllByOrderByIdDesc());
     }
 
     @Transactional(readOnly = true)

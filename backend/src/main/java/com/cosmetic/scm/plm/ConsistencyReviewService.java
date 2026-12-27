@@ -128,7 +128,7 @@ public class ConsistencyReviewService {
 
     @Transactional(readOnly = true)
     public Ledger ledger() {
-        return new Ledger(checks.intervalMonths(), pairs(), views(reviews.findTop300ByOrderByIdDesc()));
+        return new Ledger(checks.intervalMonths(), pairs(), views(reviews.findAllByOrderByIdDesc()));
     }
 
     @Transactional(readOnly = true)

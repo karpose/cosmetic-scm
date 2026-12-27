@@ -84,6 +84,25 @@ public class Item {
     /** 半成品使用期限的依据，如验证报告编号。 */
     private String shelfBasis;
 
+    /** 产品 5 维分类编码（功效宣称-作用部位-产品剂型-使用人群-使用方法，按《化妆品分类规则和分类目录》）。 */
+    @Column(name = "category_code")
+    private String categoryCode;
+
+    /** 使用方法：RINSE_OFF 淋洗类 / LEAVE_ON 驻留类。 */
+    @Column(name = "usage_method")
+    private String usageMethod;
+
+    /** 产品 pH 范围下限与上限（用于自动提示 pH ≤ 3.5 的驻留类人体安全性试验）。 */
+    @Column(name = "ph_min")
+    private BigDecimal phMin;
+
+    @Column(name = "ph_max")
+    private BigDecimal phMax;
+
+    /** 原料在《已使用化妆品原料目录》中的标准中文名称（全成分表草稿优先使用）。 */
+    @Column(name = "std_cn_name")
+    private String stdCnName;
+
     /** 注册备案、合规资料、执行的标准登记在哪个成品上：有主规格的看主规格，半成品看它所属的成品。 */
     public Long productItemId() {
         return bulkOfItemId != null ? bulkOfItemId : mainItemId == null ? id : mainItemId;

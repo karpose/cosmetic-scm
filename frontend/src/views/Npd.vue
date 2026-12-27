@@ -181,7 +181,8 @@
           <el-table-column label="情况" min-width="220"><template #default="{ row }">{{ row.summary }}<div class="muted small">{{ [row.batchSize, row.recordedBy].filter(Boolean).join(' · ') }}</div></template></el-table-column>
         </el-table>
 
-        <NpdDevelopment v-if="dt.visible && auth.hasAny('ADMIN','MASTER_DATA','QA','QSO','PRODUCTION','FINANCE','PURCHASE')" :key="p.id" :project="p" :trials="dt.data.trials" @open="openDetail" @refresh="refreshWork" />
+        <LabFormulaPane v-if="dt.visible && auth.canSeeFormula()" :key="'lab-' + p.id" :project="p" @promoted="refreshWork(p.id)" />
+        <NpdDevelopment v-if="dt.visible && auth.hasAny('ADMIN','MASTER_DATA','RD','RA','QA','QSO','PRODUCTION','FINANCE','PURCHASE')" :key="p.id" :project="p" :trials="dt.data.trials" @open="openDetail" @refresh="refreshWork" />
         <div style="margin-top:12px"><AttachmentList owner-type="NPD_PROJECT" :owner-id="p.id" :can-upload="auth.canAttach()" title="立项和试制资料" /></div>
       </template>
       <template #footer>
@@ -254,6 +255,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
 import AttachmentList from '../components/AttachmentList.vue'
 import ExportButton from '../components/ExportButton.vue'
+import LabFormulaPane from '../components/LabFormulaPane.vue'
 import NpdDevelopment from '../components/NpdDevelopment.vue'
 import ListPager from '../components/ListPager.vue'
 import LoadError from '../components/LoadError.vue'
@@ -268,10 +270,10 @@ import { textMatch, usePaged } from '../utils/table'
 const RESULT_TAG = { PASS: 'success', ADJUST: 'warning', FAIL: 'danger' }
 const auth = useAuth()
 const rd = useRefData()
-const canCreate = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA', 'QA', 'QSO'))
-const canEdit = computed(() => auth.hasAny('MASTER_DATA', 'QA', 'QSO'))
-const canTrial = computed(() => auth.hasAny('MASTER_DATA', 'QA', 'QSO', 'PRODUCTION'))
-const canCancel = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA'))
+const canCreate = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA', 'RD', 'RA', 'QA', 'QSO'))
+const canEdit = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA', 'RD', 'RA', 'QA', 'QSO'))
+const canTrial = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA', 'RD', 'QA', 'QSO', 'PRODUCTION'))
+const canCancel = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA', 'RD'))
 const isAdmin = computed(() => auth.hasAny('ADMIN'))
 const isQso = computed(() => auth.hasAny('QSO'))
 const activeTab = ref('list')

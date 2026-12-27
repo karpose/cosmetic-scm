@@ -34,12 +34,12 @@ class CapabilityTest {
                 case VIEW_SALES_PRICE -> Set.of(Role.ADMIN, Role.SALES, Role.FINANCE);
                 case VIEW_PROFIT_AND_CASH -> Set.of(Role.ADMIN, Role.FINANCE);
                 case VIEW_AUDIT -> Set.of(Role.ADMIN, Role.QA, Role.QSO);
-                case EXPORT_GOLIVE -> Set.of(Role.ADMIN, Role.MASTER_DATA, Role.QA, Role.QSO);
+                case EXPORT_GOLIVE -> Set.of(Role.ADMIN, Role.MASTER_DATA, Role.QA, Role.QSO, Role.RD, Role.RA);
                 case MANAGE_RECORDS -> Set.of(Role.ADMIN, Role.QSO);
                 case VIEW_QSO_REPORT -> Set.of(Role.ADMIN, Role.QA, Role.QSO);
                 case VIEW_STAFF_FILE -> Set.of(Role.ADMIN, Role.QA, Role.QSO);
                 case VIEW_ADVERSE_PERSON -> Set.of(Role.ADMIN, Role.SALES, Role.QA, Role.QSO);
-                case VIEW_FORMULA -> Set.of(Role.ADMIN, Role.MASTER_DATA, Role.PURCHASE, Role.WAREHOUSE, Role.PRODUCTION, Role.QA, Role.QSO, Role.FINANCE);
+                case VIEW_FORMULA -> Set.of(Role.ADMIN, Role.MASTER_DATA, Role.PURCHASE, Role.WAREHOUSE, Role.PRODUCTION, Role.QA, Role.QSO, Role.RD, Role.RA, Role.FINANCE);
                 case VIEW_SUPPLIER_CONTRACT_FILE -> Set.of(Role.ADMIN, Role.PURCHASE, Role.FINANCE, Role.QA, Role.QSO);
                 case ADMIN_LEDGER -> Set.of(Role.ADMIN);
             };

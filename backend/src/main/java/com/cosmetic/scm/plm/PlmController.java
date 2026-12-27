@@ -83,25 +83,25 @@ public class PlmController {
     }
 
     @PostMapping("/formulas/{fgItemId}/draft")
-    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA')")
+    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','RD')")
     public VersionView draft(@PathVariable Long fgItemId, @Valid @RequestBody DraftReq req) {
         return formulas.createDraft(fgItemId, req);
     }
 
     @PutMapping("/versions/{id}")
-    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA')")
+    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','RD')")
     public VersionView update(@PathVariable Long id, @Valid @RequestBody DraftReq req) {
         return formulas.updateDraft(id, req);
     }
 
     @PostMapping("/versions/{id}/submit")
-    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA')")
+    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','RD')")
     public VersionView submit(@PathVariable Long id) {
         return formulas.submit(id);
     }
 
     @PostMapping("/versions/{id}/discard")
-    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA')")
+    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','RD')")
     public VersionView discard(@PathVariable Long id) {
         return formulas.discard(id);
     }
@@ -137,19 +137,19 @@ public class PlmController {
     }
 
     @PostMapping("/filings")
-    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','QA','QSO')")
+    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','QA','QSO','RA')")
     public FilingView createFiling(@Valid @RequestBody FilingReq req) {
         return filings.create(req);
     }
 
     @PostMapping("/filings/{id}/complete")
-    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','QA','QSO')")
+    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','QA','QSO','RA')")
     public FilingView completeFiling(@PathVariable Long id, @Valid @RequestBody CompleteReq req) {
         return filings.complete(id, req);
     }
 
     @PostMapping("/filings/{id}/withdraw")
-    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','QA','QSO')")
+    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','QA','QSO','RA')")
     public FilingView withdrawFiling(@PathVariable Long id, @Valid @RequestBody WithdrawReq req) {
         return filings.withdraw(id, req);
     }

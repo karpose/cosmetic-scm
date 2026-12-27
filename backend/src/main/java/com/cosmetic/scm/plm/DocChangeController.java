@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class DocChangeController {
 
-    private static final String RAISE = "hasAnyRole('ADMIN','MASTER_DATA','PURCHASE','WAREHOUSE','PRODUCTION','QA','QSO','SALES','FINANCE')";
+    private static final String RAISE = "hasAnyRole('ADMIN','MASTER_DATA','PURCHASE','WAREHOUSE','PRODUCTION','QA','QSO','SALES','FINANCE','RD','RA')";
 
     private final DocControlService docs;
     private final ChangeService changes;
@@ -57,7 +57,7 @@ public class DocChangeController {
     }
 
     @PostMapping("/docs/{id}/revisions/{revId}/ack")
-    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','PURCHASE','WAREHOUSE','PRODUCTION','QA','QSO','SALES','FINANCE','VIEWER')")
+    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','PURCHASE','WAREHOUSE','PRODUCTION','QA','QSO','SALES','FINANCE','VIEWER','RD','RA')")
     public DocControlService.DocDetail ack(@PathVariable Long id, @PathVariable Long revId) {
         return docs.ack(id, revId);
     }

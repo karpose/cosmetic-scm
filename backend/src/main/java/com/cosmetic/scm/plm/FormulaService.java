@@ -151,7 +151,7 @@ public class FormulaService {
 
     @Transactional(readOnly = true)
     public List<VersionView> list() {
-        return versions.findTop300ByOrderByIdDesc().stream().map(this::toView).toList();
+        return versions.findAllByOrderByIdDesc().stream().map(this::toView).toList();
     }
 
     @Transactional(readOnly = true)
@@ -439,6 +439,7 @@ public class FormulaService {
             line.setItemId(l.itemId());
             line.setQtyPer(l.qtyPer());
             line.setSupplyMode(l.supplyMode());
+            line.setRawProfileId(l.rawProfileId());
             out.add(line);
         }
         return out;
@@ -454,7 +455,7 @@ public class FormulaService {
     }
 
     private List<BomLineReq> reqLines(FormulaVersion v) {
-        return linesOf(v).stream().map(l -> new BomLineReq(l.getItemId(), l.getQtyPer(), l.getSupplyMode())).toList();
+        return linesOf(v).stream().map(l -> new BomLineReq(l.getItemId(), l.getQtyPer(), l.getSupplyMode(), l.getRawProfileId())).toList();
     }
 
     private List<FormulaDiff.Line> toDiffLines(List<FormulaLine> list) {

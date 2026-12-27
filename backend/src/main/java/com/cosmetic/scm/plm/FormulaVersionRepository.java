@@ -18,6 +18,8 @@ public interface FormulaVersionRepository extends JpaRepository<FormulaVersion, 
 
     List<FormulaVersion> findTop300ByOrderByIdDesc();
 
+    List<FormulaVersion> findAllByOrderByIdDesc();
+
     Optional<FormulaVersion> findFirstByFgItemIdAndStatus(Long fgItemId, FormulaStatus status);
 
     boolean existsByFgItemIdAndStatusIn(Long fgItemId, Collection<FormulaStatus> statuses);

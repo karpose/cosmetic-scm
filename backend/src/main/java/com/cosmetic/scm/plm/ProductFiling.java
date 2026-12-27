@@ -84,4 +84,10 @@ public class ProductFiling {
     private String cancelReason;
 
     private String cancelledBy;
+
+    /** 进口化妆品境内责任人名称（国产留空，V108）。 */
+    private String domesticAgent;
+
+    /** 境外生产企业质量管理体系或 GMP 证明文件编号/说明（国产留空，V108）。 */
+    private String overseasGmpRef;
 }

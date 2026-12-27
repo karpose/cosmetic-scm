@@ -14,6 +14,20 @@
 - 工艺简述改版关联工艺变更单。和最近签批的产品执行标准相比，工艺简述发生变化时，开启后须选实施中的工艺变更。已关联的标准待签批时不能关闭变更。
 - 备案审核与登记提交前七项资料齐备。开启后审核通过和提交两个环节都会检查，系统缺项不能用人工勾选替代。退回整改不受限制。
 
+## PLM 完整性增强（V108）
+
+| 能力 | 现在的做法 | 要改时看 |
+| --- | --- | --- |
+| 完整版安全评估与评估人员资质档案 | `safety_assessor` 管理安全评估人员（须具备 ≥5 年相关从业经验，支持证书号与资质有效期）；安全评估资料支持关联评估人员、标注 `FULL`（完整版）/ `SIMPLIFIED`（简化版），并登记防腐挑战试验与包材相容性评估结论（`PASS` / `WAIVED` / `NA` 及依据）。`safetyVersion = FULL` 时，签批前强制校验防腐挑战与包材相容性结论（豁免须写依据）及评估人员未停用、未过期；旧数据 `safetyVersion` 为空时向后兼容不拦 | `SafetyAssessorService`、`ComplianceService.requireSafetyApprovable`、`Compliance.vue` |
+| 五维产品分类与驻留类低 pH 规则 | 成品主数据支持维护 5 维分类编码（`categoryCode`）、使用方法（`LEAVE_ON` 驻留类 / `RINSE_OFF` 淋洗类）与 pH 范围（`phMin`、`phMax`）。当成品为驻留类且 `phMin ≤ 3.5` 时，检验与功效台账自动将“人体安全性检验”从“自行判断”升级为“必做（MISSING）”并纳入新品上市检查 | `Item`、`ProductEvidence.test`、`Master.vue` |
+| 进口化妆品边界 | 备案变更事项新增 `DOMESTIC_AGENT`（境内责任人变更，第四十八条）；备案登记新增可选字段“境内责任人（`domesticAgent`）”与“境外生产质量管理规范证明编号（`overseasGmpRef`）” | `FilingChangeItem`、`ProductFiling`、`FilingFormDialog.vue` |
+| 实验室 100% 分相研发配方 | 新品立项详情内嵌实验室分相配方（`lab_formula` / `lab_formula_line`），支持 A–E 相序、工艺参数与多轮小试迭代；锁定定版强制校验百分比合计 = 100%（±0.01%）；支持按成品净含量一键折算并合并同原料多相序，直接生成正式配方草稿（`FormulaVersion`），解耦研发试样与生产 BOM | `LabFormulaService`、`LabFormulaPane.vue`、`Npd.vue` |
+| 标准中文名与指定原料档案 | 原料主数据新增《已使用化妆品原料目录》标准中文名（`stdCnName`），配方行支持指定原料档案（`rawProfileId`）；全成分表草稿优先输出标准中文名，并优先按配方行指定的原料档案展开复配组分 | `Item.stdCnName`、`FormulaLine.rawProfileId`、`ComplianceService.ingredients` |
+| 研发与法规专岗角色（RD / RA） | 角色体系新增 `RD`（研发）与 `RA`（法规注册），开放配方可见权限、附件上传权限与对应 PLM/新品/合规/备案/标签/受控文件/变更接口权限；补齐 `NpdController.link` / `submit` 的 `ADMIN` 权限 | `Role`、`Capability`、`stores/auth.js` |
+| 综合配方成本与毛利试算 | 成本试算在保留原原料成本口径的基础上，新增可选损耗率（`lossPct`）、包材成本（`packagingCost`）、加工费（`processingFee`）与目标售价（`targetPrice`），实时计算损耗成本、单件综合成本与预估毛利率 | `FormulaCost.comprehensive`、`FormulaCostService`、`FormulaCost.vue` |
+| 年度法定节假日与调休上班日历 | `workday_calendar` 维护法定节假日（`HOLIDAY`）与调休上班日（`WORKDAY`），`RenewalRule`（特妆延续 90/30 工作日）与 `RetainSiteRule`（跨区留样通知 20 工作日）自动按配置日历顺延或回推，未配置时回退默认周一至周五 | `WorkdayCalendarService`、`RenewalRule`、`RetainSiteRule`、`Formulas.vue` |
+| 移除 9 处 300 条硬截断 | 配方版本、备案记录、合规资料、稳定性试验、标签设计稿、受控文件、变更控制、生产一致性审核与年度报告列表查询全部改为全量有序返回，由前端统一分页 | `FormulaVersionRepository` 等 9 处 PLM 服务 |
+
 ## 法规目录内容不是系统提供的
 
 **系统不内置任何法规内容。** 目录要由质量或法规人员按官方发布的版本导入，并写明来源。示例数据里的条目只是为了演示功能，来源写着“示例数据，不是法规原文”，**上线前要停用**。

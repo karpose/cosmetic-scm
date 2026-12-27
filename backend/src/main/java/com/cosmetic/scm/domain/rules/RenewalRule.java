@@ -32,29 +32,52 @@ public final class RenewalRule {
     }
 
     public static Window window(LocalDate expiry) {
-        return new Window(minusWorkdays(expiry, OPENS), minusWorkdays(expiry, CLOSES));
+        return window(expiry, java.util.Set.of(), java.util.Set.of());
+    }
+
+    public static Window window(LocalDate expiry, java.util.Set<LocalDate> holidays, java.util.Set<LocalDate> extraWorkdays) {
+        return new Window(minusWorkdays(expiry, OPENS, holidays, extraWorkdays), minusWorkdays(expiry, CLOSES, holidays, extraWorkdays));
     }
 
     public static State state(LocalDate expiry, LocalDate today) {
+        return state(expiry, today, java.util.Set.of(), java.util.Set.of());
+    }
+
+    public static State state(LocalDate expiry, LocalDate today, java.util.Set<LocalDate> holidays, java.util.Set<LocalDate> extraWorkdays) {
         if (today.isAfter(expiry)) {
             return State.EXPIRED;
         }
-        Window w = window(expiry);
+        Window w = window(expiry, holidays, extraWorkdays);
         if (today.isAfter(w.closesOn())) {
             return State.MISSED;
         }
         if (today.isBefore(w.opensOn())) {
             return State.EARLY;
         }
-        return today.isBefore(minusWorkdays(w.closesOn(), BUFFER)) ? State.OPEN : State.URGENT;
+        return today.isBefore(minusWorkdays(w.closesOn(), BUFFER, holidays, extraWorkdays)) ? State.OPEN : State.URGENT;
+    }
+
+    /** 判断某日是否为工作日：调休上班日为工作日，法定节假日为非工作日，其余按周一至周五。 */
+    public static boolean isWorkday(LocalDate d, java.util.Set<LocalDate> holidays, java.util.Set<LocalDate> extraWorkdays) {
+        if (extraWorkdays != null && extraWorkdays.contains(d)) {
+            return true;
+        }
+        if (holidays != null && holidays.contains(d)) {
+            return false;
+        }
+        return d.getDayOfWeek() != DayOfWeek.SATURDAY && d.getDayOfWeek() != DayOfWeek.SUNDAY;
     }
 
     /** date 之前第 n 个工作日。 */
     static LocalDate minusWorkdays(LocalDate date, int n) {
+        return minusWorkdays(date, n, java.util.Set.of(), java.util.Set.of());
+    }
+
+    public static LocalDate minusWorkdays(LocalDate date, int n, java.util.Set<LocalDate> holidays, java.util.Set<LocalDate> extraWorkdays) {
         LocalDate d = date;
         for (int left = n; left > 0; ) {
             d = d.minusDays(1);
-            if (d.getDayOfWeek() != DayOfWeek.SATURDAY && d.getDayOfWeek() != DayOfWeek.SUNDAY) {
+            if (isWorkday(d, holidays, extraWorkdays)) {
                 left--;
             }
         }

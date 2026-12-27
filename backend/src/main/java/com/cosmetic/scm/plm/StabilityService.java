@@ -222,7 +222,7 @@ public class StabilityService {
 
     @Transactional(readOnly = true)
     public List<StudyRow> list() {
-        return rows(studies.findTop300ByOrderByIdDesc());
+        return rows(studies.findAllByOrderByIdDesc());
     }
 
     @Transactional(readOnly = true)

@@ -173,13 +173,15 @@ public class ProductEvidence {
                 && (d.getSharedFromId() == null || facts.validSources().contains(d.getSharedFromId()))).toList();
         List<Need> needs = new ArrayList<>();
         if (s.factoryIds().isEmpty()) {
-            needs.add(test(p, TestCategory.MICRO_CHEM, null, null, usable, all, facts));
+            needs.add(test(p, TestCategory.MICRO_CHEM, null, null, usable, all, facts, false));
         } else {
             // 每家生产企业的样品都要做微生物与理化检验，其余的一家做了就行（第三十三条第（一）项 3）
-            s.factoryIds().stream().sorted().forEach(f -> needs.add(test(p, TestCategory.MICRO_CHEM, f, facts.partnerNames().get(f), usable, all, facts)));
+            s.factoryIds().stream().sorted().forEach(f -> needs.add(test(p, TestCategory.MICRO_CHEM, f, facts.partnerNames().get(f), usable, all, facts, false)));
         }
-        needs.add(test(p, TestCategory.TOXICOLOGY, null, null, usable, all, facts));
-        needs.add(test(p, TestCategory.HUMAN_SAFETY, null, null, usable, all, facts));
+        boolean leaveOnLowPh = "LEAVE_ON".equals(s.fg().getUsageMethod()) && s.fg().getPhMin() != null
+                && s.fg().getPhMin().compareTo(new java.math.BigDecimal("3.5")) <= 0;
+        needs.add(test(p, TestCategory.TOXICOLOGY, null, null, usable, all, facts, false));
+        needs.add(test(p, TestCategory.HUMAN_SAFETY, null, null, usable, all, facts, leaveOnLowPh));
         if (mine.isEmpty()) {
             needs.add(new Need(false, "宣称的功效", State.MISSING, "还没有登记产品宣称哪些功效"));
         }
@@ -204,7 +206,7 @@ public class ProductEvidence {
         return new ClaimView(c.getClaim(), c.getClaim().getLabel(), c.getDetail(), c.isPhysicalOnly(), c.isHairOnly(), x.exempt(), x.requirement());
     }
 
-    private static Need test(EvidenceRule.Product p, TestCategory category, Long factoryId, String factoryName, List<ComplianceDoc> usable, List<ComplianceDoc> all, Facts facts) {
+    private static Need test(EvidenceRule.Product p, TestCategory category, Long factoryId, String factoryName, List<ComplianceDoc> usable, List<ComplianceDoc> all, Facts facts, boolean leaveOnLowPh) {
         String title = category.getLabel() + (factoryName == null ? "" : "（" + factoryName + "）");
         String problem = null;
         boolean pending = false;
@@ -230,6 +232,9 @@ public class ProductEvidence {
             return new Need(true, title, State.PENDING, "已登记，待签批");
         }
         if (problem == null && category == TestCategory.HUMAN_SAFETY && !p.special()) {
+            if (leaveOnLowPh) {
+                return new Need(true, title, State.MISSING, "驻留类且 pH ≤ 3.5，须按检验工作规范开展人体安全性试验并登记");
+            }
             return new Need(true, title, State.NA, "普通化妆品按检验工作规范判断，如 pH ≤ 3.5 的驻留类要做；做了的请登记");
         }
         return new Need(true, title, State.MISSING, problem != null ? problem : old(usable, all, d -> facts.tests().getOrDefault(d.getId(), List.of()).stream()

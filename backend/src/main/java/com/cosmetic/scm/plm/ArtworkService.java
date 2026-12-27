@@ -136,7 +136,7 @@ public class ArtworkService {
 
     @Transactional(readOnly = true)
     public Overview list() {
-        return new Overview(views(artworks.findTop300ByOrderByIdDesc()), java.util.Arrays.stream(LabelCheckItem.values())
+        return new Overview(views(artworks.findAllByOrderByIdDesc()), java.util.Arrays.stream(LabelCheckItem.values())
                 .map(i -> new LabelItem(i, i.getLabel(), i.getBasis(), i.getHint(), i.canOmit())).toList());
     }
 

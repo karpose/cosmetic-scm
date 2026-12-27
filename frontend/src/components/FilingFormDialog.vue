@@ -35,6 +35,10 @@
           <el-option v-for="p in rd.factories.value" :key="p.id" :value="p.id" :label="p.name" />
         </el-select>
       </el-form-item>
+      <div v-if="!f.id" class="form-grid">
+        <el-form-item label="境内责任人（进口品选填）"><el-input v-model="f.domesticAgent" maxlength="120" placeholder="进口化妆品境内责任人名称" /></el-form-item>
+        <el-form-item label="境外 GMP 凭证号（进口品选填）"><el-input v-model="f.overseasGmpRef" maxlength="120" placeholder="境外生产质量管理规范证明编号" /></el-form-item>
+      </div>
       <el-form-item v-if="!f.id" label="备注（选填）"><el-input v-model="f.note" maxlength="300" /></el-form-item>
     </el-form>
     <template #footer>
@@ -59,7 +63,7 @@ const visible = ref(false)
 const loading = ref(false)
 const saving = ref(false)
 const options = ref([])
-const f = reactive({ id: null, fgName: '', locked: false, fgItemId: null, formulaVersionId: null, filingType: 'GENERAL', applyKind: null, note: '', items: [], details: {}, factoryIds: [] })
+const f = reactive({ id: null, fgName: '', locked: false, fgItemId: null, formulaVersionId: null, filingType: 'GENERAL', applyKind: null, note: '', domesticAgent: '', overseasGmpRef: '', items: [], details: {}, factoryIds: [] })
 
 const versionsOf = (fgId) => props.versions.filter((v) => v.fgItemId === fgId && v.status !== 'DISCARDED')
 const current = computed(() => props.filings.find((x) => x.fgItemId === f.fgItemId && x.current))
@@ -87,7 +91,7 @@ async function prepare() {
 /** version 从配方版本卡片上打开时带过来 */
 function open(version) {
   Object.assign(f, {
-    id: null, fgName: '', locked: !!version, fgItemId: version?.fgItemId ?? null, formulaVersionId: version?.id ?? null, filingType: 'GENERAL', note: '', details: {}, factoryIds: [],
+    id: null, fgName: '', locked: !!version, fgItemId: version?.fgItemId ?? null, formulaVersionId: version?.id ?? null, filingType: 'GENERAL', note: '', domesticAgent: '', overseasGmpRef: '', details: {}, factoryIds: [],
     applyKind: version ? (version.firstVersion ? 'INITIAL' : 'CHANGE') : null, items: version && !version.firstVersion ? ['FORMULA'] : []
   })
   if (version) pickProduct()
@@ -119,7 +123,7 @@ async function save() {
   saving.value = true
   try {
     const row = f.id ? await http.post(`/plm/filings/${f.id}/content`, content)
-      : await http.post('/plm/filings', { fgItemId: f.fgItemId, formulaVersionId: f.formulaVersionId, filingType: f.filingType, applyKind: f.applyKind, note: f.note, ...content })
+      : await http.post('/plm/filings', { fgItemId: f.fgItemId, formulaVersionId: f.formulaVersionId, filingType: f.filingType, applyKind: f.applyKind, note: f.note, domesticAgent: f.domesticAgent || null, overseasGmpRef: f.overseasGmpRef || null, ...content })
     ElMessage.success(f.id ? '已保存修改' : '备案资料已送审，请在详情里上传资料')
     visible.value = false
     emit('saved', row)

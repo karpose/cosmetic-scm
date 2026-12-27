@@ -56,8 +56,12 @@
                 <el-tag v-else-if="row.limitPct" type="warning" size="small" disable-transitions>限用 ≤ {{ row.limitPct }}%</el-tag>
                 <el-tag v-if="row.eyeCare" type="info" size="small" disable-transitions>眼部护肤类</el-tag>
                 <el-tag v-if="row.childCare" type="info" size="small" disable-transitions>儿童护肤类</el-tag>
+                <el-tag v-if="row.usageMethod === 'LEAVE_ON'" size="small" disable-transitions>驻留类</el-tag>
+                <el-tag v-else-if="row.usageMethod === 'RINSE_OFF'" type="info" size="small" disable-transitions>淋洗类</el-tag>
+                <el-tag v-if="row.phMin != null && row.phMin <= 3.5 && row.usageMethod === 'LEAVE_ON'" type="warning" size="small" disable-transitions>pH {{ row.phMin }}~{{ row.phMax ?? '?' }}</el-tag>
+                <span v-if="row.categoryCode" class="muted small mono"> [{{ row.categoryCode }}]</span>
                 <span v-if="row.itemType === 'SF'" class="small">属于 {{ rd.item(row.bulkOfItemId)?.name }} · 配制后 {{ row.shelfDays }} 天内灌装</span>
-                <span class="muted small"> {{ row.inci }}</span><span v-if="row.casNo" class="muted small mono"> CAS {{ row.casNo }}</span>
+                <span class="muted small"> {{ row.stdCnName ? `${row.stdCnName} / ` : '' }}{{ row.inci }}</span><span v-if="row.casNo" class="muted small mono"> CAS {{ row.casNo }}</span>
               </template>
             </el-table-column>
             <el-table-column label="标准成本 / 指导价" width="150">
@@ -193,6 +197,7 @@
         </template>
         <div v-if="item.itemType === 'RM'" class="form-grid">
           <el-form-item label="INCI 名"><el-input id="it-inci" v-model="item.inci" /></el-form-item>
+          <el-form-item label="标准中文名（选填）"><el-input id="it-stdcn" v-model="item.stdCnName" maxlength="200" placeholder="按《已使用化妆品原料目录》标准中文名" /></el-form-item>
           <el-form-item v-if="item.itemType === 'RM'" label="CAS 号（选填）"><el-input id="it-cas" v-model="item.casNo" maxlength="40" placeholder="如 7732-18-5，保存时校验" /></el-form-item>
           <el-form-item label="限用浓度上限 %"><el-input-number id="it-limit" v-model="item.limitPct" :min="0" :precision="4" :controls="false" style="width:100%" placeholder="无则留空" /></el-form-item>
           <el-form-item label=" "><el-checkbox id="it-banned" v-model="item.banned">禁用原料（不可采购、不可进入 BOM）</el-checkbox></el-form-item>
@@ -204,6 +209,15 @@
           </el-form-item>
           <el-form-item label="净含量（g）"><el-input-number id="it-net" v-model="item.netG" :min="0" :precision="3" :controls="false" style="width:100%" /></el-form-item>
           <el-form-item label="标签净含量（选填）"><el-input id="it-net-label" v-model="item.netLabel" maxlength="30" placeholder="按标签写，如 30mL；不填按克数" /></el-form-item>
+          <el-form-item label="分类编码（选填）"><el-input id="it-cat" v-model="item.categoryCode" maxlength="20" placeholder="如 01-01-01-01-01" /></el-form-item>
+          <el-form-item label="使用方法（选填）">
+            <el-select id="it-usage" v-model="item.usageMethod" clearable placeholder="选择使用方法" style="width:100%">
+              <el-option value="LEAVE_ON" label="驻留类（Leave-on）" />
+              <el-option value="RINSE_OFF" label="淋洗类（Rinse-off）" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="pH 范围下限（选填）"><el-input-number id="it-phmin" v-model="item.phMin" :min="0" :max="14" :precision="2" :controls="false" style="width:100%" placeholder="驻留类≤3.5触发人体安全检验" /></el-form-item>
+          <el-form-item label="pH 范围上限（选填）"><el-input-number id="it-phmax" v-model="item.phMax" :min="0" :max="14" :precision="2" :controls="false" style="width:100%" placeholder="如 6.5" /></el-form-item>
         </div>
         <div v-if="item.itemType === 'FG'" class="toolbar">
           <el-checkbox id="it-eye" v-model="item.eyeCare">眼部护肤类</el-checkbox>
@@ -367,7 +381,7 @@ const summary = ref(null)
 const canEdit = computed(() => auth.hasAny('ADMIN', 'MASTER_DATA'))
 const addLabel = computed(() => ({ items: '新增物料', partners: '新增往来单位', warehouses: '新增仓库', boms: '维护 BOM' }[tab.value]))
 
-const emptyItem = () => ({ id: null, code: '', name: '', itemType: 'RM', unit: 'kg', inci: '', casNo: '', limitPct: null, banned: false, shelfMonths: null, filingNo: '', netG: null, netLabel: '', active: true, stdCost: null, listPrice: null, eyeCare: false, childCare: false, bulkOfItemId: null, shelfDays: null, shelfBasis: '' })
+const emptyItem = () => ({ id: null, code: '', name: '', itemType: 'RM', unit: 'kg', inci: '', stdCnName: '', casNo: '', limitPct: null, banned: false, shelfMonths: null, filingNo: '', netG: null, netLabel: '', categoryCode: '', usageMethod: '', phMin: null, phMax: null, active: true, stdCost: null, listPrice: null, eyeCare: false, childCare: false, bulkOfItemId: null, shelfDays: null, shelfBasis: '' })
 const emptyPartner = () => ({ id: null, code: '', name: '', kind: 'SUPPLIER', licenseNo: '', licenseExpiry: null, licenseScope: '', batchPrefix: '', channel: '', minShelfPct: 0, contact: '', address: '', qualified: true, criticalSupplier: false, taxId: '', bankName: '', bankAccount: '', defaultCreditDays: null, defaultTaxRate: null, financeCode: '', creditLimit: null, licenseEyeCare: false, licenseChildCare: false })
 const item = reactive({ visible: false, saving: false, ...emptyItem() })
 const partner = reactive({ visible: false, saving: false, ...emptyPartner() })

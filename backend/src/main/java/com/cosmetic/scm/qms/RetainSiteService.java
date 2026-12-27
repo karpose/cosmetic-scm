@@ -51,6 +51,7 @@ public class RetainSiteService {
     private final AuditService audit;
     private final TimeProvider time;
     private final CurrentUser currentUser;
+    private final com.cosmetic.scm.plm.WorkdayCalendarRepository workdayCalendar;
 
     public record SiteReq(@NotBlank(message = "请填写地点编码") @Size(max = 40, message = "地点编码最多 40 个字") String code,
                           @NotBlank(message = "请填写地点名称") @Size(max = 100, message = "地点名称最多 100 个字") String name,
@@ -318,12 +319,19 @@ public class RetainSiteService {
         }
         Map<Long, Usage> usage = usage();
         LocalDate today = time.today();
+        java.util.Set<LocalDate> holidays = new java.util.HashSet<>();
+        java.util.Set<LocalDate> extraWorkdays = new java.util.HashSet<>();
+        for (var c : workdayCalendar.findAllByOrderByCalDateAsc()) {
+            if ("HOLIDAY".equalsIgnoreCase(c.getKind())) holidays.add(c.getCalDate());
+            else if ("WORKDAY".equalsIgnoreCase(c.getKind())) extraWorkdays.add(c.getCalDate());
+        }
         return list.stream().map(s -> {
             Usage u = usage.get(s.getId());
             LocalDate first = RetainSiteRule.earliest(s.getUsedSince(), u == null ? null : u.first());
-            RetainSiteRule.State st = RetainSiteRule.state(s.getKind(), s.isSameLocality(), first, s.getReportDate(), today);
+            RetainSiteRule.State st = RetainSiteRule.state(s.getKind(), s.isSameLocality(), first, s.getReportDate(), today, holidays, extraWorkdays);
+            LocalDate dl = RetainSiteRule.deadline(s.getKind(), first, holidays, extraWorkdays);
             return new SiteView(s.getId(), s.getCode(), s.getName(), s.getAddress(), s.getKind(), s.getKind().getLabel(), s.isSameLocality(),
-                    s.getUsedSince(), s.isActive(), s.isDefaultSite(), s.getNote(), first, RetainSiteRule.deadline(s.getKind(), first), st, st.getLabel(), st.problem(),
+                    s.getUsedSince(), s.isActive(), s.isDefaultSite(), s.getNote(), first, dl, st, st.getLabel(), st.problem(),
                     u == null ? 0 : u.count(), u == null ? 0 : u.held(), s.getReportDate(), s.getReportAuthority(), s.getReportRef(), s.getReportNote(),
                     s.getReportedBy(), s.getReportedAt(), fixed(s, u), s.getCreatedBy(), s.getCreatedAt(), s.getUpdatedBy(), s.getUpdatedAt());
         }).toList();

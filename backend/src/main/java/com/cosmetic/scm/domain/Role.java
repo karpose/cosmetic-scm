@@ -9,6 +9,8 @@ public enum Role {
     PRODUCTION("生产计划"),
     QA("质量检验"),
     QSO("质量安全负责人"),
+    RD("研发"),
+    RA("法规注册"),
     SALES("销售"),
     VIEWER("只读"),
     FINANCE("财务"),

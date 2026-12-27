@@ -55,6 +55,8 @@ public class ComplianceService {
 
     private final ComplianceDocRepository docs;
     private final FormulaVersionRepository versions;
+    private final FormulaLineRepository formulaLines;
+    private final SafetyAssessorRepository assessors;
     private final MasterService master;
     private final MasterLookup lookup;
     private final AttachmentRepository attachments;
@@ -72,10 +74,18 @@ public class ComplianceService {
                             Long formulaVersionId, @NotBlank(message = "请填写标题") @Size(max = 120) String title,
                             @Size(max = 300) String claim, @NotBlank(message = "请填写评估人或出具机构") @Size(max = 100) String evaluator,
                             @NotNull(message = "请选择日期") LocalDate docDate, @Size(max = 500) String note,
-                            @Valid EvidenceLines.EvidenceReq evidence) {
+                            @Valid EvidenceLines.EvidenceReq evidence,
+                            Long assessorId, @Size(max = 16) String safetyVersion,
+                            @Size(max = 16) String preservativeStatus, @Size(max = 300) String preservativeBasis,
+                            @Size(max = 16) String compatibilityStatus, @Size(max = 300) String compatibilityBasis) {
         /** 安全评估和标签没有逐项内容。 */
         public CreateReq(Long fgItemId, ComplianceDocType docType, Long formulaVersionId, String title, String claim, String evaluator, LocalDate docDate, String note) {
-            this(fgItemId, docType, formulaVersionId, title, claim, evaluator, docDate, note, null);
+            this(fgItemId, docType, formulaVersionId, title, claim, evaluator, docDate, note, null, null, null, null, null, null, null);
+        }
+
+        public CreateReq(Long fgItemId, ComplianceDocType docType, Long formulaVersionId, String title, String claim, String evaluator, LocalDate docDate, String note,
+                         EvidenceLines.EvidenceReq evidence) {
+            this(fgItemId, docType, formulaVersionId, title, claim, evaluator, docDate, note, evidence, null, null, null, null, null, null);
         }
     }
 
@@ -99,7 +109,9 @@ public class ComplianceService {
                           String docTypeLabel, String title, String claim, String evaluator, LocalDate docDate, String note, ComplianceDocStatus status, String statusLabel,
                           String rejectNote, String voidReason, String signedBy, LocalDateTime signedAt, String createdBy, LocalDateTime createdAt,
                           String factoryName, String sampleLot, List<EvidenceLines.TestView> tests, List<EvidenceLines.EvalView> evals,
-                          Long sharedFromId, String shareNote, LocalDate summaryDate, String summaryRef) {
+                          Long sharedFromId, String shareNote, LocalDate summaryDate, String summaryRef,
+                          Long assessorId, String assessorName, String safetyVersion,
+                          String preservativeStatus, String preservativeBasis, String compatibilityStatus, String compatibilityBasis) {
     }
 
     /** 状态：OK 当前版本已签批；STALE 有旧版本的，配方变了要重新评估；PENDING 待签批；MISSING 没有。 */
@@ -119,7 +131,7 @@ public class ComplianceService {
 
     @Transactional(readOnly = true)
     public List<DocView> list() {
-        return views(docs.findTop300ByOrderByIdDesc());
+        return views(docs.findAllByOrderByIdDesc());
     }
 
     @Transactional(readOnly = true)
@@ -219,6 +231,9 @@ public class ComplianceService {
         d.setEvaluator(req.evaluator().trim());
         d.setDocDate(req.docDate());
         d.setNote(req.note() == null || req.note().isBlank() ? null : req.note().trim());
+        if (req.docType() == ComplianceDocType.SAFETY) {
+            applySafetyFields(d, req);
+        }
         d.setDocNo(docNo.next("CD", time.today()));
         d.setStatus(ComplianceDocStatus.PENDING);
         d.setCreatedBy(currentUser.usernameOrSystem());
@@ -231,6 +246,37 @@ public class ComplianceService {
         return views(List.of(d)).get(0);
     }
 
+    private void applySafetyFields(ComplianceDoc d, CreateReq req) {
+        if (req.assessorId() != null) {
+            SafetyAssessor a = assessors.findById(req.assessorId()).orElseThrow(() -> BizException.notFound("安全评估人员"));
+            if (!a.isActive()) {
+                throw new BizException("安全评估人员 " + a.getName() + " 已停用，不能关联新的安全评估");
+            }
+            if (a.getValidUntil() != null && a.getValidUntil().isBefore(req.docDate())) {
+                throw new BizException("安全评估人员 " + a.getName() + " 的资质有效期（" + a.getValidUntil() + "）早于报告日期");
+            }
+            d.setAssessorId(a.getId());
+        }
+        String sv = req.safetyVersion() == null || req.safetyVersion().isBlank() ? null : req.safetyVersion().trim().toUpperCase();
+        if (sv != null && !"FULL".equals(sv) && !"SIMPLIFIED".equals(sv)) {
+            throw new BizException("安全评估版本只能是 FULL（完整版）或 SIMPLIFIED（简化版）");
+        }
+        d.setSafetyVersion(sv);
+        d.setPreservativeStatus(normCheckStatus(req.preservativeStatus(), "防腐挑战试验"));
+        d.setPreservativeBasis(req.preservativeBasis() == null || req.preservativeBasis().isBlank() ? null : req.preservativeBasis().trim());
+        d.setCompatibilityStatus(normCheckStatus(req.compatibilityStatus(), "包材相容性评估"));
+        d.setCompatibilityBasis(req.compatibilityBasis() == null || req.compatibilityBasis().isBlank() ? null : req.compatibilityBasis().trim());
+    }
+
+    private static String normCheckStatus(String v, String label) {
+        if (v == null || v.isBlank()) return null;
+        String s = v.trim().toUpperCase();
+        if (!"PASS".equals(s) && !"WAIVED".equals(s) && !"NA".equals(s)) {
+            throw new BizException(label + "状态只能是 PASS（已通过）、WAIVED（豁免）或 NA");
+        }
+        return s;
+    }
+
     @Transactional
     public DocView approve(Long id, ApproveReq req) {
         ComplianceDoc d = docs.lockById(id).orElseThrow(() -> BizException.notFound("合规资料"));
@@ -241,6 +287,9 @@ public class ComplianceService {
         }
         if (!attachments.existsByOwnerTypeAndOwnerId(OwnerType.COMPLIANCE_DOC, id)) {
             throw new BizException("还没有上传" + d.getDocType().getLabel() + "的文件，不能签批。请先在这份资料的附件里上传");
+        }
+        if (d.getDocType() == ComplianceDocType.SAFETY) {
+            requireSafetyApprovable(d);
         }
         evidenceLines.requireApprovable(d, lookup.item(d.getFgItemId()));
         d.setStatus(ComplianceDocStatus.APPROVED);
@@ -366,10 +415,10 @@ public class ComplianceService {
         if (fg.getNetG() == null || fg.getNetG().signum() <= 0) {
             problems.add(fg.getName() + " 没有净含量，算不出含量，顺序不可靠");
         }
-        List<BomLine> formula = master.versionLines(v.getId());
-        Map<Long, List<com.cosmetic.scm.master.RawMaterialCompositions.Composition>> composed = compositions.approved(formula.stream().map(BomLine::getItemId).toList());
+        List<FormulaLine> formula = formulaLines.findByVersionIdOrderByLineNo(v.getId());
+        Map<Long, List<com.cosmetic.scm.master.RawMaterialCompositions.Composition>> composed = compositions.approved(formula.stream().map(FormulaLine::getItemId).toList());
         List<String> unknown = new ArrayList<>();
-        for (BomLine l : formula) {
+        for (FormulaLine l : formula) {
             Item m = items.get(l.getItemId());
             if (m.getItemType() != ItemType.RM) {
                 continue;
@@ -383,10 +432,14 @@ public class ComplianceService {
             if (mine.isEmpty()) {
                 unknown.add(m.getName());
             }
-            // 几家生产商的组成可能不一样，按最早签批的展开
-            var compound = mine.stream().filter(c -> c.profile().getKind() == com.cosmetic.scm.domain.RawMaterialKind.COMPOUND).findFirst().orElse(null);
+            // 若配方行指定了原料档案（rawProfileId），优先按指定档案展开；否则按最早签批的复配原料展开
+            com.cosmetic.scm.master.RawMaterialCompositions.Composition designated = l.getRawProfileId() == null ? null
+                    : mine.stream().filter(c -> c.profile().getId().equals(l.getRawProfileId())).findFirst().orElse(null);
+            var compound = designated != null
+                    ? (designated.profile().getKind() == com.cosmetic.scm.domain.RawMaterialKind.COMPOUND ? designated : null)
+                    : mine.stream().filter(c -> c.profile().getKind() == com.cosmetic.scm.domain.RawMaterialKind.COMPOUND).findFirst().orElse(null);
             if (compound != null) {
-                if (mine.size() > 1) {
+                if (designated == null && mine.size() > 1) {
                     problems.add(m.getName() + " 有 " + mine.size() + " 份使用中的资料，这里按 " + compound.profile().getMakerName() + " 的组成展开");
                 }
                 for (var c : compound.components()) {
@@ -398,7 +451,8 @@ public class ComplianceService {
             if (m.getInci() == null || m.getInci().isBlank()) {
                 problems.add(m.getName() + " 没填 INCI 名称");
             }
-            lines.add(new Ingredient(m.getCode(), m.getName(), m.getInci(), pct, null));
+            String displayName = m.getStdCnName() != null && !m.getStdCnName().isBlank() ? m.getStdCnName() : m.getName();
+            lines.add(new Ingredient(m.getCode(), displayName, m.getInci(), pct, null));
         }
         lines = mergeSame(lines);
         lines.sort(Comparator.comparing(Ingredient::pct, Comparator.nullsLast(Comparator.reverseOrder())));
@@ -445,13 +499,37 @@ public class ComplianceService {
         Map<Long, List<EvidenceLines.TestView>> tests = evidenceLines.testsOf(ids);
         Map<Long, List<EvidenceLines.EvalView>> evals = evidenceLines.evalsOf(ids);
         Map<Long, String> factories = evidenceLines.factoryNames(list);
+        List<Long> assessorIds = list.stream().map(ComplianceDoc::getAssessorId).filter(java.util.Objects::nonNull).distinct().toList();
+        Map<Long, String> assessorNames = assessorIds.isEmpty() ? Map.of() : assessors.findAllById(assessorIds).stream().collect(Collectors.toMap(SafetyAssessor::getId, SafetyAssessor::getName));
         boolean hidden = com.cosmetic.scm.security.FormulaAccess.hidden();
         return list.stream().map(d -> {
             Item i = items.get(d.getFgItemId());
             return new DocView(d.getId(), d.getDocNo(), d.getFgItemId(), i.getCode(), i.getName(), d.getFormulaVersionId(), versionNos.get(d.getFormulaVersionId()), d.getDocType(), d.getDocType().getLabel(),
                     d.getTitle(), d.getClaim(), d.getEvaluator(), d.getDocDate(), d.getNote(), d.getStatus(), d.getStatus().getLabel(), d.getRejectNote(), d.getVoidReason(), d.getSignedBy(), d.getSignedAt(), d.getCreatedBy(), d.getCreatedAt(),
                     factories.get(d.getFactoryId()), d.getSampleLot(), tests.getOrDefault(d.getId(), List.of()), evals.getOrDefault(d.getId(), List.of()),
-                    d.getSharedFromId(), hidden ? null : d.getShareNote(), d.getSummaryDate(), d.getSummaryRef());
+                    d.getSharedFromId(), hidden ? null : d.getShareNote(), d.getSummaryDate(), d.getSummaryRef(),
+                    d.getAssessorId(), d.getAssessorId() == null ? null : assessorNames.get(d.getAssessorId()), d.getSafetyVersion(),
+                    d.getPreservativeStatus(), d.getPreservativeBasis(), d.getCompatibilityStatus(), d.getCompatibilityBasis());
         }).toList();
+    }
+
+    private void requireSafetyApprovable(ComplianceDoc d) {
+        if (d.getAssessorId() != null) {
+            SafetyAssessor a = assessors.findById(d.getAssessorId()).orElseThrow(() -> BizException.notFound("安全评估人员"));
+            if (!a.isActive()) {
+                throw new BizException("安全评估人员 " + a.getName() + " 已停用，不能签批");
+            }
+            if (a.getValidUntil() != null && a.getValidUntil().isBefore(time.today())) {
+                throw new BizException("安全评估人员 " + a.getName() + " 资质已过期（" + a.getValidUntil() + "），请先更新资质");
+            }
+        }
+        if ("FULL".equals(d.getSafetyVersion())) {
+            if (d.getPreservativeStatus() == null || ("WAIVED".equals(d.getPreservativeStatus()) && (d.getPreservativeBasis() == null || d.getPreservativeBasis().isBlank()))) {
+                throw new BizException("完整版安全评估须填写防腐挑战试验结论（通过，或豁免并写明依据）");
+            }
+            if (d.getCompatibilityStatus() == null || ("WAIVED".equals(d.getCompatibilityStatus()) && (d.getCompatibilityBasis() == null || d.getCompatibilityBasis().isBlank()))) {
+                throw new BizException("完整版安全评估须填写包材相容性评估结论（通过，或豁免并写明依据）");
+            }
+        }
     }
 }

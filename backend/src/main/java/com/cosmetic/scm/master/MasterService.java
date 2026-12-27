@@ -204,6 +204,10 @@ public class MasterService {
             spec.setShelfMonths(item.getShelfMonths());
             spec.setEyeCare(item.isEyeCare());
             spec.setChildCare(item.isChildCare());
+            spec.setCategoryCode(item.getCategoryCode());
+            spec.setUsageMethod(item.getUsageMethod());
+            spec.setPhMin(item.getPhMin());
+            spec.setPhMax(item.getPhMax());
             spec.setFilingNo(item.getFilingNo());
             String synced = FieldDiff.of(old, itemFields(spec));
             if (!synced.isEmpty()) {
@@ -304,6 +308,11 @@ public class MasterService {
         m.put("指导价", i.getListPrice());
         m.put("眼部护肤类", i.isEyeCare());
         m.put("儿童护肤类", i.isChildCare());
+        m.put("分类编码", i.getCategoryCode());
+        m.put("使用方法", i.getUsageMethod());
+        m.put("pH 下限", i.getPhMin());
+        m.put("pH 上限", i.getPhMax());
+        m.put("标准中文名", i.getStdCnName());
         m.put("半成品使用期限（天）", i.getShelfDays());
         m.put("使用期限依据", i.getShelfBasis());
         return m;
@@ -317,6 +326,7 @@ public class MasterService {
         item.setItemType(req.itemType());
         item.setUnit(req.unit().trim());
         item.setInci(blankToNull(req.inci()));
+        item.setStdCnName(req.itemType() == ItemType.RM ? blankToNull(req.stdCnName()) : null);
         if (req.casNo() == null || req.casNo().isBlank()) {
             item.setCasNo(null);
         } else {
@@ -335,10 +345,36 @@ public class MasterService {
         item.setActive(req.active() == null || req.active());
         item.setStdCost(req.stdCost());
         item.setListPrice(req.itemType() == ItemType.FG ? req.listPrice() : null);
-        // 留空（旧客户端、没有这一列的导入）保留原值；只有成品有类别
+        // 留空（旧客户端、没有这一列的导入）保留原值；只有成品有类别与 pH
         boolean fg = req.itemType() == ItemType.FG;
         item.setEyeCare(fg && (req.eyeCare() == null ? item.isEyeCare() : req.eyeCare()));
         item.setChildCare(fg && (req.childCare() == null ? item.isChildCare() : req.childCare()));
+        if (fg) {
+            String cat = blankToNull(req.categoryCode());
+            if (req.categoryCode() != null) item.setCategoryCode(cat);
+            String um = blankToNull(req.usageMethod());
+            if (um != null) {
+                um = um.toUpperCase();
+                if (!"RINSE_OFF".equals(um) && !"LEAVE_ON".equals(um)) {
+                    throw new BizException("使用方法只能是 RINSE_OFF（淋洗类）或 LEAVE_ON（驻留类）");
+                }
+                item.setUsageMethod(um);
+            } else if (req.usageMethod() != null) {
+                item.setUsageMethod(null);
+            }
+            if (req.phMin() != null && req.phMax() != null && req.phMin().compareTo(req.phMax()) > 0) {
+                throw new BizException("pH 下限不能大于 pH 上限");
+            }
+            if (req.phMin() != null || req.phMax() != null) {
+                item.setPhMin(req.phMin());
+                item.setPhMax(req.phMax());
+            }
+        } else {
+            item.setCategoryCode(null);
+            item.setUsageMethod(null);
+            item.setPhMin(null);
+            item.setPhMax(null);
+        }
     }
 
     // ---------- 往来单位 ----------
@@ -597,6 +633,7 @@ public class MasterService {
             line.setItemId(l.itemId());
             line.setQtyPer(l.qtyPer());
             line.setSupplyMode(l.supplyMode());
+            line.setRawProfileId(l.rawProfileId());
             formulaLines.save(line);
         }
         Map<Long, Item> im = lookup.itemMap();
