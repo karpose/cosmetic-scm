@@ -176,7 +176,7 @@ public class DocControlService {
 
     @Transactional(readOnly = true)
     public List<DocRow> list() {
-        return rows(docs.findTop300ByOrderByDocCodeAsc());
+        return rows(docs.findAllByOrderByDocCodeAsc());
     }
 
     @Transactional(readOnly = true)

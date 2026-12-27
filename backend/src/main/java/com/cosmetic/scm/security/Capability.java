@@ -21,8 +21,8 @@ public enum Capability {
     /** 管理员、质量检验、质量安全负责人可查看和导出审计日志。AuditService 还有一份判断，待 #97 合并后改为调用这里。 */
     VIEW_AUDIT("ROLE_ADMIN", "ROLE_QA", "ROLE_QSO"),
 
-    /** 管理员、主数据管理、质量检验、质量安全负责人可导出上线检查报告。 */
-    EXPORT_GOLIVE("ROLE_ADMIN", "ROLE_MASTER_DATA", "ROLE_QA", "ROLE_QSO"),
+    /** 管理员、主数据管理、质量检验、质量安全负责人、研发、法规注册可导出上线检查报告。 */
+    EXPORT_GOLIVE("ROLE_ADMIN", "ROLE_MASTER_DATA", "ROLE_QA", "ROLE_QSO", "ROLE_RD", "ROLE_RA"),
 
     /** 管理员、质量安全负责人登记和导出记录管理台账（账号权限复核、备份恢复演练），查看演练附件。 */
     MANAGE_RECORDS("ROLE_ADMIN", "ROLE_QSO"),
@@ -37,7 +37,7 @@ public enum Capability {
     VIEW_ADVERSE_PERSON("ROLE_ADMIN", "ROLE_SALES", "ROLE_QA", "ROLE_QSO"),
 
     /** 除销售和只读以外的内部岗位可查看配方、每件用量和按配方算出的物料需求（2026-12-23 用户确认）。见 FormulaAccess。 */
-    VIEW_FORMULA("ROLE_ADMIN", "ROLE_MASTER_DATA", "ROLE_PURCHASE", "ROLE_WAREHOUSE", "ROLE_PRODUCTION", "ROLE_QA", "ROLE_QSO", "ROLE_FINANCE"),
+    VIEW_FORMULA("ROLE_ADMIN", "ROLE_MASTER_DATA", "ROLE_PURCHASE", "ROLE_WAREHOUSE", "ROLE_PRODUCTION", "ROLE_QA", "ROLE_QSO", "ROLE_RD", "ROLE_RA", "ROLE_FINANCE"),
 
     /** 采购合同扫描件里可能有价格，只给能看采购价的岗位和签批合同的质量部。 */
     VIEW_SUPPLIER_CONTRACT_FILE("ROLE_ADMIN", "ROLE_PURCHASE", "ROLE_FINANCE", "ROLE_QA", "ROLE_QSO"),

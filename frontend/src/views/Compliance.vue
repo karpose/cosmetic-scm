@@ -10,6 +10,7 @@
         <ExportButton v-else-if="tab === 'evidence'" report="product-evidence" label="导出检验和功效台账" />
         <ExportButton v-else-if="tab === 'regulatory' && auth.canSeeFormula()" report="regulatory-violations" label="导出冲突清单" />
         <el-button :loading="loader.loading.value" @click="refresh">刷新</el-button>
+        <el-button v-if="tab === 'products'" @click="openAssessors">安全评估人员</el-button>
         <el-button v-if="tab === 'products' && canRegister" type="primary" @click="openCreate()">登记资料</el-button>
         <el-button v-if="tab === 'regulatory' && canEditCatalog" type="primary" @click="importOpen = true">导入法规目录</el-button>
       </div>
@@ -160,6 +161,39 @@
           <el-form-item label="评估人或出具机构"><el-input id="cd-evaluator" v-model="cr.evaluator" maxlength="100" /></el-form-item>
           <el-form-item label="日期"><el-date-picker id="cd-date" v-model="cr.docDate" type="date" value-format="YYYY-MM-DD" style="width:100%" :disabled-date="(d) => d > startOfToday" /></el-form-item>
         </div>
+        <template v-if="cr.docType === 'SAFETY'">
+          <div class="form-grid">
+            <el-form-item label="评估版本（选填）">
+              <el-select v-model="cr.safetyVersion" clearable placeholder="默认不限" style="width:100%">
+                <el-option value="FULL" label="完整版（2025.5.1 强制）" />
+                <el-option value="SIMPLIFIED" label="简化版" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="关联安全评估人员（选填）">
+              <el-select v-model="cr.assessorId" clearable filterable placeholder="从资质档案选择" style="width:100%" @change="onPickAssessor">
+                <el-option v-for="a in activeAssessors" :key="a.id" :value="a.id" :label="`${a.name}（${a.experienceYears}年${a.expired ? '·已过期' : ''}）`" />
+              </el-select>
+            </el-form-item>
+          </div>
+          <div v-if="cr.safetyVersion === 'FULL'" class="form-grid">
+            <el-form-item label="防腐挑战试验">
+              <el-select v-model="cr.preservativeStatus" placeholder="完整版签批必填" style="width:100%">
+                <el-option value="PASS" label="已通过" />
+                <el-option value="WAIVED" label="豁免（须写依据）" />
+                <el-option value="NA" label="不适用" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="防腐挑战依据（豁免时必填）"><el-input v-model="cr.preservativeBasis" maxlength="300" placeholder="报告号或豁免依据" /></el-form-item>
+            <el-form-item label="包材相容性评估">
+              <el-select v-model="cr.compatibilityStatus" placeholder="完整版签批必填" style="width:100%">
+                <el-option value="PASS" label="已通过" />
+                <el-option value="WAIVED" label="豁免（须写依据）" />
+                <el-option value="NA" label="不适用" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="包材相容性依据（豁免时必填）"><el-input v-model="cr.compatibilityBasis" maxlength="300" placeholder="相容性报告号或豁免依据" /></el-form-item>
+          </div>
+        </template>
         <el-form-item label="备注（选填）"><el-input id="cd-note" v-model="cr.note" type="textarea" :rows="2" maxlength="500" /></el-form-item>
         <p class="muted small">保存后点编号上传报告文件，再由质量安全负责人签批。检验报告和功效依据在“检验和功效”页签登记。</p>
       </el-form>
@@ -215,6 +249,31 @@
     </el-dialog>
 
     <ImportDialog v-model="importOpen" kind="regulated" @done="load" />
+
+    <el-dialog v-model="as.visible" title="安全评估人员资质档案" width="760px">
+      <div v-if="canEditAssessor" class="form-grid" style="margin-bottom:10px">
+        <el-input v-model="as.name" placeholder="姓名" maxlength="80" />
+        <el-input v-model="as.qualification" placeholder="专业背景与学历（如毒理学硕士）" maxlength="200" />
+        <el-input-number v-model="as.experienceYears" :min="5" :max="60" :controls="false" placeholder="从业年限（≥5）" style="width:100%" />
+        <el-input v-model="as.certNo" placeholder="证书/编号（选填）" maxlength="80" />
+        <el-date-picker v-model="as.validUntil" type="date" value-format="YYYY-MM-DD" placeholder="资质有效期（选填）" style="width:100%" />
+        <el-button type="primary" :loading="as.saving" @click="saveAssessor">新增人员</el-button>
+      </div>
+      <el-table :data="assessors" size="small" empty-text="还没有登记安全评估人员">
+        <el-table-column prop="name" label="姓名" width="110" />
+        <el-table-column prop="qualification" label="专业背景与学历" min-width="180" />
+        <el-table-column label="年限" width="70"><template #default="{ row }">{{ row.experienceYears }} 年</template></el-table-column>
+        <el-table-column prop="certNo" label="证书编号" width="130" />
+        <el-table-column label="有效期" width="115"><template #default="{ row }"><span class="mono" :class="{ late: row.expired }">{{ row.validUntil || '长期' }}</span></template></el-table-column>
+        <el-table-column label="状态" width="110">
+          <template #default="{ row }">
+            <el-tag :type="row.active ? (row.expired ? 'warning' : 'success') : 'info'" size="small" disable-transitions>{{ row.active ? (row.expired ? '已过期' : '有效') : '已停用' }}</el-tag>
+            <el-button v-if="canEditAssessor" size="small" text @click="toggleAssessor(row)">{{ row.active ? '停用' : '启用' }}</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer><el-button @click="as.visible = false">关闭</el-button></template>
+    </el-dialog>
   </div>
 </template>
 
@@ -249,27 +308,32 @@ const route = useRoute()
 const auth = useAuth()
 const tab = ref(['regulatory', 'evidence'].includes(route.query.tab) || (route.query.tab === 'materials' && auth.canSeeFormula()) ? route.query.tab : 'products')
 const materials = ref(null)
-const canRegister = computed(() => auth.hasAny('MASTER_DATA', 'QA', 'QSO'))
-const canEditCatalog = computed(() => auth.hasAny('QA', 'QSO'))
+const canRegister = computed(() => auth.hasAny('MASTER_DATA', 'RD', 'RA', 'QA', 'QSO'))
+const canEditCatalog = computed(() => auth.hasAny('QA', 'QSO', 'RA'))
+const canEditAssessor = computed(() => auth.hasAny('ADMIN', 'QA', 'QSO', 'RA'))
 const isQso = computed(() => auth.hasAny('QSO'))
 const products = ref([])
 const docs = ref([])
 const evidence = ref([])
 const rules = ref([])
+const assessors = ref([])
+const activeAssessors = computed(() => assessors.value.filter((a) => a.active))
 const compare = ref(null)
 const summary = ref(null)
 const versions = ref([])
 const importOpen = ref(false)
 const loader = useLoader(async () => {
-  const [p, d, r, c, v, s, e] = await Promise.all([
+  const [p, d, r, c, v, s, e, asList] = await Promise.all([
     http.get('/compliance/products'),
     http.get('/compliance/docs'),
     http.get('/regulatory'),
     http.get('/regulatory/comparison'),
     http.get('/plm/formulas'),
     http.get('/compliance/summary'),
-    http.get('/compliance/evidence')
+    http.get('/compliance/evidence'),
+    http.get('/plm/assessors', { silent: true }).catch(() => [])
   ])
+  assessors.value = asList || []
   products.value = p
   docs.value = d
   rules.value = r
@@ -298,23 +362,57 @@ const onResize = () => { narrow.value = window.innerWidth <= 768 }
 onMounted(() => { load(); window.addEventListener('resize', onResize) })
 onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 
-const cr = reactive({ visible: false, saving: false, fgItemId: null, docType: 'SAFETY', formulaVersionId: null, title: '', evaluator: '', docDate: null, note: '' })
+const cr = reactive({ visible: false, saving: false, fgItemId: null, docType: 'SAFETY', formulaVersionId: null, title: '', evaluator: '', docDate: null, note: '', assessorId: null, safetyVersion: '', preservativeStatus: '', preservativeBasis: '', compatibilityStatus: '', compatibilityBasis: '' })
 const versionOptions = computed(() => versions.value.filter((v) => v.fgItemId === cr.fgItemId && ['DRAFT', 'PENDING', 'EFFECTIVE'].includes(v.status)))
 function openCreate(row) {
-  Object.assign(cr, { visible: true, saving: false, fgItemId: row?.fgItemId || null, docType: 'SAFETY', formulaVersionId: null, title: '', evaluator: '', docDate: today(), note: '' })
+  Object.assign(cr, { visible: true, saving: false, fgItemId: row?.fgItemId || null, docType: 'SAFETY', formulaVersionId: null, title: '', evaluator: '', docDate: today(), note: '', assessorId: null, safetyVersion: '', preservativeStatus: '', preservativeBasis: '', compatibilityStatus: '', compatibilityBasis: '' })
+}
+function onPickAssessor(id) {
+  const a = assessors.value.find((x) => x.id === id)
+  if (a && !cr.evaluator.trim()) cr.evaluator = a.name
 }
 async function submitCreate() {
   if (!cr.fgItemId) return ElMessage.warning('请选择成品')
   if (!cr.title.trim() || !cr.evaluator.trim() || !cr.docDate) return ElMessage.warning('请填写标题、评估人和日期')
   cr.saving = true
   try {
-    const d = await http.post('/compliance/docs', { fgItemId: cr.fgItemId, docType: cr.docType, formulaVersionId: cr.formulaVersionId, title: cr.title, evaluator: cr.evaluator, docDate: cr.docDate, note: cr.note })
+    const d = await http.post('/compliance/docs', {
+      fgItemId: cr.fgItemId, docType: cr.docType, formulaVersionId: cr.formulaVersionId, title: cr.title, evaluator: cr.evaluator, docDate: cr.docDate, note: cr.note,
+      assessorId: cr.docType === 'SAFETY' ? cr.assessorId : null,
+      safetyVersion: cr.docType === 'SAFETY' && cr.safetyVersion ? cr.safetyVersion : null,
+      preservativeStatus: cr.docType === 'SAFETY' && cr.preservativeStatus ? cr.preservativeStatus : null,
+      preservativeBasis: cr.docType === 'SAFETY' && cr.preservativeBasis ? cr.preservativeBasis : null,
+      compatibilityStatus: cr.docType === 'SAFETY' && cr.compatibilityStatus ? cr.compatibilityStatus : null,
+      compatibilityBasis: cr.docType === 'SAFETY' && cr.compatibilityBasis ? cr.compatibilityBasis : null
+    })
     ElMessage.success(`资料 ${d.docNo} 已登记，请上传报告文件`)
     cr.visible = false
     await created(d)
   } finally {
     cr.saving = false
   }
+}
+
+const as = reactive({ visible: false, saving: false, name: '', qualification: '', experienceYears: 5, certNo: '', validUntil: null })
+async function openAssessors() {
+  as.visible = true
+  assessors.value = await http.get('/plm/assessors')
+}
+async function saveAssessor() {
+  if (!as.name.trim() || !as.qualification.trim()) return ElMessage.warning('请填写姓名与专业背景')
+  as.saving = true
+  try {
+    await http.post('/plm/assessors', { name: as.name, qualification: as.qualification, experienceYears: as.experienceYears || 5, certNo: as.certNo || null, validUntil: as.validUntil || null })
+    ElMessage.success('已登记安全评估人员')
+    Object.assign(as, { name: '', qualification: '', experienceYears: 5, certNo: '', validUntil: null })
+    assessors.value = await http.get('/plm/assessors')
+  } finally {
+    as.saving = false
+  }
+}
+async function toggleAssessor(row) {
+  await http.post(`/plm/assessors/${row.id}/active`, null, { params: { active: !row.active } })
+  assessors.value = await http.get('/plm/assessors')
 }
 
 async function created(d) {

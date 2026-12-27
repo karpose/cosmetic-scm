@@ -60,11 +60,15 @@ public final class RetainSiteRule {
 
     /** 首次留样之日起第 n 个工作日（首次留样当天不算）。 */
     public static LocalDate addWorkingDays(LocalDate start, int n) {
+        return addWorkingDays(start, n, java.util.Set.of(), java.util.Set.of());
+    }
+
+    public static LocalDate addWorkingDays(LocalDate start, int n, java.util.Set<LocalDate> holidays, java.util.Set<LocalDate> extraWorkdays) {
         LocalDate d = start;
         int left = n;
         while (left > 0) {
             d = d.plusDays(1);
-            if (d.getDayOfWeek() != DayOfWeek.SATURDAY && d.getDayOfWeek() != DayOfWeek.SUNDAY) {
+            if (RenewalRule.isWorkday(d, holidays, extraWorkdays)) {
                 left--;
             }
         }
@@ -73,7 +77,11 @@ public final class RetainSiteRule {
 
     /** 报告截止日；不需要报告或还没留样的返回 null。 */
     public static LocalDate deadline(RetainSiteKind kind, LocalDate firstRetain) {
-        return reportRequired(kind) && firstRetain != null ? addWorkingDays(firstRetain, REPORT_WORKING_DAYS) : null;
+        return deadline(kind, firstRetain, java.util.Set.of(), java.util.Set.of());
+    }
+
+    public static LocalDate deadline(RetainSiteKind kind, LocalDate firstRetain, java.util.Set<LocalDate> holidays, java.util.Set<LocalDate> extraWorkdays) {
+        return reportRequired(kind) && firstRetain != null ? addWorkingDays(firstRetain, REPORT_WORKING_DAYS, holidays, extraWorkdays) : null;
     }
 
     /** 两个日期取早的（都为空返回空）：上线前开始使用的日期和台账里最早一份留样。 */
@@ -89,6 +97,11 @@ public final class RetainSiteRule {
      * 首次留样在 asOf 之后的当作还没留样。
      */
     public static State state(RetainSiteKind kind, boolean sameLocality, LocalDate firstRetain, LocalDate reportDate, LocalDate asOf) {
+        return state(kind, sameLocality, firstRetain, reportDate, asOf, java.util.Set.of(), java.util.Set.of());
+    }
+
+    public static State state(RetainSiteKind kind, boolean sameLocality, LocalDate firstRetain, LocalDate reportDate, LocalDate asOf,
+                              java.util.Set<LocalDate> holidays, java.util.Set<LocalDate> extraWorkdays) {
         if (!reportRequired(kind)) {
             return State.NOT_REQUIRED;
         }
@@ -98,11 +111,11 @@ public final class RetainSiteRule {
         LocalDate first = firstRetain != null && !firstRetain.isAfter(asOf) ? firstRetain : null;
         LocalDate reported = reportDate != null && !reportDate.isAfter(asOf) ? reportDate : null;
         if (reported != null) {
-            return first != null && reported.isAfter(deadline(kind, first)) ? State.REPORTED_LATE : State.REPORTED;
+            return first != null && reported.isAfter(deadline(kind, first, holidays, extraWorkdays)) ? State.REPORTED_LATE : State.REPORTED;
         }
         if (first == null) {
             return State.NOT_USED;
         }
-        return asOf.isAfter(deadline(kind, first)) ? State.OVERDUE : State.PENDING;
+        return asOf.isAfter(deadline(kind, first, holidays, extraWorkdays)) ? State.OVERDUE : State.PENDING;
     }
 }

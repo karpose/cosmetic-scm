@@ -79,7 +79,7 @@ public class AnnualReportService {
         LocalDate today = time.today();
         AnnualReportChecks.Status s = status(today.getYear());
         return new Ledger(today.getYear(), AnnualReportRule.deadline(today.getYear()), today.isAfter(AnnualReportRule.deadline(today.getYear())),
-                s.due(), s.unknown(), views(reports.findTop300ByOrderByIdDesc()));
+                s.due(), s.unknown(), views(reports.findAllByOrderByIdDesc()));
     }
 
     /** 这个提交年度要报还没报的。 */

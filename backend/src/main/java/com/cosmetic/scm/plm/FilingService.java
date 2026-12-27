@@ -85,6 +85,7 @@ public class FilingService {
     private final ProductStandards productStandards;
     private final ProductStandardRepository standardRepo;
     private final MfgOrderRepository orders;
+    private final WorkdayCalendarService workdayCalendar;
 
     private static final Set<FilingStatus> OPEN = Arrays.stream(FilingStatus.values()).filter(FilingStatus::isOpen).collect(Collectors.toUnmodifiableSet());
 
@@ -94,7 +95,13 @@ public class FilingService {
                             Long formulaVersionId,
                             @Size(max = 300) String note,
                             @Valid @Size(max = 10) List<FilingContents.ChangeReq> changes,
-                            @Size(max = 20, message = "生产企业最多选 20 家") List<Long> factoryIds) {
+                            @Size(max = 20, message = "生产企业最多选 20 家") List<Long> factoryIds,
+                            @Size(max = 120) String domesticAgent,
+                            @Size(max = 120) String overseasGmpRef) {
+        public FilingReq(Long fgItemId, FilingType filingType, FilingApplyKind applyKind, Long formulaVersionId,
+                         String note, List<FilingContents.ChangeReq> changes, List<Long> factoryIds) {
+            this(fgItemId, filingType, applyKind, formulaVersionId, note, changes, factoryIds, null, null);
+        }
     }
 
     /** 退回整改时改内容；留空的不改。 */
@@ -152,12 +159,12 @@ public class FilingService {
                              FilingApplyKind applyKind, String applyKindLabel, String preparedBy, String reviewedBy, LocalDateTime reviewedAt,
                              boolean dateNeeded, List<FilingContents.ChangeView> changes, List<FilingContents.FactoryView> factories, boolean current,
                              RenewalView renewal, LocalDate cancelledOn, String cancelKindLabel, String cancelReason, String cancelledBy,
-                             Long standardId, Integer standardVersionNo) {
+                             Long standardId, Integer standardVersionNo, String domesticAgent, String overseasGmpRef) {
     }
 
     @Transactional(readOnly = true)
     public List<FilingView> list() {
-        return views(filings.findTop300ByOrderByIdDesc());
+        return views(filings.findAllByOrderByIdDesc());
     }
 
     @Transactional(readOnly = true)
@@ -221,6 +228,8 @@ public class FilingService {
         f.setApplyKind(req.applyKind());
         f.setStatus(FilingStatus.REVIEWING);
         f.setNote(req.note() == null || req.note().isBlank() ? null : req.note().trim());
+        f.setDomesticAgent(req.domesticAgent() == null || req.domesticAgent().isBlank() ? null : req.domesticAgent().trim());
+        f.setOverseasGmpRef(req.overseasGmpRef() == null || req.overseasGmpRef().isBlank() ? null : req.overseasGmpRef().trim());
         f.setCreatedBy(currentUser.usernameOrSystem());
         f.setPreparedBy(f.getCreatedBy());
         f.setCreatedAt(time.now());
@@ -719,6 +728,7 @@ public class FilingService {
         Map<Long, ProductFiling> renewing = new HashMap<>();
         filings.findByFgItemIdInAndStatusIn(fgIds, OPEN).stream().filter(f -> f.getApplyKind() == FilingApplyKind.RENEWAL)
                 .forEach(f -> renewing.merge(f.getFgItemId(), f, (a, b) -> a.getSubmittedDate() != null ? a : b));
+        WorkdayCalendarService.Sets cal = workdayCalendar.sets();
         return list.stream().map(f -> {
             Item fg = im.get(f.getFgItemId());
             Long daysLeft = f.getExpiryDate() == null ? null : ChronoUnit.DAYS.between(today, f.getExpiryDate());
@@ -728,17 +738,18 @@ public class FilingService {
                     f.getSubmittedDate(), f.getFiledDate(), f.getExpiryDate(), daysLeft, f.getNote(), f.getCreatedBy(), f.getCreatedAt(),
                     f.getApplyKind(), f.getApplyKind() == null ? null : f.getApplyKind().getLabel(), f.getPreparedBy(), f.getReviewedBy(), f.getReviewedAt(),
                     AnnualReportChecks.needsDate(f, today.getYear()), changes.getOrDefault(f.getId(), List.of()), factories.getOrDefault(f.getId(), List.of()), now,
-                    now ? renewal(f, renewing.get(f.getFgItemId()), today) : null, f.getCancelledOn(), f.getCancelKind() == null ? null : f.getCancelKind().getLabel(),
-                    f.getCancelReason(), f.getCancelledBy(), f.getStandardId(), standardNos.get(f.getStandardId()));
+                    now ? renewal(f, renewing.get(f.getFgItemId()), today, cal) : null, f.getCancelledOn(), f.getCancelKind() == null ? null : f.getCancelKind().getLabel(),
+                    f.getCancelReason(), f.getCancelledBy(), f.getStandardId(), standardNos.get(f.getStandardId()),
+                    f.getDomesticAgent(), f.getOverseasGmpRef());
         }).toList();
     }
 
-    private static RenewalView renewal(ProductFiling f, ProductFiling renewing, LocalDate today) {
+    private static RenewalView renewal(ProductFiling f, ProductFiling renewing, LocalDate today, WorkdayCalendarService.Sets cal) {
         if (f.getExpiryDate() == null || !ProductRegistrations.isSpecial(f)) {
             return null;
         }
-        RenewalRule.Window w = RenewalRule.window(f.getExpiryDate());
-        RenewalRule.State state = RenewalRule.state(f.getExpiryDate(), today);
+        RenewalRule.Window w = RenewalRule.window(f.getExpiryDate(), cal.holidays(), cal.extraWorkdays());
+        RenewalRule.State state = RenewalRule.state(f.getExpiryDate(), today, cal.holidays(), cal.extraWorkdays());
         String text;
         if (state == RenewalRule.State.EXPIRED) {
             text = "已于 " + f.getExpiryDate() + " 到期，不能生产和上市放行";
@@ -752,7 +763,8 @@ public class FilingService {
                 default -> "已过延续申请期（" + w.closesOn() + " 截止），到期后要重新申请注册";
             };
             if (state != RenewalRule.State.MISSED) {
-                text += "（按周一至周五推算，遇法定节假日会更早）" + (renewing == null ? "" : "，延续资料" + renewing.getStatus().getLabel());
+                boolean hasCal = !cal.holidays().isEmpty() || !cal.extraWorkdays().isEmpty();
+                text += (hasCal ? "（已结合节假日历推算）" : "（按周一至周五推算，遇法定节假日会更早）") + (renewing == null ? "" : "，延续资料" + renewing.getStatus().getLabel());
             }
         }
         return new RenewalView(state, w.opensOn(), w.closesOn(), renewing != null, text);

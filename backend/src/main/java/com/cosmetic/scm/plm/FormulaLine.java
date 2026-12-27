@@ -37,4 +37,7 @@ public class FormulaLine {
 
     @Enumerated(EnumType.STRING)
     private SupplyMode supplyMode;
+
+    /** 可选：指定该配方行采用的已签批原料生产商资料（raw_material_profile.id），用于全成分表精准展开。 */
+    private Long rawProfileId;
 }

@@ -82,4 +82,20 @@ public class ComplianceDoc {
     private String createdBy;
 
     private LocalDateTime createdAt;
+
+    /** 关联的安全评估人员资质档案 ID（V108）。 */
+    private Long assessorId;
+
+    /** 安全评估版本：FULL 完整版 / SIMPLIFIED 简化版（V108）。 */
+    private String safetyVersion;
+
+    /** 防腐挑战试验状态：PASS 已通过 / WAIVED 免于评价 / PENDING 待完成（V108）。 */
+    private String preservativeStatus;
+
+    private String preservativeBasis;
+
+    /** 包材相容性试验状态：PASS 已通过 / WAIVED 免于评价 / PENDING 待完成（V108）。 */
+    private String compatibilityStatus;
+
+    private String compatibilityBasis;
 }

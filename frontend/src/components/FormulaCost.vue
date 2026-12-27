@@ -13,6 +13,14 @@
       <div class="sum">
         <div class="total"><span class="k">{{ res.complete ? '每件原料成本' : '每件原料成本（不完整）' }}</span><b class="mono" data-testid="formula-cost-total">¥{{ num(res.rawCost) }}</b></div>
         <div class="total"><span class="k">每公斤料体</span><b class="mono" data-testid="formula-cost-per-kg">{{ res.rawPerKg == null ? '—' : `¥${num(res.rawPerKg)}` }}</b></div>
+        <div v-if="hasExtra" class="total"><span class="k">综合单件成本（含损耗/包材/加工）</span><b class="mono">¥{{ num(res.totalUnitCost) }}</b></div>
+        <div v-if="res.grossMarginPct != null" class="total"><span class="k">目标毛利率</span><b class="mono">{{ num(res.grossMarginPct) }}%</b></div>
+      </div>
+      <div class="extra-inputs">
+        <label class="ex"><span>损耗率 %</span><el-input-number v-model="extra.lossPct" size="small" :min="0" :max="100" :precision="2" :controls="false" placeholder="0" /></label>
+        <label class="ex"><span>包材元/件</span><el-input-number v-model="extra.packagingCost" size="small" :min="0" :precision="4" :controls="false" placeholder="0" /></label>
+        <label class="ex"><span>加工费元/件</span><el-input-number v-model="extra.processingFee" size="small" :min="0" :precision="4" :controls="false" placeholder="0" /></label>
+        <label class="ex"><span>目标售价</span><el-input-number v-model="extra.targetPrice" size="small" :min="0" :precision="2" :controls="false" placeholder="选填" /></label>
       </div>
       <p v-if="missing.length" class="small bad">{{ missing.length }} 个原料没有算进去：{{ missing.map((l) => l.itemName).join('、') }}。补上后才是完整成本。</p>
       <p class="muted small">
@@ -59,6 +67,8 @@ const canSeePrice = useAuth().hasAny('ADMIN', 'PURCHASE', 'FINANCE')
 const narrow = window.innerWidth <= 768
 const basis = ref('STANDARD')
 const quotes = reactive({})
+const extra = reactive({ lossPct: null, packagingCost: null, processingFee: null, targetPrice: null })
+const hasExtra = computed(() => extra.lossPct > 0 || extra.packagingCost > 0 || extra.processingFee > 0 || extra.targetPrice > 0)
 const res = ref(null)
 const error = ref('')
 const loading = ref(false)
@@ -73,6 +83,7 @@ const delta = computed(() => {
 
 const body = computed(() => ({
   fgItemId: props.fgItemId, netG: props.netG || null, basis: basis.value,
+  lossPct: extra.lossPct, packagingCost: extra.packagingCost, processingFee: extra.processingFee, targetPrice: extra.targetPrice,
   lines: props.lines.filter((l) => l.itemId && (l.qtyPer > 0 || l.contentPct > 0))
     .map((l) => ({ itemId: l.itemId, qtyPer: l.qtyPer > 0 ? l.qtyPer : null, contentPct: l.qtyPer > 0 ? null : l.contentPct, quotePrice: quotes[l.itemId] ?? null }))
 }))
@@ -118,7 +129,10 @@ onBeforeUnmount(() => {
 .cost { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--lg-stroke); }
 .opts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .t { font-weight: 600; }
-.sum { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0 6px; }
+.sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; margin: 10px 0 6px; }
+.extra-inputs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
+.ex { display: grid; gap: 2px; font-size: 12px; color: var(--el-text-color-secondary); }
+.ex :deep(.el-input-number) { width: 100%; }
 .sum > div { display: grid; gap: 2px; padding: 8px 10px; border-radius: 10px; background: var(--lg-fill); }
 .k { font-size: 12px; color: var(--el-text-color-secondary); }
 .total b { font-size: 18px; }

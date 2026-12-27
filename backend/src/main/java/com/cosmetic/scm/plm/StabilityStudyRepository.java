@@ -18,6 +18,8 @@ public interface StabilityStudyRepository extends JpaRepository<StabilityStudy, 
 
     List<StabilityStudy> findTop300ByOrderByIdDesc();
 
+    List<StabilityStudy> findAllByOrderByIdDesc();
+
     /** 导出用，全部。 */
     List<StabilityStudy> findAllByOrderByIdAsc();
 

@@ -49,7 +49,18 @@ public final class MasterDtos {
             Boolean childCare,
             Long bulkOfItemId,
             @Min(value = 1, message = "使用期限至少 1 天") @Max(value = 3650, message = "使用期限最多 3650 天") Integer shelfDays,
-            @Size(max = 200, message = "使用期限的依据最多 200 字") String shelfBasis) {
+            @Size(max = 200, message = "使用期限的依据最多 200 字") String shelfBasis,
+            @Size(max = 20, message = "分类编码最多 20 位") String categoryCode,
+            @Size(max = 16) String usageMethod,
+            @DecimalMin(value = "0", message = "pH 不能小于 0") @jakarta.validation.constraints.DecimalMax(value = "14", message = "pH 不能大于 14") @jakarta.validation.constraints.Digits(integer = 2, fraction = 2, message = "pH 最多 2 位小数") BigDecimal phMin,
+            @DecimalMin(value = "0", message = "pH 不能小于 0") @jakarta.validation.constraints.DecimalMax(value = "14", message = "pH 不能大于 14") @jakarta.validation.constraints.Digits(integer = 2, fraction = 2, message = "pH 最多 2 位小数") BigDecimal phMax,
+            @Size(max = 200, message = "标准中文名最多 200 字") String stdCnName) {
+        public ItemReq(String code, String name, ItemType itemType, String unit, String inci, BigDecimal limitPct, boolean banned, Integer shelfMonths,
+                       String filingNo, BigDecimal netG, Boolean active, BigDecimal stdCost, BigDecimal listPrice, String casNo, String netLabel,
+                       Boolean eyeCare, Boolean childCare, Long bulkOfItemId, Integer shelfDays, String shelfBasis) {
+            this(code, name, itemType, unit, inci, limitPct, banned, shelfMonths, filingNo, netG, active, stdCost, listPrice, casNo, netLabel, eyeCare, childCare, bulkOfItemId, shelfDays, shelfBasis, null, null, null, null, null);
+        }
+
         public ItemReq(String code, String name, ItemType itemType, String unit, String inci, BigDecimal limitPct, boolean banned, Integer shelfMonths,
                        String filingNo, BigDecimal netG, Boolean active, BigDecimal stdCost, BigDecimal listPrice, String casNo, String netLabel,
                        Boolean eyeCare, Boolean childCare) {
@@ -149,7 +160,11 @@ public final class MasterDtos {
 
     public record BomLineReq(@NotNull Long itemId,
                              @NotNull @Positive @jakarta.validation.constraints.Digits(integer = 12, fraction = 6, message = "单耗最多 12 位整数、6 位小数") BigDecimal qtyPer,
-                             @NotNull SupplyMode supplyMode) {
+                             @NotNull SupplyMode supplyMode,
+                             Long rawProfileId) {
+        public BomLineReq(Long itemId, BigDecimal qtyPer, SupplyMode supplyMode) {
+            this(itemId, qtyPer, supplyMode, null);
+        }
     }
 
     public record BomReq(@NotEmpty(message = "至少一行物料") @Valid List<BomLineReq> lines) {

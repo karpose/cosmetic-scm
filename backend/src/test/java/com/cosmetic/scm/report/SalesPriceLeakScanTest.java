@@ -162,6 +162,8 @@ class SalesPriceLeakScanTest {
 
         internalUser("wh_leak", Role.WAREHOUSE);
         internalUser("md_leak", Role.MASTER_DATA);
+        internalUser("rd_leak", Role.RD);
+        internalUser("ra_leak", Role.RA);
         List<String> denied = new ArrayList<>();
         for (Role r : Role.values()) {
             if (!Capability.VIEW_SALES_PRICE.roles().contains("ROLE_" + r.name()) && !r.name().endsWith("PORTAL") && r != Role.DEALER) {
@@ -169,7 +171,7 @@ class SalesPriceLeakScanTest {
             }
         }
         Map<String, String> accounts = Map.of("viewer1", "VIEWER", "qa1", "QA", "qso1", "QSO", "prod1", "PRODUCTION",
-                "purchase1", "PURCHASE", "wh_leak", "WAREHOUSE", "md_leak", "MASTER_DATA");
+                "purchase1", "PURCHASE", "wh_leak", "WAREHOUSE", "md_leak", "MASTER_DATA", "rd_leak", "RD", "ra_leak", "RA");
         // 没有销售价格能力的内部岗位每种都要有账号参与扫描
         assertThat(accounts.values()).containsExactlyInAnyOrderElementsOf(denied);
 

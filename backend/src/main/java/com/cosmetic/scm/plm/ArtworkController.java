@@ -56,7 +56,7 @@ public class ArtworkController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('MASTER_DATA','QA','QSO')")
+    @PreAuthorize("hasAnyRole('MASTER_DATA','QA','QSO','RA','RD')")
     public ArtworkService.ArtworkView create(@Valid @RequestBody ArtworkService.CreateReq req) {
         return artworks.create(req);
     }
@@ -93,7 +93,7 @@ public class ArtworkController {
     }
 
     @PostMapping("/{id}/proofs")
-    @PreAuthorize("hasAnyRole('MASTER_DATA','PURCHASE','QA','QSO')")
+    @PreAuthorize("hasAnyRole('MASTER_DATA','PURCHASE','QA','QSO','RA','RD')")
     public ArtworkProofService.ProofView createProof(@PathVariable Long id, @Valid @RequestBody ArtworkProofService.CreateReq req) {
         return proofs.create(id, req);
     }

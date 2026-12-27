@@ -35,7 +35,7 @@ public class RawMaterialController {
     private final RawMaterialImportService imports;
 
     @PostMapping("/import")
-    @PreAuthorize("hasAnyRole('MASTER_DATA','PURCHASE','QA','QSO')")
+    @PreAuthorize("hasAnyRole('MASTER_DATA','PURCHASE','QA','QSO','RD','RA')")
     public ImportResult importRows(@Valid @RequestBody ImportReq req) {
         return imports.importRows(req);
     }
@@ -47,7 +47,7 @@ public class RawMaterialController {
     }
 
     @PostMapping("/{itemId}/profiles")
-    @PreAuthorize("hasAnyRole('MASTER_DATA','PURCHASE','QA','QSO')")
+    @PreAuthorize("hasAnyRole('MASTER_DATA','PURCHASE','QA','QSO','RD','RA')")
     public ProfileView register(@PathVariable Long itemId, @Valid @RequestBody RegisterReq req) {
         return service.register(itemId, req);
     }
@@ -71,7 +71,7 @@ public class RawMaterialController {
     }
 
     @PostMapping("/{itemId}/profiles/{id}/filing")
-    @PreAuthorize("hasAnyRole('QA','QSO')")
+    @PreAuthorize("hasAnyRole('QA','QSO','RA')")
     public ProfileView recordFiling(@PathVariable Long itemId, @PathVariable Long id, @Valid @RequestBody FilingNoteReq req) {
         return service.recordFiling(itemId, id, req);
     }

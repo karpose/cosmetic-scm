@@ -68,4 +68,24 @@ public final class FormulaCost {
                 ? sum.multiply(BigDecimal.valueOf(1000)).divide(netGrams, 2, RoundingMode.HALF_UP) : null;
         return new Result(amounts, shares, sum.setScale(MONEY_SCALE, RoundingMode.HALF_UP), perKg, complete);
     }
+
+    /** 综合成本测算结果：在原料成本基础上叠加损耗、包材和加工费，并可选计算毛利率。 */
+    public record Comprehensive(BigDecimal lossCost, BigDecimal packagingCost, BigDecimal processingFee,
+                                BigDecimal totalUnitCost, BigDecimal grossMarginPct) {
+    }
+
+    public static Comprehensive comprehensive(BigDecimal rawCost, boolean complete, BigDecimal lossPct,
+                                              BigDecimal packagingCost, BigDecimal processingFee, BigDecimal targetPrice) {
+        BigDecimal loss = BigDecimal.ZERO;
+        if (rawCost != null && lossPct != null && lossPct.signum() > 0) {
+            loss = rawCost.multiply(lossPct).divide(HUNDRED, MONEY_SCALE, RoundingMode.HALF_UP);
+        }
+        BigDecimal pkg = packagingCost == null ? BigDecimal.ZERO : packagingCost.setScale(MONEY_SCALE, RoundingMode.HALF_UP);
+        BigDecimal proc = processingFee == null ? BigDecimal.ZERO : processingFee.setScale(MONEY_SCALE, RoundingMode.HALF_UP);
+        BigDecimal total = complete && rawCost != null
+                ? rawCost.add(loss).add(pkg).add(proc).setScale(MONEY_SCALE, RoundingMode.HALF_UP) : null;
+        BigDecimal margin = (total != null && targetPrice != null && targetPrice.signum() > 0)
+                ? targetPrice.subtract(total).multiply(HUNDRED).divide(targetPrice, 1, RoundingMode.HALF_UP) : null;
+        return new Comprehensive(loss, pkg, proc, total, margin);
+    }
 }
