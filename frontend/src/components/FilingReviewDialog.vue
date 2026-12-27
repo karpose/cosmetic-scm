@@ -26,6 +26,8 @@
       <template v-if="row.status === 'REVIEWING' && isQso && !mine">
         <el-divider />
         <h4>逐项审核</h4>
+        <el-alert v-if="facts.length" :closable="false" :type="facts.every(x=>x.ok)?'success':'warning'"
+          :title="facts.every(x=>x.ok)?'系统资料核对全部通过':'待核对资料 · '+facts.filter(x=>!x.ok).map(x=>x.itemLabel).join('、')" />
         <p class="muted small">有一项要整改就退回，整改完重新送审；审核通过前不能提交。<template v-if="!annual">没上传备案资料的不能通过。</template></p>
         <el-form label-position="top" @submit.prevent>
           <div v-for="i in form.items" :key="i.item" class="item">

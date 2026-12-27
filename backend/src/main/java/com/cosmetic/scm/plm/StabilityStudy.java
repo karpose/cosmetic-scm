@@ -36,6 +36,9 @@ public class StabilityStudy {
 
     private Long formulaVersionId;
 
+    /** 试验登记时的配方内容，V106 以前为空。 */
+    private String formulaDigest;
+
     private Long batchId;
 
     private String sampleRef;

@@ -95,7 +95,7 @@ function open(version) {
 }
 function edit(row) {
   Object.assign(f, {
-    id: row.id, fgName: row.fgName, locked: true, fgItemId: row.fgItemId, applyKind: row.applyKind, items: row.changes.map((c) => c.item),
+    id: row.id, fgName: row.fgName, locked: true, fgItemId: row.fgItemId, formulaVersionId: row.formulaVersionId, applyKind: row.applyKind, items: row.changes.map((c) => c.item),
     details: Object.fromEntries(row.changes.map((c) => [c.item, c.detail])), factoryIds: row.factories.map((x) => x.factoryId)
   })
   return prepare()
@@ -105,6 +105,10 @@ defineExpose({ open, edit })
 async function save() {
   if (!f.fgItemId || !f.applyKind) return ElMessage.warning('请选择成品和申请类别')
   if (f.applyKind === 'CHANGE' && !f.items.length) return ElMessage.warning('请选择变更哪些事项')
+  const version = props.versions.find((v) => v.id === f.formulaVersionId)
+  if (version?.needsFiling && f.applyKind !== 'INITIAL' && !(f.applyKind === 'CHANGE' && f.items.includes('FORMULA'))) {
+    return ElMessage.warning('原料发生变化，请办理首次注册备案，或在变更事项中选择配方并填写变更内容')
+  }
   const blank = f.applyKind === 'CHANGE' && chosen.value.find((o) => !f.details[o.item]?.trim())
   if (blank) return ElMessage.warning(`请写明“${blank.label}”从什么改成什么`)
   if (needFactories.value && !f.factoryIds.length) return ElMessage.warning('请选择填报的生产企业')

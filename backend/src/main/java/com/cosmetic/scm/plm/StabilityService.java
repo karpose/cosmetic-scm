@@ -71,6 +71,7 @@ public class StabilityService {
     private final StabilityAmendmentRepository amendments;
     private final StabilityCorrectionRepository corrections;
     private final FormulaVersionRepository versions;
+    private final FormulaLineRepository formulaLines;
     private final BatchRepository batches;
     private final MfgOrderRepository mfgOrders;
     private final DeviationRepository deviations;
@@ -240,6 +241,13 @@ public class StabilityService {
         Map<Long, FormulaVersion> effective = versions.findByStatus(FormulaStatus.EFFECTIVE).stream().collect(Collectors.toMap(FormulaVersion::getFgItemId, v -> v, (a, b) -> a));
         Map<Long, List<StabilityStudy>> byItem = studies.findByFgItemIdInAndStatusIn(fg.stream().flatMap(i -> java.util.stream.Stream.of(i.getId(), i.productItemId())).distinct().toList(),
                 List.of(StabilityStudyStatus.ACTIVE, StabilityStudyStatus.REVIEW, StabilityStudyStatus.APPROVED)).stream().collect(Collectors.groupingBy(StabilityStudy::getFgItemId));
+        Map<Long, FormulaVersion> byVersion = effective.values().stream().collect(Collectors.toMap(FormulaVersion::getId, v -> v));
+        // 其他规格可能仍引用已停用的主规格版本。
+        var missing = effective.values().stream().map(FormulaVersion::productVersionId).filter(id -> !byVersion.containsKey(id)).distinct().toList();
+        if (!missing.isEmpty()) {
+            versions.findAllById(missing).forEach(v -> byVersion.put(v.getId(), v));
+        }
+        var digests = FormulaDigest.byVersion(formulaLines, byVersion.keySet());
         return fg.stream().filter(i -> effective.containsKey(i.getId())).map(i -> {
             FormulaVersion v = effective.get(i.getId());
             // 其他规格：自己做过的和主规格同一配方的都算
@@ -248,17 +256,19 @@ public class StabilityService {
                 mine.addAll(byItem.getOrDefault(i.getMainItemId(), List.of()));
             }
             java.util.Set<Long> same = java.util.Set.copyOf(List.of(v.getId(), v.productVersionId()));
-            Integer supported = mine.stream().filter(s -> s.getStatus() == StabilityStudyStatus.APPROVED && same.contains(s.getFormulaVersionId()))
+            var matching = mine.stream().filter(s -> same.contains(s.getFormulaVersionId())
+                    && FormulaDigest.supports(s.getFormulaDigest(), s.getCreatedAt(), byVersion.get(s.getFormulaVersionId()), digests.get(s.getFormulaVersionId()))).toList();
+            Integer supported = matching.stream().filter(s -> s.getStatus() == StabilityStudyStatus.APPROVED)
                     .map(StabilityStudy::getSupportedMonths).max(Comparator.naturalOrder()).orElse(null);
-            return new ProductCoverage(i.getId(), i.getCode(), i.getName(), v.getId(), v.getVersionNo(), i.getShelfMonths(), coverageState(mine, same, supported, i.getShelfMonths()), supported);
+            return new ProductCoverage(i.getId(), i.getCode(), i.getName(), v.getId(), v.getVersionNo(), i.getShelfMonths(), coverageState(mine, matching, supported, i.getShelfMonths()), supported);
         }).toList();
     }
 
-    private static String coverageState(List<StabilityStudy> mine, java.util.Set<Long> versionIds, Integer supported, Integer shelfMonths) {
+    private static String coverageState(List<StabilityStudy> mine, List<StabilityStudy> matching, Integer supported, Integer shelfMonths) {
         if (supported != null) {
             return shelfMonths != null && supported < shelfMonths ? "SHORT" : "OK";
         }
-        if (mine.stream().anyMatch(s -> s.getStatus() != StabilityStudyStatus.APPROVED && versionIds.contains(s.getFormulaVersionId()))) {
+        if (matching.stream().anyMatch(s -> s.getStatus() != StabilityStudyStatus.APPROVED)) {
             return "RUNNING";
         }
         return mine.stream().anyMatch(s -> s.getStatus() == StabilityStudyStatus.APPROVED) ? "STALE" : "NONE";
@@ -326,7 +336,7 @@ public class StabilityService {
                 action = "已签批稳定性结论短于标的保质期，请延长或补做稳定性试验";
             } else if ("STALE".equals(c.state())) {
                 riskLabel = "配方变更失效";
-                detail = "现行配方 V" + c.versionNo() + " 仅存旧版稳定性依据";
+                detail = "现行配方 V" + c.versionNo() + " 缺少与当前配方一致的稳定性依据";
                 action = "配方已升级，原稳定性依据不再适用，请按现行配方重开试验";
             } else {
                 riskLabel = "无稳定性依据";
@@ -406,7 +416,11 @@ public class StabilityService {
         StabilityStudy s = new StabilityStudy();
         s.setStudyNo(docNo.next("ST", time.today()));
         s.setFgItemId(fg.getId());
+        if (v.getStatus() == FormulaStatus.DISCARDED) {
+            throw new BizException("不能按已作废的配方登记试验");
+        }
         s.setFormulaVersionId(v.getId());
+        s.setFormulaDigest(FormulaDigest.of(formulaLines.findByVersionIdOrderByLineNo(v.getId())));
         s.setBatchId(batch == null ? null : batch.getId());
         s.setSampleRef(sampleRef);
         s.setStudyType(req.studyType());
@@ -445,6 +459,15 @@ public class StabilityService {
     }
 
     /** 批次是生产单做出来的，配方版本就是它发料时锁定的版本，不能说成别的版本的依据。 */
+    private void requireSameSample(StabilityStudy study) {
+        Long id = study.getFormulaVersionId();
+        FormulaVersion v = versions.lockById(id).orElseThrow(() -> BizException.notFound("配方版本"));
+        if (!FormulaDigest.supports(study.getFormulaDigest(), study.getCreatedAt(), v,
+                FormulaDigest.of(formulaLines.findByVersionIdOrderByLineNo(id)))) {
+            throw new BizException("无法确认试验样品与当前配方一致，请核对配方并重新登记试验");
+        }
+    }
+
     private FormulaVersion version(CreateReq req, Item fg, Batch batch) {
         Long fromBatch = batch != null && batch.getSourceType() == SourceType.MO ? mfgOrders.findByMoNo(batch.getSourceNo()).map(MfgOrder::getFormulaVersionId).orElse(null) : null;
         if (fromBatch != null && req.formulaVersionId() != null && !fromBatch.equals(req.formulaVersionId())) {
@@ -452,7 +475,7 @@ public class StabilityService {
         }
         Long wanted = req.formulaVersionId() != null ? req.formulaVersionId() : fromBatch;
         if (wanted != null) {
-            return versions.findById(wanted).filter(x -> x.getFgItemId().equals(fg.getId())).orElseThrow(() -> new BizException("配方版本不属于 " + fg.getName()));
+            return versions.lockById(wanted).filter(x -> x.getFgItemId().equals(fg.getId())).orElseThrow(() -> new BizException("配方版本不属于 " + fg.getName()));
         }
         return versions.findFirstByFgItemIdAndStatus(fg.getId(), FormulaStatus.EFFECTIVE).orElseThrow(() -> new BizException(fg.getName() + " 还没有生效配方，请先录入配方"));
     }
@@ -561,6 +584,7 @@ public class StabilityService {
     @Transactional
     public StudyDetail conclude(Long id, ConcludeReq req) {
         StabilityStudy s = lockActive(id, "提交结论");
+        requireSameSample(s);
         List<StabilityPull> list = pulls.findByStudyIdOrderByDueDateAscIdAsc(id);
         List<String> open = list.stream().filter(p -> p.getStatus() == StabilityPullStatus.PENDING).map(StabilityPull::getLabel).toList();
         if (!open.isEmpty()) {
@@ -588,6 +612,7 @@ public class StabilityService {
     public StudyDetail approve(Long id, ApproveReq req) {
         StabilityStudy s = lock(id);
         requireStatus(s, StabilityStudyStatus.REVIEW, "签批");
+        requireSameSample(s);
         AppUser signer = signature.verify(req.password());
         if (signer.getUsername().equals(s.getSubmittedBy())) {
             throw new BizException("签批人不能是提交结论的人");

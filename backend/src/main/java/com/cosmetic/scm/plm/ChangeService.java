@@ -42,11 +42,14 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ChangeService {
 
+    private final com.cosmetic.scm.common.PlmPolicies policies;
+
     /** 自动生成的行动项默认期限。 */
     public static final int DEFAULT_ACTION_DAYS = 30;
     private static final Set<FormulaStatus> UNCLOSED_FORMULA_STATES = Set.of(FormulaStatus.DRAFT, FormulaStatus.PENDING);
 
     private final ChangeRequestRepository changes;
+    private final ProductStandardRepository linkedStandards;
     private final ChangeActionRepository actions;
     private final UserRepository users;
     private final FormulaVersionRepository formulaVersions;
@@ -111,7 +114,7 @@ public class ChangeService {
 
     @Transactional(readOnly = true)
     public FormulaOptions formulaOptions() {
-        return new FormulaOptions(requireForFormula, changes.findByStatusInOrderById(List.of(ChangeStatus.APPROVED)).stream()
+        return new FormulaOptions((requireForFormula || policies.enabled("CHANGE_FOR_FORMULA")), changes.findByStatusInOrderById(List.of(ChangeStatus.APPROVED)).stream()
                 .filter(c -> c.getChangeType() == ChangeType.FORMULA || c.getChangeType() == ChangeType.MATERIAL)
                 .map(c -> new Option(c.getId(), c.getChangeNo(), c.getTitle(), c.getChangeType().getLabel())).toList());
     }
@@ -119,7 +122,7 @@ public class ChangeService {
     /** 提交设计稿时可选的变更：实施中的标签、包材或配方变更。required 为 true 时改版必须选。 */
     @Transactional(readOnly = true)
     public FormulaOptions artworkOptions() {
-        return new FormulaOptions(requireForArtwork, changes.findByStatusInOrderById(List.of(ChangeStatus.APPROVED)).stream()
+        return new FormulaOptions((requireForArtwork || policies.enabled("CHANGE_FOR_ARTWORK")), changes.findByStatusInOrderById(List.of(ChangeStatus.APPROVED)).stream()
                 .filter(c -> ArtworkService.LINKABLE.contains(c.getChangeType()))
                 .map(c -> new Option(c.getId(), c.getChangeNo(), c.getTitle(), c.getChangeType().getLabel())).toList());
     }
@@ -397,6 +400,9 @@ public class ChangeService {
     public ChangeDetail close(Long id, CloseReq req) {
         ChangeRequest c = lock(id);
         requireStatus(c, ChangeStatus.APPROVED, "关闭");
+        if (linkedStandards.existsByChangeIdAndStatus(id, com.cosmetic.scm.domain.StandardStatus.PENDING)) {
+            throw new BizException("关联的工艺标准待签批，不能关闭变更");
+        }
         AppUser signer = signature.verify(req.password());
         if (signer.getUsername().equals(c.getCreatedBy())) {
             throw new BizException("关闭人不能是申请人");

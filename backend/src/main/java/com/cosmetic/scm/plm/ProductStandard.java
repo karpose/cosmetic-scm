@@ -28,6 +28,7 @@ public class ProductStandard {
     private Long id;
 
     private Long fgItemId;
+    private Long changeId;
 
     private Integer versionNo;
 

@@ -167,6 +167,59 @@ class ProductSpecStandardTest {
     }
 
     @Test
+    void pendingProcessRevisionBlocksChangeClosure() throws Exception {
+        var p = product("PROC1");
+        var body = standard(p[0],effective(p[0]),List.of(p[1],p[2]),36);
+        String api = "/api/plm/standards";
+        long first = ok(send("qa1",post(api),body)).get("id").asLong();
+        ok(send("qso1",post(api+"/"+first+"/approve"),Map.of("password",PWD)));
+        long id = ok(send("sales1",post("/api/changes"),Map.of("title","调整工艺","changeType","PROCESS","reason","测试","description","调整温度")))
+                .at("/change/id").asLong();
+        String change = "/api/changes/"+id;
+        body.put("processSummary","新工艺");
+        assertThat(refused(send("qa1",post(api+"?changeId="+id),body))).contains("实施中");
+        ok(send("qa1",post(change+"/assess"),Map.of("risk","LOW","impact","工艺","needFiling",false,"needStability",false,
+                "needLabel",false,"needValidation",false)));
+        ok(send("qso1",post(change+"/approve"),Map.of("password",PWD)));
+        jdbc.update("update plm_policy set enforced=true where policy_code='CHANGE_FOR_PROCESS'");
+        try {
+            assertThat(refused(send("qa1",post(api),body))).contains("工艺变更");
+            var second = ok(send("qa1",post(api+"?changeId="+id),body));
+            assertThat(second.get("changeId").asLong()).isEqualTo(id);
+            assertThat(refused(send("qso1",post(change+"/close"),Map.of("password",PWD,"note","完成")))).contains("工艺标准");
+            ok(send("qso1",post(api+"/"+second.get("id").asLong()+"/approve"),Map.of("password",PWD)));
+            ok(send("qso1",post(change+"/close"),Map.of("password",PWD,"note","完成")));
+        } finally {
+            jdbc.update("update plm_policy set enforced=false where policy_code='CHANGE_FOR_PROCESS'");
+        }
+    }
+
+    @Test
+    void mainProjectCanCoordinateOtherSpecs() throws Exception {
+        long main = product("GROUP1")[0];
+        long big = item("GROUP1-60","FG",60,null);
+        send("qso1",post("/api/plm/products/"+main+"/specs"),link(big)).andExpect(status().isOk());
+        var ids = new java.util.ArrayList<Long>();
+        String path = "/api/npd/projects";
+        for (long fg : List.of(main,big)) {
+            long id = ok(send("qa1",post(path),Map.of("name","系列"+fg,"category","面霜","filingType","GENERAL",
+                    "targetLaunch",time.today().plusDays(20).toString()))).at("/project/id").asLong();
+            ok(send("admin",post(path+"/"+id+"/approve"), Map.of()));
+            ok(send("qa1",post(path+"/"+id+"/link"), Map.of("fgItemId",fg)));
+            ids.add(id);
+        }
+        String url = path+"/"+ids.get(0)+"/development";
+        var link = Map.of("kind","SPEC","title","系列","specProjectId",ids.get(1));
+        send("qa1",post(url),link).andExpect(status().isOk());
+        assertThat(refused(send("qa1",post(url),link))).contains("已纳入");
+        assertThat(read("qa1",url).get("specs")).hasSize(2);
+        assertThat(read("qa1",path+"/"+ids.get(0)).get("checks").toString()).contains("系列规格");
+        long entry = read("qa1",url).at("/entries/0/id").asLong();
+        send("qa1",post(url+"/"+entry),Map.of("accept",false,"note","分开上市")).andExpect(status().isOk());
+        assertThat(read("qa1",path+"/"+ids.get(0)).get("checks").toString()).doesNotContain("系列规格");
+    }
+
+    @Test
     void specsShareTheFilingAndFollowTheFormula() throws Exception {
         long[] p = product("SP1");
         long main = p[0];

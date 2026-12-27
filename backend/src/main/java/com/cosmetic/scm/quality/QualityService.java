@@ -64,6 +64,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class QualityService {
+
+    private final com.cosmetic.scm.common.PlmPolicies policies;
     private final com.cosmetic.scm.oemportal.OemReportRepository oemReports;
     @org.springframework.beans.factory.annotation.Value("${scm.oem.require-qso-review-for-release:false}")
     private boolean requireQsoReview;
@@ -472,7 +474,7 @@ public class QualityService {
                 missing.add("受托厂出厂放行记录已审核");
             }
             // 合规资料缺失默认只提醒，开关打开后才拦：一上线就拦的话，所有现存产品都放不了行
-            if (requireComplianceDocs) {
+            if ((requireComplianceDocs || policies.enabled("COMPLIANCE_REQUIRE_DOCS"))) {
                 Long versionId = b.getSourceType() == SourceType.MO ? mfgOrders.findByMoNo(b.getSourceNo()).map(com.cosmetic.scm.production.MfgOrder::getFormulaVersionId).orElse(null) : null;
                 if (versionId == null) {
                     versionId = master.effectiveVersionId(item.getId());

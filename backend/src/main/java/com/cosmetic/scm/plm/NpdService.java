@@ -50,9 +50,11 @@ public class NpdService {
     private static final List<NpdStatus> IN_PROGRESS = List.of(NpdStatus.PROPOSED, NpdStatus.ACTIVE, NpdStatus.LAUNCH_REVIEW);
 
     private final NpdProjectRepository projects;
+    private final NpdDevelopment development;
     private final NpdTrialRepository trials;
     private final ItemRepository items;
     private final FormulaVersionRepository versions;
+    private final FormulaLineRepository formulaLines;
     private final ProductFilingRepository filings;
     private final ComplianceService compliance;
     private final ProductEvidence evidence;
@@ -139,11 +141,6 @@ public class NpdService {
 
     @Transactional(readOnly = true)
     public List<ProjectRow> list() {
-        return rows(projects.findTop300ByOrderByIdDesc());
-    }
-
-    @Transactional(readOnly = true)
-    public List<ProjectRow> listAll() {
         return rows(projects.findAll(org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "id")));
     }
 
@@ -226,6 +223,8 @@ public class NpdService {
             throw new BizException(fg.getName() + " 已关联项目 " + o.getProjectNo() + "（" + o.getName() + "）");
         });
         Long old = p.getFgItemId();
+        if (old != null && !old.equals(fg.getId()) && development.hasBinding(id))
+            throw new BizException("已有样品或系列规格记录，请先核实关联关系，不能直接更换成品");
         p.setFgItemId(fg.getId());
         projects.save(p);
         audit.log("新品关联成品", p.getProjectNo(), (old == null ? "" : lookup.item(old).getCode() + " 改为 ") + fg.getCode() + " " + fg.getName());
@@ -247,7 +246,7 @@ public class NpdService {
             if (p.getFgItemId() == null) {
                 throw new BizException("先关联成品，才能选配方版本");
             }
-            v = versions.findById(req.formulaVersionId()).filter(x -> x.getFgItemId().equals(p.getFgItemId()))
+            v = versions.lockById(req.formulaVersionId()).filter(x -> x.getFgItemId().equals(p.getFgItemId()))
                     .orElseThrow(() -> new BizException("配方版本不属于关联的成品"));
         }
         NpdTrial t = new NpdTrial();
@@ -255,7 +254,13 @@ public class NpdService {
         t.setTrialNo(docNo.next("NT", time.today()));
         t.setKind(req.kind());
         t.setTrialDate(req.trialDate());
-        t.setFormulaVersionId(v == null ? null : v.getId());
+        if (v != null) {
+            if (v.getStatus() == FormulaStatus.DISCARDED) {
+                throw new BizException("不能按已作废的配方记录试制");
+            }
+            t.setFormulaVersionId(v.getId());
+            t.setFormulaDigest(FormulaDigest.of(formulaLines.findByVersionIdOrderByLineNo(v.getId())));
+        }
         t.setBatchSize(blankToNull(req.batchSize()));
         t.setResult(req.result());
         t.setSummary(req.summary().trim());
@@ -270,7 +275,7 @@ public class NpdService {
     public Detail submitLaunch(Long id) {
         NpdProject p = lock(id);
         requireStatus(p, NpdStatus.ACTIVE, "提交上市");
-        requireReady(p);
+        development.snapshot(p, "提交上市", requireReady(p));
         p.setStatus(NpdStatus.LAUNCH_REVIEW);
         p.setSubmittedBy(currentUser.usernameOrSystem());
         p.setSubmittedAt(time.now());
@@ -289,7 +294,7 @@ public class NpdService {
         if (signer.getUsername().equals(p.getSubmittedBy())) {
             throw new BizException("批准人不能是提交人");
         }
-        requireReady(p);
+        development.snapshot(p, "批准上市", requireReady(p));
         p.setStatus(NpdStatus.LAUNCHED);
         p.setLaunchedBy(signer.getUsername());
         p.setLaunchedAt(time.now());
@@ -325,6 +330,19 @@ public class NpdService {
     /** 上市检查：都从已有模块实时查，不另存。 */
     @Transactional(readOnly = true)
     public List<Check> checks(NpdProject p) {
+        return checks(p, p.getFgItemId() == null ? null : checkData());
+    }
+
+    /** 矩阵中所有项目共享一次全线查询；实际提交和签批总是重新读取。 */
+    record CheckData(Map<Long, ComplianceService.ProductStatus> compliance, Map<Long, StabilityService.ProductCoverage> coverage) {
+    }
+
+    CheckData checkData() {
+        return new CheckData(compliance.statuses().stream().collect(Collectors.toMap(ComplianceService.ProductStatus::fgItemId, s -> s)),
+                stability.coverage().stream().collect(Collectors.toMap(StabilityService.ProductCoverage::fgItemId, s -> s)));
+    }
+
+    List<Check> checks(NpdProject p, CheckData data) {
         List<Check> out = new ArrayList<>();
         Long fgId = p.getFgItemId();
         if (fgId == null) {
@@ -341,7 +359,7 @@ public class NpdService {
                 : filing.get().getExpiryDate() != null && filing.get().getExpiryDate().isBefore(time.today()) ? "注册证 " + filing.get().getFilingNo() + " 已过期"
                 : null;
         out.add(new Check("备案或注册", filingProblem == null, filingProblem != null ? filingProblem : filing.get().getFilingNo(), "/formulas?tab=filings"));
-        ComplianceService.ProductStatus cs = compliance.statuses().stream().filter(s -> s.fgItemId().equals(fg.productItemId())).findFirst().orElse(null);
+        ComplianceService.ProductStatus cs = data.compliance().get(fg.productItemId());
         boolean docsOk = cs != null && cs.complete();
         out.add(new Check("安全评估和标签", docsOk, docsOk ? "当前配方版本已签批" : "当前配方版本的安全评估或标签还没签批", "/compliance"));
         ProductEvidence.Row ev = evidence.of(fg);
@@ -350,17 +368,22 @@ public class NpdService {
         ProductStandards.Row standard = standards.of(fg);
         out.add(new Check("产品执行的标准", standard != null && standard.ok(), standard == null ? "先要有生效配方" : standard.describe(), "/formulas?tab=standards"));
         out.add(artworkCheck(eff.orElse(null)));
-        StabilityService.ProductCoverage sc = stability.coverage().stream().filter(c -> c.fgItemId().equals(fgId)).findFirst().orElse(null);
+        StabilityService.ProductCoverage sc = data.coverage().get(fgId);
         boolean stabOk = sc != null && "OK".equals(sc.state());
         out.add(new Check("稳定性依据", stabOk, stabOk ? "支持 " + sc.supportedMonths() + " 个月" : "当前配方版本没有足够的已签批结论", "/stability?tab=products"));
         var spec = specs.effective(fgId);
         out.add(new Check("质量标准", spec.isPresent(), spec.map(s -> s.specNo() + " V" + s.versionNo()
                 + (s.lines().stream().anyMatch(QualitySpecService.LineView::factoryTest) ? "" : "，还没标出出厂检验项目")).orElse("成品还没有生效的质量标准"), "/specs"));
-        Long effId = eff.map(FormulaVersion::getId).orElse(null);
-        boolean pilot = effId != null && trials.findByProjectIdOrderByTrialDateDescIdDesc(p.getId()).stream()
-                .anyMatch(t -> t.getKind() == TrialKind.PILOT && t.getResult() == TrialResult.PASS && effId.equals(t.getFormulaVersionId()));
+        boolean pilot = eff.isPresent() && pilotPassed(trials.findByProjectIdOrderByTrialDateDescIdDesc(p.getId()), eff.get(),
+                FormulaDigest.of(formulaLines.findByVersionIdOrderByLineNo(eff.get().getId())));
         out.add(new Check("中试通过", pilot, pilot ? "当前配方版本已有中试通过" : "要有一次按当前生效配方版本做的中试，结论为通过", null));
+        development.appendChecks(p, out);
         return out;
+    }
+
+    private static boolean pilotPassed(List<NpdTrial> mine, FormulaVersion v, String digest) {
+        return v != null && mine.stream().anyMatch(t -> t.getKind() == TrialKind.PILOT && t.getResult() == TrialResult.PASS
+                && v.getId().equals(t.getFormulaVersionId()) && FormulaDigest.supports(t.getFormulaDigest(), t.getRecordedAt(), v, digest));
     }
 
     private static Check evidenceCheck(String title, ProductEvidence.Row ev, boolean test, String good) {
@@ -395,11 +418,13 @@ public class NpdService {
         return new Check("包材设计稿", true, String.join("、", current) + " 已批准", "/artworks");
     }
 
-    private void requireReady(NpdProject p) {
-        List<String> missing = checks(p).stream().filter(c -> !c.ok()).map(c -> c.title() + "（" + c.detail() + "）").toList();
+    private List<Check> requireReady(NpdProject p) {
+        List<Check> checked = checks(p);
+        List<String> missing = checked.stream().filter(c -> !c.ok()).map(c -> c.title() + "（" + c.detail() + "）").toList();
         if (!missing.isEmpty()) {
             throw new BizException("上市检查没通过：" + String.join("；", missing));
         }
+        return checked;
     }
 
     private NpdProject lock(Long id) {
@@ -420,6 +445,10 @@ public class NpdService {
         if (list.isEmpty()) {
             return List.of();
         }
+        var products = list.stream().map(NpdProject::getFgItemId).filter(java.util.Objects::nonNull).distinct().toList();
+        Map<Long, FormulaVersion> effective = versions.findByFgItemIdInAndStatus(products, FormulaStatus.EFFECTIVE)
+                .stream().collect(Collectors.toMap(FormulaVersion::getFgItemId, v -> v));
+        var digests = FormulaDigest.byVersion(formulaLines, effective.values().stream().map(FormulaVersion::getId).toList());
         Map<Long, List<NpdTrial>> byProject = trials.findByProjectIdIn(list.stream().map(NpdProject::getId).toList()).stream().collect(Collectors.groupingBy(NpdTrial::getProjectId));
         Map<Long, Item> itemMap = lookup.itemMap();
         LocalDate today = time.today();
@@ -427,9 +456,10 @@ public class NpdService {
             List<NpdTrial> mine = byProject.getOrDefault(p.getId(), List.of());
             Item fg = p.getFgItemId() == null ? null : itemMap.get(p.getFgItemId());
             boolean late = (p.getStatus() == NpdStatus.ACTIVE || p.getStatus() == NpdStatus.LAUNCH_REVIEW) && p.getTargetLaunch().isBefore(today);
+            FormulaVersion current = effective.get(p.getFgItemId());
             return new ProjectRow(p.getId(), p.getProjectNo(), p.getName(), p.getCategory(), p.getFilingType(), p.getFilingType().getLabel(), p.getClaims(), p.getTargetLaunch(), late,
                     p.getNote(), p.getFgItemId(), fg == null ? null : fg.getCode(), fg == null ? null : fg.getName(), p.getStatus(), p.getStatus().getLabel(), mine.size(),
-                    mine.stream().anyMatch(t -> t.getKind() == TrialKind.PILOT && t.getResult() == TrialResult.PASS), p.getCreatedBy(), p.getCreatedAt(), p.getApprovedBy(),
+                    current != null && pilotPassed(mine, current, digests.get(current.getId())), p.getCreatedBy(), p.getCreatedAt(), p.getApprovedBy(),
                     p.getApprovedAt(), p.getRejectNote(), p.getSubmittedBy(), p.getLaunchedBy(), p.getLaunchedAt(), p.getCancelReason());
         }).toList();
     }

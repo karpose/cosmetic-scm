@@ -48,12 +48,15 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class FormulaService {
 
+    private final com.cosmetic.scm.common.PlmPolicies policies;
+
     private static final List<FormulaStatus> IN_PROGRESS = List.of(FormulaStatus.DRAFT, FormulaStatus.PENDING);
 
     private final FormulaVersionRepository versions;
     private final com.cosmetic.scm.master.ItemRepository items;
     private final FormulaLineRepository lines;
     private final ProductFilingRepository filings;
+    private final FilingContents filingContents;
     private final ComplianceDocRepository complianceDocs;
     private final MfgOrderRepository orders;
     private final MasterService master;
@@ -160,7 +163,7 @@ public class FormulaService {
     public VersionView createDraft(Long fgItemId, DraftReq req) {
         // 关联变更时先锁变更行（事务第一句），和关闭变更互斥：不能一边关闭一边又挂上新的配方版本
         ChangeRequest change = req.changeId() == null ? null : changeRequests.lockById(req.changeId()).orElseThrow(() -> BizException.notFound("变更"));
-        if (change == null && requireChange) {
+        if (change == null && (requireChange || policies.enabled("CHANGE_FOR_FORMULA"))) {
             throw new BizException("发起配方变更要先关联一项已批准的变更，请先到“变更控制”提出并批准");
         }
         if (change != null) {
@@ -297,8 +300,12 @@ public class FormulaService {
         boolean first = isFirst(v);
         // 首版不要求先备案：普通化妆品上市前备案，上市放行会查备案编号；特殊化妆品没注册的不能下生产单
         // 其他规格的原料照主规格折算，主规格的那一版已经查过
-        if (!first && fg.getMainItemId() == null && FormulaDiff.needsFiling(changes) && filed.isEmpty()) {
-            throw new BizException("这个版本改了原料，产品配方发生变化，请先在“备案登记”完成 V" + v.getVersionNo() + " 的备案，再签批生效");
+        if (!first && fg.getMainItemId() == null && FormulaDiff.needsFiling(changes)) {
+            filed = filed.stream().filter(filingContents::coversFormula).toList();
+            if (filed.isEmpty()) {
+                throw new BizException("这个版本改了原料，产品配方发生变化，请先在“备案登记”完成 V" + v.getVersionNo()
+                        + " 的备案，再签批生效。请办理首次注册备案或包含配方的变更");
+            }
         }
         List<FormulaLine> content = linesOf(v);
         if (!filed.isEmpty() && filed.stream().noneMatch(f -> FormulaDigest.matches(f, content))) {
@@ -401,6 +408,9 @@ public class FormulaService {
     public VersionView discard(Long id) {
         FormulaVersion v = require(id);
         requireStatus(v, FormulaStatus.DRAFT, "作废");
+        if (!filings.findByFormulaVersionIdAndStatus(id, FilingStatus.SUBMITTED).isEmpty()) {
+            throw new BizException("该配方已有提交中的备案，请先撤回备案再作废配方");
+        }
         v.setStatus(FormulaStatus.DISCARDED);
         versions.save(v);
         audit.log("作废配方变更", lookup.item(v.getFgItemId()).getCode() + " V" + v.getVersionNo(), v.getChangeNote());
@@ -461,6 +471,10 @@ public class FormulaService {
         return FormulaDiff.diff(toDiffLines(effectiveLines(v.getFgItemId())), toDiffLines(linesOf(v)));
     }
 
+    boolean requiresRefiling(FormulaVersion v) {
+        return !isFirst(v) && FormulaDiff.needsFiling(changesOf(v));
+    }
+
     private VersionView toView(FormulaVersion v) {
         Map<Long, Item> im = lookup.itemMap();
         Item fg = im.get(v.getFgItemId());
@@ -472,12 +486,13 @@ public class FormulaService {
                     c.oldQty(), c.newQty(), c.affectsFormula());
         }).toList();
         boolean first = isFirst(v);
-        String filingNo = filings.findByFormulaVersionIdAndStatus(v.getId(), FilingStatus.FILED).stream()
-                .map(ProductFiling::getFilingNo).findFirst().orElse(null);
+        boolean needsFiling = !first && fg.getMainItemId() == null && FormulaDiff.needsFiling(changes);
+        String filingNo = ProductRegistrations.current(filings.findByFormulaVersionIdAndStatus(v.getId(), FilingStatus.FILED).stream()
+                .filter(f -> !needsFiling || filingContents.coversFormula(f)).toList()).map(ProductFiling::getFilingNo).orElse(null);
         return new VersionView(v.getId(), v.getFgItemId(), fg.getCode(), fg.getName(), v.getVersionNo(), v.getStatus(),
                 v.getStatus().getLabel(), v.getChangeNote(), v.getRejectNote(), v.getCreatedBy(), v.getCreatedAt(),
                 v.getSubmittedAt(), v.getApprovedBy(), v.getApprovedAt(), lineViews, changeViews,
-                !first && fg.getMainItemId() == null && FormulaDiff.needsFiling(changes), filingNo, v.getChangeId(),
+                needsFiling, filingNo, v.getChangeId(),
                 v.getChangeId() == null ? null : changeRequests.findById(v.getChangeId()).map(ChangeRequest::getChangeNo).orElse(null),
                 first, IN_PROGRESS.contains(v.getStatus()) && filingLocked(v));
     }

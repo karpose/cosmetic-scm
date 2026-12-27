@@ -32,6 +32,26 @@ import org.springframework.web.bind.annotation.RestController;
 public class NpdController {
 
     private final NpdService npd;
+    private final NpdDevelopment development;
+
+    @GetMapping("/projects/{id}/development")
+    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','PRODUCTION','QA','QSO','FINANCE','PURCHASE')")
+    public NpdDevelopment.Board development(@PathVariable Long id) {
+        return development.board(id);
+    }
+
+    @PostMapping("/projects/{id}/development")
+    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','PRODUCTION','QA','QSO','FINANCE','PURCHASE')")
+    public void plan(@PathVariable Long id, @Valid @RequestBody NpdDevelopment.Plan req) {
+        development.add(id, req);
+    }
+
+    @PostMapping("/projects/{id}/development/{entry}")
+    @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','PRODUCTION','QA','QSO')")
+    public void decide(@PathVariable Long id, @PathVariable Long entry, @Valid @RequestBody NpdDevelopment.Decision req) {
+        development.decide(id,entry,req);
+    }
+
     private final PlmInsightsService insights;
 
     @GetMapping("/summary")

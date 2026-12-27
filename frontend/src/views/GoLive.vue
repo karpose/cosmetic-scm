@@ -31,10 +31,11 @@
       </el-card>
     </template>
 
+    <PlmPolicyPane v-if="controls.length" />
     <el-card v-if="controls.length" shadow="never" class="controls">
       <template #header>
-        <b>质量管控参数</b>
-        <div class="small muted">受托生产、召回、贮存和运输的开关和周期，系统里不能改：要改由质量部决定后改部署配置（.env）并重启。每次启动时生效值有变化会写一条审计（操作“管控参数生效值”）。</div>
+        <b>质量管控参数（部署配置）</b>
+        <div class="small muted">此表显示部署配置。研发与备案的实际执行方式请查看上表。每次启动时生效值有变化会写一条审计（操作“管控参数生效值”）。</div>
       </template>
       <el-table :data="controls" size="small" scrollbar-tabindex="0">
         <el-table-column label="参数" min-width="210">
@@ -64,6 +65,7 @@
 </template>
 
 <script setup>
+import PlmPolicyPane from '../components/PlmPolicyPane.vue'
 import { computed, onMounted, ref } from 'vue'
 import { CircleCheckFilled, CircleCloseFilled, WarningFilled } from '@element-plus/icons-vue'
 import http from '../api'
@@ -101,7 +103,7 @@ onMounted(load)
 .ic.BLOCK { color: var(--el-color-danger); }
 .body { flex: 1; min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
 .t { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.controls { margin-top: 12px; }
+.plm-policy, .controls { margin-top: 12px; }
 .tag { margin-left: 6px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
 </style>

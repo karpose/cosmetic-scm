@@ -63,6 +63,7 @@ class FormulaSignoffTest {
     @Autowired FormulaVersionRepository versions;
     @Autowired FormulaLineRepository lines;
     @Autowired ProductFilingRepository filingRepo;
+    @Autowired com.cosmetic.scm.plm.FilingChangeRepository filingChanges;
     @Autowired com.cosmetic.scm.common.TimeProvider time;
 
     private Item fg() {
@@ -127,6 +128,35 @@ class FormulaSignoffTest {
     }
 
     @Test
+    void nameOnlyChangeCannotAuthorizeRawMaterialChange() {
+        Item fg = fg();
+        master.saveBom(fg.getId(), new BomReq(gly("0.001")));
+        plm.approveFirst();
+        Long v = formulas.createDraft(fg.getId(), new FormulaService.DraftReq("加量", gly("0.002"))).id();
+        formulas.submit(v);
+        var nameOnly = new FilingService.FilingReq(fg.getId(), FilingType.GENERAL, FilingApplyKind.CHANGE, v, null,
+                List.of(new com.cosmetic.scm.plm.FilingContents.ChangeReq(com.cosmetic.scm.domain.FilingChangeItem.NAME, "仅改名")), null);
+        assertThatThrownBy(() -> filings.create(nameOnly)).hasMessageContaining("包含配方");
+        Long f = filings.create(new FilingService.FilingReq(fg.getId(), FilingType.GENERAL, FilingApplyKind.CHANGE, v, null,
+                FilingSteps.formulaChangeReq(), null)).id();
+        plm.attach(OwnerType.PRODUCT_FILING, f);
+        var before = SecurityContextHolder.getContext().getAuthentication();
+        try {
+            SecurityContextHolder.getContext().setAuthentication(new TestingAuthenticationToken("qso1", null, "ROLE_QSO"));
+            filings.review(f, FilingReviews.allPass(FilingReviewSubject.FILING, null, DemoDataLoader.DEMO_PASSWORD));
+        } finally {
+            SecurityContextHolder.getContext().setAuthentication(before);
+        }
+        filingChanges.findByFilingIdInOrderById(List.of(f)).get(0).setChangeItem(com.cosmetic.scm.domain.FilingChangeItem.NAME);
+        assertThatThrownBy(() -> filings.submit(f, new FilingService.SubmitReq(time.today()))).hasMessageContaining("包含配方");
+        // 历史上已错误登记完成的记录，也不能用来签批。
+        var historical = filingRepo.findById(f).orElseThrow();
+        historical.setStatus(FilingStatus.FILED);
+        historical.setFilingNo("历史改名");
+        assertThatThrownBy(() -> formulas.approve(v, user("qso1"))).hasMessageContaining("包含配方");
+    }
+
+    @Test
     void formulaCannotChangeOnceItsFilingIsSubmitted() {
         Item fg = fg();
         master.saveBom(fg.getId(), new BomReq(gly("0.001")));
@@ -140,6 +170,11 @@ class FormulaSignoffTest {
         SecurityContextHolder.getContext().setAuthentication(before);
         filings.submit(f, new FilingService.SubmitReq(time.today()));
 
+        assertThatThrownBy(() -> formulas.discard(v)).hasMessageContaining("先撤回备案");
+        var version = versions.findById(v).orElseThrow();
+        version.setStatus(FormulaStatus.DISCARDED);
+        assertThatThrownBy(() -> filings.complete(f, new FilingService.CompleteReq("备案-X", time.today(), null))).hasMessageContaining("已作废");
+        version.setStatus(FormulaStatus.DRAFT);
         var changed = new FormulaService.DraftReq("再加", gly("0.004"));
         assertThatThrownBy(() -> formulas.updateDraft(v, changed)).hasMessageContaining("撤回");
         // 只改说明可以

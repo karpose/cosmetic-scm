@@ -70,10 +70,17 @@ public class ProductController {
         return standards.versionsOf(fgItemId);
     }
 
+    @GetMapping("/standards/process-options")
+    @PreAuthorize("hasAnyRole('ADMIN','QA','QSO','MASTER_DATA')")
+    public List<ProductStandardService.ProcessOption> processOptions() {
+        return standards.processOptions();
+    }
+
     @PostMapping("/standards")
     @PreAuthorize("hasAnyRole('ADMIN','MASTER_DATA','QA','QSO')")
-    public StandardView create(@Valid @RequestBody ProductStandardService.CreateReq req) {
-        return standards.create(req);
+    public StandardView create(@Valid @RequestBody ProductStandardService.CreateReq req,
+            @org.springframework.web.bind.annotation.RequestParam(required=false) Long changeId) {
+        return standards.create(req,changeId);
     }
 
     @PostMapping("/standards/{id}/approve")

@@ -16,7 +16,9 @@ import org.springframework.data.repository.query.Param;
 
 public interface NpdProjectRepository extends JpaRepository<NpdProject, Long> {
 
-    List<NpdProject> findTop300ByOrderByIdDesc();
+    List<NpdProject> findByFgItemIdInAndStatusIn(Collection<Long> ids, Collection<NpdStatus> statuses);
+
+    List<NpdProject> findByStatusInOrderByIdDesc(Collection<NpdStatus> statuses);
 
     List<NpdProject> findByStatusOrderById(NpdStatus status);
 

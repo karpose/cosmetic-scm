@@ -87,6 +87,17 @@ class NpdFlowTest {
         return m;
     }
 
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    private boolean releaseReady(String token, long fg) throws Exception {
+        for (JsonNode row : read(token, "/api/plm/readiness")) {
+            if (row.get("fgItemId").asLong() == fg) {
+                return row.get("readyForRelease").asBoolean();
+            }
+        }
+        throw new AssertionError("missing product");
+    }
+
     private String checks(JsonNode d) {
         StringBuilder sb = new StringBuilder();
         d.get("checks").forEach(c -> sb.append(c.get("title").asText()).append('=').append(c.get("ok").asBoolean()).append(';'));
@@ -225,6 +236,40 @@ class NpdFlowTest {
         assertThat(d.get("ready").asBoolean()).isTrue();
         assertThat(d.get("trials").get(0).get("versionNo").asInt()).isEqualTo(1);
 
+        // 升级前无摘要的记录只认在配方签批后登记的，不能用当前内容倒推旧草稿。
+        jdbc.update("update npd_trial set formula_digest=null, recorded_at=? where project_id=?", today.minusDays(5).atStartOfDay(), id);
+        assertThat(checks(read(qa, base))).endsWith("中试通过=false;");
+        jdbc.update("update npd_trial set recorded_at=? where project_id=?", time.now().plusSeconds(1), id);
+        assertThat(checks(read(qa, base))).endsWith("中试通过=true;");
+
+        // 资料齐全时，过期证件仍然不能在产品就绪矩阵中显示为就绪。
+        assertThat(releaseReady(qa, fg)).isTrue();
+        jdbc.update("update product_filing set filing_type='SPECIAL', expiry_date=? where fg_item_id=?", today.minusDays(1), fg);
+        assertThat(releaseReady(qa, fg)).isFalse();
+        jdbc.update("update product_filing set filing_type='GENERAL', expiry_date=null where fg_item_id=?", fg);
+
+        String work = base + "/development";
+        var task = Map.of("kind","MILESTONE","title","中试验收","ownerName","研发部","startOn",today.toString(),"dueOn",today.toString());
+        call(qa, work, task).andExpect(status().isOk());
+        long taskId = read(qa,work).at("/entries/0/id").asLong();
+        call(qa,base+"/submit",Map.of()).andExpect(status().isBadRequest()).andExpect(jsonPath("$.message",containsString("研发计划")));
+        call(qa,work+"/"+taskId,Map.of("note","完成","accept",true)).andExpect(status().isOk());
+        call(qa,work+"/"+taskId,Map.of("note","重复","accept",true)).andExpect(status().isBadRequest());
+        var cost = Map.of("kind","COST","title","实验费","amount",120);
+        call(qa,work,cost).andExpect(status().isBadRequest());
+        call(admin,work,cost).andExpect(status().isOk());
+        assertThat(read(qa,work).toString()).doesNotContain("实验费");
+        assertThat(read(admin,work).toString()).contains("实验费");
+        long trialId = d.at("/trials/0/id").asLong();
+        var sample = Map.of("kind","SAMPLE","title","送审样品","ownerName","质量部","trialId",trialId,"startOn",today.toString(),"dueOn",today.toString());
+        for (boolean pass : List.of(false,true)) {
+            call(qa,work,sample).andExpect(status().isOk());
+            long sampleId = read(qa,work).at("/entries/0/id").asLong();
+            call(qa,base+"/submit",Map.of()).andExpect(status().isBadRequest());
+            call(qso,work+"/"+sampleId,Map.of("note","核对结果","accept",pass,"password",PWD)).andExpect(status().isOk());
+            assertThat(read(qa, base).get("ready").asBoolean()).isEqualTo(pass);
+        }
+
         // 提交、批准：只给 QSO，不能是提交人
         ok(call(qa, base + "/submit", Map.of()));
         assertThat(read(qso, "/api/dashboard").get("todos").toString()).contains("新品上市待批准");
@@ -253,11 +298,32 @@ class NpdFlowTest {
         d = ok(call(qso, base + "/launch", Map.of("password", PWD)));
         assertThat(d.get("project").get("status").asText()).isEqualTo("LAUNCHED");
         assertThat(d.get("project").get("launchedBy").asText()).isEqualTo("qso1");
+        var history = read(qa,work).get("history");
+        assertThat(history).hasSize(4);
+        assertThat(history.get(0).get("evidence").asText()).contains("中试","设计稿","稳定性","样品确认");
+        call(qa,work,task).andExpect(status().isBadRequest());
         // 上市后不能再改
         call(qa, base + "/trials", trial("LAB", null, "PASS")).andExpect(status().isBadRequest());
         call(admin, base + "/cancel", Map.of("note", "x")).andExpect(status().isBadRequest());
         // 已上市的成品也不能再被别的项目关联
         call(qa, "/api/npd/projects/" + other + "/link", Map.of("fgItemId", fg)).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void reviewedPolicyTakesEffectAndRejectsStaleSignatures() throws Exception {
+        String qa = login("qa1"), qso = login("qso1");
+        String url = "/api/golive/plm/CHANGE_FOR_PROCESS";
+        Map<String,Object> proposal = Map.of("enabled",true,"reason","工艺改版管控");
+        call(qa,url,proposal).andExpect(status().isOk());
+        call(qa,url,proposal).andExpect(status().isBadRequest());
+        String id = jdbc.queryForObject("select request_id from plm_policy where policy_code='CHANGE_FOR_PROCESS'",String.class);
+        call(qso,url+"/review",Map.of("requestId","expired","approve",true,"password",PWD)).andExpect(status().isBadRequest());
+        call(qso,url+"/review",Map.of("requestId",id,"approve",true,"password",PWD)).andExpect(status().isOk());
+        assertThat(read(qa,"/api/golive/plm").toString()).contains("APPROVED");
+        assertThat(jdbc.queryForObject("select enforced from plm_policy where policy_code='CHANGE_FOR_PROCESS'",Boolean.class)).isTrue();
+        call(qso,url,Map.of("enabled",false,"reason","关闭")).andExpect(status().isOk());
+        String second = jdbc.queryForObject("select request_id from plm_policy where policy_code='CHANGE_FOR_PROCESS'",String.class);
+        call(qso,url+"/review",Map.of("requestId",second,"approve",true,"password",PWD)).andExpect(status().isBadRequest());
     }
 
     @Test

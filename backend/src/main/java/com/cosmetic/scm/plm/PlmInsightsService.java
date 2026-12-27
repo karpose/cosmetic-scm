@@ -17,12 +17,12 @@ import java.util.stream.Collectors;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.ArtworkStatus;
-import com.cosmetic.scm.domain.FilingStatus;
 import com.cosmetic.scm.domain.FormulaStatus;
 import com.cosmetic.scm.domain.ItemType;
 import com.cosmetic.scm.domain.StandardStatus;
 import com.cosmetic.scm.domain.NpdStatus;
 import com.cosmetic.scm.domain.rules.FormulaCompliance;
+import com.cosmetic.scm.domain.rules.RegistrationRule;
 import com.cosmetic.scm.master.BomLine;
 import com.cosmetic.scm.master.Item;
 import com.cosmetic.scm.master.MasterLookup;
@@ -316,6 +316,8 @@ public class PlmInsightsService {
         Map<Long, FormulaVersion> effMap = versions.findByStatus(FormulaStatus.EFFECTIVE).stream()
                 .collect(Collectors.toMap(FormulaVersion::getFgItemId, v -> v, (a, b) -> a));
 
+        LocalDate today = time.today();
+        var registrations = ProductRegistrations.of(filingRepo, effMap.keySet(), today);
         List<ProductReadinessRow> rows = new ArrayList<>();
         for (Item fg : lookup.itemMap().values().stream()
                 .filter(i -> i.getItemType() == ItemType.FG && i.isActive())
@@ -324,9 +326,10 @@ public class PlmInsightsService {
             var cs = compMap.get(fg.productItemId());
             var st = stabMap.get(fg.getId());
             boolean hasSpec = qualitySpecs.effective(fg.getId()).isPresent();
-            boolean hasFiling = !filingRepo.findByFgItemIdAndStatusOrderByIdDesc(fg.productItemId(), FilingStatus.FILED).isEmpty()
-                    || (fg.getFilingNo() != null && !fg.getFilingNo().isBlank()
-                    && filingRepo.findByFgItemIdAndStatusOrderByIdDesc(fg.productItemId(), FilingStatus.CANCELLED).isEmpty());
+            var reg = registrations.get(fg.getId());
+            boolean hasFiling = reg != null && reg.state() == RegistrationRule.State.OK
+                    && (reg.filed().expiry() == null || !reg.filed().expiry().isBefore(today))
+                    && fg.getFilingNo() != null && !fg.getFilingNo().isBlank() && fg.getFilingNo().equals(reg.filed().filingNo());
             boolean ready = eff != null && hasFiling && cs != null && cs.complete()
                     && st != null && "OK".equals(st.state()) && hasSpec;
             rows.add(new ProductReadinessRow(fg.getId(), fg.getCode(), fg.getName(),
@@ -366,11 +369,11 @@ public class PlmInsightsService {
         LocalDate today = time.today();
         Map<Long, Item> items = lookup.itemMap();
         List<NpdReadinessRow> out = new ArrayList<>();
-        for (NpdProject p : npdRepo.findTop300ByOrderByIdDesc()) {
-            if (p.getStatus() == NpdStatus.CANCELLED || p.getStatus() == NpdStatus.REJECTED) {
-                continue;
-            }
-            List<Check> checks = p.getStatus() == NpdStatus.PROPOSED ? List.of() : npdService.checks(p);
+        var projects = npdRepo.findByStatusInOrderByIdDesc(List.of(
+                NpdStatus.PROPOSED, NpdStatus.ACTIVE, NpdStatus.LAUNCH_REVIEW, NpdStatus.LAUNCHED));
+        var data = projects.stream().anyMatch(p -> p.getFgItemId() != null) ? npdService.checkData() : null;
+        for (NpdProject p : projects) {
+            List<Check> checks = p.getStatus() == NpdStatus.PROPOSED ? List.of() : npdService.checks(p, data);
             int total = checks.size();
             int passed = (int) checks.stream().filter(Check::ok).count();
             BigDecimal pct = total == 0 ? BigDecimal.ZERO

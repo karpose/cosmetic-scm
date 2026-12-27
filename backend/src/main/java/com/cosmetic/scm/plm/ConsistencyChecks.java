@@ -38,6 +38,8 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class ConsistencyChecks {
 
+    private final com.cosmetic.scm.common.PlmPolicies policies;
+
     static final Set<ConsistencyStatus> CONCLUDED = EnumSet.of(ConsistencyStatus.PASSED, ConsistencyStatus.FAILED);
 
     private final ConsistencyReviewRepository reviews;
@@ -134,7 +136,7 @@ public class ConsistencyChecks {
             return "";
         }
         String what = s.state() == State.NONE ? "没有生产一致性审核" : "一致性审核后" + String.join("、", s.changes()) + "变了，还没有重新审核";
-        if (requireForIssue) {
+        if ((requireForIssue || policies.enabled("CONSISTENCY_REQUIRE_REVIEW"))) {
             throw new BizException("已开启“生产一致性审核通过后才能首次发料”，" + moNo + " 还不能发料：" + fg.getName() + " 在 " + factory.getName() + " " + what + "。" + where);
         }
         return "，" + what;

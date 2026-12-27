@@ -35,7 +35,7 @@
           <el-button v-if="canEdit && d.list.length && !d.list.some((v) => v.status === 'PENDING')" @click="openCreate(d.row)">登记新的一版</el-button>
         </div>
         <template v-if="cur">
-          <p class="small muted">标准编号 {{ cur.standardNo || '（取得注册证或备案编号后就是它）' }}，配方 V{{ cur.formulaVersionNo }}；{{ cur.createdBy }} {{ fmtTime(cur.createdAt) }} 登记，{{ cur.changeNote }}<template v-if="cur.signedBy">；{{ cur.signedBy }} {{ fmtTime(cur.signedAt) }} 签批</template></p>
+          <p class="small muted">标准编号 {{ cur.standardNo || '（取得注册证或备案编号后就是它）' }}，配方 V{{ cur.formulaVersionNo }}；{{ cur.createdBy }} {{ fmtTime(cur.createdAt) }} 登记，{{ cur.changeNote }}<span v-if="cur.changeId"> · 工艺变更 #{{ cur.changeId }}</span><template v-if="cur.signedBy">；{{ cur.signedBy }} {{ fmtTime(cur.signedAt) }} 签批</template></p>
           <el-alert v-if="cur.rejectNote" type="warning" :closable="false" :title="`被退回：${cur.rejectNote}`" />
           <StandardSheet :s="cur" />
           <template v-if="cur.status === 'PENDING'">
@@ -63,6 +63,11 @@
         <h4>全成分<span class="muted small">（照配方列出，逐个写使用目的）</span></h4>
         <div v-for="x in c.ingredients" :key="x.itemId" class="ing"><span class="small">{{ x.name }}</span><el-input v-model="x.purpose" maxlength="100" placeholder="使用目的，如保湿剂" :aria-label="`${x.name}的使用目的`" /></div>
         <p v-if="!c.ingredients.length" class="muted small">选好产品和配方版本后列出。</p>
+        <el-form-item label="工艺变更单">
+          <el-select v-model="c.changeId" clearable placeholder="选择实施中的工艺变更">
+            <el-option v-for="o in processOptions" :key="o.id" :value="o.id" :label="o.changeNo+' · '+o.title" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="生产工艺简述"><el-input id="sc-process" v-model="c.processSummary" type="textarea" :rows="3" maxlength="4000" /></el-form-item>
         <template v-for="[section, title] in SECTIONS" :key="section">
           <h4>{{ title }}<span class="muted small">{{ section === 'SENSORY' ? '（颜色、性状、气味等）' : '（有限量要求的填上下限；每项至少一种质量管理措施）' }}</span></h4>
@@ -177,7 +182,9 @@ let purposes = {}
 const versionOptions = computed(() => props.versions.filter((v) => v.fgItemId === c.fgItemId && ['DRAFT', 'PENDING', 'EFFECTIVE'].includes(v.status)))
 const lastReq = latestOnly()
 
+const processOptions = ref([])
 async function openCreate(row) {
+  processOptions.value = await http.get('/plm/standards/process-options')
   d.visible = false
   Object.assign(c, { visible: true, fgItemId: row?.fgItemId ?? null })
   await pick()
@@ -185,7 +192,7 @@ async function openCreate(row) {
 // 有上一版的照着带出来改，没有的从空白开始
 async function pick() {
   purposes = {}
-  Object.assign(c, { loading: !!c.fgItemId, formulaVersionId: null, ingredients: [], processSummary: '', usageMethod: '', warnings: '', storageCondition: '', shelfMonths: null, shelfNote: '', changeNote: '',
+  Object.assign(c, { changeId: null, loading: !!c.fgItemId, formulaVersionId: null, ingredients: [], processSummary: '', usageMethod: '', warnings: '', storageCondition: '', shelfMonths: null, shelfNote: '', changeNote: '',
     lines: [...['颜色', '性状', '气味'].map((name) => blank('SENSORY', { name })), blank('MICRO_CHEM')] })
   if (!c.fgItemId) return
   const current = lastReq()
@@ -216,7 +223,7 @@ async function create() {
   if (blankPurpose) return ElMessage.warning(`请填写${blankPurpose.name}的使用目的`)
   c.saving = true
   try {
-    await http.post('/plm/standards', {
+    await http.post('/plm/standards' + (c.changeId ? '?changeId=' + c.changeId : ''), {
       fgItemId: c.fgItemId, formulaVersionId: c.formulaVersionId, processSummary: c.processSummary, usageMethod: c.usageMethod, warnings: c.warnings, storageCondition: c.storageCondition,
       shelfMonths: c.shelfMonths ?? null, shelfNote: c.shelfNote, changeNote: c.changeNote, ingredients: c.ingredients.map(({ itemId, purpose }) => ({ itemId, purpose })),
       lines: c.lines.filter((l) => l.name.trim() || l.criteria.trim()).map(({ key: _, ...l }) => ({ ...l, minValue: l.minValue ?? null, maxValue: l.maxValue ?? null }))

@@ -357,6 +357,28 @@ class StabilityStudyFlowTest {
             }
         }
         long draft = body(call(admin, "/api/plm/formulas/" + f + "/draft", Map.of("changeNote", "调整用量", "lines", List.of(line(m, "0.02")))).andExpect(status().isOk())).get("id").asLong();
+        // 在 V2 草稿做两份试验。第一份立即签批，第二份在改量后才尝试签批。
+        var plan = study(f, today, 0);
+        plan.put("formulaVersionId", draft);
+        JsonNode signed = body(call(qa, "/api/stability/studies", plan).andExpect(status().isOk()));
+        JsonNode waiting = body(call(qa, "/api/stability/studies", plan).andExpect(status().isOk()));
+        for (JsonNode sample : List.of(signed, waiting)) {
+            call(qa, pullUrl(sample, 0, "record"), result(sample, today, "6", true, null)).andExpect(status().isOk());
+            call(qa, studyUrl(sample, "conclude"), Map.of("conclusion", "支持36个月", "supportedMonths", 36)).andExpect(status().isOk());
+        }
+        editQty(admin, draft, m, "0.020");
+        call(qso, studyUrl(signed, "approve"), Map.of("password", PWD)).andExpect(status().isOk());
+        long projectId = body(call(qa, "/api/npd/projects", Map.of("name", "试验依据", "category", "面霜", "filingType", "GENERAL",
+                "targetLaunch", today.plusMonths(3).toString())).andExpect(status().isOk())).get("project").get("id").asLong();
+        String base = "/api/npd/projects/" + projectId;
+        call(admin, base + "/approve", Map.of()).andExpect(status().isOk());
+        call(qa, base + "/link", Map.of("fgItemId", f)).andExpect(status().isOk());
+        var pilot = Map.of("kind", "PILOT", "trialDate", today.toString(), "result", "PASS", "summary", "测试", "formulaVersionId", draft);
+        call(qa, base + "/trials", pilot).andExpect(status().isOk());
+
+        editQty(admin, draft, m, "0.03");
+        call(qso, studyUrl(waiting, "approve"), Map.of("password", PWD)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("试验样品")));
         call(admin, "/api/plm/versions/" + draft + "/submit", Map.of()).andExpect(status().isOk());
         long filing = body(call(qa, "/api/plm/filings", Map.of("fgItemId", f, "filingType", "GENERAL", "formulaVersionId", draft, "applyKind", "CHANGE", "changes", FilingSteps.formulaChange())).andExpect(status().isOk())).get("id").asLong();
         plm.attach(com.cosmetic.scm.domain.OwnerType.PRODUCT_FILING, filing);
@@ -366,6 +388,11 @@ class StabilityStudyFlowTest {
         call(qso, "/api/plm/versions/" + draft + "/approve", Map.of("password", PWD)).andExpect(status().isOk());
         assertThat(coverageOf(qa, f).get("state").asText()).isEqualTo("STALE");
         assertThat(read(qa, "/api/dashboard").toString()).contains("稳定性依据要重新做");
+
+        assertThat(read(qa, base).at("/project/pilotPassed").asBoolean()).isFalse();
+        assertThat(read(qa, base).at("/checks/10/ok").asBoolean()).isFalse();
+        call(qa, base + "/trials", pilot).andExpect(status().isOk()).andExpect(jsonPath("$.project.pilotPassed").value(true))
+                .andExpect(jsonPath("$.checks[10].ok").value(true));
 
         // 批次是按哪个版本生产的，就只能作为哪个版本的依据
         MfgOrder mo = orders.findAll().stream().filter(x -> x.getFormulaVersionId() != null).findFirst().orElseThrow();
@@ -387,6 +414,11 @@ class StabilityStudyFlowTest {
         s.remove("formulaVersionId");
         JsonNode ok = body(call(qa, "/api/stability/studies", s).andExpect(status().isOk()));
         call(qa, "/api/stability/studies/" + ok.get("study").get("id").asLong() + "/cancel", Map.of("note", "测试结束")).andExpect(status().isOk());
+    }
+
+    private void editQty(String token, long draft, long material, String qty) throws Exception {
+        mvc.perform(put("/api/plm/versions/" + draft).header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("changeNote", "修改说明", "lines", List.of(line(material, qty)))))).andExpect(status().isOk());
     }
 
     private JsonNode pullOf(JsonNode d, String label) {
