@@ -108,7 +108,7 @@
               <template #default="{ row }">
                 <el-button size="small" @click="handle(row)">{{ row.status === 'OPEN' ? '处理' : '详情' }}</el-button>
                 <template v-if="row.status === 'OPEN'">
-                  <el-button v-if="isQa && row.category === 'ADVERSE' && row.reportState !== 'DONE'" size="small" @click="openReport(row)">上报</el-button>
+                  <el-button v-if="isQa && row.category === 'ADVERSE' && row.reportState !== 'DONE'" size="small" @click="openReport(row)">登记上报</el-button>
                   <el-button v-if="isQa" size="small" @click="createComplaintCapa(row)">转 CAPA</el-button>
                   <el-button v-if="isQso && !row.recallId && row.batchNo" size="small" type="danger" plain @click="openRecall(row)">召回</el-button>
                   <el-button v-if="isQa" size="small" type="primary" plain @click="openClose(row)">关闭</el-button>

@@ -381,7 +381,7 @@
             <el-table-column label="状态" width="90"><template #default="{ row }"><StatusTag :status="row.status === 'IN_USE' ? 'RELEASED' : 'REJECTED'" :label="row.statusLabel" /></template></el-table-column>
             <el-table-column v-if="canEquip" label="" width="240" fixed="right">
               <template #default="{ row }">
-                <el-button v-if="row.needsCalibration" size="small" @click="openCal(row)">校准</el-button>
+                <el-button v-if="row.needsCalibration" size="small" @click="openCal(row)">登记校准</el-button>
                 <el-button size="small" @click="openMaint(row)">维护</el-button>
                 <el-button v-if="row.status === 'IN_USE'" size="small" text @click="stopEquip(row)">停用</el-button>
                 <el-button v-else-if="isQa" size="small" text @click="resumeEquip(row)">启用</el-button>
