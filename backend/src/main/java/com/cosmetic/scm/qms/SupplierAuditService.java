@@ -53,6 +53,7 @@ public class SupplierAuditService {
     private static final int STATS_MONTHS = 12;
 
     private final SupplierAuditRepository audits;
+    private final SupplierAuditPlanRepository plans;
     private final PartnerRepository partners;
     private final BatchRepository batches;
     private final CapaRepository capas;
@@ -61,6 +62,7 @@ public class SupplierAuditService {
     private final DocNoService docNo;
     private final AuditService audit;
     private final TimeProvider time;
+    private final com.cosmetic.scm.security.CurrentUser currentUser;
     private final com.cosmetic.scm.purchase.PurchaseOrderRepository purchaseOrders;
     private final com.cosmetic.scm.purchase.PurchaseRuleRepository purchaseRules;
 
@@ -128,15 +130,97 @@ public class SupplierAuditService {
                              String complianceRisk, String complianceRiskLabel) {
     }
 
+    public record PlanReq(@NotNull(message = "请填写计划年份") Integer planYear,
+                          @NotNull(message = "请选择供应商/受托厂") Long partnerId,
+                          @NotNull(message = "请选择计划月份") @Min(1) @Max(12) Integer plannedMonth,
+                          @NotNull(message = "请选择审核方式") AuditType auditType,
+                          @Size(max = 300) String note) {
+    }
+
+    public record PlanView(Long id, int planYear, Long partnerId, String partnerName, int plannedMonth,
+                           AuditType auditType, String auditTypeLabel, String status, Long auditId, String note,
+                           String createdBy, LocalDateTime createdAt) {
+    }
+
     @Transactional(readOnly = true)
     public List<AuditView> list() {
-        return views(audits.findTop300ByOrderByIdDesc());
+        return views(audits.findAllByOrderByIdDesc());
     }
 
     /** 全部审核记录，导出用。 */
     @Transactional(readOnly = true)
     public List<AuditView> listAll() {
         return views(audits.findAllByOrderByIdDesc());
+    }
+
+    @Transactional(readOnly = true)
+    public List<PlanView> listPlans(Integer year) {
+        List<SupplierAuditPlan> list = year == null ? plans.findAllByOrderByPlanYearDescPlannedMonthAscIdAsc()
+                : plans.findByPlanYearOrderByPlannedMonthAscIdAsc(year);
+        Map<Long, Partner> pm = lookup.partnerMap();
+        return list.stream().map(pl -> new PlanView(pl.getId(), pl.getPlanYear(), pl.getPartnerId(),
+                pm.containsKey(pl.getPartnerId()) ? pm.get(pl.getPartnerId()).getName() : "", pl.getPlannedMonth(),
+                pl.getAuditType(), pl.getAuditType().getLabel(), pl.getStatus(), pl.getAuditId(), pl.getNote(),
+                pl.getCreatedBy(), pl.getCreatedAt())).toList();
+    }
+
+    @Transactional
+    public PlanView createPlan(PlanReq req) {
+        Partner p = lookup.partner(req.partnerId());
+        if (!p.getKind().audited()) {
+            throw new BizException(p.getName() + " 不是供应商或受托厂，无需制定审核计划");
+        }
+        SupplierAuditPlan pl = new SupplierAuditPlan();
+        pl.setPlanYear(req.planYear());
+        pl.setPartnerId(p.getId());
+        pl.setPlannedMonth(req.plannedMonth());
+        pl.setAuditType(req.auditType());
+        pl.setStatus("PLANNED");
+        pl.setNote(req.note() == null || req.note().isBlank() ? null : req.note().trim());
+        pl.setCreatedBy(currentUser.usernameOrSystem());
+        pl.setCreatedAt(time.now());
+        plans.save(pl);
+        audit.log("制定供应商审核计划", p.getCode(), req.planYear() + " 年 " + req.plannedMonth() + " 月计划审核 " + p.getName(), pl.getNote());
+        return new PlanView(pl.getId(), pl.getPlanYear(), pl.getPartnerId(), p.getName(), pl.getPlannedMonth(),
+                pl.getAuditType(), pl.getAuditType().getLabel(), pl.getStatus(), pl.getAuditId(), pl.getNote(),
+                pl.getCreatedBy(), pl.getCreatedAt());
+    }
+
+    @Transactional
+    public PlanView completePlan(Long planId, Long auditId) {
+        SupplierAuditPlan pl = plans.findById(planId).orElseThrow(() -> BizException.notFound("审核计划"));
+        if (!"PLANNED".equals(pl.getStatus())) {
+            throw new BizException("审核计划当前状态为 " + pl.getStatus() + "，不能标记完成");
+        }
+        if (auditId != null) {
+            audits.findById(auditId).orElseThrow(() -> BizException.notFound("审核记录"));
+            pl.setAuditId(auditId);
+        }
+        pl.setStatus("DONE");
+        plans.save(pl);
+        Partner p = lookup.partner(pl.getPartnerId());
+        audit.log("完成供应商审核计划", p.getCode(), pl.getPlanYear() + " 年审核计划已完成");
+        return new PlanView(pl.getId(), pl.getPlanYear(), pl.getPartnerId(), p.getName(), pl.getPlannedMonth(),
+                pl.getAuditType(), pl.getAuditType().getLabel(), pl.getStatus(), pl.getAuditId(), pl.getNote(),
+                pl.getCreatedBy(), pl.getCreatedAt());
+    }
+
+    @Transactional
+    public PlanView cancelPlan(Long planId, String reason) {
+        SupplierAuditPlan pl = plans.findById(planId).orElseThrow(() -> BizException.notFound("审核计划"));
+        if (!"PLANNED".equals(pl.getStatus())) {
+            throw new BizException("审核计划当前状态为 " + pl.getStatus() + "，不能取消");
+        }
+        pl.setStatus("CANCELLED");
+        if (reason != null && !reason.isBlank()) {
+            pl.setNote((pl.getNote() == null ? "" : pl.getNote() + "；") + "取消原因：" + reason.trim());
+        }
+        plans.save(pl);
+        Partner p = lookup.partner(pl.getPartnerId());
+        audit.log("取消供应商审核计划", p.getCode(), pl.getPlanYear() + " 年审核计划已取消", reason);
+        return new PlanView(pl.getId(), pl.getPlanYear(), pl.getPartnerId(), p.getName(), pl.getPlannedMonth(),
+                pl.getAuditType(), pl.getAuditType().getLabel(), pl.getStatus(), pl.getAuditId(), pl.getNote(),
+                pl.getCreatedBy(), pl.getCreatedAt());
     }
 
     /** 最近一次审核是“有条件合格”，还没有整改（CAPA）的单位。 */
@@ -149,10 +233,12 @@ public class SupplierAuditService {
     @Transactional(readOnly = true)
     public List<PartnerRow> partnerRows() {
         Stats st = stats();
+        Map<Long, SupplierAudit> latestByPartner = audits.findLatestPerPartner().stream()
+                .collect(Collectors.toMap(SupplierAudit::getPartnerId, a -> a, (x, y) -> x));
         List<PartnerRow> out = new ArrayList<>();
         for (Partner p : partners.findAll()) {
             if (p.getKind().audited()) {
-                out.add(toRow(p, st));
+                out.add(toRow(p, st, latestByPartner.get(p.getId())));
             }
         }
         out.sort(Comparator.comparingInt((PartnerRow r) -> riskOrder(r.complianceRisk())).thenComparing(PartnerRow::code));
@@ -162,7 +248,8 @@ public class SupplierAuditService {
     /** 单个单位的一行，供应商门户用。 */
     @Transactional(readOnly = true)
     public PartnerRow rowOf(Long partnerId) {
-        return toRow(lookup.partner(partnerId), stats());
+        List<SupplierAudit> history = audits.findByPartnerIdOrderByAuditDateDescIdDesc(partnerId);
+        return toRow(lookup.partner(partnerId), stats(), history.isEmpty() ? null : history.get(0));
     }
 
     private record Stats(LocalDate today, Map<Long, Object[]> batches, Map<Long, Object[]> delivery) {
@@ -182,9 +269,7 @@ public class SupplierAuditService {
         return new Stats(today, bm, dm);
     }
 
-    private PartnerRow toRow(Partner p, Stats st) {
-        List<SupplierAudit> history = audits.findByPartnerIdOrderByAuditDateDescIdDesc(p.getId());
-        SupplierAudit last = history.isEmpty() ? null : history.get(0);
+    private PartnerRow toRow(Partner p, Stats st, SupplierAudit last) {
         LocalDate next = last == null ? null : last.getNextAuditDate();
         Long days = next == null ? null : ChronoUnit.DAYS.between(st.today(), next);
         String state = last == null ? "NONE" : days == null ? "OK" : days < 0 ? "OVERDUE" : days <= DUE_WARN_DAYS ? "DUE" : "OK";

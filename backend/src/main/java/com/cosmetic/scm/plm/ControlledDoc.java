@@ -63,4 +63,9 @@ public class ControlledDoc {
     private String createdBy;
 
     private LocalDateTime createdAt;
+
+    /** 按部门或指定人员精确分发确认（逗号分隔的部门 ID 或账号名）。 */
+    private String targetDeptIds;
+
+    private String targetUsernames;
 }

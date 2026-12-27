@@ -70,4 +70,13 @@ public class ChangeRequest {
     private String createdBy;
 
     private LocalDateTime createdAt;
+
+    /** 扩展联动：受控文件、质量标准、工艺路线版本、往来单位。 */
+    private Long linkedDocId;
+
+    private Long linkedSpecId;
+
+    private Long linkedRoutingId;
+
+    private Long linkedPartnerId;
 }

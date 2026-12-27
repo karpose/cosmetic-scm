@@ -49,4 +49,11 @@ public class DocRevision {
     private String approvedBy;
 
     private LocalDateTime approvedAt;
+
+    /** 部门会签/QA 审核留痕（生效前审核环节）。 */
+    private String reviewedBy;
+
+    private LocalDateTime reviewedAt;
+
+    private String reviewNote;
 }

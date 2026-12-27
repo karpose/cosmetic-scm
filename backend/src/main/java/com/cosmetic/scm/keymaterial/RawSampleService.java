@@ -115,7 +115,7 @@ public class RawSampleService {
 
     @Transactional(readOnly = true)
     public Ledger ledger() {
-        return new Ledger(checks.required(), missing(), views(samples.findTop300ByOrderByIdDesc()));
+        return new Ledger(checks.required(), missing(), views(samples.findAllByOrderByIdDesc()));
     }
 
     @Transactional(readOnly = true)

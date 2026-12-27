@@ -53,6 +53,8 @@ public class DeviationService {
     private final AuditService audit;
     private final TimeProvider time;
     private final CurrentUser currentUser;
+    private final com.cosmetic.scm.complaint.ComplaintRepository complaints;
+    private final com.cosmetic.scm.recall.RecallRepository recalls;
 
     public record DeviationReq(@NotNull(message = "请选择发生日期") LocalDate occurredDate,
                                @NotNull DeviationArea area,
@@ -77,13 +79,32 @@ public class DeviationService {
                            @NotBlank(message = "请输入签批密码") String password) {
     }
 
+    public record VoidReq(@NotBlank(message = "请填写作废原因") @Size(max = 300) String reason,
+                          @NotBlank(message = "请输入签批密码") String password) {
+    }
+
+    public record EscalateReq(@NotNull(message = "请选择目标级别") DeviationLevel level,
+                              @NotBlank(message = "请填写升级原因") @Size(max = 300) String reason) {
+    }
+
+    public record ExtendReq(@NotNull(message = "请选择延期后的期限") LocalDate newDueDate,
+                            @NotBlank(message = "请填写延期原因") @Size(max = 300) String reason) {
+    }
+
+    public record LinkBatchesReq(@NotNull(message = "请提供受影响批号") List<@NotBlank @Size(max = 40) String> batchNos) {
+    }
+
     public record CapaReq(@NotNull CapaSource sourceType,
                           @Size(max = 40) String sourceNo,
                           Long deviationId,
                           @NotNull CapaType actionType,
                           @NotBlank(message = "请填写措施内容") @Size(max = 1000) String description,
                           @NotBlank(message = "请填写负责人") @Size(max = 64) String owner,
-                          @NotNull(message = "请选择完成期限") LocalDate dueDate) {
+                          @NotNull(message = "请选择完成期限") LocalDate dueDate,
+                          @Size(max = 64) String ownerUsername) {
+        public CapaReq(CapaSource sourceType, String sourceNo, Long deviationId, CapaType actionType, String description, String owner, LocalDate dueDate) {
+            this(sourceType, sourceNo, deviationId, actionType, description, owner, dueDate, null);
+        }
     }
 
     public record CapaDoneReq(@NotBlank(message = "请填写完成情况") @Size(max = 500) String note) {
@@ -99,14 +120,17 @@ public class DeviationService {
                                 Long moId, String moNo, String title, String description, String immediateAction,
                                 String rootCause, LocalDate dueDate, boolean overdue, CaseStatus status, String statusLabel,
                                 String conclusion, String closedBy, LocalDateTime closedAt, String createdBy,
-                                LocalDateTime createdAt) {
+                                LocalDateTime createdAt, String investigatedBy, LocalDateTime investigatedAt,
+                                String voidReason, String voidedBy, LocalDateTime voidedAt, String extraBatchNos,
+                                int extensionCount, String extensionNote) {
     }
 
     public record CapaView(Long id, String capaNo, CapaSource sourceType, String sourceLabel, String sourceNo,
                            Long deviationId, CapaType actionType, String actionLabel, String description, String owner,
                            LocalDate dueDate, boolean overdue, CapaStatus status, String statusLabel, String doneNote,
                            String doneBy, LocalDateTime doneAt, String verifyNote, String verifiedBy,
-                           LocalDateTime verifiedAt, String createdBy, LocalDateTime createdAt) {
+                           LocalDateTime verifiedAt, String createdBy, LocalDateTime createdAt,
+                           String ownerUsername, int extensionCount, String extensionNote) {
     }
 
     public record ClosureRow(Long itemId, String itemType, String itemTypeLabel, String refNo, String title,
@@ -125,7 +149,7 @@ public class DeviationService {
 
     @Transactional(readOnly = true)
     public List<DeviationView> list() {
-        return toViews(deviations.findTop300ByOrderByIdDesc());
+        return toViews(deviations.findAllByOrderByIdDesc());
     }
 
     /** 全部偏差，导出用。 */
@@ -270,8 +294,73 @@ public class DeviationService {
         Deviation d = require(id);
         requireOpen(d);
         d.setRootCause(req.rootCause().trim());
+        d.setInvestigatedBy(currentUser.usernameOrSystem());
+        d.setInvestigatedAt(time.now());
         deviations.save(d);
         audit.log("偏差调查", d.getDeviationNo(), "根本原因：" + d.getRootCause());
+        return single(d);
+    }
+
+    @Transactional
+    public DeviationView voidDeviation(Long id, VoidReq req, AppUser signer) {
+        Deviation d = require(id);
+        requireOpen(d);
+        if (d.getLevel() != DeviationLevel.MINOR && !signer.hasRole(Role.QSO)) {
+            throw new BizException(d.getLevel().getLabel() + "只能由质量安全负责人作废");
+        }
+        d.setStatus(CaseStatus.VOIDED);
+        d.setVoidReason(req.reason().trim());
+        d.setVoidedBy(signer.getDisplayName());
+        d.setVoidedAt(time.now());
+        deviations.save(d);
+        audit.log("作废偏差", d.getDeviationNo(), "签批人 " + signer.getDisplayName(), d.getVoidReason());
+        return single(d);
+    }
+
+    @Transactional
+    public DeviationView escalateLevel(Long id, EscalateReq req) {
+        Deviation d = require(id);
+        requireOpen(d);
+        if (req.level().ordinal() <= d.getLevel().ordinal()) {
+            throw new BizException("只能将偏差级别从 " + d.getLevel().getLabel() + " 向上升级");
+        }
+        String from = d.getLevel().getLabel();
+        d.setLevel(req.level());
+        deviations.save(d);
+        audit.log("升级偏差级别", d.getDeviationNo(), from + " → " + req.level().getLabel(), req.reason().trim());
+        return single(d);
+    }
+
+    @Transactional
+    public DeviationView extendDeviation(Long id, ExtendReq req) {
+        Deviation d = require(id);
+        requireOpen(d);
+        if (!req.newDueDate().isAfter(d.getDueDate())) {
+            throw new BizException("延期后的期限必须晚于当前期限 " + d.getDueDate());
+        }
+        LocalDate oldDue = d.getDueDate();
+        d.setDueDate(req.newDueDate());
+        d.setExtensionCount(d.getExtensionCount() + 1);
+        d.setExtensionNote(req.reason().trim());
+        deviations.save(d);
+        audit.log("偏差调查延期", d.getDeviationNo(), oldDue + " → " + req.newDueDate() + "（第 " + d.getExtensionCount() + " 次）", d.getExtensionNote());
+        return single(d);
+    }
+
+    @Transactional
+    public DeviationView linkBatches(Long id, LinkBatchesReq req) {
+        Deviation d = require(id);
+        requireOpen(d);
+        List<String> valid = new java.util.ArrayList<>();
+        for (String raw : req.batchNos()) {
+            Batch b = inventory.batchByNo(raw.trim());
+            if (!valid.contains(b.getBatchNo())) {
+                valid.add(b.getBatchNo());
+            }
+        }
+        d.setExtraBatchNos(valid.isEmpty() ? null : String.join(",", valid));
+        deviations.save(d);
+        audit.log("偏差关联受影响批次", d.getDeviationNo(), "共 " + valid.size() + " 批：" + String.join("、", valid));
         return single(d);
     }
 
@@ -306,7 +395,7 @@ public class DeviationService {
 
     @Transactional(readOnly = true)
     public List<CapaView> listCapas() {
-        return capas.findTop300ByOrderByIdDesc().stream().map(this::toView).toList();
+        return capas.findAllByOrderByIdDesc().stream().map(this::toView).toList();
     }
 
     /** 全部 CAPA，导出用。 */
@@ -443,6 +532,7 @@ public class DeviationService {
         c.setActionType(req.actionType());
         c.setDescription(req.description().trim());
         c.setOwner(req.owner().trim());
+        c.setOwnerUsername(blankToNull(req.ownerUsername()));
         c.setDueDate(req.dueDate());
         c.setStatus(CapaStatus.OPEN);
         c.setCreatedBy(currentUser.usernameOrSystem());
@@ -454,14 +544,49 @@ public class DeviationService {
     }
 
     @Transactional
+    public CapaView createCapaForComplaint(Long complaintId, CapaReq req) {
+        var cp = complaints.findById(complaintId).orElseThrow(() -> BizException.notFound("投诉"));
+        return createCapa(new CapaReq(CapaSource.COMPLAINT, cp.getComplaintNo(), null, req.actionType(), req.description(), req.owner(), req.dueDate(), req.ownerUsername()));
+    }
+
+    @Transactional
+    public CapaView createCapaForRecall(Long recallId, CapaReq req) {
+        var rc = recalls.findById(recallId).orElseThrow(() -> BizException.notFound("召回"));
+        return createCapa(new CapaReq(CapaSource.RECALL, rc.getRecallNo(), null, req.actionType(), req.description(), req.owner(), req.dueDate(), req.ownerUsername()));
+    }
+
+    @Transactional
+    public CapaView extendCapa(Long id, ExtendReq req) {
+        Capa c = requireCapa(id);
+        if (c.getStatus() != CapaStatus.OPEN) {
+            throw new BizException(c.getCapaNo() + " 当前为" + c.getStatus().getLabel() + "，不能延期");
+        }
+        if (!req.newDueDate().isAfter(c.getDueDate())) {
+            throw new BizException("延期后的期限必须晚于当前期限 " + c.getDueDate());
+        }
+        LocalDate oldDue = c.getDueDate();
+        c.setDueDate(req.newDueDate());
+        c.setExtensionCount(c.getExtensionCount() + 1);
+        c.setExtensionNote(req.reason().trim());
+        capas.save(c);
+        audit.log("CAPA 延期", c.getCapaNo(), oldDue + " → " + req.newDueDate() + "（第 " + c.getExtensionCount() + " 次）", c.getExtensionNote());
+        return toView(c);
+    }
+
+    @Transactional
     public CapaView finishCapa(Long id, CapaDoneReq req) {
         Capa c = requireCapa(id);
         if (c.getStatus() != CapaStatus.OPEN) {
             throw new BizException(c.getCapaNo() + " 当前为" + c.getStatus().getLabel() + "，不能登记完成");
         }
+        String me = currentUser.usernameOrSystem();
+        if (c.getOwnerUsername() != null && !c.getOwnerUsername().equals(me)
+                && !currentUser.find().map(u -> u.hasRole(Role.QA) || u.hasRole(Role.QSO) || u.hasRole(Role.ADMIN)).orElse(false)) {
+            throw new BizException("此 CAPA 指定了负责人账号 " + c.getOwnerUsername() + "，请由负责人本人或质量人员登记完成");
+        }
         c.setStatus(CapaStatus.DONE);
         c.setDoneNote(req.note().trim());
-        c.setDoneBy(currentUser.usernameOrSystem());
+        c.setDoneBy(me);
         c.setDoneAt(time.now());
         capas.save(c);
         audit.log("CAPA 完成", c.getCapaNo(), c.getDoneNote());
@@ -491,7 +616,7 @@ public class DeviationService {
 
     private void requireOpen(Deviation d) {
         if (d.getStatus() != CaseStatus.OPEN) {
-            throw new BizException("偏差 " + d.getDeviationNo() + " 已关闭");
+            throw new BizException("偏差 " + d.getDeviationNo() + " 当前为" + d.getStatus().getLabel() + "，不能操作");
         }
     }
 
@@ -522,7 +647,9 @@ public class DeviationService {
                     b == null ? null : lookup.item(b.getItemId()).getName(), d.getMoId(), moNos.get(d.getMoId()),
                     d.getTitle(), d.getDescription(), d.getImmediateAction(), d.getRootCause(), d.getDueDate(),
                     d.getStatus() == CaseStatus.OPEN && d.getDueDate().isBefore(today), d.getStatus(), d.getStatus().getLabel(),
-                    d.getConclusion(), d.getClosedBy(), d.getClosedAt(), d.getCreatedBy(), d.getCreatedAt());
+                    d.getConclusion(), d.getClosedBy(), d.getClosedAt(), d.getCreatedBy(), d.getCreatedAt(),
+                    d.getInvestigatedBy(), d.getInvestigatedAt(), d.getVoidReason(), d.getVoidedBy(), d.getVoidedAt(),
+                    d.getExtraBatchNos(), d.getExtensionCount(), d.getExtensionNote());
         }).toList();
     }
 
@@ -531,7 +658,8 @@ public class DeviationService {
         return new CapaView(c.getId(), c.getCapaNo(), c.getSourceType(), c.getSourceType().getLabel(), c.getSourceNo(),
                 c.getDeviationId(), c.getActionType(), c.getActionType().getLabel(), c.getDescription(), c.getOwner(),
                 c.getDueDate(), overdue, c.getStatus(), c.getStatus().getLabel(), c.getDoneNote(), c.getDoneBy(), c.getDoneAt(),
-                c.getVerifyNote(), c.getVerifiedBy(), c.getVerifiedAt(), c.getCreatedBy(), c.getCreatedAt());
+                c.getVerifyNote(), c.getVerifiedBy(), c.getVerifiedAt(), c.getCreatedBy(), c.getCreatedAt(),
+                c.getOwnerUsername(), c.getExtensionCount(), c.getExtensionNote());
     }
 
     private static String blankToNull(String s) {

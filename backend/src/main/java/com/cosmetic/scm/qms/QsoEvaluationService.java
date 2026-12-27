@@ -81,7 +81,7 @@ public class QsoEvaluationService {
     @Transactional(readOnly = true)
     public Ledger ledger() {
         QsoReportAccess.require(legalReps, proxies, currentUser.usernameOrSystem(), time.today());
-        return new Ledger(evaluations.findTop300ByOrderByEvaluatedOnDescIdDesc().stream().map(QsoEvaluationService::view).toList(), check(time.today()),
+        return new Ledger(evaluations.findAllByOrderByEvaluatedOnDescIdDesc().stream().map(QsoEvaluationService::view).toList(), check(time.today()),
                 intervalMonths, QsoTrainingRule.REQUIRED_HOURS, appointments.findFirstByStatus(AppointmentStatus.ACTIVE).map(QsoAppointment::getPersonName).orElse(null));
     }
 

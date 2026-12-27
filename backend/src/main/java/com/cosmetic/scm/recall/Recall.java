@@ -66,6 +66,15 @@ public class Recall {
 
     private String stopLiftReason;
 
+    /** 召回分级：LEVEL_1（一级，1日）/ LEVEL_2（二级，3日）/ LEVEL_3（三级，7日）。 */
+    private String recallLevel;
+
+    /** 多批次召回时额外冻结并纳入召回的批号（逗号分隔）。 */
+    private String extraBatchNos;
+
+    /** 按召回分级计算的法定监管报告截止日。 */
+    private java.time.LocalDate reportDeadline;
+
     /** 停产正在生效：召回进行中、选了停止生产、没有解除。 */
     public boolean stopActive() {
         return status == CaseStatus.OPEN && stopProduction && stopLiftedAt == null;

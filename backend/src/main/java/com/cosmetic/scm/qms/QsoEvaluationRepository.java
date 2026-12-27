@@ -15,6 +15,8 @@ public interface QsoEvaluationRepository extends JpaRepository<QsoEvaluation, Lo
 
     List<QsoEvaluation> findTop300ByOrderByEvaluatedOnDescIdDesc();
 
+    List<QsoEvaluation> findAllByOrderByEvaluatedOnDescIdDesc();
+
     List<QsoEvaluation> findByEvaluatedOnBetweenOrderByEvaluatedOnDescIdDesc(LocalDate from, LocalDate to);
 
     boolean existsByAppointmentIdAndEvaluatedOnAndVoidedAtIsNull(Long appointmentId, LocalDate evaluatedOn);

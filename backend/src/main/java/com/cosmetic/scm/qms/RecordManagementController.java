@@ -37,4 +37,9 @@ public class RecordManagementController {
     public void voidDrill(@PathVariable Long id, @Valid @RequestBody VoidReq req) {
         service.voidDrill(id, req);
     }
+
+    @PostMapping("/audit-reviews")
+    public AuditLogReview createAuditReview(@Valid @RequestBody AuditReviewReq req) {
+        return service.createAuditReview(req);
+    }
 }

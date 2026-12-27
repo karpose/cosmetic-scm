@@ -66,4 +66,11 @@ public class Capa {
     private String createdBy;
 
     private LocalDateTime createdAt;
+
+    /** 负责人对应的系统账号（匹配成功时写入，便于待办路由和完成人身份校验）。 */
+    private String ownerUsername;
+
+    private int extensionCount;
+
+    private String extensionNote;
 }

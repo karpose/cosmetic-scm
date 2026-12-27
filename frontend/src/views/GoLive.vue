@@ -32,6 +32,7 @@
     </template>
 
     <PlmPolicyPane v-if="controls.length" />
+    <QmsPolicyPane v-if="controls.length" />
     <el-card v-if="controls.length" shadow="never" class="controls">
       <template #header>
         <b>质量管控参数（部署配置）</b>
@@ -66,6 +67,7 @@
 
 <script setup>
 import PlmPolicyPane from '../components/PlmPolicyPane.vue'
+import QmsPolicyPane from '../components/QmsPolicyPane.vue'
 import { computed, onMounted, ref } from 'vue'
 import { CircleCheckFilled, CircleCloseFilled, WarningFilled } from '@element-plus/icons-vue'
 import http from '../api'

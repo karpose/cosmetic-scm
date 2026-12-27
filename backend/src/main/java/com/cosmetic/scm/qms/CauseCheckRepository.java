@@ -18,6 +18,8 @@ public interface CauseCheckRepository extends JpaRepository<CauseCheck, Long> {
 
     List<CauseCheck> findTop300ByOrderByIdDesc();
 
+    List<CauseCheck> findAllByOrderByIdDesc();
+
     List<CauseCheck> findByHappenedOnBetweenOrderByIdDesc(LocalDate from, LocalDate to);
 
     List<CauseCheck> findByStatusInOrderById(Collection<CauseCheckStatus> statuses);

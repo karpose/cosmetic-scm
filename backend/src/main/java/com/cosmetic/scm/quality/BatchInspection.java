@@ -62,4 +62,7 @@ public class BatchInspection {
 
     /** 有项目采用了供方报告。全项自检的是 false，算连续批数时用。 */
     private boolean usedCoa;
+
+    /** 检验类型：ROUTINE（放行前常规）/ RETEST（OOS 复检）/ POST_RELEASE（放行后复检）/ RETAIN_RETEST（留样复检）。 */
+    private String inspectKind = "ROUTINE";
 }

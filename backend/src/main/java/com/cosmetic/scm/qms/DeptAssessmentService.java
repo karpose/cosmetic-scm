@@ -106,7 +106,7 @@ public class DeptAssessmentService {
         requireView();
         LocalDate today = time.today();
         DeptAssessment last = assessments.findFirstByVoidedAtIsNullAndAssessedOnLessThanEqualOrderByAssessedOnDescIdDesc(today).orElse(null);
-        return new Ledger(views(assessments.findTop300ByOrderByAssessedOnDescIdDesc()), check(today), intervalMonths,
+        return new Ledger(views(assessments.findAllByOrderByAssessedOnDescIdDesc()), check(today), intervalMonths,
                 QsoReportAccess.receiverOf(legalReps, proxies, currentUser.usernameOrSystem(), today).map(Receiver::title).orElse(null),
                 last == null || !last.getPeriodTo().isBefore(today) ? null : last.getPeriodTo().plusDays(1),
                 org.deptCheck().active().stream().map(d -> new DeptOption(d.id(), d.name(), headName(d), d.duties())).toList());

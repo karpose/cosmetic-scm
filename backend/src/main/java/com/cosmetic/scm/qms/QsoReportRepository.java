@@ -15,6 +15,8 @@ public interface QsoReportRepository extends JpaRepository<QsoReport, Long> {
 
     List<QsoReport> findTop300ByOrderByReportOnDescIdDesc();
 
+    List<QsoReport> findAllByOrderByReportOnDescIdDesc();
+
     List<QsoReport> findByReportOnBetweenOrderByReportOnDescIdDesc(LocalDate from, LocalDate to);
 
     boolean existsByPeriodFromAndPeriodToAndVoidedAtIsNull(LocalDate periodFrom, LocalDate periodTo);

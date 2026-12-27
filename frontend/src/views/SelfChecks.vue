@@ -24,13 +24,19 @@
     </el-card>
 
     <!-- 发起 -->
-    <el-dialog v-model="cr.visible" title="发起 GMP 自查" width="520px" :close-on-click-modal="false">
+    <el-dialog v-model="cr.visible" title="发起 GMP 自查" width="540px" :close-on-click-modal="false">
       <el-form label-position="top" @submit.prevent>
+        <el-form-item label="检查要点版本">
+          <el-radio-group v-model="cr.edition">
+            <el-radio-button value="ENTRUSTED_2022">委托生产版（24 项）</el-radio-button>
+            <el-radio-button value="ACTUAL_2022">实际生产版（67 项）</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
         <div class="form-row">
           <el-form-item label="自查期间开始"><el-date-picker id="sc-from" v-model="cr.periodFrom" type="date" value-format="YYYY-MM-DD" :disabled-date="(x) => x > endOfToday" style="width:100%" /></el-form-item>
           <el-form-item label="自查期间结束"><el-date-picker id="sc-to" v-model="cr.periodTo" type="date" value-format="YYYY-MM-DD" :disabled-date="(x) => x > endOfToday" style="width:100%" /></el-form-item>
         </div>
-        <el-form-item label="自查范围（选填）"><el-input id="sc-scope" v-model="cr.scope" type="textarea" :rows="2" maxlength="500" placeholder="如：全部委托生产产品和受托生产企业" /></el-form-item>
+        <el-form-item label="自查范围（选填）"><el-input id="sc-scope" v-model="cr.scope" type="textarea" :rows="2" maxlength="500" placeholder="如：全部委托生产产品和受托生产企业 / 自有车间全部生产活动" /></el-form-item>
         <p class="muted small">期间最长一年，系统按这个期间做自动核对。同一时间只能有一份自查在进行。</p>
       </el-form>
       <template #footer>
@@ -65,7 +71,7 @@
 
         <div class="filters">
           <el-radio-group v-model="dt.filter" size="small" aria-label="筛选检查项目">
-            <el-radio-button value="all">全部 24 项</el-radio-button>
+            <el-radio-button value="all">全部 {{ c?.counts?.total || 24 }} 项</el-radio-button>
             <el-radio-button value="pending">未检查</el-radio-button>
             <el-radio-button value="issues">有问题</el-radio-button>
             <el-radio-button value="auto">有自动核对</el-radio-button>
@@ -217,15 +223,15 @@ onMounted(() => { load(); if (/^\d+$/.test(route.query.check || '')) openDetail(
 onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 
 // 发起
-const cr = reactive({ visible: false, saving: false, periodFrom: '', periodTo: '', scope: '' })
+const cr = reactive({ visible: false, saving: false, edition: 'ENTRUSTED_2022', periodFrom: '', periodTo: '', scope: '' })
 function openCreate() {
-  Object.assign(cr, { visible: true, saving: false, periodFrom: daysFromToday(-364), periodTo: today(), scope: '' })
+  Object.assign(cr, { visible: true, saving: false, edition: 'ENTRUSTED_2022', periodFrom: daysFromToday(-364), periodTo: today(), scope: '' })
 }
 async function submitCreate() {
   if (!cr.periodFrom || !cr.periodTo) return ElMessage.warning('请选择自查期间')
   cr.saving = true
   try {
-    const d = await http.post('/qms/self-checks', { periodFrom: cr.periodFrom, periodTo: cr.periodTo, scope: cr.scope })
+    const d = await http.post('/qms/self-checks', { edition: cr.edition, periodFrom: cr.periodFrom, periodTo: cr.periodTo, scope: cr.scope })
     ElMessage.success(`自查 ${d.check.checkNo} 已发起`)
     cr.visible = false
     load()

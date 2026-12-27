@@ -111,4 +111,10 @@ public class Complaint {
     private String createdBy;
 
     private LocalDateTime createdAt;
+
+    private String voidReason;
+
+    private String voidedBy;
+
+    private LocalDateTime voidedAt;
 }

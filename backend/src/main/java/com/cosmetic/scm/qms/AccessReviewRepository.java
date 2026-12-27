@@ -17,6 +17,8 @@ public interface AccessReviewRepository extends JpaRepository<AccessReview, Long
 
     List<AccessReview> findTop300ByOrderByRecordDateDescIdDesc();
 
+    List<AccessReview> findAllByOrderByRecordDateDescIdDesc();
+
     List<AccessReview> findByRecordDateBetweenOrderByRecordDateDescIdDesc(LocalDate from, LocalDate to);
 
     @Query("select max(r.recordDate) from AccessReview r where r.voidedAt is null and r.recordDate <= :day")

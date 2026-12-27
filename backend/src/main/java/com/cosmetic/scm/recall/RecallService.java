@@ -81,10 +81,16 @@ public class RecallService {
                             @NotBlank(message = "请填写召回原因") @Size(max = 500) String reason,
                             @NotBlank(message = "请输入签批密码") String password,
                             Boolean qualityIssue,
-                            Boolean stopProduction) {
+                            Boolean stopProduction,
+                            @Size(max = 16) String recallLevel,
+                            List<@NotBlank @Size(max = 40) String> extraBatchNos) {
 
         public RecallReq(String batchNo, Long complaintId, String reason, String password) {
-            this(batchNo, complaintId, reason, password, null, null);
+            this(batchNo, complaintId, reason, password, null, null, null, null);
+        }
+
+        public RecallReq(String batchNo, Long complaintId, String reason, String password, Boolean qualityIssue, Boolean stopProduction) {
+            this(batchNo, complaintId, reason, password, qualityIssue, stopProduction, null, null);
         }
     }
 
@@ -138,12 +144,13 @@ public class RecallService {
                              BigDecimal returnedQty, boolean openingBatch,
                              String netContent, LocalDate expDate, boolean qualityIssue, boolean stopProduction, boolean stopActive,
                              LocalDateTime stopLiftedAt, String stopLiftedBy, String stopLiftReason,
-                             List<ReportView> reports, List<StopOrderView> stopOrders, String disposition) {
+                             List<ReportView> reports, List<StopOrderView> stopOrders, String disposition,
+                             String recallLevel, String extraBatchNos, LocalDate reportDeadline) {
     }
 
     @Transactional(readOnly = true)
     public List<RecallView> list() {
-        return toViews(recalls.findTop300ByOrderByIdDesc());
+        return toViews(recalls.findAllByOrderByIdDesc());
     }
 
     @Transactional(readOnly = true)
@@ -186,14 +193,38 @@ public class RecallService {
             }
         }
 
+        String level = blankToNull(req.recallLevel()) == null ? "LEVEL_2" : req.recallLevel().trim().toUpperCase();
+        int deadlineDays = switch (level) {
+            case "LEVEL_1" -> 1;
+            case "LEVEL_2" -> 3;
+            case "LEVEL_3" -> 7;
+            default -> throw new BizException("不支持的召回级别：" + level + "（可选 LEVEL_1/LEVEL_2/LEVEL_3）");
+        };
+        List<Batch> extraBatches = new ArrayList<>();
+        List<String> extraNos = new ArrayList<>();
+        if (req.extraBatchNos() != null) {
+            for (String raw : req.extraBatchNos()) {
+                String bn = raw == null ? "" : raw.trim();
+                if (bn.isEmpty() || bn.equals(b.getBatchNo()) || extraNos.contains(bn)) {
+                    continue;
+                }
+                Batch eb = inventory.batchByNo(bn);
+                extraBatches.add(eb);
+                extraNos.add(eb.getBatchNo());
+            }
+        }
+        LocalDate today = time.today();
         Recall r = new Recall();
-        r.setRecallNo(docNo.next("RC", time.today()));
+        r.setRecallNo(docNo.next("RC", today));
         r.setBatchId(b.getId());
         r.setComplaintId(complaint == null ? null : complaint.getId());
         r.setReason(req.reason().trim());
         r.setItemId(item.getId());
         r.setQualityIssue(req.qualityIssue() == null || req.qualityIssue());
         r.setStopProduction(Boolean.TRUE.equals(req.stopProduction()));
+        r.setRecallLevel(level);
+        r.setExtraBatchNos(extraNos.isEmpty() ? null : String.join(",", extraNos));
+        r.setReportDeadline(today.plusDays(deadlineDays));
         r.setStatus(CaseStatus.OPEN);
         r.setShippedQty(shippedByCustomer.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add));
         r.setOpenedByName(signer.getDisplayName());
@@ -221,6 +252,14 @@ public class RecallService {
             b.setFreezeReason("召回 " + r.getRecallNo() + "：" + r.getReason());
             batches.save(b);
             frozen = "，批次已冻结";
+        }
+        for (Batch eb : extraBatches) {
+            if (eb.getStatus() != BatchStatus.FROZEN && eb.getStatus() != BatchStatus.REJECTED) {
+                eb.setStatusBeforeFreeze(eb.getStatus());
+                eb.setStatus(BatchStatus.FROZEN);
+                eb.setFreezeReason("多批次召回 " + r.getRecallNo() + "：" + r.getReason());
+                batches.save(eb);
+            }
         }
         String stop = "";
         if (r.isStopProduction()) {
@@ -505,7 +544,7 @@ public class RecallService {
                     rpm.getOrDefault(r.getId(), List.of()).stream().map(x -> new ReportView(x.getId(), x.getKind(), x.getKind().getLabel(),
                             x.getReportDate(), x.getAuthority(), x.getReportRef(), x.getNote(), x.getCreatedBy(), x.getCreatedAt())).toList(),
                     stopOrders(r, openMo.getOrDefault(r.getItemId(), List.of()), am.getOrDefault(r.getId(), List.of()), ackedMo, pm),
-                    dispositions.get(r.getId())));
+                    dispositions.get(r.getId()), r.getRecallLevel(), r.getExtraBatchNos(), r.getReportDeadline()));
         }
         return out;
     }

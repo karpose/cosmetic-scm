@@ -61,4 +61,15 @@ public class EquipmentController {
     public EquipmentView resume(@PathVariable Long id) {
         return equipment.resume(id);
     }
+
+    @GetMapping("/{id}/maintenance")
+    public List<EquipmentService.MaintenanceView> listMaintenance(@PathVariable Long id) {
+        return equipment.listMaintenance(id);
+    }
+
+    @PostMapping("/{id}/maintenance")
+    @PreAuthorize(CAN_MANAGE)
+    public EquipmentService.MaintenanceView addMaintenance(@PathVariable Long id, @Valid @RequestBody EquipmentService.MaintenanceReq req) {
+        return equipment.addMaintenance(id, req);
+    }
 }
