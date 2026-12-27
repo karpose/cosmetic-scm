@@ -95,6 +95,7 @@
             <span class="mono">{{ row.rfqNo }}</span>
             <el-tag v-if="row.roundNo > 1" size="small" type="warning" disable-transitions style="margin-left:4px">第{{ row.roundNo }}轮</el-tag>
             <div class="muted small mono">截止 {{ row.deadline }}</div>
+            <div v-if="row.requestNos?.length" class="muted small">来自申请 {{ row.requestNos.join('、') }}</div>
           </template>
         </el-table-column>
         <el-table-column label="标题和物料" min-width="240">
@@ -118,8 +119,9 @@
           </template>
         </el-table-column>
         <el-table-column label="状态" width="130"><template #default="{ row }"><StatusTag :status="row.status" :label="row.statusLabel" /><div v-if="row.closeReason" class="muted small">{{ row.closeReason }}</div></template></el-table-column>
-        <el-table-column label="" width="240" :fixed="narrow ? false : 'right'">
+        <el-table-column label="" width="285" :fixed="narrow ? false : 'right'">
           <template #default="{ row }">
+            <el-button size="small" text @click="openAtt(row)">附件</el-button>
             <el-button v-if="row.sealed && canBuy" size="small" @click="openEarly(row)">提前开标</el-button>
             <el-button v-if="row.canAward && canBuy" size="small" type="primary" @click="openAward(row)">比价定标</el-button>
             <el-button v-if="row.canAward && canBuy" size="small" @click="openNextRound(row)">下一轮议价</el-button>
@@ -245,6 +247,10 @@
         <el-button v-if="!aw.readonly" type="primary" :loading="aw.saving" @click="submitAward">签批定标</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="att.visible" :title="`询价资料附件：${att.rfq?.rfqNo || ''}`" width="620px">
+      <AttachmentList v-if="att.rfq" :key="att.rfq.id" owner-type="RFQ" :owner-id="att.rfq.id" :can-upload="canBuy" title="技术规格 / 图纸 / 包材要求" empty-text="还没有上传询价资料，上传后受邀供应商可在门户只读下载" notice="受邀供应商可在门户只读下载这里的附件，不包含任何报价信息。" />
+    </el-dialog>
   </div>
 </template>
 
@@ -252,6 +258,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
+import AttachmentList from '../components/AttachmentList.vue'
 import ExportButton from '../components/ExportButton.vue'
 import ListCapHint from '../components/ListCapHint.vue'
 import ListPager from '../components/ListPager.vue'
@@ -370,6 +377,9 @@ async function cancel(r) {
   ElMessage.success('询价已取消')
   load()
 }
+
+const att = reactive({ visible: false, rfq: null })
+function openAtt(r) { att.rfq = r; att.visible = true }
 
 const awardSources = useSourceCheck()
 const aw = reactive({ visible: false, saving: false, readonly: false, rfq: null, picks: {}, reason: '', password: '' })

@@ -11,7 +11,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-/** 采购单变更的一行。poLineId 为空的是新加的行，单价、税率和生产企业只有新加的行填。 */
+/** 采购单变更的一行。poLineId 为空的是新加的行，单价、税率只有新加的行填；生产企业新加或变更时填。 */
 @Entity
 @Table(name = "po_change_line")
 @Getter
@@ -30,5 +30,6 @@ public class PoChangeLine {
     private BigDecimal qty;
     private BigDecimal unitPrice;
     private BigDecimal taxRate;
+    private String oldMakerName;
     private String makerName;
 }

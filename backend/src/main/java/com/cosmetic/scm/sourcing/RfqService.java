@@ -81,8 +81,18 @@ public class RfqService {
     private final TimeProvider time;
     private final CurrentUser currentUser;
     private final com.cosmetic.scm.master.RegulatoryService regulatory;
+    private final com.cosmetic.scm.supplierfile.SupplierFiles supplierFiles;
+    private final RfqRequestLinkRepository requestLinks;
+    private final com.cosmetic.scm.purchase.PurchaseRequestRepository purchaseRequests;
+    private final com.cosmetic.scm.purchase.PurchaseRequestLineRepository purchaseRequestLines;
+    private final com.cosmetic.scm.purchase.PurchaseRequestOrderRepository purchaseRequestOrders;
+    private final com.cosmetic.scm.purchase.RequestProgress requestProgress;
 
-    public record RfqLineReq(@NotNull Long itemId, @NotNull @Positive @Qty BigDecimal qty) {
+    public record RfqLineReq(@NotNull Long itemId, @NotNull @Positive @Qty BigDecimal qty,
+                             List<@NotNull Long> requestLineIds) {
+        public RfqLineReq(Long itemId, BigDecimal qty) {
+            this(itemId, qty, null);
+        }
     }
 
     public record CreateRfqReq(@NotBlank(message = "请填写询价标题") @Size(max = 120) String title,
@@ -145,7 +155,7 @@ public class RfqService {
                           RfqStatus status, String statusLabel, boolean sealed, boolean canAward, String closeReason,
                           String awardReason, String awardedBy, LocalDateTime awardedAt,
                           String createdBy, LocalDateTime createdAt,
-                          List<RfqLineView> lines, List<InvitedView> suppliers) {
+                          List<RfqLineView> lines, List<InvitedView> suppliers, List<String> requestNos) {
     }
 
     public record MyQuote(int roundNo, BigDecimal prevUnitPrice, BigDecimal unitPrice, BigDecimal taxRate,
@@ -315,6 +325,35 @@ public class RfqService {
 
     @Transactional
     public RfqView create(CreateRfqReq req) {
+        List<Long> allReqLineIds = req.lines().stream()
+                .filter(l -> l.requestLineIds() != null && !l.requestLineIds().isEmpty())
+                .flatMap(l -> l.requestLineIds().stream()).toList();
+        Map<Long, com.cosmetic.scm.purchase.PurchaseRequest> reqMap = Map.of();
+        Map<Long, com.cosmetic.scm.purchase.PurchaseRequestLine> reqLineMap = Map.of();
+        Map<Long, BigDecimal> reqRemaining = Map.of();
+        if (!allReqLineIds.isEmpty()) {
+            if (new HashSet<>(allReqLineIds).size() < allReqLineIds.size()) {
+                throw new BizException("同一行采购申请不能重复加入询价");
+            }
+            reqMap = purchaseRequests.lockByLineIds(allReqLineIds).stream()
+                    .collect(Collectors.toMap(com.cosmetic.scm.purchase.PurchaseRequest::getId, x -> x));
+            reqLineMap = purchaseRequestLines.findAllById(allReqLineIds).stream()
+                    .collect(Collectors.toMap(com.cosmetic.scm.purchase.PurchaseRequestLine::getId, x -> x));
+            if (reqLineMap.size() < allReqLineIds.size()) {
+                throw BizException.notFound("采购申请的物料");
+            }
+            String me = currentUser.usernameOrSystem();
+            for (var pr : reqMap.values()) {
+                if (pr.getStatus() == com.cosmetic.scm.domain.RequestStatus.PENDING) {
+                    if (pr.getRequestedBy().equals(me)) {
+                        throw new BizException(pr.getRequestNo() + " 是您自己提的，要由另一位采购或管理员批准后才能询价");
+                    }
+                } else if (pr.getStatus() != com.cosmetic.scm.domain.RequestStatus.APPROVED) {
+                    throw new BizException(pr.getRequestNo() + " " + pr.getStatus().getLabel() + "，不能转询价");
+                }
+            }
+            reqRemaining = requestProgress.remaining(reqLineMap.values());
+        }
         LocalDate today = time.today();
         if (req.deadline().isBefore(today)) {
             throw new BizException("报价截止日期不能早于今天");
@@ -327,6 +366,10 @@ public class RfqService {
             }
             if (!p.usable(today)) {
                 throw new BizException(p.getName() + " 不在合格名录或资质已过期，不能邀请报价");
+            }
+            List<String> expiredLic = supplierFiles.expiredRequiredTexts(p);
+            if (!expiredLic.isEmpty()) {
+                throw new BizException(String.join("；", expiredLic) + "，不能邀请报价");
             }
         }
         Set<Long> seen = new HashSet<>();
@@ -344,6 +387,26 @@ public class RfqService {
             if (!seen.add(l.itemId())) {
                 throw new BizException(item.getName() + " 重复，请合并为一行");
             }
+            if (l.requestLineIds() != null) {
+                for (Long rlId : l.requestLineIds()) {
+                    var prl = reqLineMap.get(rlId);
+                    if (!prl.getItemId().equals(item.getId())) {
+                        throw new BizException("采购申请行的物料与询价物料 " + item.getName() + " 不一致");
+                    }
+                    if (reqRemaining.get(rlId).signum() <= 0) {
+                        throw new BizException(reqMap.get(prl.getRequestId()).getRequestNo() + " 的" + item.getName() + "已经下完单，不用再询价");
+                    }
+                }
+            }
+        }
+        for (var pr : reqMap.values()) {
+            if (pr.getStatus() == com.cosmetic.scm.domain.RequestStatus.PENDING) {
+                pr.setStatus(com.cosmetic.scm.domain.RequestStatus.APPROVED);
+                pr.setDecidedBy(currentUser.usernameOrSystem());
+                pr.setDecidedAt(time.now());
+                purchaseRequests.save(pr);
+                audit.log("批准采购申请", pr.getRequestNo(), pr.getRequestedBy() + " 申请，转询价时一并批准");
+            }
         }
         Rfq r = new Rfq();
         r.setRfqNo(docNo.next("RFQ", today));
@@ -354,12 +417,35 @@ public class RfqService {
         r.setCreatedBy(currentUser.usernameOrSystem());
         r.setCreatedAt(time.now());
         rfqs.save(r);
+        Map<Long, com.cosmetic.scm.purchase.PurchaseRequest> finalReqMap = reqMap;
+        Comparator<com.cosmetic.scm.purchase.PurchaseRequestLine> urgent = Comparator
+                .comparing((com.cosmetic.scm.purchase.PurchaseRequestLine x) -> finalReqMap.get(x.getRequestId()).getNeededBy())
+                .thenComparing(com.cosmetic.scm.purchase.PurchaseRequestLine::getId);
+        Set<String> prNos = new java.util.TreeSet<>();
         for (RfqLineReq l : req.lines()) {
             RfqLine line = new RfqLine();
             line.setRfqId(r.getId());
             line.setItemId(l.itemId());
             line.setQty(l.qty());
             lines.save(line);
+            if (l.requestLineIds() != null && !l.requestLineIds().isEmpty()) {
+                List<com.cosmetic.scm.purchase.PurchaseRequestLine> own = l.requestLineIds().stream()
+                        .map(reqLineMap::get).sorted(urgent).toList();
+                Map<Long, BigDecimal> finalRem = reqRemaining;
+                List<BigDecimal> parts = com.cosmetic.scm.domain.rules.RequestFill.split(
+                        own.stream().map(x -> finalRem.get(x.getId())).toList(), l.qty());
+                for (int i = 0; i < own.size(); i++) {
+                    if (parts.get(i).signum() > 0) {
+                        RfqRequestLink link = new RfqRequestLink();
+                        link.setRfqId(r.getId());
+                        link.setRfqLineId(line.getId());
+                        link.setRequestLineId(own.get(i).getId());
+                        link.setQty(parts.get(i));
+                        requestLinks.save(link);
+                        prNos.add(finalReqMap.get(own.get(i).getRequestId()).getRequestNo());
+                    }
+                }
+            }
         }
         for (Long id : suppliers) {
             RfqSupplier s = new RfqSupplier();
@@ -368,7 +454,8 @@ public class RfqService {
             invited.save(s);
         }
         audit.log("发起询价", r.getRfqNo(), r.getTitle() + "，邀请 " + suppliers.size() + " 家，"
-                + req.lines().size() + " 行，截止 " + r.getDeadline());
+                + req.lines().size() + " 行，截止 " + r.getDeadline()
+                + (prNos.isEmpty() ? "" : "，来源申请 " + String.join("、", prNos)));
         return views(List.of(r)).get(0);
     }
 
@@ -498,6 +585,8 @@ public class RfqService {
             throw new BizException("有物料不足 " + MIN_QUOTES + " 家报价、没有选最低价，或有报价却不定，请写明定标原因");
         }
         Map<Long, RfqLine> lineMap = ls.stream().collect(Collectors.toMap(RfqLine::getId, l -> l));
+        Map<Long, List<RfqRequestLink>> rfqLinksByLine = requestLinks.findByRfqIdIn(List.of(id)).stream()
+                .collect(Collectors.groupingBy(RfqRequestLink::getRfqLineId));
         List<String> poNos = new ArrayList<>();
         for (Map.Entry<Long, List<RfqQuote>> e : bySupplier.entrySet()) {
             int lead = e.getValue().stream().mapToInt(RfqQuote::getLeadDays).max().orElse(0);
@@ -507,6 +596,46 @@ public class RfqService {
             }).toList();
             PurchaseService.PoView po = purchase.createAwarded(new CreatePoReq(e.getKey(), poLineReqs, today.plusDays(lead)));
             poNos.add(po.poNo());
+            Map<Long, Long> itemToRfqLine = e.getValue().stream()
+                    .collect(Collectors.toMap(q -> lineMap.get(q.getRfqLineId()).getItemId(), RfqQuote::getRfqLineId));
+            Set<String> linkedPrNos = new java.util.TreeSet<>();
+            for (PurchaseService.PoLineView pl : po.lines()) {
+                List<RfqRequestLink> rls = rfqLinksByLine.getOrDefault(itemToRfqLine.get(pl.itemId()), List.of());
+                if (!rls.isEmpty()) {
+                    List<Long> rlIds = rls.stream().map(RfqRequestLink::getRequestLineId).distinct().toList();
+                    Map<Long, com.cosmetic.scm.purchase.PurchaseRequestLine> prLines = purchaseRequestLines.findAllById(rlIds).stream()
+                            .collect(Collectors.toMap(com.cosmetic.scm.purchase.PurchaseRequestLine::getId, x -> x));
+                    Map<Long, com.cosmetic.scm.purchase.PurchaseRequest> prs = purchaseRequests.findAllById(
+                            prLines.values().stream().map(com.cosmetic.scm.purchase.PurchaseRequestLine::getRequestId).distinct().toList())
+                            .stream().collect(Collectors.toMap(com.cosmetic.scm.purchase.PurchaseRequest::getId, x -> x));
+                    List<com.cosmetic.scm.purchase.PurchaseRequestLine> active = prLines.values().stream()
+                            .filter(x -> prs.get(x.getRequestId()).getStatus() == com.cosmetic.scm.domain.RequestStatus.APPROVED)
+                            .sorted(Comparator.comparing((com.cosmetic.scm.purchase.PurchaseRequestLine x) -> prs.get(x.getRequestId()).getNeededBy())
+                                    .thenComparing(com.cosmetic.scm.purchase.PurchaseRequestLine::getId))
+                            .toList();
+                    if (!active.isEmpty()) {
+                        Map<Long, BigDecimal> left = requestProgress.remaining(active);
+                        List<BigDecimal> parts = com.cosmetic.scm.domain.rules.RequestFill.split(
+                                active.stream().map(x -> left.get(x.getId())).toList(), pl.qty());
+                        for (int i = 0; i < active.size(); i++) {
+                            if (parts.get(i).signum() > 0) {
+                                com.cosmetic.scm.purchase.PurchaseRequestOrder pro = new com.cosmetic.scm.purchase.PurchaseRequestOrder();
+                                pro.setRequestLineId(active.get(i).getId());
+                                pro.setPoId(po.id());
+                                pro.setPoLineId(pl.id());
+                                pro.setQty(parts.get(i));
+                                pro.setCreatedBy(signer.getUsername());
+                                pro.setCreatedAt(time.now());
+                                purchaseRequestOrders.save(pro);
+                                linkedPrNos.add(prs.get(active.get(i).getRequestId()).getRequestNo());
+                            }
+                        }
+                    }
+                }
+            }
+            if (!linkedPrNos.isEmpty()) {
+                audit.log("采购申请转采购单", po.poNo(), "询价定标（" + r.getRfqNo() + "）自动关联 " + String.join("、", linkedPrNos));
+            }
             for (RfqQuote q : e.getValue()) {
                 q.setAwarded(true);
                 q.setPoId(po.id());
@@ -660,6 +789,21 @@ public class RfqService {
         List<RfqQuote> allQuotes = quotes.findByRfqIdIn(ids);
         Map<Long, List<RfqQuote>> byLine = allQuotes.stream().collect(Collectors.groupingBy(RfqQuote::getRfqLineId));
         Map<Long, String> poNos = poNos(allQuotes);
+        List<RfqRequestLink> allLinks = requestLinks.findByRfqIdIn(ids);
+        Map<Long, List<String>> reqNosByRfq = new HashMap<>();
+        if (!allLinks.isEmpty()) {
+            Map<Long, Long> rlToReq = purchaseRequestLines.findAllById(
+                    allLinks.stream().map(RfqRequestLink::getRequestLineId).distinct().toList()).stream()
+                    .collect(Collectors.toMap(com.cosmetic.scm.purchase.PurchaseRequestLine::getId, com.cosmetic.scm.purchase.PurchaseRequestLine::getRequestId));
+            Map<Long, String> reqNos = purchaseRequests.findAllById(rlToReq.values().stream().distinct().toList()).stream()
+                    .collect(Collectors.toMap(com.cosmetic.scm.purchase.PurchaseRequest::getId, com.cosmetic.scm.purchase.PurchaseRequest::getRequestNo));
+            for (RfqRequestLink rl : allLinks) {
+                String no = reqNos.get(rlToReq.get(rl.getRequestLineId()));
+                if (no != null) {
+                    reqNosByRfq.computeIfAbsent(rl.getRfqId(), k -> new ArrayList<>()).add(no);
+                }
+            }
+        }
         Map<Long, Item> items = lookup.itemMap();
         Map<Long, Partner> partners = lookup.partnerMap();
         return list.stream().map(r -> {
@@ -700,7 +844,8 @@ public class RfqService {
                     : r.getStatus().getLabel();
             return new RfqView(r.getId(), r.getRfqNo(), r.getTitle(), r.getDeadline(), roundNo, r.getRoundNote(),
                     r.getStatus(), label, sealed, canAward(r), r.getCloseReason(), r.getAwardReason(), r.getAwardedBy(),
-                    r.getAwardedAt(), r.getCreatedBy(), r.getCreatedAt(), lv, iv);
+                    r.getAwardedAt(), r.getCreatedBy(), r.getCreatedAt(), lv, iv,
+                    reqNosByRfq.getOrDefault(r.getId(), List.of()).stream().distinct().sorted().toList());
         }).toList();
     }
 }

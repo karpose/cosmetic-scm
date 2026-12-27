@@ -7,6 +7,7 @@ import com.cosmetic.scm.settlement.SettlementService;
 import com.cosmetic.scm.sourcing.RfqService;
 import com.cosmetic.scm.supplierportal.SupplierPortalService.ProfileView;
 import com.cosmetic.scm.supplierportal.SupplierPortalService.PromiseReq;
+import com.cosmetic.scm.supplierportal.SupplierPortalService.RejectReq;
 import com.cosmetic.scm.supplierportal.SupplierPortalService.ShipmentReq;
 import com.cosmetic.scm.supplierportal.SupplierPortalService.SupplierOrderView;
 import com.cosmetic.scm.supplierreturn.SupplierReturnService.ConfirmReturnReq;
@@ -93,6 +94,11 @@ public class SupplierPortalController {
     @PostMapping("/orders/{id}/promise")
     public SupplierOrderView promise(@PathVariable Long id, @Valid @RequestBody PromiseReq req) {
         return portal.promise(id, req);
+    }
+
+    @PostMapping("/orders/{id}/reject")
+    public SupplierOrderView reject(@PathVariable Long id, @Valid @RequestBody RejectReq req) {
+        return portal.reject(id, req);
     }
 
     @PostMapping("/orders/{id}/shipments")

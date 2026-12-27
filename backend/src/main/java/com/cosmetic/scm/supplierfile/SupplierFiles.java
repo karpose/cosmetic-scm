@@ -51,10 +51,18 @@ public class SupplierFiles {
             (rules.current().isRequireContract() ? blocks : warnings).add(supplier.getName() + " " + gap);
         }
         for (SupplierChange c : openChanges(supplier.getId())) {
-            warnings.add(supplier.getName() + " " + c.getFoundOn() + " 发现的条件变化" + (c.getStatus() == SupplierChangeStatus.PENDING ? "还没评估" : "要重新审核，还没审核")
-                    + "（" + c.getChangeNo() + "）");
+            String msg = supplier.getName() + " " + c.getFoundOn() + " 发现的条件变化"
+                    + (c.getStatus() == SupplierChangeStatus.PENDING ? "还没评估" : "要重新审核，还没审核")
+                    + "（" + c.getChangeNo() + "）";
+            (c.isPauseOrder() ? blocks : warnings).add(c.isPauseOrder() ? msg + "，已暂停新下单" : msg);
         }
         return new OrderCheck(blocks, warnings);
+    }
+
+    /** 下单必需且已过期的证照，询价时拦住。 */
+    public List<String> expiredRequiredTexts(Partner supplier) {
+        return expired(supplier.getId()).stream().filter(SupplierLicense::isRequired)
+                .map(l -> expiredText(supplier, l)).toList();
     }
 
     /** 已过期的证照，收货时提醒。 */

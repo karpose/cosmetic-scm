@@ -44,6 +44,9 @@ public class SupplierChange {
 
     private String description;
 
+    /** 高风险变化可勾选暂停新下单，评估放行或重新审核通过后解除。 */
+    private boolean pauseOrder = false;
+
     @Enumerated(EnumType.STRING)
     private SupplierChangeStatus status;
 

@@ -70,6 +70,11 @@ public class SupplierAttachmentController {
         return attachments.uploadForSupplierShipmentLine(id, file, coaNo, note);
     }
 
+    @GetMapping("/rfqs/{id}/attachments")
+    public List<AttachmentView> rfqFiles(@PathVariable Long id) {
+        return attachments.listForSupplierRfq(id);
+    }
+
     @GetMapping("/attachments/{id}/download")
     public ResponseEntity<byte[]> download(@PathVariable Long id) {
         return AttachmentController.asFile(attachments.downloadForSupplier(id));

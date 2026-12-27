@@ -94,4 +94,10 @@ public class PurchaseRuleController {
     public PurchaseRuleService.RulesView setOverReceipt(@Valid @RequestBody PurchaseRuleService.OverReceiptReq req) {
         return rules.setOverReceipt(req);
     }
+
+    @PostMapping("/supply-term")
+    @PreAuthorize("hasAnyRole('ADMIN','FINANCE')")
+    public PurchaseRuleService.RulesView setSupplyTerm(@Valid @RequestBody PurchaseRuleService.SupplyTermReq req) {
+        return rules.setSupplyTerm(req);
+    }
 }

@@ -64,6 +64,9 @@ public class PurchaseRule {
     @Enumerated(EnumType.STRING)
     private com.cosmetic.scm.domain.ShelfFrom fgShelfFrom;
 
+    /** 下单和变更数量不合起订量或订货倍数时拦住；关着时只提醒。 */
+    private boolean enforceSupplyTerm;
+
     public BigDecimal overReceiptPct(ItemType type) {
         return type == ItemType.PK ? overReceiptPkPct : overReceiptRmPct;
     }

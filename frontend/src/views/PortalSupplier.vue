@@ -73,6 +73,7 @@
               <span v-else class="muted small">未报价</span>
             </div>
           </div>
+          <AttachmentList owner-type="RFQ" :owner-id="r.id" :list-path="`/portal/supplier/rfqs/${r.id}/attachments`" download-prefix="/portal/supplier/attachments" :can-upload="false" title="询价资料附件" empty-text="品牌方暂未上传询价资料附件" />
           <footer v-if="r.canQuote" class="toolbar">
             <el-button type="primary" @click="openQuote(r)">{{ r.lines.some((l) => l.myQuote?.roundNo === r.roundNo) ? '修改/提交本轮报价' : '填写报价' }}</el-button>
             <span class="muted small">截止前可以修改。报价只有品牌方在开标后能看到，其它供应商看不到。</span>
@@ -90,6 +91,7 @@
               <h3 class="mono">{{ s.statementNo }}</h3>
               <div class="muted small">
                 对账截止 {{ s.periodTo }} · 账期 {{ s.creditDays ?? 30 }} 天（到期 {{ s.dueDate || '-' }}） · 合计 <b class="mono">{{ fmtMoney(s.totalAmount) }}</b>
+                <template v-if="Number(s.prepaidUsed) > 0"> · 预付款抵扣 {{ fmtMoney(s.prepaidUsed) }}</template>
                 <template v-if="Number(s.paidAmount) !== 0"> · {{ Number(s.totalAmount) < 0 ? '已退' : '已收' }} {{ fmtMoney(Math.abs(Number(s.paidAmount))) }}</template>
               </div>
             </div>
@@ -182,10 +184,12 @@
             </div>
             <div class="tags">
               <StatusTag :status="o.status" :label="o.statusLabel" />
-              <el-tag v-if="isOpen(o) && !o.confirmedAt" type="warning" size="small" disable-transitions>待确认</el-tag>
+              <el-tag v-if="isOpen(o) && o.rejectedAt" type="danger" size="small" disable-transitions>已拒单</el-tag>
+              <el-tag v-else-if="isOpen(o) && !o.confirmedAt" type="warning" size="small" disable-transitions>待确认</el-tag>
             </div>
           </header>
 
+          <el-alert v-if="o.rejectedAt" type="error" :closable="false" show-icon :title="`已拒单：${o.rejectReason}。请等待品牌方变更或取消采购单，或点击「确认订单」重新确认交期。`" />
           <el-alert v-if="o.revisions.length" :type="isOpen(o) && !o.confirmedAt ? 'warning' : 'info'" :closable="false" show-icon
                     :title="isOpen(o) && !o.confirmedAt ? '采购单有变更，请核对后重新确认' : '采购单变更过'">
             <div v-for="r in o.revisions" :key="r">{{ r }}</div>
@@ -257,6 +261,7 @@
           <footer v-if="isOpen(o)" class="toolbar">
             <el-button :type="o.confirmedAt ? '' : 'primary'" @click="openPromise(o)">{{ o.confirmedAt ? '修改交期' : '确认订单' }}</el-button>
             <el-button :type="o.confirmedAt ? 'primary' : ''" :disabled="!o.confirmedAt || !canNotify(o)" @click="openShip(o)">填写送货通知</el-button>
+            <el-button v-if="o.status === 'OPEN' && !o.shipments.some((s) => s.status === 'OPEN')" type="danger" plain @click="rejectOrder(o)">拒单</el-button>
             <span v-if="!o.confirmedAt" class="muted small">确认订单后才能发送货通知</span>
             <span v-else-if="!canNotify(o)" class="muted small">未收的数量都已通知</span>
           </footer>
@@ -284,7 +289,24 @@
           <el-descriptions-item label="默认账期 / 税率">{{ profile.defaultCreditDays != null ? `${profile.defaultCreditDays} 天` : '30 天（默认）' }} / {{ profile.defaultTaxRate != null ? `${fmtQty(profile.defaultTaxRate)}%` : '-' }}</el-descriptions-item>
           <el-descriptions-item label="开户银行">{{ profile.bankName || '-' }}</el-descriptions-item>
           <el-descriptions-item label="银行账号"><span class="mono">{{ profile.bankAccount || '-' }}</span></el-descriptions-item>
+          <el-descriptions-item label="采购合同状态" :span="narrow ? 1 : 2">{{ profile.contractStatus || '-' }}</el-descriptions-item>
         </el-descriptions>
+        <div v-if="profile.licenses?.length" style="margin-top:14px">
+          <h4>已登记证照</h4>
+          <el-table :data="profile.licenses" size="small" border>
+            <el-table-column prop="typeLabel" label="证照类型" min-width="130" />
+            <el-table-column label="证照编号" min-width="140"><template #default="{ row }"><span class="mono">{{ row.licenseNo || '-' }}</span></template></el-table-column>
+            <el-table-column label="有效期至" width="120"><template #default="{ row }"><span class="mono">{{ row.expiresOn || '-' }}</span></template></el-table-column>
+            <el-table-column label="状态" width="150">
+              <template #default="{ row }">
+                <el-tag v-if="row.required" size="small" type="info" disable-transitions style="margin-right:4px">下单必需</el-tag>
+                <el-tag v-if="row.expired" size="small" type="danger" disable-transitions>已过期</el-tag>
+                <el-tag v-else-if="row.expiringSoon" size="small" type="warning" disable-transitions>即将到期</el-tag>
+                <el-tag v-else size="small" type="success" disable-transitions>有效</el-tag>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
         <p class="muted small">资质信息由品牌方维护。有新证时请上传，品牌方核对后更新。交货按贵司第一次回复的交期计算。</p>
         <AttachmentList owner-type="PARTNER" :owner-id="0" list-path="/portal/supplier/profile/attachments" download-prefix="/portal/supplier/attachments" can-upload title="资质文件" empty-text="还没有上传资质文件" notice="这里只列贵司上传的文件，上传后品牌方能看到。" />
       </el-card>
@@ -506,6 +528,17 @@ async function submitPromise() {
   } finally {
     pr.saving = false
   }
+}
+async function rejectOrder(o) {
+  let reason
+  try {
+    reason = (await ElMessageBox.prompt('拒单后将通知品牌方采购处理（变更或取消订单）。如后续沟通一致，仍可点击「确认订单」重新确认交期。', `拒绝接单 ${o.poNo}`, {
+      confirmButtonText: '确认拒单', cancelButtonText: '取消', inputPlaceholder: '请填写拒单原因（如产能不足、交期无法满足、价格变动等）',
+      inputValidator: (v) => (!!v?.trim() && v.trim().length <= 300) || '请填写不超过 300 字的拒单原因'
+    })).value
+  } catch { return }
+  replace(await http.post(`/portal/supplier/orders/${o.id}/reject`, { reason }))
+  ElMessage.success('已拒单并通知品牌方采购')
 }
 
 // ----------- 报价 -----------

@@ -4,9 +4,14 @@
       ? '这张单还在等审批，改完以后审批人看到的就是新内容，改过的人不能审批。'
       : '保存后是新的一版，供应商要重新确认。金额变大并达到审批线，或单价高于协议价超出免签额度的，另一位同事批准后才生效。' }}</p>
     <el-form label-position="top" @submit.prevent>
-      <el-form-item v-for="l in lines" :key="l.poLineId" :label="`${l.itemName}（已收 ${fmtQty(l.receivedQty)}，现在订购 ${fmtQty(l.oldQty)} ${l.unit}）`">
-        <el-input-number :id="`ch-qty-${l.poLineId}`" v-model="l.qty" :min="0" :precision="4" :controls="false" style="width:100%" />
-      </el-form-item>
+      <div v-for="l in lines" :key="l.poLineId" class="line-edit">
+        <el-form-item :label="`${l.itemName}（已收 ${fmtQty(l.receivedQty)}，现在订购 ${fmtQty(l.oldQty)} ${l.unit}）`">
+          <el-input-number :id="`ch-qty-${l.poLineId}`" v-model="l.qty" :min="0" :precision="4" :controls="false" style="width:100%" />
+        </el-form-item>
+        <el-form-item label="生产企业（选填）">
+          <el-input :id="`ch-line-maker-${l.poLineId}`" v-model="l.makerName" maxlength="100" placeholder="留空不填或保持原值" />
+        </el-form-item>
+      </div>
       <div v-for="(l, i) in added" :key="i" class="added">
         <el-form-item :label="`新加的物料 ${i + 1}`" class="wide">
           <el-select :id="`ch-item-${i}`" v-model="l.itemId" placeholder="选择物料" filterable style="width:100%">
@@ -21,6 +26,9 @@
       </div>
       <el-button size="small" style="margin-bottom:14px" @click="added.push(blank())">加物料</el-button>
       <p class="muted small" style="margin-top:0">一点都没收的物料改成 0，就是不要了。已收和供应商已通知发货的数量不能减掉。</p>
+      <el-form-item label="期望到货日（选填，修改后供应商须重新确认交期）">
+        <el-date-picker id="ch-expected-date" v-model="expectedDate" type="date" value-format="YYYY-MM-DD" placeholder="不修改则保持原期望到货日" style="width:240px" :disabled-date="(d) => d < startOfToday" />
+      </el-form-item>
       <el-form-item label="变更原因"><el-input id="ch-reason" v-model="reason" type="textarea" :rows="2" maxlength="300" /></el-form-item>
     </el-form>
     <template #footer>
@@ -34,7 +42,10 @@
     <el-table v-else :data="hist.rows" v-loading="hist.loading" size="small" empty-text="没有改过数量，也没有加过物料" scrollbar-tabindex="0">
       <el-table-column label="版本" width="100"><template #default="{ row }">{{ row.status === 'APPLIED' ? `第 ${row.revisionNo} 版` : row.statusLabel }}</template></el-table-column>
       <el-table-column label="改了什么" min-width="220">
-        <template #default="{ row }"><div v-for="(l, i) in row.lines" :key="i">{{ l.itemName }} <span class="mono">{{ l.oldQty == null ? '新加' : `${fmtQty(l.oldQty)} →` }} <b>{{ fmtQty(l.qty) }}</b> {{ l.unit }}</span></div></template>
+        <template #default="{ row }">
+          <div v-if="row.newExpectedDate">期望到货日 <span class="mono">{{ row.oldExpectedDate || '未设' }} → <b>{{ row.newExpectedDate }}</b></span></div>
+          <div v-for="(l, i) in row.lines" :key="i">{{ l.itemName }} <span class="mono">{{ l.oldQty == null ? '新加' : `${fmtQty(l.oldQty)} →` }} <b>{{ fmtQty(l.qty) }}</b> {{ l.unit }}</span><span v-if="l.makerName && l.makerName !== l.oldMakerName" class="muted small">（生产企业：{{ l.oldMakerName || '未填' }} → {{ l.makerName }}）</span></div>
+        </template>
       </el-table-column>
       <el-table-column label="原因 / 申请人" min-width="170"><template #default="{ row }">{{ row.reason }}<div class="muted small">{{ row.requestedBy }} · {{ fmtTime(row.requestedAt) }}</div></template></el-table-column>
       <el-table-column label="审批" min-width="150"><template #default="{ row }"><template v-if="row.decidedBy">{{ row.statusLabel }}{{ row.decisionNote ? `：${row.decisionNote}` : '' }}<div class="muted small">{{ row.decidedBy }} · {{ fmtTime(row.decidedAt) }}</div></template><span v-else class="muted small">{{ row.status === 'PENDING' ? '等另一位同事审批' : '不用审批' }}</span></template></el-table-column>
@@ -49,7 +60,7 @@ import http from '../api'
 import LoadError from './LoadError.vue'
 import { latestOnly } from '../utils/latest'
 import { useRefData } from '../utils/refdata'
-import { fmtQty, fmtTime } from '../utils/format'
+import { fmtQty, fmtTime, startOfBusinessDay } from '../utils/format'
 
 const emit = defineEmits(['saved'])
 const rd = useRefData()
@@ -58,15 +69,18 @@ const saving = ref(false)
 const po = ref(null)
 const lines = ref([])
 const added = ref([])
+const expectedDate = ref(null)
 const reason = ref('')
+const startOfToday = startOfBusinessDay()
 const blank = () => ({ itemId: null, qty: undefined, unitPrice: undefined, taxRate: undefined, makerName: '' })
 const choices = computed(() => rd.materials.value.filter((m) => !lines.value.some((l) => l.itemId === m.id)))
 
 function open(order) {
   rd.load()
   po.value = order
-  lines.value = order.lines.map((l) => ({ poLineId: l.id, itemId: l.itemId, itemName: l.itemName, unit: l.unit, receivedQty: l.receivedQty, oldQty: l.qty, qty: Number(l.qty) }))
+  lines.value = order.lines.map((l) => ({ poLineId: l.id, itemId: l.itemId, itemName: l.itemName, unit: l.unit, receivedQty: l.receivedQty, oldQty: l.qty, qty: Number(l.qty), oldMakerName: l.makerName || '', makerName: l.makerName || '' }))
   added.value = []
+  expectedDate.value = order.expectedDate || null
   reason.value = ''
   saving.value = false
   visible.value = true
@@ -74,15 +88,18 @@ function open(order) {
 
 async function submit() {
   if (lines.value.some((l) => l.qty == null)) return ElMessage.warning('数量不能留空，不要的物料请填 0')
-  const changed = lines.value.filter((l) => l.qty !== Number(l.oldQty)).map(({ poLineId, qty }) => ({ poLineId, qty }))
+  const changed = lines.value
+    .filter((l) => l.qty !== Number(l.oldQty) || (l.makerName || '').trim() !== (l.oldMakerName || '').trim())
+    .map(({ poLineId, qty, makerName }) => ({ poLineId, qty, makerName: (makerName || '').trim() || null }))
   const news = added.value.filter((l) => l.itemId || l.qty)
   if (news.some((l) => !l.itemId || !(l.qty > 0))) return ElMessage.warning('请把新加的物料和数量填完整')
-  if (!changed.length && !news.length) return ElMessage.warning('数量没有变化，也没有加物料')
+  const dateChanged = !!expectedDate.value && expectedDate.value !== (po.value.expectedDate || null)
+  if (!changed.length && !news.length && !dateChanged) return ElMessage.warning('数量、生产企业和期望到货日都没有变化，也没有加物料')
   if (!reason.value.trim()) return ElMessage.warning('请填写变更原因')
   saving.value = true
   try {
     const res = await http.post(`/purchase-orders/${po.value.id}/changes`, {
-      lines: changed, reason: reason.value,
+      lines: changed, reason: reason.value, expectedDate: dateChanged ? expectedDate.value : null,
       added: news.map((l) => ({ itemId: l.itemId, qty: l.qty, unitPrice: l.unitPrice > 0 ? l.unitPrice : null, taxRate: l.taxRate ?? null, makerName: l.makerName.trim() || null }))
     })
     if (res.applied) ElMessage.success(`${res.order.poNo} 已更新`)
@@ -112,6 +129,7 @@ defineExpose({ open, openHistory })
 </script>
 
 <style scoped>
+.line-edit { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 0 12px; }
 .added { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; padding: 10px 12px 4px; margin-bottom: 12px; border: 1px solid var(--el-border-color-light); border-radius: 8px; }
 .added .wide { grid-column: 1 / -1; justify-self: stretch; }
 .added > .el-button { justify-self: start; }

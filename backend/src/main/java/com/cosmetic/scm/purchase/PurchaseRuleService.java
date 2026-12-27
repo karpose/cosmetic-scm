@@ -111,6 +111,11 @@ public class PurchaseRuleService {
                                  @NotBlank(message = "请输入签批密码") String password) {
     }
 
+    public record SupplyTermReq(@NotNull(message = "请选择拦住还是只提醒") Boolean enforce,
+                                @NotBlank(message = "请填写修改原因") @Size(max = 300) String reason,
+                                @NotBlank(message = "请输入签批密码") String password) {
+    }
+
     public record ChangeView(String before, String after, String reason, String changedBy, LocalDateTime changedAt) {
     }
 
@@ -124,7 +129,8 @@ public class PurchaseRuleService {
                             boolean requireContract, List<ChangeView> contractChanges,
                             boolean requireRawSample, List<ChangeView> rawSampleChanges,
                             BigDecimal oemApproveQty, String oemApprovalText, List<ChangeView> oemApprovalChanges,
-                            ShelfFrom fgShelfFrom, String fgShelfFromText, List<ChangeView> shelfFromChanges) {
+                            ShelfFrom fgShelfFrom, String fgShelfFromText, List<ChangeView> shelfFromChanges,
+                            boolean enforceSupplyTerm, List<ChangeView> supplyTermChanges) {
     }
 
     /** 改规则以后名录状态会变的单位。 */
@@ -146,7 +152,8 @@ public class PurchaseRuleService {
                 r.isRequireContract(), history(PurchaseRuleChange.CONTRACT),
                 r.isRequireRawSample(), history(PurchaseRuleChange.RAW_SAMPLE),
                 r.getOemApproveQty(), oemApprovalText(r), history(PurchaseRuleChange.OEM_APPROVAL),
-                r.getFgShelfFrom(), r.getFgShelfFrom().getLabel(), history(PurchaseRuleChange.SHELF_FROM));
+                r.getFgShelfFrom(), r.getFgShelfFrom().getLabel(), history(PurchaseRuleChange.SHELF_FROM),
+                r.isEnforceSupplyTerm(), history(PurchaseRuleChange.SUPPLY_TERM));
     }
 
     /** 预览：改成 qualifies 以后哪些单位会列入或移出名录。 */
@@ -363,6 +370,23 @@ public class PurchaseRuleService {
         String reason = req.reason().trim();
         record(PurchaseRuleChange.OEM_APPROVAL, before, oemApprovalText(r), reason, signer);
         audit.log("修改采购规则", "委托单审批线", before + " → " + oemApprovalText(r) + "，签批人 " + signer.getDisplayName(), reason);
+        return view();
+    }
+
+    /** 起订量和订货倍数不合时，下单和采购单加量是拦住还是只提醒。 */
+    @Transactional
+    @LocksFirst
+    public RulesView setSupplyTerm(SupplyTermReq req) {
+        PurchaseRule r = rules.lockCurrent();
+        AppUser signer = signature.verify(req.password());
+        if (r.isEnforceSupplyTerm() == req.enforce()) {
+            throw new BizException("现在已经是“" + contractText(req.enforce()) + "”，没有变化");
+        }
+        r.setEnforceSupplyTerm(req.enforce());
+        rules.save(r);
+        String reason = req.reason().trim();
+        record(PurchaseRuleChange.SUPPLY_TERM, contractText(!req.enforce()), contractText(req.enforce()), reason, signer);
+        audit.log("修改采购规则", "起订量与订货倍数校验", contractText(!req.enforce()) + " → " + contractText(req.enforce()) + "，签批人 " + signer.getDisplayName(), reason);
         return view();
     }
 

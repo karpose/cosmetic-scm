@@ -60,6 +60,12 @@ public class PurchaseOrder {
 
     private String supplierConfirmedBy;
 
+    private LocalDateTime supplierRejectedAt;
+
+    private String supplierRejectedBy;
+
+    private String supplierRejectReason;
+
     private LocalDate lastReceivedOn;
 
     /** 待审批的不能收货，供应商看不到。 */
@@ -88,8 +94,14 @@ public class PurchaseOrder {
         return approvalStatus == PoApproval.NONE || approvalStatus == PoApproval.APPROVED;
     }
 
+    /** 变更数量、加行、改生产企业或改价生效后升版，并清除供应商确认与拒单状态（第一次承诺交期不变）。 */
     void revise(LocalDateTime at) {
         revisionNo++;
         revisedAt = at;
+        supplierConfirmedAt = null;
+        supplierConfirmedBy = null;
+        supplierRejectedAt = null;
+        supplierRejectedBy = null;
+        supplierRejectReason = null;
     }
 }

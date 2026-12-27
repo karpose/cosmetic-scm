@@ -65,14 +65,21 @@ public class PoChangeService {
     private final PoPriceReferences references;
     private final PoRevisions revisions;
     private final PurchaseService purchase;
+    private final com.cosmetic.scm.sourcing.SupplyTerms supplyTerms;
+    private final com.cosmetic.scm.approvedlist.ApprovedSources approvedSources;
     private final MasterLookup lookup;
     private final SignatureService signature;
     private final CurrentUser currentUser;
     private final AuditService audit;
     private final TimeProvider time;
 
-    /** qty：改成多少，不能少于已收和已通知发货的合计；一点都没收的行填 0 就是取消这一行。 */
-    public record QtyReq(@NotNull Long poLineId, @NotNull(message = "请填写数量") @PositiveOrZero(message = "数量不能为负") @Qty BigDecimal qty) {
+    /** qty：改成多少，不能少于已收和已通知发货的合计；一点都没收的行填 0 就是取消这一行。makerName 留空表示不改生产企业。 */
+    public record QtyReq(@NotNull Long poLineId,
+                         @NotNull(message = "请填写数量") @PositiveOrZero(message = "数量不能为负") @Qty BigDecimal qty,
+                         @Size(max = 100, message = "生产企业名称最多 100 字") String makerName) {
+        public QtyReq(Long poLineId, BigDecimal qty) {
+            this(poLineId, qty, null);
+        }
     }
 
     /** 新加的行，单价留空取今天的协议价。 */
@@ -83,16 +90,20 @@ public class PoChangeService {
     }
 
     public record ChangeReq(@Valid List<QtyReq> lines, @Valid List<AddReq> added,
-                            @NotBlank(message = "请填写变更原因") @Size(max = 300) String reason) {
+                            @NotBlank(message = "请填写变更原因") @Size(max = 300) String reason,
+                            java.time.LocalDate expectedDate) {
+        public ChangeReq(List<QtyReq> lines, List<AddReq> added, String reason) {
+            this(lines, added, reason, null);
+        }
     }
 
     /** oldQty 为空的是新加的行。单价只给有采购价格权限的岗位。 */
-    public record LineView(String itemCode, String itemName, String unit, BigDecimal oldQty, BigDecimal qty, BigDecimal unitPrice, String makerName) {
+    public record LineView(String itemCode, String itemName, String unit, BigDecimal oldQty, BigDecimal qty, BigDecimal unitPrice, String oldMakerName, String makerName) {
     }
 
     public record ChangeView(Long id, Long poId, String poNo, String supplierName, PoChangeStatus status, String statusLabel,
                              String reason, String requestedBy, LocalDateTime requestedAt, String decidedBy, LocalDateTime decidedAt,
-                             String decisionNote, Integer revisionNo, List<LineView> lines) {
+                             String decisionNote, Integer revisionNo, java.time.LocalDate oldExpectedDate, java.time.LocalDate newExpectedDate, List<LineView> lines) {
     }
 
     /** 等审批的变更。seniorOnly：只能由财务或管理员审批。 */
@@ -142,8 +153,12 @@ public class PoChangeService {
         if (priceChanges.existsByPoIdAndStatus(poId, PriceChangeStatus.PENDING)) {
             throw new BizException("采购单 " + po.getPoNo() + " 有待签批的改价申请，请先签批或退回");
         }
+        boolean dateChanged = req.expectedDate() != null && !java.util.Objects.equals(req.expectedDate(), po.getExpectedDate());
+        if (dateChanged && req.expectedDate().isBefore(time.today())) {
+            throw new BizException("期望到货日不能早于今天");
+        }
         List<PoLine> own = lines.findByPoIdOrderByLineNo(poId);
-        List<PoChangeLine> wanted = wanted(po, own, req);
+        List<PoChangeLine> wanted = wanted(po, own, req, dateChanged);
         Plan plan = plan(po, own, wanted);
         List<String> warnings = check(po, plan, wanted);
 
@@ -153,12 +168,16 @@ public class PoChangeService {
         c.setReason(req.reason().trim());
         c.setRequestedBy(currentUser.usernameOrSystem());
         c.setRequestedAt(time.now());
+        if (dateChanged) {
+            c.setOldExpectedDate(po.getExpectedDate());
+            c.setNewExpectedDate(req.expectedDate());
+        }
         changes.save(c);
         for (PoChangeLine l : wanted) {
             l.setChangeId(c.getId());
             changeLines.save(l);
         }
-        String detail = revisions.describe(wanted) + (warnings.isEmpty() ? "" : "。提醒：" + String.join("；", warnings));
+        String detail = revisions.describe(c, wanted) + (warnings.isEmpty() ? "" : "。提醒：" + String.join("；", warnings));
         // 待审批的采购单直接改，审批人批的是改完以后的内容
         boolean draft = po.getApprovalStatus() == PoApproval.PENDING;
         if (!draft && needsApproval(po, plan)) {
@@ -213,7 +232,7 @@ public class PoChangeService {
         c.setDecisionNote(note);
         changes.save(c);
         audit.log(req.approve() ? "批准采购单变更" : own ? "撤回采购单变更" : "退回采购单变更", po.getPoNo(),
-                (req.approve() ? "第 " + po.getRevisionNo() + " 版：" : "") + revisions.describe(wanted) + "，申请人 " + c.getRequestedBy()
+                (req.approve() ? "第 " + po.getRevisionNo() + " 版：" : "") + revisions.describe(c, wanted) + "，申请人 " + c.getRequestedBy()
                         + "，申请原因：" + c.getReason(), note);
         return purchase.get(poId);
     }
@@ -226,11 +245,12 @@ public class PoChangeService {
         }
     }
 
-    private List<PoChangeLine> wanted(PurchaseOrder po, List<PoLine> own, ChangeReq req) {
+    private List<PoChangeLine> wanted(PurchaseOrder po, List<PoLine> own, ChangeReq req, boolean dateChanged) {
         Map<Long, PoLine> byId = own.stream().collect(Collectors.toMap(PoLine::getId, Function.identity()));
         Set<Long> items = own.stream().map(PoLine::getItemId).collect(Collectors.toCollection(HashSet::new));
         Set<Long> seen = new HashSet<>();
         List<PoChangeLine> out = new ArrayList<>();
+        var listed = approvedSources.ofSuppliers(List.of(po.getSupplierId()));
         for (QtyReq r : req.lines() == null ? List.<QtyReq>of() : req.lines()) {
             PoLine line = byId.get(r.poLineId());
             if (line == null) {
@@ -239,7 +259,11 @@ public class PoChangeService {
             if (!seen.add(line.getId())) {
                 throw new BizException("同一行重复填写了数量");
             }
-            if (r.qty().compareTo(line.getQty()) == 0) {
+            String newMaker = r.makerName() == null || r.makerName().isBlank() ? null
+                    : listed.makerFor(po.getSupplierId(), line.getItemId(), r.makerName());
+            boolean qtyChanged = r.qty().compareTo(line.getQty()) != 0;
+            boolean makerChanged = newMaker != null && !java.util.Objects.equals(newMaker, line.getMakerName());
+            if (!qtyChanged && !makerChanged) {
                 continue;
             }
             PoChangeLine l = new PoChangeLine();
@@ -247,6 +271,10 @@ public class PoChangeService {
             l.setItemId(line.getItemId());
             l.setOldQty(line.getQty());
             l.setQty(r.qty());
+            if (makerChanged) {
+                l.setOldMakerName(line.getMakerName());
+                l.setMakerName(newMaker);
+            }
             out.add(l);
         }
         for (AddReq r : req.added() == null ? List.<AddReq>of() : req.added()) {
@@ -263,23 +291,30 @@ public class PoChangeService {
             l.setMakerName(line.getMakerName());
             out.add(l);
         }
-        if (out.isEmpty()) {
-            throw new BizException("数量没有变化，也没有加物料");
+        if (out.isEmpty() && !dateChanged) {
+            throw new BizException("数量、生产企业和期望到货日都没有变化，也没有加物料");
         }
         return out;
     }
 
     private Plan plan(PurchaseOrder po, List<PoLine> own, List<PoChangeLine> wanted) {
-        Map<Long, BigDecimal> qty = wanted.stream().filter(l -> l.getPoLineId() != null)
-                .collect(Collectors.toMap(PoChangeLine::getPoLineId, PoChangeLine::getQty));
+        Map<Long, PoChangeLine> byLine = wanted.stream().filter(l -> l.getPoLineId() != null)
+                .collect(Collectors.toMap(PoChangeLine::getPoLineId, Function.identity()));
         List<PoLine> after = new ArrayList<>();
         List<PoLine> grown = new ArrayList<>();
         int no = 0;
         for (PoLine l : own) {
             PoLine next = copy(l);
-            next.setQty(qty.getOrDefault(l.getId(), l.getQty()));
+            PoChangeLine w = byLine.get(l.getId());
+            if (w != null) {
+                next.setQty(w.getQty());
+                if (w.getMakerName() != null) {
+                    next.setMakerName(w.getMakerName());
+                }
+            }
             after.add(next);
-            if (next.getQty().compareTo(l.getQty()) > 0) {
+            boolean makerChanged = w != null && w.getMakerName() != null && !java.util.Objects.equals(w.getMakerName(), l.getMakerName());
+            if (next.getQty().compareTo(l.getQty()) > 0 || makerChanged) {
                 grown.add(next);
             }
             no = Math.max(no, l.getLineNo());
@@ -304,7 +339,7 @@ public class PoChangeService {
         return new Plan(own, after, grown);
     }
 
-    /** 数量能不能这样改，加量和加行按下单的规则再核对，返回只提醒的说明。 */
+    /** 数量能不能这样改，加量、加行和改生产企业按下单的规则再核对，返回只提醒的说明。 */
     private List<String> check(PurchaseOrder po, Plan plan, List<PoChangeLine> wanted) {
         Map<Long, BigDecimal> notified = notified(po.getId());
         Set<Long> touched = wanted.stream().map(PoChangeLine::getPoLineId).collect(Collectors.toSet());
@@ -324,12 +359,29 @@ public class PoChangeService {
         if (plan.grown().isEmpty()) {
             return List.of();
         }
-        if (approvals.rule().getApproveFrom() != null && PoApprovalRule.unpriced(PoApprovals.amounts(plan.after()))
+        boolean qtyIncreased = plan.grown().stream().anyMatch(l -> l.getId() == null
+                || plan.before().stream().filter(b -> b.getId().equals(l.getId())).anyMatch(b -> l.getQty().compareTo(b.getQty()) > 0));
+        if (qtyIncreased && approvals.rule().getApproveFrom() != null && PoApprovalRule.unpriced(PoApprovals.amounts(plan.after()))
                 && po.getApprovalStatus() != PoApproval.PENDING) {
             throw new BizException("设了采购审批线，要先补齐每一行的单价才能加货");
         }
-        return purchase.requireOrderable(po.getSupplierId(), plan.grown().stream()
-                .map(l -> new PoLineReq(l.getItemId(), l.getQty(), null, null, l.getMakerName())).toList());
+        List<String> out = new ArrayList<>(purchase.requireOrderable(po.getSupplierId(), plan.grown().stream()
+                .map(l -> new PoLineReq(l.getItemId(), l.getQty(), null, null, l.getMakerName())).toList()));
+        var terms = supplyTerms.of(po.getSupplierId(), plan.grown().stream().map(PoLine::getItemId).collect(Collectors.toSet()));
+        List<String> lotProblems = new ArrayList<>();
+        for (PoLine l : plan.grown()) {
+            if (l.getQty().signum() > 0) {
+                Item item = lookup.item(l.getItemId());
+                lotProblems.addAll(terms.problems(po.getSupplierId(), item.getId(), item.getName(), l.getQty(), item.getUnit()));
+            }
+        }
+        if (!lotProblems.isEmpty()) {
+            if (approvals.rule().isEnforceSupplyTerm()) {
+                throw new BizException(String.join("；", lotProblems) + "，按当前采购规则不能变更");
+            }
+            out.addAll(lotProblems);
+        }
+        return out;
     }
 
     private boolean needsApproval(PurchaseOrder po, Plan plan) {
@@ -348,14 +400,17 @@ public class PoChangeService {
             if (l.getId() == null) {
                 lines.save(l);
             } else {
-                stored.get(l.getId()).setQty(l.getQty());
+                PoLine target = stored.get(l.getId());
+                target.setQty(l.getQty());
+                target.setMakerName(l.getMakerName());
             }
         }
+        if (c.getNewExpectedDate() != null) {
+            po.setExpectedDate(c.getNewExpectedDate());
+        }
         if (po.getApprovalStatus() != PoApproval.PENDING) {
+            // 内容变了，升版并清除供应商确认/拒单状态。第一次承诺的交期不变，准时率仍按它算
             po.revise(time.now());
-            // 内容变了，供应商要重新确认。第一次承诺的交期不变，准时率仍按它算
-            po.setSupplierConfirmedAt(null);
-            po.setSupplierConfirmedBy(null);
         }
         if (plan.after().stream().allMatch(l -> l.remaining().signum() == 0)) {
             po.setStatus(PoStatus.RECEIVED);
@@ -403,9 +458,9 @@ public class PoChangeService {
             PurchaseOrder po = pos.get(c.getPoId());
             return new ChangeView(c.getId(), po.getId(), po.getPoNo(), lookup.partner(po.getSupplierId()).getName(), c.getStatus(),
                     c.getStatus().getLabel(), c.getReason(), c.getRequestedBy(), c.getRequestedAt(), c.getDecidedBy(), c.getDecidedAt(),
-                    c.getDecisionNote(), c.getRevisionNo(), byChange.getOrDefault(c.getId(), List.of()).stream().map(l -> {
+                    c.getDecisionNote(), c.getRevisionNo(), c.getOldExpectedDate(), c.getNewExpectedDate(), byChange.getOrDefault(c.getId(), List.of()).stream().map(l -> {
                         Item i = lookup.item(l.getItemId());
-                        return new LineView(i.getCode(), i.getName(), i.getUnit(), l.getOldQty(), l.getQty(), price ? l.getUnitPrice() : null, l.getMakerName());
+                        return new LineView(i.getCode(), i.getName(), i.getUnit(), l.getOldQty(), l.getQty(), price ? l.getUnitPrice() : null, l.getOldMakerName(), l.getMakerName());
                     }).toList());
         }).toList();
     }
