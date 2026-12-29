@@ -7,13 +7,13 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import com.cosmetic.scm.audit.AuditService;
 import com.cosmetic.scm.common.BizException;
 import com.cosmetic.scm.common.DocNoService;
+import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.MoStatus;
 import com.cosmetic.scm.domain.MoType;
@@ -21,8 +21,6 @@ import com.cosmetic.scm.domain.PartnerKind;
 import com.cosmetic.scm.domain.WarehouseKind;
 import com.cosmetic.scm.inventory.Batch;
 import com.cosmetic.scm.inventory.BatchRepository;
-import com.cosmetic.scm.inventory.Stock;
-import com.cosmetic.scm.inventory.StockRepository;
 import com.cosmetic.scm.master.Item;
 import com.cosmetic.scm.master.MasterLookup;
 import com.cosmetic.scm.master.Partner;
@@ -44,8 +42,8 @@ import org.springframework.transaction.annotation.Transactional;
  * 委外生产执行协同（V112）：
  * 1) 产前首件确认（受托厂门户提交 -> 品牌方 QA/QSO 审核放行）
  * 2) 委外成品发运通知单 ASN（受托厂门户登记发货/物流温控 -> 品牌方签收）
- * 3) 受托厂门户发起寄存仓余料退回或就地销毁申请 -> 品牌方审批
- * 4) 受托厂绩效周期快照归档与门户改进通报确认
+ * 3) 受托厂门户发起寄存仓余料退回或就地销毁申请 -> 品牌方审批（余料退回可指定自有仓直接执行调拨）
+ * 4) 受托厂绩效周期快照归档（复用 {@link FactoryPerformance} 权威指标）与门户改进通报确认
  */
 @Service
 @RequiredArgsConstructor
@@ -57,8 +55,10 @@ public class OemExecutionService {
     private final OemPerfSnapshotRepository perfSnapshots;
     private final MfgOrderRepository orders;
     private final BatchRepository batches;
-    private final StockRepository stocks;
     private final WarehouseRepository warehouses;
+    private final ConsignmentStock consignment;
+    private final FactoryPerformance performance;
+    private final OemDisposalService oemDisposalService;
     private final MasterLookup lookup;
     private final DocNoService docNo;
     private final AuditService audit;
@@ -73,7 +73,10 @@ public class OemExecutionService {
                                   @Size(max = 1000, message = "说明最多 1000 字") String note) {
     }
 
-    public record ReviewReq(boolean approved, @Size(max = 500, message = "审核意见最多 500 字") String note) {
+    public record ReviewReq(boolean approved, @Size(max = 500, message = "审核意见最多 500 字") String note, Long toWarehouseId) {
+        public ReviewReq(boolean approved, String note) {
+            this(approved, note, null);
+        }
     }
 
     public record FirstArticleView(Long id, String checkNo, Long moId, String moNo, Long factoryId, String factoryName,
@@ -152,20 +155,31 @@ public class OemExecutionService {
     }
 
     @Transactional(readOnly = true)
+    public List<FirstArticleView> listAllFirstArticles() {
+        return firstArticleViews(firstArticles.findAllByOrderByIdDesc());
+    }
+
+    @Transactional(readOnly = true)
+    public List<FirstArticleView> pendingFirstArticles() {
+        return firstArticleViews(firstArticles.findByStatusOrderByIdAsc("PENDING"));
+    }
+
+    @Transactional(readOnly = true)
     public List<FirstArticleView> portalFirstArticles() {
         Long factoryId = currentUser.portalPartnerId();
         return firstArticleViews(firstArticles.findByFactoryIdOrderByIdDesc(factoryId));
     }
 
+    @LocksFirst
     @Transactional
     public FirstArticleView portalSubmitFirstArticle(FirstArticleReq req) {
+        MfgOrder mo = orders.lockById(req.moId()).orElseThrow(() -> BizException.notFound("委托单"));
         Long factoryId = currentUser.portalPartnerId();
-        MfgOrder mo = orders.findById(req.moId()).orElseThrow(() -> BizException.notFound("委托单"));
-        if (mo.getMoType() != MoType.OEM || !factoryId.equals(mo.getFactoryId())) {
-            throw new BizException("无权为非本厂的委托单提交首件确认");
+        if (mo.getMoType() != MoType.OEM || !factoryId.equals(mo.getFactoryId()) || !mo.visibleToFactory()) {
+            throw BizException.notFound("委托单");
         }
-        if (mo.getStatus() == MoStatus.CANCELLED) {
-            throw new BizException("委托单 " + mo.getMoNo() + " 已取消，不能提交首件");
+        if (mo.getStatus() != MoStatus.ISSUED) {
+            throw new BizException("委托单 " + mo.getMoNo() + " 当前为" + mo.getStatus().getLabel() + "，需在发料生产中状态提交首件确认");
         }
         OemFirstArticle fa = new OemFirstArticle();
         fa.setCheckNo(docNo.next("SJ", time.today()));
@@ -186,11 +200,15 @@ public class OemExecutionService {
         return firstArticleViews(List.of(fa)).get(0);
     }
 
+    @LocksFirst
     @Transactional
     public FirstArticleView reviewFirstArticle(Long id, ReviewReq req) {
-        OemFirstArticle fa = firstArticles.findById(id).orElseThrow(() -> BizException.notFound("首件确认记录"));
+        OemFirstArticle fa = firstArticles.lockById(id).orElseThrow(() -> BizException.notFound("首件确认记录"));
         if (!"PENDING".equals(fa.getStatus())) {
             throw new BizException("首件确认 " + fa.getCheckNo() + " 当前状态不能重复审核");
+        }
+        if (req.approved() && !(fa.isPackagingOk() && fa.isCodingOk() && fa.isNetContentOk() && fa.isSealingOk() && fa.isAppearanceOk())) {
+            throw new BizException("首件 5 项核对未全部合格，不能审核放行，请驳回整改");
         }
         if (!req.approved() && (req.note() == null || req.note().isBlank())) {
             throw new BizException("驳回首件时请填写不合格原因与整改要求");
@@ -212,20 +230,38 @@ public class OemExecutionService {
     }
 
     @Transactional(readOnly = true)
+    public List<ShipmentView> listAllShipments() {
+        return shipmentViews(shipments.findAllByOrderByIdDesc());
+    }
+
+    @Transactional(readOnly = true)
+    public List<ShipmentView> inTransitShipments() {
+        return shipmentViews(shipments.findByStatusOrderByIdAsc("IN_TRANSIT"));
+    }
+
+    @Transactional(readOnly = true)
     public List<ShipmentView> portalShipments() {
         Long factoryId = currentUser.portalPartnerId();
         return shipmentViews(shipments.findByFactoryIdOrderByIdDesc(factoryId));
     }
 
+    @LocksFirst
     @Transactional
     public ShipmentView portalSubmitShipment(ShipmentReq req) {
+        MfgOrder mo = orders.lockById(req.moId()).orElseThrow(() -> BizException.notFound("委托单"));
         Long factoryId = currentUser.portalPartnerId();
-        MfgOrder mo = orders.findById(req.moId()).orElseThrow(() -> BizException.notFound("委托单"));
-        if (mo.getMoType() != MoType.OEM || !factoryId.equals(mo.getFactoryId())) {
-            throw new BizException("无权为非本厂的委托单提交发货单");
+        if (mo.getMoType() != MoType.OEM || !factoryId.equals(mo.getFactoryId()) || !mo.visibleToFactory()) {
+            throw BizException.notFound("委托单");
         }
-        if (mo.getStatus() == MoStatus.CANCELLED) {
-            throw new BizException("委托单 " + mo.getMoNo() + " 已取消，不能登记发运");
+        if (mo.getStatus() != MoStatus.ISSUED && mo.getStatus() != MoStatus.COMPLETED) {
+            throw new BizException("委托单 " + mo.getMoNo() + " 当前为" + mo.getStatus().getLabel() + "，仅发料生产中或已完工的委托单可登记发运");
+        }
+        BigDecimal alreadyShipped = shipments.sumActiveShipQtyByMoId(mo.getId());
+        BigDecimal newTotal = alreadyShipped.add(req.shipQty());
+        BigDecimal maxAllowed = mo.getPlannedQty().multiply(new BigDecimal("1.20"));
+        if (newTotal.compareTo(maxAllowed) > 0) {
+            throw new BizException("委托单 " + mo.getMoNo() + " 累计发运数量（" + newTotal.stripTrailingZeros().toPlainString()
+                    + "）超过计划数量 120% 上限（" + maxAllowed.stripTrailingZeros().toPlainString() + "）");
         }
         OemShipment s = new OemShipment();
         s.setShipNo(docNo.next("FY", time.today()));
@@ -250,9 +286,10 @@ public class OemExecutionService {
         return shipmentViews(List.of(s)).get(0);
     }
 
+    @LocksFirst
     @Transactional
     public ShipmentView receiveShipment(Long id, ReceiveReq req) {
-        OemShipment s = shipments.findById(id).orElseThrow(() -> BizException.notFound("委外发运通知单"));
+        OemShipment s = shipments.lockById(id).orElseThrow(() -> BizException.notFound("委外发运通知单"));
         if (!"IN_TRANSIT".equals(s.getStatus())) {
             throw new BizException("发运单 " + s.getShipNo() + " 当前状态不能签收");
         }
@@ -267,26 +304,27 @@ public class OemExecutionService {
 
     // ---------- 3. 寄存仓余料退回 / 就地销毁申请 ----------
 
+    /** 返回本厂寄存仓“可用余料”批次（已扣除在产委托单占用及待审批的余料申请）。 */
     @Transactional(readOnly = true)
     public List<ConsignBatchView> portalConsignBatches() {
         Long factoryId = currentUser.portalPartnerId();
-        Warehouse wh = warehouses.findFirstByKindAndPartnerIdOrderByIdAsc(WarehouseKind.OEM, factoryId).orElse(null);
-        if (wh == null) {
+        List<ConsignmentStock.Line> lines = consignment.ofFactory(factoryId);
+        if (lines.isEmpty()) {
             return List.of();
         }
-        List<Stock> list = stocks.findByWarehouseIdAndQtyGreaterThan(wh.getId(), BigDecimal.ZERO);
-        if (list.isEmpty()) {
-            return List.of();
-        }
-        Map<Long, Batch> bm = batches.findAllById(list.stream().map(Stock::getBatchId).distinct().toList()).stream()
-                .collect(Collectors.toMap(Batch::getId, Function.identity()));
-        Map<Long, Item> im = lookup.itemMap();
-        return list.stream().map(s -> {
-            Batch b = bm.get(s.getBatchId());
-            Item i = b == null ? null : im.get(b.getItemId());
-            return new ConsignBatchView(wh.getId(), wh.getName(), s.getBatchId(), b == null ? "" : b.getBatchNo(),
-                    i == null ? "" : i.getCode(), i == null ? "" : i.getName(), i == null ? "" : i.getUnit(), s.getQty());
-        }).toList();
+        Map<Long, Warehouse> wm = lookup.warehouseMap();
+        Map<Long, BigDecimal> pendingByBatch = disposalRequests.findByFactoryIdAndStatus(factoryId, "PENDING").stream()
+                .collect(Collectors.groupingBy(OemDisposalRequest::getBatchId,
+                        Collectors.reducing(BigDecimal.ZERO, OemDisposalRequest::getQty, BigDecimal::add)));
+        return lines.stream().map(l -> {
+            BigDecimal available = l.free().subtract(pendingByBatch.getOrDefault(l.batch().getId(), BigDecimal.ZERO));
+            if (available.signum() <= 0) {
+                return null;
+            }
+            Warehouse w = wm.get(l.warehouseId());
+            return new ConsignBatchView(l.warehouseId(), w == null ? "" : w.getName(), l.batch().getId(), l.batch().getBatchNo(),
+                    l.item().getCode(), l.item().getName(), l.item().getUnit(), available);
+        }).filter(java.util.Objects::nonNull).toList();
     }
 
     @Transactional(readOnly = true)
@@ -295,13 +333,25 @@ public class OemExecutionService {
     }
 
     @Transactional(readOnly = true)
+    public List<DisposalRequestView> listAllDisposalRequests() {
+        return disposalViews(disposalRequests.findAllByOrderByIdDesc());
+    }
+
+    @Transactional(readOnly = true)
+    public List<DisposalRequestView> pendingDisposalRequests() {
+        return disposalViews(disposalRequests.findByStatusOrderByIdAsc("PENDING"));
+    }
+
+    @Transactional(readOnly = true)
     public List<DisposalRequestView> portalDisposalRequests() {
         Long factoryId = currentUser.portalPartnerId();
         return disposalViews(disposalRequests.findByFactoryIdOrderByIdDesc(factoryId));
     }
 
+    @LocksFirst
     @Transactional
     public DisposalRequestView portalSubmitDisposalRequest(DisposalRequestReq req) {
+        Batch b = batches.lockById(req.batchId()).orElseThrow(() -> BizException.notFound("批次"));
         Long factoryId = currentUser.portalPartnerId();
         String kind = req.kind().trim().toUpperCase();
         if (!"RETURN".equals(kind) && !"DESTROY".equals(kind)) {
@@ -309,15 +359,23 @@ public class OemExecutionService {
         }
         Warehouse wh = warehouses.findFirstByKindAndPartnerIdOrderByIdAsc(WarehouseKind.OEM, factoryId)
                 .orElseThrow(() -> new BizException("当前受托生产企业尚未配置寄存仓，无法提交余料处理申请"));
-        Batch b = batches.findById(req.batchId()).orElseThrow(() -> BizException.notFound("批次"));
-        BigDecimal onHand = stocks.findByWarehouseIdAndQtyGreaterThan(wh.getId(), BigDecimal.ZERO).stream()
-                .filter(s -> s.getBatchId().equals(b.getId()))
-                .map(Stock::getQty).findFirst().orElse(BigDecimal.ZERO);
-        if (onHand.compareTo(req.qty()) < 0) {
-            throw new BizException("批次 " + b.getBatchNo() + " 在本厂寄存仓可用余料仅 " + onHand + "，不能超过结存提交申请");
+        String reqNo = docNo.next("YL", time.today());
+        BigDecimal freeQty = consignment.ofFactory(factoryId).stream()
+                .filter(l -> l.warehouseId().equals(wh.getId()) && l.batch().getId().equals(b.getId()))
+                .map(ConsignmentStock.Line::free)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal pendingQty = disposalRequests.findByFactoryIdAndStatus(factoryId, "PENDING").stream()
+                .filter(x -> x.getBatchId().equals(b.getId()))
+                .map(OemDisposalRequest::getQty)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal available = freeQty.subtract(pendingQty);
+        if (available.compareTo(req.qty()) < 0) {
+            throw new BizException("批次 " + b.getBatchNo() + " 在本厂寄存仓可申请余料仅 "
+                    + (available.signum() > 0 ? available.stripTrailingZeros().toPlainString() : "0")
+                    + "（已扣除在产委托单占用及待审批申请），不能超额提交");
         }
         OemDisposalRequest r = new OemDisposalRequest();
-        r.setRequestNo(docNo.next("YL", time.today()));
+        r.setRequestNo(reqNo);
         r.setFactoryId(factoryId);
         r.setWarehouseId(wh.getId());
         r.setKind(kind);
@@ -333,14 +391,21 @@ public class OemExecutionService {
         return disposalViews(List.of(r)).get(0);
     }
 
+    @LocksFirst
     @Transactional
     public DisposalRequestView reviewDisposalRequest(Long id, ReviewReq req) {
-        OemDisposalRequest r = disposalRequests.findById(id).orElseThrow(() -> BizException.notFound("余料处理申请"));
+        OemDisposalRequest r = disposalRequests.lockById(id).orElseThrow(() -> BizException.notFound("余料处理申请"));
         if (!"PENDING".equals(r.getStatus())) {
             throw new BizException("申请 " + r.getRequestNo() + " 当前状态不能重复审批");
         }
         if (!req.approved() && (req.note() == null || req.note().isBlank())) {
             throw new BizException("驳回申请时请填写说明");
+        }
+        if (req.approved() && "RETURN".equals(r.getKind()) && req.toWarehouseId() != null) {
+            oemDisposalService.returnToOwn(new OemDisposalService.ReturnReq(
+                    r.getWarehouseId(), req.toWarehouseId(), time.today(),
+                    "门户申请 " + r.getRequestNo() + "：" + r.getReason(),
+                    List.of(new OemDisposalService.LineReq(r.getBatchId(), r.getQty()))));
         }
         r.setStatus(req.approved() ? "APPROVED" : "REJECTED");
         r.setReviewedBy(currentUser.usernameOrSystem());
@@ -359,6 +424,11 @@ public class OemExecutionService {
     }
 
     @Transactional(readOnly = true)
+    public List<PerfSnapshotView> listAllPerfSnapshots() {
+        return perfViews(perfSnapshots.findAllByOrderByIdDesc());
+    }
+
+    @Transactional(readOnly = true)
     public List<PerfSnapshotView> portalPerfNotices() {
         Long factoryId = currentUser.portalPartnerId();
         return perfViews(perfSnapshots.findByFactoryIdAndPublishedToOemTrueOrderByIdDesc(factoryId));
@@ -373,13 +443,20 @@ public class OemExecutionService {
         if (req.periodTo().isBefore(req.periodFrom())) {
             throw new BizException("考核周期结束日期不能早于开始日期");
         }
-        BigDecimal passRate = req.passRatePct() != null ? req.passRatePct() : new BigDecimal("100.0");
-        BigDecimal onTimeRate = req.onTimeRatePct() != null ? req.onTimeRatePct() : computeOnTimeRate(f.getId(), req.periodFrom(), req.periodTo());
-        BigDecimal overuseRate = req.overuseRatePct() != null ? req.overuseRatePct() : BigDecimal.ZERO;
+        FactoryPerformance.Row live = performance.report(req.periodFrom(), req.periodTo()).stream()
+                .filter(r -> r.factoryId().equals(f.getId()))
+                .findFirst().orElse(null);
+        BigDecimal passRate = req.passRatePct() != null ? req.passRatePct()
+                : (live != null && live.passRatePct() != null ? live.passRatePct() : new BigDecimal("100.0"));
+        BigDecimal onTimeRate = req.onTimeRatePct() != null ? req.onTimeRatePct()
+                : (live != null && live.onTimeRatePct() != null ? live.onTimeRatePct() : new BigDecimal("100.0"));
+        BigDecimal overuseRate = req.overuseRatePct() != null ? req.overuseRatePct()
+                : (live != null && live.overuseRatePct() != null ? live.overuseRatePct() : BigDecimal.ZERO);
         int score = req.score() != null ? req.score()
-                : Math.max(0, Math.min(100, (int) Math.round(passRate.doubleValue() * 0.5 + onTimeRate.doubleValue() * 0.35 + Math.max(0, 100 - overuseRate.doubleValue() * 10) * 0.15)));
+                : (live != null && live.score() != null ? live.score() : 100);
         String grade = req.grade() != null && !req.grade().isBlank() ? req.grade().trim().toUpperCase()
-                : (score >= 90 ? "A" : score >= 80 ? "B" : score >= 70 ? "C" : "D");
+                : (live != null && live.grade() != null ? live.grade()
+                : (score >= 90 ? "A" : score >= 80 ? "B" : score >= 70 ? "C" : "D"));
         OemPerfSnapshot s = new OemPerfSnapshot();
         s.setPeriodLabel(req.periodLabel().trim());
         s.setPeriodFrom(req.periodFrom());
@@ -399,9 +476,10 @@ public class OemExecutionService {
         return perfViews(List.of(s)).get(0);
     }
 
+    @LocksFirst
     @Transactional
     public PerfSnapshotView publishPerfSnapshot(Long id, PublishReq req) {
-        OemPerfSnapshot s = perfSnapshots.findById(id).orElseThrow(() -> BizException.notFound("绩效快照"));
+        OemPerfSnapshot s = perfSnapshots.lockById(id).orElseThrow(() -> BizException.notFound("绩效快照"));
         s.setPublishedToOem(true);
         if (req != null && req.improvementNote() != null && !req.improvementNote().isBlank()) {
             s.setImprovementNote(req.improvementNote().trim());
@@ -413,12 +491,16 @@ public class OemExecutionService {
         return perfViews(List.of(s)).get(0);
     }
 
+    @LocksFirst
     @Transactional
     public PerfSnapshotView portalAckPerfNotice(Long id, AckNoteReq req) {
+        OemPerfSnapshot s = perfSnapshots.lockById(id).orElseThrow(() -> BizException.notFound("绩效改进通报"));
         Long factoryId = currentUser.portalPartnerId();
-        OemPerfSnapshot s = perfSnapshots.findById(id).orElseThrow(() -> BizException.notFound("绩效改进通报"));
         if (!factoryId.equals(s.getFactoryId()) || !s.isPublishedToOem()) {
-            throw new BizException("无权确认其他受托生产企业或未发布的绩效通报");
+            throw BizException.notFound("绩效改进通报");
+        }
+        if (s.getOemAckedAt() != null) {
+            throw new BizException("该绩效改进通报已确认，不能重复提交");
         }
         s.setOemAckNote(req.note().trim());
         s.setOemAckedBy(currentUser.usernameOrSystem());
@@ -426,21 +508,6 @@ public class OemExecutionService {
         perfSnapshots.save(s);
         audit.log("受托厂确认绩效改进通报", s.getPeriodLabel(), lookup.partner(factoryId).getName(), s.getOemAckNote());
         return perfViews(List.of(s)).get(0);
-    }
-
-    private BigDecimal computeOnTimeRate(Long factoryId, LocalDate from, LocalDate to) {
-        List<MfgOrder> completed = orders.findByMoTypeAndCompletedAtGreaterThanEqualAndCompletedAtLessThan(
-                MoType.OEM, from.atStartOfDay(), to.plusDays(1).atStartOfDay()).stream()
-                .filter(m -> factoryId.equals(m.getFactoryId()) && (m.getPromisedDate() != null || m.getPlannedDate() != null))
-                .toList();
-        if (completed.isEmpty()) {
-            return new BigDecimal("100.0");
-        }
-        long onTime = completed.stream().filter(m -> {
-            LocalDate target = m.getPromisedDate() != null ? m.getPromisedDate() : m.getPlannedDate();
-            return !m.getCompletedAt().toLocalDate().isAfter(target);
-        }).count();
-        return BigDecimal.valueOf(onTime * 100.0 / completed.size()).setScale(1, RoundingMode.HALF_UP);
     }
 
     // ---------- 视图拼装 ----------

@@ -24,7 +24,9 @@ public class OemSupervisionTodoProvider implements TodoProvider {
             Map.entry("OEM_SUPERVISION_REVIEW", Set.of(Role.QSO)),
             Map.entry("OEM_CHANGE_ASSESS", Set.of(Role.QSO)),
             Map.entry("OEM_STOPPED_ORDERS", Set.of(Role.QA, Role.QSO, Role.PRODUCTION)),
-            Map.entry("OEM_SUPERVISION_DUE", Set.of(Role.QA, Role.QSO, Role.PRODUCTION)));
+            Map.entry("OEM_SUPERVISION_DUE", Set.of(Role.QA, Role.QSO, Role.PRODUCTION)),
+            Map.entry("OEM_SUPERVISION_PLAN_DUE", Set.of(Role.QA, Role.QSO, Role.PRODUCTION)),
+            Map.entry("OEM_SUPERVISION_REPLIED", Set.of(Role.QA, Role.QSO)));
 
     private final OemSupervisionService oemSupervision;
     private final OemChangeService oemChanges;
@@ -41,6 +43,15 @@ public class OemSupervisionTodoProvider implements TodoProvider {
             todos.add(new Todo("OEM_SUPERVISION_DUE", "受托厂监督到期", "warn", f.factoryName(), f.factoryCode(),
                     f.openOrders() + " 张委托单在做，" + (f.lastSupervised() == null ? "还没有监督记录" : "最近一次监督 " + f.lastSupervised() + "，超过 "
                             + oemSupervision.intervalDays() + " 天"), "/oem-supervision?tab=factories"));
+        }
+        for (com.cosmetic.scm.oemsupervision.OemSupervisionService.PlanView p : oemSupervision.overduePlans()) {
+            todos.add(new Todo("OEM_SUPERVISION_PLAN_DUE", "年度监督计划到期未执行", "warn", p.factoryName(),
+                    p.planYear() + "-" + String.format("%02d", p.plannedMonth()),
+                    p.methodLabel() + "（风险等级 " + p.riskLevel() + "）", "/oem-supervision?tab=plans"));
+        }
+        for (com.cosmetic.scm.oemsupervision.OemSupervisionService.RecordView r : oemSupervision.repliedPendingRecords()) {
+            todos.add(new Todo("OEM_SUPERVISION_REPLIED", "受托厂已回复监督整改待核查", "warn", r.factoryName(), r.supervisionNo(),
+                    r.supervisedOn() + " " + r.methodLabel() + "，请核查受托厂整改回复并推进闭环", "/oem-supervision"));
         }
         // 受托厂条件变化（检查要点第 10 项）：待评估的；停止委托后还有没完工的委托单
         for (OemChangeService.ChangeView c : oemChanges.byStatus(com.cosmetic.scm.domain.OemChangeStatus.PENDING)) {

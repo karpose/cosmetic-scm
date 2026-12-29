@@ -36,6 +36,33 @@ public class OemAttachmentController {
         return attachments.uploadForOem(moId, file, note);
     }
 
+    @GetMapping("/artworks/{artworkId}/attachments")
+    public List<AttachmentView> listArtwork(@PathVariable Long artworkId) {
+        return attachments.listForOemArtwork(artworkId);
+    }
+
+    @GetMapping("/first-articles/{id}/attachments")
+    public List<AttachmentView> listFirstArticle(@PathVariable Long id) {
+        return attachments.listForOemFirstArticle(id);
+    }
+
+    @PostMapping(value = "/first-articles/{id}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public AttachmentView uploadFirstArticle(@PathVariable Long id, @RequestParam(required = false) String note,
+                                             @RequestPart("file") MultipartFile file) {
+        return attachments.uploadForOemFirstArticle(id, file, note);
+    }
+
+    @GetMapping("/changes/{id}/attachments")
+    public List<AttachmentView> listChange(@PathVariable Long id) {
+        return attachments.listForOemChange(id);
+    }
+
+    @PostMapping(value = "/changes/{id}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public AttachmentView uploadChange(@PathVariable Long id, @RequestParam(required = false) String note,
+                                       @RequestPart("file") MultipartFile file) {
+        return attachments.uploadForOemChange(id, file, note);
+    }
+
     @GetMapping("/attachments/{id}/download")
     public ResponseEntity<byte[]> download(@PathVariable Long id) {
         return AttachmentController.asFile(attachments.downloadForOem(id));

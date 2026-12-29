@@ -149,12 +149,24 @@ public class OemSupervisionService {
                               LocalDateTime oemRepliedAt, String createdBy, LocalDateTime createdAt) {
     }
 
+    /** 受托厂门户发现项视图：隐藏内部 CAPA 编号、创建人等内部字段。 */
+    public record PortalFindingView(Long id, int seq, FindingSeverity severity, String severityLabel, String description, String correction,
+                                    boolean handled, String oemReply, String oemRepliedBy, LocalDateTime oemRepliedAt) {
+    }
+
     public record RecordView(Long id, String supervisionNo, Long factoryId, String factoryName, Long moId, String moNo, String fgCode, String fgName,
                              SupervisionMethod method, String methodLabel, LocalDate supervisedOn, List<SupervisionScope> scopes, String scopeLabels,
                              String participants, String content, SupervisionStatus status, String statusLabel, SupervisionConclusion conclusion,
                              String conclusionLabel, List<FindingView> findings, int majorCount, int unhandledCount, int openCapaCount, boolean hasFile,
                              String rejectNote, String reviewNote, String cancelReason, String createdBy, LocalDateTime createdAt, String submittedBy,
                              LocalDateTime submittedAt, String reviewedBy, LocalDateTime reviewedAt) {
+    }
+
+    /** 受托厂门户监督记录视图：隐藏参加人员、监督正文、内部退回/审核意见及内部经办人。 */
+    public record PortalRecordView(Long id, String supervisionNo, Long moId, String moNo, String fgCode, String fgName,
+                                   SupervisionMethod method, String methodLabel, LocalDate supervisedOn, List<SupervisionScope> scopes, String scopeLabels,
+                                   SupervisionStatus status, String statusLabel, SupervisionConclusion conclusion, String conclusionLabel,
+                                   List<PortalFindingView> findings, int majorCount) {
     }
 
     /** 一家受托厂的监督情况。recentCount：最近 intervalDays 天的监督次数；due：有在做的单子、太久没监督。 */
@@ -444,22 +456,20 @@ public class OemSupervisionService {
     // ---------- 受托厂门户监督协同 ----------
 
     @Transactional(readOnly = true)
-    public List<RecordView> portalList() {
+    public List<PortalRecordView> portalList() {
         Long factoryId = currentUser.portalPartnerId();
-        return views(records.findByFactoryIdAndStatusInOrderBySupervisedOnDescIdDesc(factoryId, List.of(SupervisionStatus.SUBMITTED, SupervisionStatus.CONFIRMED)));
+        return views(records.findByFactoryIdAndStatusInOrderBySupervisedOnDescIdDesc(factoryId, List.of(SupervisionStatus.SUBMITTED, SupervisionStatus.CONFIRMED)))
+                .stream().map(OemSupervisionService::toPortalView).toList();
     }
 
     /** 受托厂门户对本厂监督发现项提交整改措施与落实回复。 */
     @LocksFirst
     @Transactional
-    public RecordView portalReplyFinding(Long supervisionId, Long findingId, PortalReplyReq req) {
+    public PortalRecordView portalReplyFinding(Long supervisionId, Long findingId, PortalReplyReq req) {
         OemSupervision s = lock(supervisionId);
         Long factoryId = currentUser.portalPartnerId();
-        if (!factoryId.equals(s.getFactoryId())) {
-            throw new BizException("无权回复其他受托生产企业的监督发现项");
-        }
-        if (s.getStatus() != SupervisionStatus.SUBMITTED && s.getStatus() != SupervisionStatus.CONFIRMED) {
-            throw new BizException("监督记录 " + s.getSupervisionNo() + " 当前状态不允许门户回复");
+        if (!factoryId.equals(s.getFactoryId()) || (s.getStatus() != SupervisionStatus.SUBMITTED && s.getStatus() != SupervisionStatus.CONFIRMED)) {
+            throw BizException.notFound("监督记录");
         }
         OemSupervisionFinding f = lockFinding(s, findingId);
         f.setOemReply(req.reply().trim());
@@ -467,7 +477,17 @@ public class OemSupervisionService {
         f.setOemRepliedAt(time.now());
         findings.save(f);
         audit.log("受托厂回复监督整改", s.getSupervisionNo(), "问题 " + f.getSeq() + "：" + f.getOemReply());
-        return views(List.of(s)).get(0);
+        return toPortalView(views(List.of(s)).get(0));
+    }
+
+    private static PortalRecordView toPortalView(RecordView r) {
+        List<PortalFindingView> pfs = r.findings().stream()
+                .map(f -> new PortalFindingView(f.id(), f.seq(), f.severity(), f.severityLabel(), f.description(), f.correction(),
+                        f.handled(), f.oemReply(), f.oemRepliedBy(), f.oemRepliedAt()))
+                .toList();
+        return new PortalRecordView(r.id(), r.supervisionNo(), r.moId(), r.moNo(), r.fgCode(), r.fgName(),
+                r.method(), r.methodLabel(), r.supervisedOn(), r.scopes(), r.scopeLabels(),
+                r.status(), r.statusLabel(), r.conclusion(), r.conclusionLabel(), pfs, r.majorCount());
     }
 
     // ---------- 年度监督计划 ----------
@@ -476,6 +496,36 @@ public class OemSupervisionService {
     public List<PlanView> listPlans(Integer year) {
         int y = year == null ? time.today().getYear() : year;
         return planViews(plans.findByPlanYearOrderByPlannedMonthAscIdDesc(y));
+    }
+
+    /** 全部年度监督计划（导出用）。 */
+    @Transactional(readOnly = true)
+    public List<PlanView> allPlans() {
+        List<OemSupervisionPlan> all = new ArrayList<>(plans.findAll());
+        all.sort(Comparator.comparingInt(OemSupervisionPlan::getPlanYear).reversed()
+                .thenComparingInt(OemSupervisionPlan::getPlannedMonth)
+                .thenComparing(Comparator.comparingLong(OemSupervisionPlan::getId).reversed()));
+        return planViews(all);
+    }
+
+    /** 到期或逾期的待执行年度监督计划（计划年月 <= 当前年月，总览待办用）。 */
+    @Transactional(readOnly = true)
+    public List<PlanView> overduePlans() {
+        LocalDate today = time.today();
+        int y = today.getYear();
+        int m = today.getMonthValue();
+        return planViews(plans.findByStatusOrderByPlanYearAscPlannedMonthAscIdAsc("PLANNED").stream()
+                .filter(p -> p.getPlanYear() < y || (p.getPlanYear() == y && p.getPlannedMonth() <= m))
+                .toList());
+    }
+
+    /** 受托厂已在门户回复整改、但监督记录待审核或对应 CAPA 尚未验证关闭的监督记录（总览待办用）。 */
+    @Transactional(readOnly = true)
+    public List<RecordView> repliedPendingRecords() {
+        return views(records.findByStatusInOrderById(List.of(SupervisionStatus.SUBMITTED, SupervisionStatus.CONFIRMED))).stream()
+                .filter(r -> r.findings().stream().anyMatch(f -> f.oemRepliedAt() != null
+                        && (r.status() == SupervisionStatus.SUBMITTED || (f.capaId() != null && !"VERIFIED".equals(f.capaStatus())))))
+                .toList();
     }
 
     @Transactional
@@ -502,15 +552,19 @@ public class OemSupervisionService {
         return planViews(List.of(p)).get(0);
     }
 
+    @LocksFirst
     @Transactional
     public PlanView linkPlan(Long planId, PlanLinkReq req) {
-        OemSupervisionPlan p = plans.findById(planId).orElseThrow(() -> BizException.notFound("年度监督计划"));
+        OemSupervisionPlan p = plans.lockById(planId).orElseThrow(() -> BizException.notFound("年度监督计划"));
         if (!"PLANNED".equals(p.getStatus())) {
             throw new BizException("该监督计划当前不是待执行状态");
         }
         OemSupervision s = records.findById(req.supervisionId()).orElseThrow(() -> BizException.notFound("监督记录"));
         if (!p.getFactoryId().equals(s.getFactoryId())) {
             throw new BizException("所选监督记录与计划的受托生产企业不一致");
+        }
+        if (s.getStatus() != SupervisionStatus.CONFIRMED) {
+            throw new BizException("仅质量安全负责人审核通过的监督记录可关联完成计划");
         }
         p.setSupervisionId(s.getId());
         p.setStatus("DONE");
@@ -519,9 +573,10 @@ public class OemSupervisionService {
         return planViews(List.of(p)).get(0);
     }
 
+    @LocksFirst
     @Transactional
     public PlanView cancelPlan(Long planId) {
-        OemSupervisionPlan p = plans.findById(planId).orElseThrow(() -> BizException.notFound("年度监督计划"));
+        OemSupervisionPlan p = plans.lockById(planId).orElseThrow(() -> BizException.notFound("年度监督计划"));
         if (!"PLANNED".equals(p.getStatus())) {
             throw new BizException("仅待执行的监督计划可取消");
         }

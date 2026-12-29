@@ -10,6 +10,8 @@ public interface AttachmentRepository extends JpaRepository<Attachment, Long> {
 
     List<Attachment> findByOwnerTypeAndOwnerIdOrderByIdDesc(OwnerType ownerType, Long ownerId);
 
+    List<Attachment> findByOwnerTypeAndOwnerIdInOrderByIdDesc(OwnerType ownerType, java.util.Collection<Long> ownerIds);
+
     boolean existsByOwnerTypeAndOwnerId(OwnerType ownerType, Long ownerId);
 
     /** 一批单据里有附件的那些（列表一次查完，不逐条查）。 */

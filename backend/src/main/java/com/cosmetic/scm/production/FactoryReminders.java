@@ -71,6 +71,14 @@ public class FactoryReminders implements PortalReminder {
     private final SupplierStatementRepository statements;
     private final com.cosmetic.scm.settlement.OemChargeRepository charges;
     private final com.cosmetic.scm.supplierreturn.SupplierReturnRepository returns;
+    private final OemFirstArticleRepository firstArticles;
+    private final OemPerfSnapshotRepository perfSnapshots;
+    private final com.cosmetic.scm.oemsupervision.OemSupervisionRepository supervisions;
+    private final com.cosmetic.scm.oemsupervision.OemSupervisionFindingRepository supervisionFindings;
+    private final com.cosmetic.scm.oemcontract.OemContractRepository oemContracts;
+    private final com.cosmetic.scm.oemcontract.OemContractProductRepository oemContractProducts;
+    private final com.cosmetic.scm.plm.LabelArtworkRepository labelArtworks;
+    private final com.cosmetic.scm.oemsupply.OemArtworkAckRepository artworkAcks;
     private final MasterLookup lookup;
     private final TimeProvider time;
 
@@ -110,7 +118,48 @@ public class FactoryReminders implements PortalReminder {
         charges.findByFactoryIdAndStatusOrderById(factoryId, com.cosmetic.scm.domain.ChargeStatus.PENDING)
                 .forEach(c -> out.add(todo("OEM_CHARGE", "扣款待确认", "warn", "扣款", c.getChargeNo(), "请在门户核对，确认或提出异议")));
         statements(factoryId, out);
+        v112Reminders(factoryId, open, today, out);
         return out;
+    }
+
+    private void v112Reminders(Long factoryId, List<MfgOrder> open, LocalDate today, List<Todo> out) {
+        firstArticles.findByFactoryIdAndStatusOrderByIdDesc(factoryId, "REJECTED")
+                .forEach(fa -> out.add(todo("OEM_FIRST_ARTICLE", "首件确认被驳回，待整改重提", "bad", "首件确认", fa.getCheckNo(), "请查看驳回意见，整改后重新提交首件")));
+        perfSnapshots.findByFactoryIdAndPublishedToOemTrueOrderByIdDesc(factoryId).stream()
+                .filter(s -> s.getOemAckedAt() == null)
+                .forEach(s -> out.add(todo("OEM_PERF_NOTICE", "绩效改进通报待确认", "warn", "绩效通报", s.getPeriodLabel(), "请查看绩效考核结果并提交改进计划")));
+        var sups = supervisions.findByFactoryIdAndStatusInOrderBySupervisedOnDescIdDesc(factoryId,
+                List.of(com.cosmetic.scm.domain.SupervisionStatus.SUBMITTED, com.cosmetic.scm.domain.SupervisionStatus.CONFIRMED));
+        if (!sups.isEmpty()) {
+            var bySup = supervisionFindings.findBySupervisionIdInOrderBySupervisionIdAscSeqAsc(sups.stream().map(com.cosmetic.scm.oemsupervision.OemSupervision::getId).toList())
+                    .stream().filter(f -> f.getOemRepliedAt() == null)
+                    .collect(Collectors.groupingBy(com.cosmetic.scm.oemsupervision.OemSupervisionFinding::getSupervisionId, Collectors.counting()));
+            for (var s : sups) {
+                long cnt = bySup.getOrDefault(s.getId(), 0L);
+                if (cnt > 0) {
+                    out.add(todo("OEM_SUPERVISION_REPLY", "监督发现项待回复整改", "warn", "监督记录", s.getSupervisionNo(), cnt + " 项监督发现待填写整改措施"));
+                }
+            }
+        }
+        Set<Long> fgIds = new HashSet<>();
+        open.forEach(m -> fgIds.add(m.getFgItemId()));
+        var activeContracts = oemContracts.findByFactoryIdInAndStatusIn(List.of(factoryId), List.of(com.cosmetic.scm.domain.ContractStatus.ACTIVE)).stream()
+                .filter(c -> c.getValidTo() == null || !today.isAfter(c.getValidTo()))
+                .map(com.cosmetic.scm.oemcontract.OemContract::getId).toList();
+        if (!activeContracts.isEmpty()) {
+            oemContractProducts.findByContractIdIn(activeContracts).forEach(p -> fgIds.add(p.getFgItemId()));
+        }
+        if (!fgIds.isEmpty()) {
+            var arts = labelArtworks.findByFgItemIdInAndStatus(fgIds, com.cosmetic.scm.domain.ArtworkStatus.APPROVED);
+            if (!arts.isEmpty()) {
+                Set<Long> acked = artworkAcks.findByFactoryIdAndArtworkIdIn(factoryId, arts.stream().map(com.cosmetic.scm.plm.LabelArtwork::getId).toList()).stream()
+                        .map(com.cosmetic.scm.oemsupply.OemArtworkAck::getArtworkId).collect(Collectors.toSet());
+                long pending = arts.stream().filter(a -> !acked.contains(a.getId())).count();
+                if (pending > 0) {
+                    out.add(todo("OEM_ARTWORK_ACK", "新版标签设计稿待签收确认", "warn", "标签设计稿", pending + " 份设计稿", "请在门户下载最新版设计稿并确认签收"));
+                }
+            }
+        }
     }
 
     private void license(Long factoryId, LocalDate today, List<Todo> out) {

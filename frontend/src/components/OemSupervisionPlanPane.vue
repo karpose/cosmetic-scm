@@ -139,7 +139,7 @@ async function savePlan() {
 }
 
 const linkDlg = reactive({ visible: false, saving: false, plan: null, supervisionId: null })
-const matchingRecords = computed(() => !linkDlg.plan ? [] : props.records.filter((r) => r.factoryId === linkDlg.plan.factoryId && r.status !== 'CANCELLED'))
+const matchingRecords = computed(() => !linkDlg.plan ? [] : props.records.filter((r) => r.factoryId === linkDlg.plan.factoryId && r.status === 'CONFIRMED'))
 function openLink(plan) {
   Object.assign(linkDlg, { visible: true, saving: false, plan, supervisionId: null })
 }

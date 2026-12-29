@@ -123,6 +123,8 @@ public class AttachmentService {
     private final com.cosmetic.scm.purchase.PurchaseRequestRepository purchaseRequests;
     private final com.cosmetic.scm.sourcing.RfqRepository rfqs;
     private final com.cosmetic.scm.sourcing.RfqSupplierRepository rfqSuppliers;
+    private final com.cosmetic.scm.production.OemFirstArticleRepository oemFirstArticles;
+    private final com.cosmetic.scm.oemcontract.OemContractProductRepository oemContractProducts;
 
     @Value("${scm.storage.max-file-mb:20}")
     private int maxFileMb;
@@ -215,10 +217,48 @@ public class AttachmentService {
     }
 
     @Transactional(readOnly = true)
+    public List<AttachmentView> listForOemArtwork(Long artworkId) {
+        requireAuthorizedArtwork(artworkId);
+        return list(OwnerType.LABEL_ARTWORK, artworkId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<AttachmentView> listForOemFirstArticle(Long id) {
+        requireOwnFirstArticle(id);
+        return list(OwnerType.OEM_FIRST_ARTICLE, id);
+    }
+
+    @Transactional
+    public AttachmentView uploadForOemFirstArticle(Long id, MultipartFile file, String note) {
+        var fa = requireOwnFirstArticle(id);
+        if ("APPROVED".equals(fa.getStatus())) {
+            throw new BizException("首件确认单已通过审核，不能再上传附件");
+        }
+        return store(OwnerType.OEM_FIRST_ARTICLE, id, file, note);
+    }
+
+    @Transactional(readOnly = true)
+    public List<AttachmentView> listForOemChange(Long id) {
+        requireOwnChange(id);
+        return list(OwnerType.OEM_CHANGE, id);
+    }
+
+    @Transactional
+    public AttachmentView uploadForOemChange(Long id, MultipartFile file, String note) {
+        requireOwnChange(id);
+        return store(OwnerType.OEM_CHANGE, id, file, note);
+    }
+
+    @Transactional(readOnly = true)
     public Download downloadForOem(Long id) {
-        Attachment a = attachments.findById(id).filter(x -> x.getOwnerType() == OwnerType.MFG_ORDER)
-                .orElseThrow(() -> BizException.notFound("附件"));
-        requireOwnMo(a.getOwnerId());
+        Attachment a = attachments.findById(id).orElseThrow(() -> BizException.notFound("附件"));
+        switch (a.getOwnerType()) {
+            case MFG_ORDER -> requireOwnMo(a.getOwnerId());
+            case LABEL_ARTWORK -> requireAuthorizedArtwork(a.getOwnerId());
+            case OEM_FIRST_ARTICLE -> requireOwnFirstArticle(a.getOwnerId());
+            case OEM_CHANGE -> requireOwnChange(a.getOwnerId());
+            default -> throw BizException.notFound("附件");
+        }
         return read(a);
     }
 
@@ -438,6 +478,40 @@ public class AttachmentService {
                 .orElseThrow(() -> BizException.notFound("委托单"));
     }
 
+    private com.cosmetic.scm.production.OemFirstArticle requireOwnFirstArticle(Long id) {
+        Long factoryId = currentUser.portalPartnerId();
+        return oemFirstArticles.findById(id).filter(x -> factoryId.equals(x.getFactoryId()))
+                .orElseThrow(() -> BizException.notFound("首件确认单"));
+    }
+
+    private com.cosmetic.scm.oemsupervision.OemChange requireOwnChange(Long id) {
+        Long factoryId = currentUser.portalPartnerId();
+        return oemChanges.findById(id).filter(x -> factoryId.equals(x.getFactoryId()))
+                .orElseThrow(() -> BizException.notFound("条件变化申报"));
+    }
+
+    private void requireAuthorizedArtwork(Long artworkId) {
+        Long factoryId = currentUser.portalPartnerId();
+        var art = labelArtworks.findById(artworkId)
+                .filter(a -> a.getStatus() == com.cosmetic.scm.domain.ArtworkStatus.APPROVED)
+                .orElseThrow(() -> BizException.notFound("标签设计稿"));
+        java.time.LocalDate today = time.today();
+        boolean byOrder = mfgOrders.findByFactoryIdAndMoTypeAndStatusIn(factoryId, MoType.OEM, List.of(MoStatus.PLANNED, MoStatus.ISSUED)).stream()
+                .anyMatch(m -> m.visibleToFactory() && art.getFgItemId().equals(m.getFgItemId()));
+        if (byOrder) {
+            return;
+        }
+        List<Long> activeContractIds = oemContracts.findByFactoryIdInAndStatusIn(List.of(factoryId), List.of(com.cosmetic.scm.domain.ContractStatus.ACTIVE)).stream()
+                .filter(c -> c.getValidTo() == null || !today.isAfter(c.getValidTo()))
+                .map(com.cosmetic.scm.oemcontract.OemContract::getId)
+                .toList();
+        boolean byContract = !activeContractIds.isEmpty() && oemContractProducts.findByContractIdIn(activeContractIds).stream()
+                .anyMatch(p -> art.getFgItemId().equals(p.getFgItemId()));
+        if (!byContract) {
+            throw BizException.notFound("标签设计稿");
+        }
+    }
+
     private JpaRepository<?, Long> ownerRepo(OwnerType t) {
         return switch (t) {
             case BATCH -> batches;
@@ -492,6 +566,7 @@ public class AttachmentService {
             case TRAINING_SESSION -> trainingSessions;
             case PURCHASE_REQUEST -> purchaseRequests;
             case RFQ -> rfqs;
+            case OEM_FIRST_ARTICLE -> oemFirstArticles;
         };
     }
 

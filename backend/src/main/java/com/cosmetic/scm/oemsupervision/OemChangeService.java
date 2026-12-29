@@ -110,6 +110,12 @@ public class OemChangeService {
                              String cancelledBy, LocalDateTime cancelledAt, List<String> openOrders) {
     }
 
+    /** 受托厂门户视图：不含品牌方内部评估意见、在产单处理方案、换厂方案、撤回原因与内部 CAPA 编号。 */
+    public record PortalChangeView(Long id, String changeNo, List<OemChangeType> types, String typeLabels, OemChangeSource source,
+                                   String sourceLabel, LocalDate foundOn, String description, OemChangeStatus status, String statusLabel,
+                                   LocalDateTime createdAt, LocalDateTime assessedAt, LocalDateTime resumedAt) {
+    }
+
     public record Overview(List<ChangeView> changes, List<Option> types, List<Option> sources) {
     }
 
@@ -134,18 +140,27 @@ public class OemChangeService {
         return views(changes.findByFoundOnBetweenOrderByIdDesc(from == null ? LocalDate.of(1000, 1, 1) : from, to == null ? time.today() : to));
     }
 
-    /** 受托厂门户查看本厂条件变化申报与评估记录。 */
+    /** 受托厂门户查看本厂条件变化申报与评估状态（已脱敏，不含内部评估与换厂安排）。 */
     @Transactional(readOnly = true)
-    public List<ChangeView> portalList() {
+    public List<PortalChangeView> portalList() {
         Long factoryId = currentUser.portalPartnerId();
-        return views(changes.findByFactoryIdOrderByIdDesc(factoryId));
+        return changes.findByFactoryIdOrderByIdDesc(factoryId).stream().map(OemChangeService::portalView).toList();
     }
 
     /** 受托厂门户主动申报生产条件/能力变化（GMP 第五十三条第二款）。 */
     @Transactional
-    public ChangeView portalCreate(PortalCreateReq req) {
+    public PortalChangeView portalCreate(PortalCreateReq req) {
         Long factoryId = currentUser.portalPartnerId();
-        return create(new CreateReq(factoryId, req.types(), OemChangeSource.FACTORY_NOTICE, req.foundOn(), req.description()));
+        ChangeView created = create(new CreateReq(factoryId, req.types(), OemChangeSource.FACTORY_NOTICE, req.foundOn(), req.description()));
+        return new PortalChangeView(created.id(), created.changeNo(), created.types(), created.typeLabels(), created.source(), created.sourceLabel(),
+                created.foundOn(), created.description(), created.status(), created.statusLabel(), created.createdAt(), created.assessedAt(), created.resumedAt());
+    }
+
+    private static PortalChangeView portalView(OemChange c) {
+        return new PortalChangeView(c.getId(), c.getChangeNo(),
+                Arrays.stream(c.getChangeTypes().split(",")).map(OemChangeType::valueOf).toList(), labels(c),
+                c.getSource(), c.getSource().getLabel(), c.getFoundOn(), c.getDescription(),
+                c.getStatus(), c.getStatus().getLabel(), c.getCreatedAt(), c.getAssessedAt(), c.getResumedAt());
     }
 
     @Transactional

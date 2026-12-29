@@ -53,7 +53,8 @@ public enum OwnerType {
     PREPAYMENT("预付款"),
     PURCHASE_FEE("杂费"),
     PURCHASE_REQUEST("采购申请"),
-    RFQ("询价单");
+    RFQ("询价单"),
+    OEM_FIRST_ARTICLE("委外首件确认");
 
     private final String label;
 
