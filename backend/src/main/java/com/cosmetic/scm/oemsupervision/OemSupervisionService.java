@@ -453,8 +453,8 @@ public class OemSupervisionService {
     @LocksFirst
     @Transactional
     public RecordView portalReplyFinding(Long supervisionId, Long findingId, PortalReplyReq req) {
-        Long factoryId = currentUser.portalPartnerId();
         OemSupervision s = lock(supervisionId);
+        Long factoryId = currentUser.portalPartnerId();
         if (!factoryId.equals(s.getFactoryId())) {
             throw new BizException("无权回复其他受托生产企业的监督发现项");
         }
