@@ -111,6 +111,7 @@ public class OemContractService {
     private final TimeProvider time;
     private final CurrentUser currentUser;
     private final com.cosmetic.scm.oemsupervision.OemChangeRepository oemChanges;
+    private final com.cosmetic.scm.common.QmsPolicies qmsPolicies;
 
     @Value("${scm.oem.require-contract-for-order:false}")
     private boolean requireForOrder;
@@ -126,11 +127,19 @@ public class OemContractService {
                           @NotEmpty(message = "请至少选一个委托生产的成品") @Size(max = 300, message = "一份合同最多 300 个成品") List<Long> productIds,
                           @Size(max = 500, message = "其他约定最多 500 个字") String otherTerms,
                           com.cosmetic.scm.domain.RecordKeeper recordKeeper,
-                          java.util.Map<Long, com.cosmetic.scm.domain.MoStage> stages) {
+                          java.util.Map<Long, com.cosmetic.scm.domain.MoStage> stages,
+                          java.math.BigDecimal rmLossLimitPct,
+                          java.math.BigDecimal pkLossLimitPct) {
         /** 不写工序的是全部工序。 */
         public SaveReq(Long factoryId, String title, String extNo, LocalDate signedOn, LocalDate validFrom, LocalDate validTo, ContractSupply rmSupply,
                        ContractSupply pkSupply, List<Long> productIds, String otherTerms, com.cosmetic.scm.domain.RecordKeeper recordKeeper) {
-            this(factoryId, title, extNo, signedOn, validFrom, validTo, rmSupply, pkSupply, productIds, otherTerms, recordKeeper, null);
+            this(factoryId, title, extNo, signedOn, validFrom, validTo, rmSupply, pkSupply, productIds, otherTerms, recordKeeper, null, null, null);
+        }
+
+        public SaveReq(Long factoryId, String title, String extNo, LocalDate signedOn, LocalDate validFrom, LocalDate validTo, ContractSupply rmSupply,
+                       ContractSupply pkSupply, List<Long> productIds, String otherTerms, com.cosmetic.scm.domain.RecordKeeper recordKeeper,
+                       java.util.Map<Long, com.cosmetic.scm.domain.MoStage> stages) {
+            this(factoryId, title, extNo, signedOn, validFrom, validTo, rmSupply, pkSupply, productIds, otherTerms, recordKeeper, stages, null, null);
         }
 
         com.cosmetic.scm.domain.MoStage stageOf(Long productId) {
@@ -149,6 +158,19 @@ public class OemContractService {
     }
 
     public record NoteReq(@NotBlank(message = "请写明原因") @Size(max = 300, message = "原因最多 300 个字") String note) {
+    }
+
+    public record RenewReq(@NotNull(message = "请选择新签订日期") LocalDate signedOn,
+                           @NotNull(message = "请选择新合同开始日期") LocalDate validFrom,
+                           @NotNull(message = "请选择新合同结束日期") LocalDate validTo,
+                           @Size(max = 60, message = "合同编号最多 60 个字") String extNo) {
+    }
+
+    /** 受托厂门户只读合同摘要（不含内部审核/退回意见）。 */
+    public record PortalContractView(Long id, String contractNo, String extNo, String title, LocalDate signedOn, LocalDate validFrom, LocalDate validTo,
+                                     String rmSupplyLabel, String pkSupplyLabel, java.math.BigDecimal rmLossLimitPct, java.math.BigDecimal pkLossLimitPct,
+                                     List<ProductRef> products, String productNames, String state, String stateLabel, Long daysLeft, boolean expiringSoon,
+                                     String otherTerms) {
     }
 
     /** stage：委托哪些工序，分段委托的不是全部工序。 */
@@ -172,7 +194,8 @@ public class OemContractService {
                                boolean expiringSoon, List<String> mismatches, List<String> licenseGaps, boolean hasFile, String rejectNote, String createdBy, LocalDateTime createdAt,
                                String submittedBy, LocalDateTime submittedAt, String approvedBy, LocalDateTime approvedAt, String terminatedBy,
                                LocalDateTime terminatedAt, String endReason, com.cosmetic.scm.domain.RecordKeeper recordKeeper, String recordKeeperLabel,
-                               List<Option> missingClauses, boolean keeperMissing, String supplementNote, String supplementBy, LocalDateTime supplementAt) {
+                               List<Option> missingClauses, boolean keeperMissing, String supplementNote, String supplementBy, LocalDateTime supplementAt,
+                               java.math.BigDecimal rmLossLimitPct, java.math.BigDecimal pkLossLimitPct, Long renewedFromId) {
     }
 
     public record Option(String code, String label) {
@@ -208,10 +231,11 @@ public class OemContractService {
 
     @Transactional(readOnly = true)
     public Overview overview() {
+        boolean required = requireForOrder || qmsPolicies.enabled("OEM_REQUIRE_CONTRACT");
         return new Overview(views(contracts.findTop300ByOrderByIdDesc()),
                 CLAUSES.entrySet().stream().map(e -> new Option(e.getKey(), e.getValue())).toList(),
                 Arrays.stream(ContractSupply.values()).map(s -> new Option(s.name(), s.getLabel())).toList(),
-                Arrays.stream(com.cosmetic.scm.domain.RecordKeeper.values()).map(k -> new Option(k.name(), k.getLabel())).toList(), requireForOrder);
+                Arrays.stream(com.cosmetic.scm.domain.RecordKeeper.values()).map(k -> new Option(k.name(), k.getLabel())).toList(), required);
     }
 
     /** 全部合同，导出用。 */
@@ -258,19 +282,20 @@ public class OemContractService {
     /** 下委托单前核对：现在有没有覆盖“受托厂 + 成品”的有效合同，约定的采购分工和 BOM 是否一致。 */
     @Transactional(readOnly = true)
     public CheckView check(Long factoryId, Long fgItemId, com.cosmetic.scm.domain.MoStage stage) {
+        boolean required = requireForOrder || qmsPolicies.enabled("OEM_REQUIRE_CONTRACT");
         Partner f = lookup.partner(factoryId);
         Item fg = lookup.item(fgItemId);
         if (f.getKind() != PartnerKind.OEM) {
-            return new CheckView(false, requireForOrder, true, null, null, null, List.of(), f.missingConditionsFor(fg));
+            return new CheckView(false, required, true, null, null, null, List.of(), f.missingConditionsFor(fg));
         }
         var cover = OemContractTerms.covering(contracts, contractProducts, factoryId, fgItemId, stage, OemContractTerms.stamp(time.now()));
         if (cover.isEmpty()) {
-            return new CheckView(true, requireForOrder, false, null, null, null, List.of(), f.missingConditionsFor(fg));
+            return new CheckView(true, required, false, null, null, null, List.of(), f.missingConditionsFor(fg));
         }
         OemContract c = contracts.findById(cover.get().id()).orElseThrow();
         List<String> mismatches = ContractCoverage.supplyMismatches(fg.getName(), c.getRmSupply(), c.getPkSupply(), stage,
                 bomOf(List.of(fgItemId), lookup.itemMap()).getOrDefault(fgItemId, List.of()));
-        return new CheckView(true, requireForOrder, true, c.getId(), c.getContractNo(), c.getValidTo(), mismatches, f.missingConditionsFor(fg));
+        return new CheckView(true, required, true, c.getId(), c.getContractNo(), c.getValidTo(), mismatches, f.missingConditionsFor(fg));
     }
 
     /** 受托厂许可项目没有标注成品要求的生产条件：还没完成的委托单（标注或类别是下单后改的）、执行中和未开始的合同。 */
@@ -473,6 +498,60 @@ public class OemContractService {
         return views(List.of(c)).get(0);
     }
 
+    /** 基于已有生效或到期合同生成续签草稿，继承受托厂、覆盖成品、供料分工与损耗率上限。 */
+    @Transactional
+    public ContractView renew(Long id, RenewReq req) {
+        OemContract orig = contracts.findById(id).orElseThrow(() -> BizException.notFound("委托生产合同"));
+        if (orig.getStatus() != ContractStatus.ACTIVE && orig.getStatus() != ContractStatus.TERMINATED) {
+            throw new BizException("合同 " + orig.getContractNo() + " 当前为" + orig.getStatus().getLabel() + "，不能续签");
+        }
+        if (req.validTo().isBefore(req.validFrom())) {
+            throw new BizException("新合同结束日期不能早于开始日期");
+        }
+        if (req.signedOn().isAfter(time.today())) {
+            throw new BizException("签订日期不能晚于今天");
+        }
+        OemContract next = new OemContract();
+        next.setContractNo(docNo.next("HT", time.today()));
+        next.setFactoryId(orig.getFactoryId());
+        next.setTitle(orig.getTitle());
+        next.setExtNo(blankToNull(req.extNo()));
+        next.setSignedOn(req.signedOn());
+        next.setValidFrom(req.validFrom());
+        next.setValidTo(req.validTo());
+        next.setRmSupply(orig.getRmSupply());
+        next.setPkSupply(orig.getPkSupply());
+        next.setRecordKeeper(orig.getRecordKeeper());
+        next.setOtherTerms(orig.getOtherTerms());
+        next.setRmLossLimitPct(orig.getRmLossLimitPct() == null ? new java.math.BigDecimal("5.00") : orig.getRmLossLimitPct());
+        next.setPkLossLimitPct(orig.getPkLossLimitPct() == null ? new java.math.BigDecimal("3.00") : orig.getPkLossLimitPct());
+        next.setRenewedFromId(orig.getId());
+        next.setStatus(ContractStatus.DRAFT);
+        next.setCreatedBy(currentUser.usernameOrSystem());
+        next.setCreatedAt(time.now());
+        contracts.save(next);
+        for (OemContractProduct p : contractProducts.findByContractId(orig.getId())) {
+            OemContractProduct np = new OemContractProduct(next.getId(), p.getFgItemId(), p.getStage());
+            np.setBaseUnitFee(p.getBaseUnitFee());
+            np.setBaseTaxRate(p.getBaseTaxRate());
+            contractProducts.save(np);
+        }
+        audit.log("续签委托生产合同", next.getContractNo(), "来源合同 " + orig.getContractNo() + "，" + next.getValidFrom() + " 至 " + next.getValidTo());
+        return views(List.of(next)).get(0);
+    }
+
+    /** 受托厂门户只读合同摘要列表（仅本厂生效/历史已签合同）。 */
+    @Transactional(readOnly = true)
+    public List<PortalContractView> portalList() {
+        Long factoryId = currentUser.portalPartnerId();
+        List<OemContract> list = contracts.findByFactoryIdInAndStatusIn(List.of(factoryId), List.of(ContractStatus.ACTIVE, ContractStatus.TERMINATED));
+        return views(list).stream().sorted(Comparator.comparing(ContractView::id).reversed())
+                .map(v -> new PortalContractView(v.id(), v.contractNo(), v.extNo(), v.title(), v.signedOn(), v.validFrom(), v.validTo(),
+                        v.rmSupplyLabel(), v.pkSupplyLabel(), v.rmLossLimitPct(), v.pkLossLimitPct(), v.products(), v.productNames(),
+                        v.state(), v.stateLabel(), v.daysLeft(), v.expiringSoon(), v.otherTerms()))
+                .toList();
+    }
+
     // ---------- 内部 ----------
 
     private Partner validate(SaveReq req) {
@@ -529,6 +608,8 @@ public class OemContractService {
         c.setOtherTerms(blankToNull(req.otherTerms()));
         // 物料全部由受托方采购的，不涉及这一项
         c.setRecordKeeper(OemContractTerms.brandSupplies(c) ? req.recordKeeper() : null);
+        c.setRmLossLimitPct(req.rmLossLimitPct() == null ? new java.math.BigDecimal("5.00") : req.rmLossLimitPct());
+        c.setPkLossLimitPct(req.pkLossLimitPct() == null ? new java.math.BigDecimal("3.00") : req.pkLossLimitPct());
     }
 
     private static Map<Long, com.cosmetic.scm.domain.MoStage> stagesOf(List<Long> ids, SaveReq req) {
@@ -646,7 +727,8 @@ public class OemContractService {
                     c.getRejectNote(), c.getCreatedBy(), c.getCreatedAt(), c.getSubmittedBy(), c.getSubmittedAt(), c.getApprovedBy(), c.getApprovedAt(),
                     c.getTerminatedBy(), c.getTerminatedAt(), c.getEndReason(), c.getRecordKeeper(), c.getRecordKeeper() == null ? null : c.getRecordKeeper().getLabel(),
                     signedLive ? OemContractTerms.missingClauses(c).stream().map(k -> new Option(k, CLAUSES.get(k))).toList() : List.of(),
-                    signedLive && OemContractTerms.keeperMissing(c), c.getSupplementNote(), c.getSupplementBy(), c.getSupplementAt());
+                    signedLive && OemContractTerms.keeperMissing(c), c.getSupplementNote(), c.getSupplementBy(), c.getSupplementAt(),
+                    c.getRmLossLimitPct(), c.getPkLossLimitPct(), c.getRenewedFromId());
         }).toList();
     }
 

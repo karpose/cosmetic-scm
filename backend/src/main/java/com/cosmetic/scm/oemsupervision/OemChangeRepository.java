@@ -26,5 +26,7 @@ public interface OemChangeRepository extends JpaRepository<OemChange, Long> {
 
     List<OemChange> findByStatusOrderById(OemChangeStatus status);
 
+    List<OemChange> findByFactoryIdOrderByIdDesc(Long factoryId);
+
     Optional<OemChange> findFirstByFactoryIdAndStatusOrderById(Long factoryId, OemChangeStatus status);
 }

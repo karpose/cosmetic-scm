@@ -102,4 +102,27 @@ public class OemSupervisionController {
     public OemSupervisionService.RecordView reject(@PathVariable Long id, @Valid @RequestBody OemSupervisionService.NoteReq req) {
         return service.reject(id, req);
     }
+
+    @GetMapping("/plans")
+    public List<OemSupervisionService.PlanView> listPlans(@org.springframework.web.bind.annotation.RequestParam(required = false) Integer year) {
+        return service.listPlans(year);
+    }
+
+    @PostMapping("/plans")
+    @PreAuthorize(EDITORS)
+    public OemSupervisionService.PlanView createPlan(@Valid @RequestBody OemSupervisionService.PlanReq req) {
+        return service.createPlan(req);
+    }
+
+    @PostMapping("/plans/{id}/link")
+    @PreAuthorize(EDITORS)
+    public OemSupervisionService.PlanView linkPlan(@PathVariable Long id, @Valid @RequestBody OemSupervisionService.PlanLinkReq req) {
+        return service.linkPlan(id, req);
+    }
+
+    @PostMapping("/plans/{id}/cancel")
+    @PreAuthorize(EDITORS)
+    public OemSupervisionService.PlanView cancelPlan(@PathVariable Long id) {
+        return service.cancelPlan(id);
+    }
 }

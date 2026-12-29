@@ -72,6 +72,12 @@ public class OemChangeService {
                             @NotBlank(message = "请写明变化情况") @Size(max = 1000, message = "变化情况最多 1000 字") String description) {
     }
 
+    /** 受托厂门户主动申报：受托厂由登录账号绑定，来源固定为受托厂告知。 */
+    public record PortalCreateReq(@NotEmpty(message = "请勾选哪方面变了") Set<@NotNull(message = "请勾选哪方面变了") OemChangeType> types,
+                                  @NotNull(message = "请选择发生/发现日期") LocalDate foundOn,
+                                  @NotBlank(message = "请写明变化情况") @Size(max = 1000, message = "变化情况最多 1000 字") String description) {
+    }
+
     public record CapaPart(@NotNull(message = "请选择纠正还是预防") CapaType actionType,
                            @NotBlank(message = "请填写整改措施") @Size(max = 900, message = "整改措施最多 900 字") String description,
                            @NotBlank(message = "请填写整改负责人") @Size(max = 64, message = "负责人最多 64 个字") String owner,
@@ -126,6 +132,20 @@ public class OemChangeService {
     @Transactional(readOnly = true)
     public List<ChangeView> exportRows(LocalDate from, LocalDate to) {
         return views(changes.findByFoundOnBetweenOrderByIdDesc(from == null ? LocalDate.of(1000, 1, 1) : from, to == null ? time.today() : to));
+    }
+
+    /** 受托厂门户查看本厂条件变化申报与评估记录。 */
+    @Transactional(readOnly = true)
+    public List<ChangeView> portalList() {
+        Long factoryId = currentUser.portalPartnerId();
+        return views(changes.findByFactoryIdOrderByIdDesc(factoryId));
+    }
+
+    /** 受托厂门户主动申报生产条件/能力变化（GMP 第五十三条第二款）。 */
+    @Transactional
+    public ChangeView portalCreate(PortalCreateReq req) {
+        Long factoryId = currentUser.portalPartnerId();
+        return create(new CreateReq(factoryId, req.types(), OemChangeSource.FACTORY_NOTICE, req.foundOn(), req.description()));
     }
 
     @Transactional

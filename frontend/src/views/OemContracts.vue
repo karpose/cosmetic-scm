@@ -44,10 +44,11 @@
                   <div v-if="row.status === 'DRAFT' && row.rejectNote" class="warn small">已退回</div>
                 </template>
               </el-table-column>
-              <el-table-column label="" width="170" :fixed="narrow ? false : 'right'">
+              <el-table-column label="" width="210" :fixed="narrow ? false : 'right'">
                 <template #default="{ row }">
                   <el-button size="small" text @click="openDetail(row)">详情</el-button>
                   <el-button v-if="canEdit && row.status === 'DRAFT'" size="small" text @click="openEdit(row)">修改</el-button>
+                  <el-button v-if="canEdit && (row.status === 'ACTIVE' || row.status === 'TERMINATED')" size="small" text type="primary" @click="openRenew(row)">续签</el-button>
                   <el-button v-if="isQso && row.status === 'PENDING'" size="small" text type="primary" @click="openDetail(row, true)">签批</el-button>
                 </template>
               </el-table-column>
@@ -125,6 +126,10 @@
             <el-option v-for="s in data?.recordKeepers || []" :key="s.code" :value="s.code" :label="s.label" />
           </el-select>
         </el-form-item>
+        <div class="form-row">
+          <el-form-item label="原料损耗率上限（%）"><el-input-number v-model="ed.rmLossLimitPct" :min="0" :max="50" :precision="2" :step="0.5" style="width:100%" /></el-form-item>
+          <el-form-item label="包材损耗率上限（%）"><el-input-number v-model="ed.pkLossLimitPct" :min="0" :max="50" :precision="2" :step="0.5" style="width:100%" /></el-form-item>
+        </div>
         <el-form-item label="其他约定（选填）"><el-input id="oc-terms" v-model="ed.otherTerms" type="textarea" :rows="2" maxlength="500" placeholder="如：受托方代采的原料须提供每批检验报告" /></el-form-item>
         <p class="muted small">系统按成品现行 BOM 的供料方式核对采购分工：约定“委托方提供”的，BOM 里应是品牌供料；“受托方采购”的应是工厂代采；“按 BOM 逐项约定”的不核对。保存后上传双方签字盖章的扫描件，再提交签批。</p>
       </el-form>
@@ -144,6 +149,7 @@
         <p class="small"><b>期限：</b>{{ dt.row.validFrom }} 至 {{ dt.row.validTo }}，{{ dt.row.signedOn }} 签订<template v-if="dt.row.daysLeft != null">，还有 {{ dt.row.daysLeft }} 天到期</template></p>
         <p class="small"><b>成品：</b>{{ dt.row.products.map((p) => `${p.code} ${p.name}${p.stage === 'WHOLE' ? '' : `（${p.stageLabel}）`}`).join('、') || '—' }}</p>
         <p class="small"><b>采购分工：</b>原料{{ dt.row.rmSupplyLabel }}，包材{{ dt.row.pkSupplyLabel }}<template v-if="dt.row.recordKeeperLabel">；物料进货查验记录{{ dt.row.recordKeeperLabel }}</template></p>
+        <p class="small"><b>合理损耗率上限：</b>原料 {{ dt.row.rmLossLimitPct ?? 5 }}% · 包材 {{ dt.row.pkLossLimitPct ?? 3 }}%</p>
         <p v-if="dt.row.otherTerms" class="small"><b>其他约定：</b>{{ dt.row.otherTerms }}</p>
         <el-alert v-if="dt.row.mismatches.length" type="warning" :closable="false" show-icon title="合同约定的物料采购分工和成品现行 BOM 不一致" style="margin-bottom:8px">
           <template #default><div v-for="(m, i) in dt.row.mismatches" :key="i" class="small">{{ m }}</div></template>
@@ -255,7 +261,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 const clauseLabel = (code) => data.value?.clauses.find((c) => c.code === code)?.label || code
 
 // 登记、修改
-const ed = reactive({ visible: false, saving: false, id: null, no: '', factoryId: null, extNo: '', title: '', signedOn: '', validFrom: '', validTo: '', productIds: [], stages: {}, rmSupply: '', pkSupply: '', recordKeeper: '', otherTerms: '' })
+const ed = reactive({ visible: false, saving: false, id: null, no: '', factoryId: null, extNo: '', title: '', signedOn: '', validFrom: '', validTo: '', productIds: [], stages: {}, rmSupply: '', pkSupply: '', recordKeeper: '', otherTerms: '', rmLossLimitPct: 5, pkLossLimitPct: 3 })
 watch(() => ed.productIds, (ids) => ids.forEach((id) => { ed.stages[id] ||= 'WHOLE' }))
 async function openCreate() {
   await rd.ready()
@@ -265,13 +271,29 @@ async function openCreate() {
   const to = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
   const oems = rd.oems.value
   Object.assign(ed, { visible: true, saving: false, id: null, no: '', factoryId: oems.length === 1 ? oems[0].id : null, extNo: '', title: '委托加工合同及质量协议',
-    signedOn: today(), validFrom: today(), validTo: to, productIds: [], stages: {}, rmSupply: 'MIXED', pkSupply: 'MIXED', recordKeeper: '', otherTerms: '' })
+    signedOn: today(), validFrom: today(), validTo: to, productIds: [], stages: {}, rmSupply: 'MIXED', pkSupply: 'MIXED', recordKeeper: '', otherTerms: '', rmLossLimitPct: 5, pkLossLimitPct: 3 })
 }
 async function openEdit(row) {
   await rd.ready()
   Object.assign(ed, { visible: true, saving: false, id: row.id, no: row.contractNo, factoryId: row.factoryId, extNo: row.extNo || '', title: row.title,
     signedOn: row.signedOn, validFrom: row.validFrom, validTo: row.validTo, productIds: row.products.map((p) => p.id), stages: Object.fromEntries(row.products.map((p) => [p.id, p.stage])), rmSupply: row.rmSupply,
-    pkSupply: row.pkSupply, recordKeeper: row.recordKeeper || '', otherTerms: row.otherTerms || '' })
+    pkSupply: row.pkSupply, recordKeeper: row.recordKeeper || '', otherTerms: row.otherTerms || '', rmLossLimitPct: row.rmLossLimitPct ?? 5, pkLossLimitPct: row.pkLossLimitPct ?? 3 })
+}
+async function openRenew(row) {
+  const d1 = new Date(`${row.validTo}T00:00:00`)
+  d1.setDate(d1.getDate() + 1)
+  const validFrom = `${d1.getFullYear()}-${String(d1.getMonth() + 1).padStart(2, '0')}-${String(d1.getDate()).padStart(2, '0')}`
+  const d2 = new Date(d1)
+  d2.setFullYear(d2.getFullYear() + 1)
+  d2.setDate(d2.getDate() - 1)
+  const validTo = `${d2.getFullYear()}-${String(d2.getMonth() + 1).padStart(2, '0')}-${String(d2.getDate()).padStart(2, '0')}`
+  try {
+    await ElMessageBox.confirm(`基于合同 ${row.contractNo} 生成续签草稿（新期限 ${validFrom} 至 ${validTo}）？`, '一键续签', { confirmButtonText: '生成续签草稿', cancelButtonText: '取消' })
+  } catch { return }
+  const c = await http.post(`/oem-contracts/${row.id}/renew`, { signedOn: today(), validFrom, validTo, extNo: '' })
+  ElMessage.success(`续签合同草稿 ${c.contractNo} 已生成，请完善后提交签批`)
+  await load()
+  openDetail(c)
 }
 async function submitEdit() {
   if (!ed.factoryId || !ed.title.trim() || !ed.signedOn || !ed.validFrom || !ed.validTo) return ElMessage.warning('请选择受托生产企业，填写合同名称、签订日期和期限')
@@ -279,7 +301,7 @@ async function submitEdit() {
   if (!ed.rmSupply || !ed.pkSupply) return ElMessage.warning('请选择原料、包材分别由谁采购')
   ed.saving = true
   const body = { factoryId: ed.factoryId, extNo: ed.extNo, title: ed.title, signedOn: ed.signedOn, validFrom: ed.validFrom, validTo: ed.validTo,
-    productIds: ed.productIds, stages: Object.fromEntries(ed.productIds.map((id) => [id, ed.stages[id] || 'WHOLE'])), rmSupply: ed.rmSupply, pkSupply: ed.pkSupply, recordKeeper: ed.recordKeeper || null, otherTerms: ed.otherTerms }
+    productIds: ed.productIds, stages: Object.fromEntries(ed.productIds.map((id) => [id, ed.stages[id] || 'WHOLE'])), rmSupply: ed.rmSupply, pkSupply: ed.pkSupply, recordKeeper: ed.recordKeeper || null, otherTerms: ed.otherTerms, rmLossLimitPct: ed.rmLossLimitPct, pkLossLimitPct: ed.pkLossLimitPct }
   try {
     const c = ed.id ? await http.put(`/oem-contracts/${ed.id}`, body) : await http.post('/oem-contracts', body)
     ElMessage.success(ed.id ? `合同 ${c.contractNo} 已修改` : `合同 ${c.contractNo} 已登记，请上传扫描件后提交签批`)

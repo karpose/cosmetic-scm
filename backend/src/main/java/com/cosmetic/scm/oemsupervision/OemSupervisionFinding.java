@@ -41,6 +41,12 @@ public class OemSupervisionFinding {
 
     private Long capaId;
 
+    private String oemReply;
+
+    private String oemRepliedBy;
+
+    private LocalDateTime oemRepliedAt;
+
     private String createdBy;
 
     private LocalDateTime createdAt;

@@ -92,4 +92,13 @@ public class OemContract {
 
     /** 终止或作废的原因。 */
     private String endReason;
+
+    /** 合同约定原料合理损耗率上限（%）。 */
+    private java.math.BigDecimal rmLossLimitPct = new java.math.BigDecimal("5.00");
+
+    /** 合同约定包材合理损耗率上限（%）。 */
+    private java.math.BigDecimal pkLossLimitPct = new java.math.BigDecimal("3.00");
+
+    /** 续签来源合同 ID。 */
+    private Long renewedFromId;
 }

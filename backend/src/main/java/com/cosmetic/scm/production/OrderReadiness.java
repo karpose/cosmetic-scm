@@ -79,6 +79,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class OrderReadiness {
 
     private final com.cosmetic.scm.common.PlmPolicies policies;
+    private final com.cosmetic.scm.common.QmsPolicies qmsPolicies;
 
     private static final List<MoStatus> OPEN = List.of(MoStatus.PLANNED, MoStatus.ISSUED);
 
@@ -392,7 +393,7 @@ public class OrderReadiness {
         var cover = ContractCoverage.covering(x.terms(), f.getId(), fg.getId(), m.getStage(), m.getCreatedAt() == null ? x.now() : m.getCreatedAt());
         String route = m.getId() == null ? "/oem-contracts" : "/oem-contracts?tab=orders";
         if (cover.isEmpty()) {
-            c.bad("CONTRACT", "委托生产合同", "没有覆盖这个成品" + (m.getStage() == com.cosmetic.scm.domain.MoStage.WHOLE ? "" : "（" + m.getStage().getLabel() + "）") + "的有效委托生产合同", "采购、质量安全负责人", route, requireContract ? new Gate[] {Gate.ORDER} : new Gate[0]);
+            c.bad("CONTRACT", "委托生产合同", "没有覆盖这个成品" + (m.getStage() == com.cosmetic.scm.domain.MoStage.WHOLE ? "" : "（" + m.getStage().getLabel() + "）") + "的有效委托生产合同", "采购、质量安全负责人", route, (requireContract || qmsPolicies.enabled("OEM_REQUIRE_CONTRACT")) ? new Gate[] {Gate.ORDER} : new Gate[0]);
             return;
         }
         OemContract k = x.contracts().get(cover.get().id());
@@ -437,7 +438,7 @@ public class OrderReadiness {
         if (gaps.isEmpty()) {
             c.ok("SPEC_ACK", "品牌供料验收标准", mine.size() + " 个物料都已提供，受托厂已确认现行版本");
         } else {
-            c.bad("SPEC_ACK", "品牌供料验收标准", String.join("、", gaps), "质量建标准，受托厂在门户确认", "/specs?tab=oem", requireSpecAck ? new Gate[] {Gate.ISSUE} : new Gate[0]);
+            c.bad("SPEC_ACK", "品牌供料验收标准", String.join("、", gaps), "质量建标准，受托厂在门户确认", "/specs?tab=oem", (requireSpecAck || qmsPolicies.enabled("OEM_REQUIRE_SPEC_ACK")) ? new Gate[] {Gate.ISSUE} : new Gate[0]);
         }
     }
 
@@ -485,7 +486,7 @@ public class OrderReadiness {
             c.ok("REPORT_FILE", title, "委托单上有附件，放行时由质量安全负责人选看过的报告");
         } else {
             c.bad("REPORT_FILE", title, "受托厂已申报完工，还没有上传报告；完工入库后受托厂不能再上传，请先让它补传", "生产计划、质量", "/production",
-                    requireReportFile ? new Gate[] {Gate.RELEASE} : new Gate[0]);
+                    (requireReportFile && qmsPolicies.enabled("OEM_REQUIRE_REPORT_FILE")) ? new Gate[] {Gate.RELEASE} : new Gate[0]);
         }
     }
 
@@ -495,7 +496,7 @@ public class OrderReadiness {
             c.ok("OEM_QSO", "受托厂质量安全负责人", name.get() + " 在任");
         } else {
             c.bad("OEM_QSO", "受托厂质量安全负责人", "没有登记在任的负责人，放行时核对不了生产和质量记录是谁审核的", "质量", "/master?tab=partners",
-                    requireQsoReview ? new Gate[] {Gate.RELEASE} : new Gate[0]);
+                    (requireQsoReview || qmsPolicies.enabled("OEM_REQUIRE_QSO_REVIEW")) ? new Gate[] {Gate.RELEASE} : new Gate[0]);
         }
         LocalDate last = x.supervised().get(f.getId());
         if (SupervisionRule.due(1, last, x.today(), supervisionDays)) {

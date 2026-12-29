@@ -98,4 +98,10 @@ public class OemContractController {
     public OemContractService.ContractView terminate(@PathVariable Long id, @Valid @RequestBody OemContractService.NoteReq req) {
         return service.terminate(id, req);
     }
+
+    @PostMapping("/{id}/renew")
+    @PreAuthorize(EDITORS)
+    public OemContractService.ContractView renew(@PathVariable Long id, @Valid @RequestBody OemContractService.RenewReq req) {
+        return service.renew(id, req);
+    }
 }

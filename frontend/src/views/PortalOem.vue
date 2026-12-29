@@ -42,6 +42,7 @@
       <el-tab-pane :label="`物料验收标准${specsToAck ? `（${specsToAck} 份待确认）` : `（${specs.length}）`}`" name="specs" />
       <el-tab-pane :label="`物料验收结果${resultsToAck.length ? `（${resultsToAck.length} 批待确认）` : `（${results.length}）`}`" name="results" />
       <el-tab-pane :label="`来料和料账${materialTodo ? `（${materialTodo} 项待办）` : ''}`" name="materials" />
+      <el-tab-pane label="合同·首件·发运·整改" name="collab" />
     </el-tabs>
 
     <LoadError v-if="loader.error.value" :message="loader.error.value" :loading="loader.loading.value" @retry="load" />
@@ -105,6 +106,7 @@
     </template>
     <PortalReturns v-else-if="tab === 'returns'" :returns="returns" :charges="charges" @changed="load" />
     <PortalMaterials v-else-if="tab === 'materials' && materials" :data="materials" @update="(d) => { materials = d }" />
+    <OemPortalV112Pane v-else-if="tab === 'collab'" :active-orders="active" />
     <template v-else-if="tab === 'statements'">
       <el-empty v-if="!statements.length && !loader.loading.value" description="还没有委外加工费对账单" />
       <div v-else class="cards">
@@ -330,6 +332,7 @@ import { extMaterials, extProblem, extRows, rescaleExt } from '../utils/extLots'
 import { leftoverRows, leftovers } from '../utils/leftovers'
 import { missingUsed, suggestUsed, usedRows } from '../utils/batchUse'
 import StatusTag from '../components/StatusTag.vue'
+import OemPortalV112Pane from '../components/OemPortalV112Pane.vue'
 import AttachmentList from '../components/AttachmentList.vue'
 import PromiseFields from '../components/PromiseFields.vue'
 import { needsDelayReason, promiseProblem } from '../utils/promise'

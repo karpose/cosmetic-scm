@@ -27,6 +27,8 @@ public interface OemSupervisionRepository extends JpaRepository<OemSupervision, 
 
     List<OemSupervision> findByMoIdInAndStatusInOrderBySupervisedOnAscIdAsc(Collection<Long> moIds, Collection<SupervisionStatus> statuses);
 
+    List<OemSupervision> findByFactoryIdAndStatusInOrderBySupervisedOnDescIdDesc(Long factoryId, Collection<SupervisionStatus> statuses);
+
     /** 每家受托厂最近一次监督的日期：[factoryId, 日期]。 */
     @Query("select s.factoryId, max(s.supervisedOn) from OemSupervision s where s.status in :statuses group by s.factoryId")
     List<Object[]> lastDateByFactory(@Param("statuses") Collection<SupervisionStatus> statuses);
