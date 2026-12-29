@@ -47,6 +47,7 @@
       <el-tab-pane v-if="auth.canSeeFormula()" :label="`受托厂物料（${consignment.length}）`" name="consignment" />
       <el-tab-pane v-if="auth.canSeeFormula()" :label="`物料超耗与平衡（${overuseCount}）`" name="variance" />
       <el-tab-pane label="工厂收率对比" name="efficiency" />
+      <el-tab-pane label="委外执行协同" name="execution" />
     </el-tabs>
 
     <el-card v-if="tab === 'readiness'" shadow="never" body-style="padding:0 0 8px">
@@ -126,6 +127,7 @@
       <ListPager v-model:page="vt.page.value" v-model:size="vt.size.value" :total="vt.total.value" />
     </el-card>
 
+    <OemExecutionPane v-else-if="tab === 'execution'" />
     <div v-else-if="tab === 'efficiency' && eff" class="ana-grid">
       <el-card shadow="never" body-style="padding:0">
         <template #header><b>自产 / 受托厂效率对比</b></template>
@@ -522,6 +524,7 @@ import ListPager from '../components/ListPager.vue'
 import LoadError from '../components/LoadError.vue'
 import BatchNo from '../components/BatchNo.vue'
 import StatusTag from '../components/StatusTag.vue'
+import OemExecutionPane from '../components/OemExecutionPane.vue'
 import AttachmentList from '../components/AttachmentList.vue'
 import BatchRecord from '../components/BatchRecord.vue'
 import MaterialReturns from '../components/MaterialReturns.vue'

@@ -30,6 +30,12 @@ public class OemContractProduct {
     @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)
     private com.cosmetic.scm.domain.MoStage stage = com.cosmetic.scm.domain.MoStage.WHOLE;
 
+    /** 合同约定的基准加工费单价（不含税，可选）。 */
+    private java.math.BigDecimal baseUnitFee;
+
+    /** 基准税率（%，可选）。 */
+    private java.math.BigDecimal baseTaxRate;
+
     public OemContractProduct(Long contractId, Long fgItemId, com.cosmetic.scm.domain.MoStage stage) {
         this.contractId = contractId;
         this.fgItemId = fgItemId;

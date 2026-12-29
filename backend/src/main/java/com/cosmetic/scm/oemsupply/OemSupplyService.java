@@ -68,6 +68,7 @@ public class OemSupplyService {
     private final AuditService audit;
     private final TimeProvider time;
     private final CurrentUser currentUser;
+    private final com.cosmetic.scm.common.QmsPolicies qmsPolicies;
 
     @org.springframework.beans.factory.annotation.Value("${scm.oem.require-spec-ack-for-issue:false}")
     private boolean requireAckForIssue;
@@ -118,7 +119,7 @@ public class OemSupplyService {
         long awaiting = rows.stream().filter(r -> r.state().awaitingAck()).count();
         long acked = rows.stream().filter(r -> r.state() == SupplySpecRule.State.ACKED).count();
         long comp = rows.stream().filter(Row::compositionMissing).map(Row::itemId).distinct().count();
-        return new Overview(rows, factories.size(), noSpec, awaiting, acked, comp, ackViews(acks.findTop100ByOrderByIdDesc()), requireAckForIssue);
+        return new Overview(rows, factories.size(), noSpec, awaiting, acked, comp, ackViews(acks.findTop100ByOrderByIdDesc()), requireAckForIssue || qmsPolicies.enabled("OEM_REQUIRE_SPEC_ACK"));
     }
 
     /** 总览待办：在做的委托单里有现行标准、受托厂还没确认这一版的。没有标准的不进待办（在页面和自查第 12 项里列出）。 */

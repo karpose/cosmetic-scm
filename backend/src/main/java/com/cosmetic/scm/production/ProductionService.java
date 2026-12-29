@@ -134,6 +134,7 @@ public class ProductionService {
     private final com.cosmetic.scm.purchase.PurchaseRuleRepository rules;
     private final OwnProductionRepository own;
     private final MaterialReturnRepository returns;
+    private final com.cosmetic.scm.common.QmsPolicies qmsPolicies;
 
     /** 打开后，委托单必须有覆盖这个成品的有效委托生产合同（默认只提醒）。 */
     @org.springframework.beans.factory.annotation.Value("${scm.oem.require-contract-for-order:false}")
@@ -722,7 +723,7 @@ public class ProductionService {
                     com.cosmetic.scm.oemcontract.OemContractTerms.terms(candidates, oemContractProducts), factory.getId(), fg.getId(), stage, now);
             if (cover.isPresent()) {
                 contractNote = "，依据合同 " + cover.get().contractNo();
-            } else if (requireContract) {
+            } else if (requireContract || qmsPolicies.enabled("OEM_REQUIRE_CONTRACT")) {
                 throw new BizException(factory.getName() + " 没有覆盖 " + fg.getName() + (stage == MoStage.WHOLE ? "" : "（" + stage.getLabel() + "）") + " 的有效委托生产合同，不能" + action + "。请先在“委托合同”登记合同并签批");
             } else {
                 contractNote = "，没有有效的委托生产合同";
@@ -785,7 +786,7 @@ public class ProductionService {
         // 首次生产前的一致性审核（主体责任规定第十七条）：不一致的不能发料，没有有效审核的默认只写进审计和总览
         String consistencyNote = consistency.requireForIssue(lookup.item(mo.getProductId()), lookup.partner(mo.getFactoryId()), mo.getMoNo());
         List<Requirement> reqs = requirements(mo);
-        if (requireSpecAck && mo.getMoType() == MoType.OEM && !mo.rework()) {
+        if ((requireSpecAck || qmsPolicies.enabled("OEM_REQUIRE_SPEC_ACK")) && mo.getMoType() == MoType.OEM && !mo.rework()) {
             requireSpecAcks(mo, reqs);
         }
         List<Long> own = ownWarehouseIds();

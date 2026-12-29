@@ -54,6 +54,7 @@ public class QmsPolicyController {
     private static String labelOf(String code) {
         return switch (code) {
             case "OEM_REQUIRE_QSO_REVIEW" -> "委托生产放行强制核对受托方 QSO 审核";
+            case "OEM_REQUIRE_REPORT_FILE" -> "委托生产放行强制选择出厂检验报告文件";
             case "LABEL_REQUIRE_CHECK" -> "上市放行强制核对标签生产企业一致性";
             case "OEM_REQUIRE_CONTRACT" -> "下委托单强制要求有效委托生产合同";
             case "OEM_REQUIRE_SPEC_ACK" -> "委托单首次发料强制要求受托方确认供料验收标准";

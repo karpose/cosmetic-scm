@@ -89,6 +89,7 @@
             </el-table>
           </el-card>
         </el-tab-pane>
+        <el-tab-pane label="年度计划" name="plans" lazy><OemSupervisionPlanPane :records="data.records" /></el-tab-pane>
         <el-tab-pane label="条件变化" name="changes" lazy><OemChangePane /></el-tab-pane>
       </el-tabs>
     </template>
@@ -155,6 +156,7 @@
             <b>问题 {{ f.seq }}</b>：{{ f.description }}
           </div>
           <div v-if="f.correction" class="small">当场纠正：{{ f.correction }}</div>
+          <div v-if="f.oemReply" class="small" style="color:var(--el-color-success)">受托厂整改回复：{{ f.oemReply }}（{{ f.oemRepliedBy }} {{ fmtTime(f.oemRepliedAt) }}）</div>
           <div v-if="f.capaNo" class="small"><router-link to="/qms?tab=capas" class="mono">CAPA {{ f.capaNo }}</router-link>（{{ f.capaStatusLabel }}）</div>
           <div v-if="!f.handled" class="warn small">{{ f.severity === 'MAJOR' ? '重大问题要转 CAPA' : '还要写当场纠正的情况或转 CAPA' }}</div>
           <div v-if="editable" class="finding-actions">
@@ -233,6 +235,7 @@ import ExportButton from '../components/ExportButton.vue'
 import ListCapHint from '../components/ListCapHint.vue'
 import LoadError from '../components/LoadError.vue'
 import OemChangePane from '../components/OemChangePane.vue'
+import OemSupervisionPlanPane from '../components/OemSupervisionPlanPane.vue'
 import StatusTag from '../components/StatusTag.vue'
 import { useAuth } from '../stores/auth'
 import { useRefData } from '../utils/refdata'
@@ -241,7 +244,7 @@ import { daysFromToday, fmtTime, startOfBusinessDay, today } from '../utils/form
 
 const STATUS_TAG = { DRAFT: 'info', SUBMITTED: 'warning', CONFIRMED: 'success', CANCELLED: 'info' }
 const CONCLUSION_TAG = { NONE: 'success', MINOR: 'warning', MAJOR: 'danger' }
-const TABS = ['records', 'factories', 'orders', 'changes']
+const TABS = ['records', 'factories', 'orders', 'plans', 'changes']
 
 const auth = useAuth()
 const route = useRoute()

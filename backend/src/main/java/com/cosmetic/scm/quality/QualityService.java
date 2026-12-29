@@ -66,6 +66,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class QualityService {
 
     private final com.cosmetic.scm.common.PlmPolicies policies;
+    private final com.cosmetic.scm.common.QmsPolicies qmsPolicies;
     private final com.cosmetic.scm.oemportal.OemReportRepository oemReports;
     @org.springframework.beans.factory.annotation.Value("${scm.oem.require-qso-review-for-release:false}")
     private boolean requireQsoReview;
@@ -429,7 +430,7 @@ public class QualityService {
         }
         var review = OemQsoTerms.forBatches(List.of(b), mfgOrders, oemReports, oemQsos, oemQsoOfflines).get(b.getId());
         boolean oem = review != null;
-        if (oem && requireQsoReview && req.decision() == Decision.RELEASED && review.status() != OemQsoRule.Status.OK) {
+        if (oem && (requireQsoReview || qmsPolicies.enabled("OEM_REQUIRE_QSO_REVIEW")) && req.decision() == Decision.RELEASED && review.status() != OemQsoRule.Status.OK) {
             String advice = switch (review.status()) {
                 case NOT_DECLARED -> "请质量部门核对受托厂负责人的纸质审核记录，在放行弹窗“登记线下审核”后再放行";
                 case NO_QSO -> "请在主数据的往来单位按任命文件登记审核当日在任的负责人";
@@ -533,7 +534,7 @@ public class QualityService {
             if (req.reportNo() == null || req.reportNo().isBlank()) {
                 throw new BizException("请填写出厂检验报告编号");
             }
-            if (oem && requireReportFile && files.isEmpty()) {
+            if (oem && (requireReportFile && qmsPolicies.enabled("OEM_REQUIRE_REPORT_FILE", true)) && files.isEmpty()) {
                 throw new BizException("委托生产的批次要先看出厂检验报告文件才能上市放行。请在放行弹窗里选受托厂上传的报告，还没有的先上传扫描件");
             }
             if (req.retainQty() == null || req.retainQty() <= 0 || req.retainLocation() == null || req.retainLocation().isBlank()) {
@@ -621,7 +622,7 @@ public class QualityService {
         if (label.blocking()) {
             throw new BizException(label.description() + "，不能上市放行。标签确实印错的判定不予放行；设计稿登记错了，在“标签设计稿”里更正标注的生产企业后再放行");
         }
-        if (requireLabelCheck && label.status() != LabelMakerRule.Status.OK && (note == null || note.isBlank())) {
+        if ((requireLabelCheck || qmsPolicies.enabled("LABEL_REQUIRE_CHECK")) && label.status() != LabelMakerRule.Status.OK && (note == null || note.isBlank())) {
             throw new BizException(label.description() + "，请对照实物核对标签上的生产企业，写明人工核对说明后再放行");
         }
     }
@@ -632,7 +633,8 @@ public class QualityService {
         Batch b = batches.findById(batchId).orElseThrow(() -> BizException.notFound("批次"));
         var mo = orderOf(b);
         boolean oem = mo.filter(m -> m.getMoType() == com.cosmetic.scm.domain.MoType.OEM).isPresent();
-        return new ReportFiles(oem, oem && requireReportFile, candidateReports(b).stream().map(a -> new ReportFile(a.getId(), a.getFileName(),
+        boolean reportFileRequired = requireReportFile && qmsPolicies.enabled("OEM_REQUIRE_REPORT_FILE", true);
+        return new ReportFiles(oem, oem && reportFileRequired, candidateReports(b).stream().map(a -> new ReportFile(a.getId(), a.getFileName(),
                 a.getOwnerType() == com.cosmetic.scm.domain.OwnerType.BATCH ? "成品批次" : (oem ? "委托单 " : "生产单 ") + b.getSourceNo(),
                 a.getNote(), a.getUploadedBy(), a.getUploadedAt())).toList());
     }
