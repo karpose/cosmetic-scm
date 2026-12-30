@@ -119,10 +119,11 @@
           <el-form-item label="开始日期"><el-date-picker v-model="perfDlg.periodFrom" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
           <el-form-item label="结束日期"><el-date-picker v-model="perfDlg.periodTo" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
         </div>
+        <div class="muted small" style="margin-bottom:8px">以下三项指标留空时，系统将按所选周期自动读取受托厂实时绩效台账（合格率、准交率、超耗率与综合评分）。</div>
         <div class="grid3">
-          <el-form-item label="放行合格率(%)"><el-input-number v-model="perfDlg.passRatePct" :min="0" :max="100" :precision="1" style="width:100%" /></el-form-item>
-          <el-form-item label="准时交付率(%)"><el-input-number v-model="perfDlg.onTimeRatePct" :min="0" :max="100" :precision="1" style="width:100%" /></el-form-item>
-          <el-form-item label="超耗率(%)"><el-input-number v-model="perfDlg.overuseRatePct" :min="0" :max="100" :precision="1" style="width:100%" /></el-form-item>
+          <el-form-item label="放行合格率(%)"><el-input-number v-model="perfDlg.passRatePct" :min="0" :max="100" :precision="1" placeholder="自动" style="width:100%" /></el-form-item>
+          <el-form-item label="准时交付率(%)"><el-input-number v-model="perfDlg.onTimeRatePct" :min="0" :max="100" :precision="1" placeholder="自动" style="width:100%" /></el-form-item>
+          <el-form-item label="超耗率(%)"><el-input-number v-model="perfDlg.overuseRatePct" :min="0" :max="100" :precision="1" placeholder="自动" style="width:100%" /></el-form-item>
         </div>
         <el-form-item label="改进要求（选填）"><el-input v-model="perfDlg.improvementNote" type="textarea" :rows="2" maxlength="1000" placeholder="发布给受托厂时的整改与改进建议" /></el-form-item>
       </el-form>
@@ -213,12 +214,12 @@ async function reviewDisp(row, approved) {
   load()
 }
 
-const perfDlg = reactive({ visible: false, saving: false, factoryId: null, periodLabel: '', periodFrom: '', periodTo: '', passRatePct: 100, onTimeRatePct: 100, overuseRatePct: 0, improvementNote: '' })
+const perfDlg = reactive({ visible: false, saving: false, factoryId: null, periodLabel: '', periodFrom: '', periodTo: '', passRatePct: null, onTimeRatePct: null, overuseRatePct: null, improvementNote: '' })
 async function openPerfDlg() {
   await rd.ready()
   const now = new Date()
   const q = Math.floor(now.getMonth() / 3) + 1
-  Object.assign(perfDlg, { visible: true, saving: false, factoryId: rd.oems.value[0]?.id || null, periodLabel: `${now.getFullYear()}-Q${q}`, periodFrom: `${now.getFullYear()}-01-01`, periodTo: today(), passRatePct: 100, onTimeRatePct: 100, overuseRatePct: 0, improvementNote: '' })
+  Object.assign(perfDlg, { visible: true, saving: false, factoryId: rd.oems.value[0]?.id || null, periodLabel: `${now.getFullYear()}-Q${q}`, periodFrom: `${now.getFullYear()}-01-01`, periodTo: today(), passRatePct: null, onTimeRatePct: null, overuseRatePct: null, improvementNote: '' })
 }
 async function savePerf() {
   if (!perfDlg.factoryId || !perfDlg.periodLabel.trim()) return ElMessage.warning('请选择受托厂并填写考核周期')

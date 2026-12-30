@@ -39,24 +39,29 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class OemOrderTodoProvider implements TodoProvider {
 
-    private static final Map<String, Set<Role>> ROUTES = Map.of(
-            "MO_APPROVAL", Set.of(Role.PRODUCTION),
-            "MO_REWORK_APPROVAL", Set.of(Role.QA, Role.QSO),
-            "MO_CHANGE", Set.of(Role.PRODUCTION),
-            "MO_FACTORY_DISPUTE", Set.of(Role.PRODUCTION),
-            "MO_FACTORY_REPLY", Set.of(Role.PRODUCTION),
-            "MO_FACTORY_PROMISE", Set.of(Role.PRODUCTION),
-            "OEM_REPORT_RETURNED", Set.of(Role.PRODUCTION),
-            "BULK_USE_BY", Set.of(Role.PRODUCTION, Role.QA));
+    private static final Map<String, Set<Role>> ROUTES = Map.ofEntries(
+            Map.entry("MO_APPROVAL", Set.of(Role.PRODUCTION)),
+            Map.entry("MO_REWORK_APPROVAL", Set.of(Role.QA, Role.QSO)),
+            Map.entry("MO_CHANGE", Set.of(Role.PRODUCTION)),
+            Map.entry("MO_FACTORY_DISPUTE", Set.of(Role.PRODUCTION)),
+            Map.entry("MO_FACTORY_REPLY", Set.of(Role.PRODUCTION)),
+            Map.entry("MO_FACTORY_PROMISE", Set.of(Role.PRODUCTION)),
+            Map.entry("OEM_REPORT_RETURNED", Set.of(Role.PRODUCTION)),
+            Map.entry("BULK_USE_BY", Set.of(Role.PRODUCTION, Role.QA)),
+            Map.entry("OEM_FIRST_ARTICLE", Set.of(Role.QA, Role.QSO)),
+            Map.entry("OEM_SHIPMENT_IN_TRANSIT", Set.of(Role.WAREHOUSE, Role.PRODUCTION)),
+            Map.entry("OEM_DISPOSAL_REQ", Set.of(Role.WAREHOUSE, Role.QA, Role.PRODUCTION)));
     /** 料体离使用期限还有这么多天就提醒安排灌装。 */
     private static final int USE_BY_DAYS = 7;
     private static final String ROUTE = "/production?tab=orders";
+    private static final String EXEC_ROUTE = "/production?tab=oem-exec";
 
     private final MfgOrderRepository orders;
     private final MoChangeRepository changes;
     private final MoFactoryReplyRepository replies;
     private final OemReportRepository reports;
     private final OemProgressRepository progress;
+    private final OemExecutionService oemExecution;
     private final com.cosmetic.scm.inventory.BatchRepository batches;
     private final MasterLookup lookup;
     private final TimeProvider time;
@@ -106,6 +111,18 @@ public class OemOrderTodoProvider implements TodoProvider {
             if (report == null || report.getStatus() != OemReportStatus.SUBMITTED) {
                 promise(m, state == OemOrderRule.ReplyState.CONFIRMED ? last.getCreatedAt().toLocalDate() : null, delayed.get(m.getId()), title, today, out);
             }
+        }
+        for (OemExecutionService.FirstArticleView fa : oemExecution.pendingFirstArticles()) {
+            out.add(new Todo("OEM_FIRST_ARTICLE", "受托厂首件确认待审核", "warn", fa.factoryName() + " " + fa.fgName(), fa.checkNo(),
+                    "委托单 " + fa.moNo() + "，抽检 " + fa.sampleQty() + "，" + fa.submittedBy() + " 提交", EXEC_ROUTE));
+        }
+        for (OemExecutionService.ShipmentView s : oemExecution.inTransitShipments()) {
+            out.add(new Todo("OEM_SHIPMENT_IN_TRANSIT", "委外成品在途待签收", "warn", s.factoryName() + " " + s.fgName(), s.shipNo(),
+                    "委托单 " + s.moNo() + "，发货 " + s.shipQty() + "，" + s.carrier() + " " + s.trackingNo(), EXEC_ROUTE));
+        }
+        for (OemExecutionService.DisposalRequestView d : oemExecution.pendingDisposalRequests()) {
+            out.add(new Todo("OEM_DISPOSAL_REQ", "受托厂余料处理申请待审批", "warn", d.factoryName() + " " + d.itemName(), d.requestNo(),
+                    d.kindLabel() + "，批次 " + d.batchNo() + "，原因：" + d.reason(), EXEC_ROUTE));
         }
         return out;
     }

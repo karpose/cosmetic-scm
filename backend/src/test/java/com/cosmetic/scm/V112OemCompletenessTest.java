@@ -37,7 +37,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
-/** V112 OEM 协同委托生产完整性增强集成测试（覆盖 P0/P1/P2 全部 11 项及门户/内部权限隔离）。 */
+/** V112 OEM 协同委托生产完整性增强集成测试（覆盖 P0/P1/P2 全部 11 项及门户脱敏、并发锁与权限隔离）。 */
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
@@ -64,11 +64,14 @@ class V112OemCompletenessTest {
         return users.findByUsername("oem1").map(AppUser::getPartnerId).orElseThrow();
     }
 
-    private MfgOrder anyOem1Order() {
+    private MfgOrder anyOem1IssuedOrder() {
         Long fid = oem1FactoryId();
         return orders.findAll().stream()
-                .filter(m -> m.getMoType() == MoType.OEM && fid.equals(m.getFactoryId()) && m.getStatus() != MoStatus.CANCELLED)
-                .findFirst().orElseThrow();
+                .filter(m -> m.getMoType() == MoType.OEM && fid.equals(m.getFactoryId()) && m.visibleToFactory() && m.getStatus() == MoStatus.ISSUED)
+                .findFirst()
+                .orElseGet(() -> orders.findAll().stream()
+                        .filter(m -> m.getMoType() == MoType.OEM && fid.equals(m.getFactoryId()) && m.visibleToFactory() && m.getStatus() != MoStatus.CANCELLED)
+                        .findFirst().orElseThrow());
     }
 
     private JsonNode findPolicy(String token, String code) throws Exception {
@@ -87,11 +90,9 @@ class V112OemCompletenessTest {
         String qa = login("qa1");
         String qso = login("qso1");
 
-        // 1. 确认新增策略 OEM_REQUIRE_REPORT_FILE 已注册在 /api/golive/qms
         JsonNode reportPolicy = findPolicy(qa, "OEM_REQUIRE_REPORT_FILE");
         assertThat(reportPolicy.get("label").asText()).contains("报告");
 
-        // 2. 开启 OEM_REQUIRE_CONTRACT 并经 QSO 批准，验证 /api/oem-contracts 的 requireForOrder 动态生效
         JsonNode origNode = findPolicy(qa, "OEM_REQUIRE_CONTRACT");
         boolean orig = origNode.get("enforced").asBoolean();
 
@@ -111,7 +112,6 @@ class V112OemCompletenessTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.requireForOrder").value(true));
 
-        // 3. 恢复原值，避免影响后续测试
         mvc.perform(post("/api/golive/qms/OEM_REQUIRE_CONTRACT")
                         .header("Authorization", "Bearer " + qa)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -126,7 +126,7 @@ class V112OemCompletenessTest {
     }
 
     @Test
-    void p0_2_portalFactoryDeclaresConditionChange() throws Exception {
+    void p0_2_portalFactoryDeclaresConditionChangeAndResponseIsSanitized() throws Exception {
         String oem = login("oem1");
 
         JsonNode created = json.readTree(mvc.perform(post("/api/portal/oem/changes")
@@ -142,16 +142,22 @@ class V112OemCompletenessTest {
                 .andReturn().getResponse().getContentAsString());
 
         long changeId = created.get("id").asLong();
+        assertThat(created.has("opinion")).isFalse();
+        assertThat(created.has("replacement")).isFalse();
+        assertThat(created.has("ordersPlan")).isFalse();
+
         JsonNode list = json.readTree(mvc.perform(get("/api/portal/oem/changes")
                         .header("Authorization", "Bearer " + oem))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString());
         assertThat(list.toString()).contains(String.valueOf(changeId));
+        assertThat(list.toString()).doesNotContain("replacement");
     }
 
     @Test
     void p0_3_and_p2_1_supervisionPortalReplyAndAnnualPlanLifecycle() throws Exception {
         String qa = login("qa1");
+        String qso = login("qso1");
         String oem = login("oem1");
         Long fid = oem1FactoryId();
 
@@ -186,12 +192,14 @@ class V112OemCompletenessTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("SUBMITTED"));
 
-        // 2. 受托厂门户查看本厂监督记录并回复发现项整改措施
+        // 2. 受托厂门户查看本厂监督记录（验证已脱敏，不含内部正文与参加人员）并回复发现项整改措施
         JsonNode portalList = json.readTree(mvc.perform(get("/api/portal/oem/supervisions")
                         .header("Authorization", "Bearer " + oem))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString());
         assertThat(portalList.toString()).contains(String.valueOf(supId));
+        assertThat(portalList.toString()).doesNotContain("品牌QA、受托厂质量经理");
+        assertThat(portalList.toString()).doesNotContain("rejectNote");
 
         mvc.perform(post("/api/portal/oem/supervisions/" + supId + "/findings/" + findingId + "/reply")
                         .header("Authorization", "Bearer " + oem)
@@ -200,7 +208,7 @@ class V112OemCompletenessTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.findings[0].oemReply").value("已全面排查车间 12 台电子秤并统一更换防水覆膜校准标签"));
 
-        // 3. 品牌方制定年度监督计划并关联到刚完成的监督记录
+        // 3. 品牌方制定年度监督计划：未审核通过的监督记录不允许关联，QSO 审核通过后方可关联完成
         int planYear = LocalDate.now().getYear();
         JsonNode plan = json.readTree(mvc.perform(post("/api/oem-supervision/plans")
                         .header("Authorization", "Bearer " + qa)
@@ -221,6 +229,19 @@ class V112OemCompletenessTest {
                         .header("Authorization", "Bearer " + qa)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("supervisionId", supId))))
+                .andExpect(status().isBadRequest());
+
+        mvc.perform(post("/api/oem-supervision/" + supId + "/confirm")
+                        .header("Authorization", "Bearer " + qso)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("note", "现场监督符合要求", "password", PWD))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"));
+
+        mvc.perform(post("/api/oem-supervision/plans/" + planId + "/link")
+                        .header("Authorization", "Bearer " + qa)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("supervisionId", supId))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("DONE"))
                 .andExpect(jsonPath("$.supervisionId").value(supId));
@@ -231,9 +252,8 @@ class V112OemCompletenessTest {
         String qa = login("qa1");
         String oem = login("oem1");
         Long fid = oem1FactoryId();
-        MfgOrder mo = anyOem1Order();
+        MfgOrder mo = anyOem1IssuedOrder();
 
-        // 预置一条生效中的委托生产合同（带定制损耗率上限）
         OemContract seeded = new OemContract();
         seeded.setContractNo("HT-V112-" + System.nanoTime() % 100000);
         seeded.setFactoryId(fid);
@@ -252,13 +272,14 @@ class V112OemCompletenessTest {
         contractProducts.save(new OemContractProduct(seeded.getId(), mo.getFgItemId(), MoStage.WHOLE));
         long activeContractId = seeded.getId();
 
-        // 1. 门户合同只读摘要
+        // 1. 门户合同只读摘要（验证不含内部单价字段）
         JsonNode portalContracts = json.readTree(mvc.perform(get("/api/portal/oem/contracts")
                         .header("Authorization", "Bearer " + oem))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString());
         assertThat(portalContracts.isArray()).isTrue();
         assertThat(portalContracts.toString()).contains(seeded.getContractNo());
+        assertThat(portalContracts.toString()).doesNotContain("baseUnitFee");
 
         // 2. 品牌方一键续签合同，验证继承损耗率上限与 renewedFromId
         JsonNode renewed = json.readTree(mvc.perform(post("/api/oem-contracts/" + activeContractId + "/renew")
@@ -300,9 +321,29 @@ class V112OemCompletenessTest {
         String qa = login("qa1");
         String prod = login("prod1");
         Long fid = oem1FactoryId();
-        MfgOrder mo = anyOem1Order();
+        MfgOrder mo = anyOem1IssuedOrder();
 
-        // 1. 首件确认：受托厂提交 -> 品牌方 QA 审核放行
+        // 1. 首件确认：5 项存在不合格时禁止放行；5 项全合格时受托厂提交 -> 品牌方 QA 审核放行
+        JsonNode badFa = json.readTree(mvc.perform(post("/api/portal/oem/execution/first-articles")
+                        .header("Authorization", "Bearer " + oem)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of(
+                                "moId", mo.getId(),
+                                "sampleQty", 3,
+                                "packagingOk", true,
+                                "codingOk", false,
+                                "netContentOk", true,
+                                "sealingOk", true,
+                                "appearanceOk", true,
+                                "note", "喷码偏淡待调机"))))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        mvc.perform(post("/api/oem-execution/first-articles/" + badFa.get("id").asLong() + "/review")
+                        .header("Authorization", "Bearer " + qa)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("approved", true, "note", "尝试强行放行"))))
+                .andExpect(status().isBadRequest());
+
         JsonNode fa = json.readTree(mvc.perform(post("/api/portal/oem/execution/first-articles")
                         .header("Authorization", "Bearer " + oem)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -353,7 +394,7 @@ class V112OemCompletenessTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("RECEIVED"));
 
-        // 3. 受托厂寄存仓余料退回/销毁申请（如有寄存结存则端到端测试）
+        // 3. 受托厂寄存仓可用余料退回/销毁申请
         JsonNode consign = json.readTree(mvc.perform(get("/api/portal/oem/execution/consign-batches")
                         .header("Authorization", "Bearer " + oem))
                 .andExpect(status().isOk())
@@ -381,7 +422,7 @@ class V112OemCompletenessTest {
                     .andExpect(jsonPath("$.status").value("APPROVED"));
         }
 
-        // 4. 受托厂绩效周期快照归档 -> 发布门户通报 -> 受托厂门户确认改进计划
+        // 4. 受托厂绩效周期快照归档（自动计算权威指标）-> 发布门户通报 -> 受托厂门户确认改进计划 -> 拒绝重复确认
         JsonNode snap = json.readTree(mvc.perform(post("/api/oem-execution/perf-snapshots")
                         .header("Authorization", "Bearer " + qa)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -390,9 +431,6 @@ class V112OemCompletenessTest {
                                 "periodFrom", LocalDate.now().minusMonths(3).toString(),
                                 "periodTo", LocalDate.now().toString(),
                                 "factoryId", fid,
-                                "passRatePct", 98.5,
-                                "onTimeRatePct", 92.0,
-                                "overuseRatePct", 1.2,
                                 "improvementNote", "请重点控制包材破损损耗率"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.publishedToOem").value(false))
@@ -418,6 +456,13 @@ class V112OemCompletenessTest {
                         .content(json.writeValueAsString(Map.of("note", "已收到通报，已安排灌装机导轨调校与包材来料复检"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.oemAckNote").value("已收到通报，已安排灌装机导轨调校与包材来料复检"));
+
+        // 重复确认应被拒绝
+        mvc.perform(post("/api/portal/oem/execution/perf-notices/" + snapId + "/ack")
+                        .header("Authorization", "Bearer " + oem)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("note", "尝试二次修改确认"))))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
@@ -425,13 +470,11 @@ class V112OemCompletenessTest {
         String oem = login("oem1");
         String qa = login("qa1");
 
-        // 受托厂门户账号不能访问内部管理接口
         mvc.perform(get("/api/oem-execution/first-articles").header("Authorization", "Bearer " + oem))
                 .andExpect(status().isForbidden());
         mvc.perform(get("/api/oem-supervision/plans").header("Authorization", "Bearer " + oem))
                 .andExpect(status().isForbidden());
 
-        // 内部岗位不能访问受托厂门户接口
         mvc.perform(get("/api/portal/oem/contracts").header("Authorization", "Bearer " + qa))
                 .andExpect(status().isForbidden());
         mvc.perform(get("/api/portal/oem/tech").header("Authorization", "Bearer " + qa))

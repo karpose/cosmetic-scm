@@ -15,6 +15,8 @@ public interface OemSupervisionPlanRepository extends JpaRepository<OemSupervisi
 
     List<OemSupervisionPlan> findByPlanYearOrderByPlannedMonthAscIdDesc(int planYear);
 
+    List<OemSupervisionPlan> findByStatusOrderByPlanYearAscPlannedMonthAscIdAsc(String status);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from OemSupervisionPlan p where p.id = :id")
     Optional<OemSupervisionPlan> lockById(@Param("id") Long id);

@@ -129,22 +129,39 @@ public class OemContractService {
                           com.cosmetic.scm.domain.RecordKeeper recordKeeper,
                           java.util.Map<Long, com.cosmetic.scm.domain.MoStage> stages,
                           java.math.BigDecimal rmLossLimitPct,
-                          java.math.BigDecimal pkLossLimitPct) {
+                          java.math.BigDecimal pkLossLimitPct,
+                          java.util.Map<Long, java.math.BigDecimal> baseUnitFees,
+                          java.util.Map<Long, java.math.BigDecimal> baseTaxRates) {
         /** 不写工序的是全部工序。 */
         public SaveReq(Long factoryId, String title, String extNo, LocalDate signedOn, LocalDate validFrom, LocalDate validTo, ContractSupply rmSupply,
                        ContractSupply pkSupply, List<Long> productIds, String otherTerms, com.cosmetic.scm.domain.RecordKeeper recordKeeper) {
-            this(factoryId, title, extNo, signedOn, validFrom, validTo, rmSupply, pkSupply, productIds, otherTerms, recordKeeper, null, null, null);
+            this(factoryId, title, extNo, signedOn, validFrom, validTo, rmSupply, pkSupply, productIds, otherTerms, recordKeeper, null, null, null, null, null);
         }
 
         public SaveReq(Long factoryId, String title, String extNo, LocalDate signedOn, LocalDate validFrom, LocalDate validTo, ContractSupply rmSupply,
                        ContractSupply pkSupply, List<Long> productIds, String otherTerms, com.cosmetic.scm.domain.RecordKeeper recordKeeper,
                        java.util.Map<Long, com.cosmetic.scm.domain.MoStage> stages) {
-            this(factoryId, title, extNo, signedOn, validFrom, validTo, rmSupply, pkSupply, productIds, otherTerms, recordKeeper, stages, null, null);
+            this(factoryId, title, extNo, signedOn, validFrom, validTo, rmSupply, pkSupply, productIds, otherTerms, recordKeeper, stages, null, null, null, null);
+        }
+
+        public SaveReq(Long factoryId, String title, String extNo, LocalDate signedOn, LocalDate validFrom, LocalDate validTo, ContractSupply rmSupply,
+                       ContractSupply pkSupply, List<Long> productIds, String otherTerms, com.cosmetic.scm.domain.RecordKeeper recordKeeper,
+                       java.util.Map<Long, com.cosmetic.scm.domain.MoStage> stages,
+                       java.math.BigDecimal rmLossLimitPct, java.math.BigDecimal pkLossLimitPct) {
+            this(factoryId, title, extNo, signedOn, validFrom, validTo, rmSupply, pkSupply, productIds, otherTerms, recordKeeper, stages, rmLossLimitPct, pkLossLimitPct, null, null);
         }
 
         com.cosmetic.scm.domain.MoStage stageOf(Long productId) {
             com.cosmetic.scm.domain.MoStage s = stages == null ? null : stages.get(productId);
             return s == null ? com.cosmetic.scm.domain.MoStage.WHOLE : s;
+        }
+
+        java.math.BigDecimal baseUnitFeeOf(Long productId) {
+            return baseUnitFees == null ? null : baseUnitFees.get(productId);
+        }
+
+        java.math.BigDecimal baseTaxRateOf(Long productId) {
+            return baseTaxRates == null ? null : baseTaxRates.get(productId);
         }
     }
 
@@ -166,15 +183,20 @@ public class OemContractService {
                            @Size(max = 60, message = "合同编号最多 60 个字") String extNo) {
     }
 
-    /** 受托厂门户只读合同摘要（不含内部审核/退回意见）。 */
+    /** 受托厂门户只读成品项（不含加工单价与税率）。 */
+    public record PortalProductRef(Long id, String code, String name, com.cosmetic.scm.domain.MoStage stage, String stageLabel) {
+    }
+
+    /** 受托厂门户只读合同摘要（不含内部审核/退回意见及内部单价）。 */
     public record PortalContractView(Long id, String contractNo, String extNo, String title, LocalDate signedOn, LocalDate validFrom, LocalDate validTo,
                                      String rmSupplyLabel, String pkSupplyLabel, java.math.BigDecimal rmLossLimitPct, java.math.BigDecimal pkLossLimitPct,
-                                     List<ProductRef> products, String productNames, String state, String stateLabel, Long daysLeft, boolean expiringSoon,
+                                     List<PortalProductRef> products, String productNames, String state, String stateLabel, Long daysLeft, boolean expiringSoon,
                                      String otherTerms) {
     }
 
-    /** stage：委托哪些工序，分段委托的不是全部工序。 */
-    public record ProductRef(Long id, String code, String name, com.cosmetic.scm.domain.MoStage stage, String stageLabel) {
+    /** stage：委托哪些工序，分段委托的不是全部工序；baseUnitFee / baseTaxRate 仅向具备价格权限的角色返回。 */
+    public record ProductRef(Long id, String code, String name, com.cosmetic.scm.domain.MoStage stage, String stageLabel,
+                             java.math.BigDecimal baseUnitFee, java.math.BigDecimal baseTaxRate) {
         String label() {
             return stage == com.cosmetic.scm.domain.MoStage.WHOLE ? name : name + "（" + stageLabel + "）";
         }
@@ -344,7 +366,7 @@ public class OemContractService {
         c.setCreatedBy(currentUser.usernameOrSystem());
         c.setCreatedAt(time.now());
         contracts.save(c);
-        ids.forEach(id -> contractProducts.save(new OemContractProduct(c.getId(), id, req.stageOf(id))));
+        ids.forEach(id -> saveProduct(c.getId(), id, req));
         audit.log("登记委托生产合同", c.getContractNo(), describe(c, f, stagesOf(ids, req)));
         return views(List.of(c)).get(0);
     }
@@ -362,7 +384,7 @@ public class OemContractService {
         contracts.save(c);
         contractProducts.deleteByContractId(c.getId());
         contractProducts.flush();
-        ids.forEach(pid -> contractProducts.save(new OemContractProduct(c.getId(), pid, req.stageOf(pid))));
+        ids.forEach(pid -> saveProduct(c.getId(), pid, req));
         audit.log("修改委托生产合同", c.getContractNo(), "修改前：" + before + "；修改后：" + describe(c, f, stagesOf(ids, req)));
         return views(List.of(c)).get(0);
     }
@@ -547,12 +569,22 @@ public class OemContractService {
         List<OemContract> list = contracts.findByFactoryIdInAndStatusIn(List.of(factoryId), List.of(ContractStatus.ACTIVE, ContractStatus.TERMINATED));
         return views(list).stream().sorted(Comparator.comparing(ContractView::id).reversed())
                 .map(v -> new PortalContractView(v.id(), v.contractNo(), v.extNo(), v.title(), v.signedOn(), v.validFrom(), v.validTo(),
-                        v.rmSupplyLabel(), v.pkSupplyLabel(), v.rmLossLimitPct(), v.pkLossLimitPct(), v.products(), v.productNames(),
-                        v.state(), v.stateLabel(), v.daysLeft(), v.expiringSoon(), v.otherTerms()))
+                        v.rmSupplyLabel(), v.pkSupplyLabel(), v.rmLossLimitPct(), v.pkLossLimitPct(),
+                        v.products().stream().map(p -> new PortalProductRef(p.id(), p.code(), p.name(), p.stage(), p.stageLabel())).toList(),
+                        v.productNames(), v.state(), v.stateLabel(), v.daysLeft(), v.expiringSoon(), v.otherTerms()))
                 .toList();
     }
 
     // ---------- 内部 ----------
+
+    private void saveProduct(Long contractId, Long productId, SaveReq req) {
+        OemContractProduct cp = new OemContractProduct(contractId, productId, req.stageOf(productId));
+        if (com.cosmetic.scm.security.PriceAccess.allowed()) {
+            cp.setBaseUnitFee(req.baseUnitFeeOf(productId));
+            cp.setBaseTaxRate(req.baseTaxRateOf(productId));
+        }
+        contractProducts.save(cp);
+    }
 
     private Partner validate(SaveReq req) {
         Partner f = lookup.partner(req.factoryId());
@@ -565,6 +597,8 @@ public class OemContractService {
         if (req.signedOn().isAfter(time.today())) {
             throw new BizException("签订日期不能晚于今天");
         }
+        validatePct(req.rmLossLimitPct(), "原料损耗率上限");
+        validatePct(req.pkLossLimitPct(), "包材损耗率上限");
         for (Long pid : req.productIds()) {
             if (pid == null) {
                 throw new BizException("请选择委托生产的成品");
@@ -573,8 +607,19 @@ public class OemContractService {
             if (i.getItemType() != ItemType.FG) {
                 throw new BizException(i.getName() + " 不是成品，合同里只列委托生产的成品");
             }
+            java.math.BigDecimal fee = req.baseUnitFeeOf(pid);
+            if (fee != null && fee.signum() < 0) {
+                throw new BizException(i.getName() + " 的基准加工单价不能为负数");
+            }
+            validatePct(req.baseTaxRateOf(pid), i.getName() + " 的基准税率");
         }
         return f;
+    }
+
+    private static void validatePct(java.math.BigDecimal v, String label) {
+        if (v != null && (v.signum() < 0 || v.compareTo(new java.math.BigDecimal("100")) > 0)) {
+            throw new BizException(label + "必须在 0 到 100 之间");
+        }
     }
 
     private void requireFactory(Partner f) {
@@ -703,10 +748,12 @@ public class OemContractService {
         // 续签判断要看同一受托厂其他生效的合同（不一定在这一页里）
         List<Term> active = OemContractTerms.terms(contracts.findByFactoryIdInAndStatusIn(
                 list.stream().map(OemContract::getFactoryId).collect(Collectors.toSet()), List.of(ContractStatus.ACTIVE)), contractProducts);
+        boolean canSeePrice = com.cosmetic.scm.security.PriceAccess.allowed();
         return list.stream().map(c -> {
             List<OemContractProduct> own = productsOf.getOrDefault(c.getId(), List.of());
             List<ProductRef> refs = own.stream().filter(p -> im.get(p.getFgItemId()) != null).sorted(Comparator.comparing(p -> im.get(p.getFgItemId()).getCode()))
-                    .map(p -> new ProductRef(p.getFgItemId(), im.get(p.getFgItemId()).getCode(), im.get(p.getFgItemId()).getName(), p.getStage(), p.getStage().getLabel())).toList();
+                    .map(p -> new ProductRef(p.getFgItemId(), im.get(p.getFgItemId()).getCode(), im.get(p.getFgItemId()).getName(), p.getStage(), p.getStage().getLabel(),
+                            canSeePrice ? p.getBaseUnitFee() : null, canSeePrice ? p.getBaseTaxRate() : null)).toList();
             String state = state(c, today);
             Long daysLeft = "IN_EFFECT".equals(state) || "NOT_STARTED".equals(state) ? ChronoUnit.DAYS.between(today, c.getValidTo()) : null;
             boolean renewed = !own.isEmpty() && own.stream().allMatch(p -> active.stream().anyMatch(t -> !t.id().equals(c.getId())

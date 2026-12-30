@@ -31,6 +31,14 @@
           <el-table-column label="设计稿编号" width="150"><template #default="{ row }"><span class="mono">{{ row.artworkNo }}</span> v{{ row.versionNo }}</template></el-table-column>
           <el-table-column label="成品 / 包材" min-width="200"><template #default="{ row }">{{ row.fgName }}<div class="muted small">包材：{{ row.pkCode }} {{ row.pkName }}</div></template></el-table-column>
           <el-table-column label="改版说明 / 生产企业标注" min-width="190"><template #default="{ row }">{{ row.changeNote || '—' }}<div v-if="row.makerMarkLabel" class="muted small">{{ row.makerMarkLabel }}</div></template></el-table-column>
+          <el-table-column label="设计稿附件" min-width="160">
+            <template #default="{ row }">
+              <div v-if="row.files && row.files.length">
+                <el-link v-for="f in row.files" :key="f.id" type="primary" class="small" style="display:block" @click="downloadFile(f)">{{ f.fileName }}</el-link>
+              </div>
+              <span v-else class="muted small">暂无附件</span>
+            </template>
+          </el-table-column>
           <el-table-column label="签收状态" width="150">
             <template #default="{ row }">
               <el-tag v-if="row.acked" type="success" size="small">已签收 v{{ row.versionNo }}</el-tag>
@@ -142,9 +150,9 @@
     <!-- 弹窗：提交首件 -->
     <el-dialog v-model="faDlg.visible" title="提交产前首件确认" width="480px" :close-on-click-modal="false">
       <el-form label-position="top" @submit.prevent>
-        <el-form-item label="委托单">
+        <el-form-item label="委托单（仅已发料生产中）">
           <el-select v-model="faDlg.moId" filterable style="width:100%">
-            <el-option v-for="o in activeOrders" :key="o.id" :value="o.id" :label="`${o.moNo} ${o.fgName}`" />
+            <el-option v-for="o in issuedOrders" :key="o.id" :value="o.id" :label="`${o.moNo} ${o.fgName}`" />
           </el-select>
         </el-form-item>
         <el-form-item label="首件抽检数量"><el-input-number v-model="faDlg.sampleQty" :min="1" style="width:100%" /></el-form-item>
@@ -201,9 +209,9 @@
             <el-radio-button value="DESTROY">就地销毁</el-radio-button>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="本厂寄存仓余料批次">
+        <el-form-item label="本厂寄存仓可用余料批次">
           <el-select v-model="dispDlg.batchId" filterable style="width:100%">
-            <el-option v-for="b in consignBatches" :key="b.batchId" :value="b.batchId" :label="`${b.batchNo} ${b.itemName}（结存 ${b.onHand} ${b.unit}）`" />
+            <el-option v-for="b in consignBatches" :key="b.batchId" :value="b.batchId" :label="`${b.batchNo} ${b.itemName}（可用余料 ${b.onHand} ${b.unit}）`" />
           </el-select>
         </el-form-item>
         <el-form-item label="申请数量"><el-input-number v-model="dispDlg.qty" :min="0.01" :precision="2" style="width:100%" /></el-form-item>
@@ -244,6 +252,7 @@ import http from '../api'
 import { today } from '../utils/format'
 
 const props = defineProps({ activeOrders: { type: Array, default: () => [] } })
+const issuedOrders = computed(() => props.activeOrders.filter((o) => !o.status || o.status === 'ISSUED'))
 const sub = ref('tech')
 const loading = ref(false)
 const contracts = ref([])
@@ -289,6 +298,16 @@ async function load() {
 }
 onMounted(load)
 
+async function downloadFile(f) {
+  const res = await http.get(`/portal/oem/attachments/${f.id}/download`, { responseType: 'blob' })
+  const url = URL.createObjectURL(res)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = f.fileName || 'artwork'
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
 async function ackArtwork(row) {
   await http.post(`/portal/oem/tech/artworks/${row.artworkId}/ack`, { note: '已核对最新版标签设计稿并按此执行' })
   ElMessage.success(`设计稿 ${row.artworkNo} v${row.versionNo} 已签收`)
@@ -297,7 +316,7 @@ async function ackArtwork(row) {
 
 const faDlg = reactive({ visible: false, saving: false, moId: null, sampleQty: 5, packagingOk: true, codingOk: true, netContentOk: true, sealingOk: true, appearanceOk: true, note: '' })
 function openFaDlg() {
-  Object.assign(faDlg, { visible: true, saving: false, moId: props.activeOrders[0]?.id || null, sampleQty: 5, packagingOk: true, codingOk: true, netContentOk: true, sealingOk: true, appearanceOk: true, note: '' })
+  Object.assign(faDlg, { visible: true, saving: false, moId: issuedOrders.value[0]?.id || null, sampleQty: 5, packagingOk: true, codingOk: true, netContentOk: true, sealingOk: true, appearanceOk: true, note: '' })
 }
 async function submitFa() {
   if (!faDlg.moId) return ElMessage.warning('请选择委托单')

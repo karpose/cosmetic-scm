@@ -36,6 +36,14 @@ public class OemSupervisionReports {
                         c.resumedBy(), c.resumedAt(), c.createdBy(), c.createdAt(), c.cancelReason(), c.cancelledBy())).toList()));
     }
 
+    @Bean
+    ReportDefinition oemSupervisionPlansExport() {
+        return ReportDefinition.of("oem-supervision-plans", (from, to) -> new ReportTable("受托生产年度监督计划",
+                List.of("计划年份", "计划月份", "受托生产企业", "监督方式", "风险等级", "状态", "关联监督记录", "备注", "制定人", "制定时间"),
+                oemSupervision.allPlans().stream().map(p -> row(p.planYear(), p.plannedMonth(), p.factoryName(), p.methodLabel(), p.riskLevel(),
+                        p.statusLabel(), p.supervisionNo(), p.note(), p.createdBy(), p.createdAt())).toList()));
+    }
+
     private ReportTable oemSupervisionReport() {
         List<List<Object>> rows = new ArrayList<>();
         oemSupervision.listAll().forEach(r -> rows.add(row(r.supervisionNo(), r.factoryName(), r.moNo(), r.fgName(), r.methodLabel(), r.supervisedOn(),
