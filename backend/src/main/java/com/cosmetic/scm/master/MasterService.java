@@ -799,6 +799,7 @@ public class MasterService {
             l.setItemId(f.getItemId());
             l.setQtyPer(f.getQtyPer());
             l.setSupplyMode(f.getSupplyMode());
+            l.setScrapPct(f.getScrapPct() == null ? BigDecimal.ZERO : f.getScrapPct());
             return l;
         }).toList();
     }

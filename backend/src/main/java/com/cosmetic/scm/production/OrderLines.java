@@ -40,7 +40,9 @@ public final class OrderLines {
         for (BomLine l : product) {
             boolean raw = items.get(l.getItemId()).getItemType() == ItemType.RM;
             if (mo.bulk() && raw) {
-                out.add(line(l.getLineNo(), l.getItemId(), BulkRule.rawPerUnit(l.getQtyPer(), fg.getNetG(), grams), l.getSupplyMode()));
+                BomLine bl = line(l.getLineNo(), l.getItemId(), BulkRule.rawPerUnit(l.getQtyPer(), fg.getNetG(), grams), l.getSupplyMode());
+                bl.setScrapPct(l.getScrapPct());
+                out.add(bl);
             } else if (mo.filling() && !raw) {
                 out.add(l);
             }
@@ -54,6 +56,7 @@ public final class OrderLines {
         l.setItemId(itemId);
         l.setQtyPer(qtyPer);
         l.setSupplyMode(mode);
+        l.setScrapPct(BigDecimal.ZERO);
         return l;
     }
 }
