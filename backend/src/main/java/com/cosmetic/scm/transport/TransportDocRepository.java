@@ -74,4 +74,19 @@ public interface TransportDocRepository extends JpaRepository<TransportDoc, Long
               and exists (select 1 from TransportReq q where q.itemId = m.fgItemId and q.active = true)
             order by o.createdAt, o.id""")
     List<MoOutput> requiredOemOutputs(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to, @Param("oem") MoType oem);
+
+    /** 登记时可选的仓间调拨单：已完成、还没有有效运输记录的调拨单。 */
+    @Query("""
+            select d from InvDoc d
+            where d.docType = com.cosmetic.scm.domain.InvDocType.TRANSFER
+              and d.status = com.cosmetic.scm.domain.InvDocStatus.COMPLETED
+              and d.createdAt >= :from and d.createdAt < :to
+              and (:warehouseId is null or d.fromWhId = :warehouseId or d.toWhId = :warehouseId)
+              and not exists (select 1 from TransportDoc td where td.docType = :tr and td.docId = d.id and td.dupKey is not null)
+            order by d.id desc""")
+    List<com.cosmetic.scm.inventory.InvDoc> unrecordedTransfers(@Param("from") LocalDateTime from,
+                                                                @Param("to") LocalDateTime to,
+                                                                @Param("warehouseId") Long warehouseId,
+                                                                @Param("tr") TransportDocType tr,
+                                                                Pageable page);
 }

@@ -32,4 +32,10 @@ public class Warehouse {
     private WarehouseKind kind;
 
     private Long partnerId;
+
+    private boolean active = true;
+
+    private String address;
+
+    private String contact;
 }

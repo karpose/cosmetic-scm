@@ -41,6 +41,11 @@ public class StorageMonitorController {
         return service.kinds();
     }
 
+    @GetMapping("/config")
+    public java.util.Map<String, Object> config() {
+        return java.util.Map.of("mergeHours", service.mergeHours());
+    }
+
     @PostMapping("/areas")
     @PreAuthorize(AREA_EDITORS)
     public StorageMonitorService.AreaView createArea(@Valid @RequestBody StorageMonitorService.AreaReq req) {

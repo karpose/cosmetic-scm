@@ -59,6 +59,8 @@ public class InventoryService {
     private final BatchRepository batches;
     private final StockRepository stocks;
     private final StockTxnRepository txns;
+    private final com.cosmetic.scm.storage.StorageAreaRepository storageAreas;
+    private final com.cosmetic.scm.audit.AuditService audit;
     private final MasterLookup lookup;
     private final TimeProvider time;
     private final CurrentUser currentUser;
@@ -74,7 +76,10 @@ public class InventoryService {
     public record StockRow(Long stockId, Long batchId, String batchNo, Long itemId, String itemCode, String itemName,
                            String itemType, String unit, Long warehouseId, String warehouseName, BigDecimal qty,
                            BatchStatus status, String statusLabel, LocalDate mfgDate, LocalDate expDate,
-                           Double shelfRatio) {
+                           Double shelfRatio, Long storageAreaId, String storageAreaName, String binCode) {
+    }
+
+    public record StockLocationReq(Long storageAreaId, @jakarta.validation.constraints.Size(max = 40) String binCode) {
     }
 
     public record RetainWarehouse(Long id, String name, BigDecimal qty) {
@@ -324,11 +329,52 @@ public class InventoryService {
         return stocks.findByBatchId(batchId);
     }
 
+    @Transactional
+    public StockRow updateStockLocation(Long stockId, StockLocationReq req) {
+        Stock s = stocks.findById(stockId).orElseThrow(() -> BizException.notFound("库存记录"));
+        Long areaId = req.storageAreaId();
+        String areaName = null;
+        if (areaId != null) {
+            var area = storageAreas.findById(areaId).orElseThrow(() -> BizException.notFound("贮存区域"));
+            if (!area.isActive()) {
+                throw new BizException("贮存区域 " + area.getName() + " 已停用，不能指派库存");
+            }
+            if (area.getWarehouseId() != null && !area.getWarehouseId().equals(s.getWarehouseId())) {
+                throw new BizException("贮存区域 " + area.getName() + " 不属于该库存所在仓库");
+            }
+            areaName = area.getName();
+        }
+        String bin = req.binCode() == null || req.binCode().isBlank() ? null : req.binCode().trim();
+        s.setStorageAreaId(areaId);
+        s.setBinCode(bin);
+        stocks.save(s);
+        Batch b = batch(s.getBatchId());
+        Item i = lookup.item(s.getItemId());
+        Warehouse w = lookup.warehouse(s.getWarehouseId());
+        audit.log("指派货位", b.getBatchNo(), w.getName() + " → " + (areaName == null ? "未分区" : areaName)
+                + (bin == null ? "" : " / 货位 " + bin));
+        return new StockRow(s.getId(), b.getId(), b.getBatchNo(), i.getId(), i.getCode(), i.getName(),
+                i.getItemType().name(), i.getUnit(), w.getId(), w.getName(), s.getQty(), b.getStatus(),
+                b.getStatus().getLabel(), b.getMfgDate(), b.getExpDate(),
+                ShelfLife.remainingRatio(b.getMfgDate(), b.getExpDate(), time.today()),
+                s.getStorageAreaId(), areaName, s.getBinCode());
+    }
+
     @Transactional(readOnly = true)
     public List<StockRow> listStock(ItemType type, Long warehouseId, String q, boolean includeZero) {
-        List<Stock> rows = includeZero ? stocks.findAll() : stocks.findByQtyGreaterThan(BigDecimal.ZERO);
+        List<Stock> rows;
+        if (includeZero) {
+            rows = stocks.findAll();
+        } else if (warehouseId != null) {
+            rows = stocks.findByWarehouseIdAndQtyGreaterThan(warehouseId, BigDecimal.ZERO);
+        } else {
+            rows = stocks.findByQtyGreaterThan(BigDecimal.ZERO);
+        }
         Map<Long, Batch> bm = batches.findAllById(rows.stream().map(Stock::getBatchId).distinct().toList()).stream()
                 .collect(Collectors.toMap(Batch::getId, Function.identity()));
+        Map<Long, String> areaNames = storageAreas.findAllById(rows.stream().map(Stock::getStorageAreaId)
+                .filter(java.util.Objects::nonNull).distinct().toList()).stream()
+                .collect(Collectors.toMap(com.cosmetic.scm.storage.StorageArea::getId, com.cosmetic.scm.storage.StorageArea::getName));
         Map<Long, Item> im = lookup.itemMap();
         Map<Long, Warehouse> wm = lookup.warehouseMap();
         LocalDate today = time.today();
@@ -342,10 +388,12 @@ public class InventoryService {
                     return new StockRow(s.getId(), b.getId(), b.getBatchNo(), i.getId(), i.getCode(), i.getName(),
                             i.getItemType().name(), i.getUnit(), w.getId(), w.getName(), s.getQty(), b.getStatus(),
                             b.getStatus().getLabel(), b.getMfgDate(), b.getExpDate(),
-                            ShelfLife.remainingRatio(b.getMfgDate(), b.getExpDate(), today));
+                            ShelfLife.remainingRatio(b.getMfgDate(), b.getExpDate(), today),
+                            s.getStorageAreaId(), s.getStorageAreaId() == null ? null : areaNames.get(s.getStorageAreaId()), s.getBinCode());
                 })
                 .filter(r -> type == null || type.name().equals(r.itemType()))
-                .filter(r -> needle.isEmpty() || (r.itemCode() + r.itemName() + r.batchNo()).toLowerCase().contains(needle))
+                .filter(r -> needle.isEmpty() || (r.itemCode() + r.itemName() + r.batchNo()
+                        + (r.binCode() == null ? "" : r.binCode())).toLowerCase().contains(needle))
                 .sorted(Comparator.comparing(StockRow::itemType).thenComparing(StockRow::itemCode)
                         .thenComparing(StockRow::expDate, Comparator.nullsLast(Comparator.naturalOrder()))
                         .thenComparing(StockRow::batchNo))

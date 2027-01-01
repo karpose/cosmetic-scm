@@ -31,18 +31,27 @@ import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.CaseStatus;
 import com.cosmetic.scm.domain.DeviationLevel;
+import com.cosmetic.scm.domain.EquipmentStatus;
+import com.cosmetic.scm.domain.InvDocType;
 import com.cosmetic.scm.domain.ItemType;
 import com.cosmetic.scm.domain.MoType;
 import com.cosmetic.scm.domain.TransportDirection;
 import com.cosmetic.scm.domain.TransportDocType;
 import com.cosmetic.scm.domain.TransportMode;
+import com.cosmetic.scm.domain.TransportStatus;
 import com.cosmetic.scm.domain.rules.TransportRule;
 import com.cosmetic.scm.inventory.Batch;
 import com.cosmetic.scm.inventory.BatchRepository;
+import com.cosmetic.scm.inventory.InvDoc;
+import com.cosmetic.scm.inventory.InvDocLine;
+import com.cosmetic.scm.inventory.InvDocLineRepository;
+import com.cosmetic.scm.inventory.InvDocRepository;
 import com.cosmetic.scm.master.Item;
 import com.cosmetic.scm.master.MasterLookup;
 import com.cosmetic.scm.master.Partner;
 import com.cosmetic.scm.master.Warehouse;
+import com.cosmetic.scm.mes.Equipment;
+import com.cosmetic.scm.mes.EquipmentRepository;
 import com.cosmetic.scm.production.MfgOrder;
 import com.cosmetic.scm.production.MfgOrderRepository;
 import com.cosmetic.scm.production.MoOutput;
@@ -67,11 +76,9 @@ import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 
 /**
- * 产品运输条件和运输记录（《化妆品生产质量管理规范》第五十九条；检查要点委托生产版序号 20 第 2 点“产品的贮存、运输条件是否符合……产品标签标示的要求”）。
- * 质量部门给成品设运输条件（不内置）；销售发运按出库单、受托厂成品到仓按委托单登记运输记录，一条记录可包含多张单据（同一车、同一批快递揽收）。
- * 条件取这些产品里最严的，判定在 {@link TransportRule}；不符合的自动生成一份偏差（只涉及一个批次时挂在批次上）。
- * 记录只增不改，录错的由质量部门作废（写明原因）后重登。登记先锁这些单据行（按 id 顺序，事务第一句），作废先锁记录。
- * 设了条件的成品出库或完工后超过 scm.transport.record-grace-days（默认 3）天还没登记的进总览待办。规则见 docs/PLM-默认规则.md 的“运输”。
+ * 产品运输条件和运输记录（《化妆品生产质量管理规范》第五十九条；检查要点委托生产版序号 20 第 2 点）。
+ * 支持销售发运（OUTBOUND）、受托厂成品到仓（INBOUND）和仓间调拨运输（TRANSFER）；
+ * 支持“在途（IN_TRANSIT）→ 已签收（DELIVERED）”两阶段闭环以及温湿度监测设备台账校准校验。
  */
 @Service
 @RequiredArgsConstructor
@@ -82,7 +89,7 @@ public class TransportService {
     /** 一条记录最多包含的单据数（一批快递揽收的电商订单）。 */
     public static final int MAX_DOCS = 500;
 
-    /** 登记到仓运输时，可选最近多少天完工的委托单。 */
+    /** 登记到仓/调拨运输时，可选最近多少天单据。 */
     public static final int INBOUND_LOOKBACK_DAYS = 120;
 
     private static final int FUTURE_TOLERANCE_MINUTES = 5;
@@ -97,6 +104,9 @@ public class TransportService {
     private final SoAllocationRepository allocations;
     private final MfgOrderRepository mfgOrders;
     private final MoOutputRepository moOutputs;
+    private final InvDocRepository invDocs;
+    private final InvDocLineRepository invDocLines;
+    private final EquipmentRepository equipmentRepo;
     private final BatchRepository batches;
     private final DeviationRepository deviationRepo;
     private final DeviationService deviationService;
@@ -145,7 +155,29 @@ public class TransportService {
                             @Size(max = 60, message = "记录仪编号最多 60 个字") String device,
                             boolean damaged,
                             @Size(max = 300, message = "异常情况最多 300 个字") String damageNote,
-                            @Size(max = 300, message = "备注最多 300 个字") String note) {
+                            @Size(max = 300, message = "备注最多 300 个字") String note,
+                            Long equipmentId,
+                            Boolean inTransit) {
+        public CreateReq(TransportDirection direction, List<Long> docIds, TransportMode mode, String carrier, String waybillNo,
+                         LocalDateTime shippedAt, LocalDateTime deliveredAt, boolean tempMonitored, BigDecimal tempLow, BigDecimal tempHigh,
+                         String device, boolean damaged, String damageNote, String note) {
+            this(direction, docIds, mode, carrier, waybillNo, shippedAt, deliveredAt, tempMonitored, tempLow, tempHigh,
+                    device, damaged, damageNote, note, null, false);
+        }
+    }
+
+    /** 在途运输到达签收请求。 */
+    public record DeliverReq(@NotNull(message = "请选择到达签收时间") LocalDateTime deliveredAt,
+                             boolean tempMonitored,
+                             @DecimalMin(value = "-80", message = "温度不能低于 -80℃") @DecimalMax(value = "100", message = "温度不能高于 100℃")
+                             @Digits(integer = 3, fraction = 1, message = "温度最多 1 位小数") BigDecimal tempLow,
+                             @DecimalMin(value = "-80", message = "温度不能低于 -80℃") @DecimalMax(value = "100", message = "温度不能高于 100℃")
+                             @Digits(integer = 3, fraction = 1, message = "温度最多 1 位小数") BigDecimal tempHigh,
+                             @Size(max = 60, message = "记录仪编号最多 60 个字") String device,
+                             Long equipmentId,
+                             boolean damaged,
+                             @Size(max = 300, message = "异常情况最多 300 个字") String damageNote,
+                             @Size(max = 300, message = "备注最多 300 个字") String note) {
     }
 
     public record VoidReq(@jakarta.validation.constraints.NotBlank(message = "请写明作废原因") @Size(max = 300, message = "作废原因最多 300 个字") String reason) {
@@ -154,7 +186,6 @@ public class TransportService {
     public record Option(String code, String label) {
     }
 
-    /** 登记时可选的单据。required：有设了运输条件的成品；reqText：这张单据的条件。 */
     public record Candidate(TransportDocType docType, Long docId, String docNo, LocalDate date, String partyName, String warehouseName, String itemsText,
                             String batchesText, boolean required, String reqText) {
     }
@@ -163,20 +194,22 @@ public class TransportService {
                           String itemsText, String batchesText) {
     }
 
-    public record RecordView(Long id, String recordNo, TransportDirection direction, String directionLabel, TransportMode mode, String modeLabel,
-                             String carrier, String waybillNo, LocalDateTime shippedAt, LocalDateTime deliveredAt, String reqText, boolean reqMonitor,
-                             boolean tempMonitored, BigDecimal tempLow, BigDecimal tempHigh, String readingText, String device, boolean damaged,
-                             String damageNote, boolean conforming, String problem, Long deviationId, String deviationNo, CaseStatus deviationStatus,
-                             String deviationStatusLabel, String note, boolean voided, String voidReason, String voidedBy, LocalDateTime voidedAt,
+    public record RecordView(Long id, String recordNo, TransportDirection direction, String directionLabel,
+                             TransportStatus status, String statusLabel,
+                             TransportMode mode, String modeLabel,
+                             String carrier, String waybillNo, LocalDateTime shippedAt, LocalDateTime deliveredAt, String deliveredBy,
+                             String reqText, boolean reqMonitor,
+                             boolean tempMonitored, BigDecimal tempLow, BigDecimal tempHigh, String readingText,
+                             String device, Long equipmentId, String equipmentCode,
+                             boolean damaged, String damageNote, boolean conforming, String problem,
+                             Long deviationId, String deviationNo, CaseStatus deviationStatus, String deviationStatusLabel,
+                             String note, boolean voided, String voidReason, String voidedBy, LocalDateTime voidedAt,
                              String createdBy, LocalDateTime createdAt, List<DocView> docs, String docsText) {
     }
 
     public record RecordList(List<RecordView> rows, long total, int cap, LocalDate from, LocalDate to) {
     }
 
-    /**
-     * 要登记、还没登记的单据。出库单按仓库和日期合成一行（count 张），委托单一张一行；overdue：超过登记期限（进总览待办）。
-     */
     public record MissingRow(TransportDirection direction, String directionLabel, LocalDate date, Long warehouseId, String place, long count,
                              Long docId, String docNo, boolean overdue, String detail) {
     }
@@ -185,6 +218,10 @@ public class TransportService {
     }
 
     public record TodoRow(String kind, String title, String ref, String detail) {
+    }
+
+    public record CarrierStat(String carrier, long totalCount, long deliveredCount, long inTransitCount,
+                              long conformingCount, long nonConformingCount, long damagedCount, double passRatePct) {
     }
 
     // ---------- 选项 ----------
@@ -285,13 +322,19 @@ public class TransportService {
 
     // ---------- 登记时可选的单据 ----------
 
-    /** OUTBOUND：这天（这个仓库）出库、还没有有效运输记录的出库单；INBOUND：最近 120 天完工入库、还没有运输记录的委托单。 */
     @Transactional(readOnly = true)
     public List<Candidate> candidates(TransportDirection direction, LocalDate date, Long warehouseId) {
         if (direction == TransportDirection.OUTBOUND) {
             LocalDate d = date == null ? time.today() : date;
             List<SalesOrder> list = docs.unrecordedSos(d, warehouseId, TransportDocType.SO, PageRequest.of(0, MAX_DOCS));
             return soCandidates(list, names());
+        }
+        if (direction == TransportDirection.TRANSFER) {
+            LocalDate day = date == null ? time.today() : date;
+            LocalDate from = date == null ? day.minusDays(INBOUND_LOOKBACK_DAYS - 1L) : day;
+            List<InvDoc> list = docs.unrecordedTransfers(from.atStartOfDay(), day.plusDays(1).atStartOfDay(),
+                    warehouseId, TransportDocType.TRANSFER, PageRequest.of(0, MAX_DOCS));
+            return transferCandidates(list, names());
         }
         LocalDate day = date == null ? time.today() : date;
         LocalDate from = date == null ? day.minusDays(INBOUND_LOOKBACK_DAYS - 1L) : day;
@@ -310,20 +353,24 @@ public class TransportService {
         }).toList();
     }
 
-    /** 受托厂成品到仓按完工入库的批次登记：分批完工的委托单，一批一次到仓。docId 是完工批次记录的 id。 */
+    private List<Candidate> transferCandidates(List<InvDoc> list, Names n) {
+        if (list.isEmpty()) {
+            return List.of();
+        }
+        DocInfo info = transferInfo(list, n);
+        return list.stream().map(d -> {
+            List<TransportRule.Requirement> r = info.reqs().getOrDefault(d.getId(), List.of());
+            String route = warehouseName(n, d.getFromWhId()) + " → " + warehouseName(n, d.getToWhId());
+            return new Candidate(TransportDocType.TRANSFER, d.getId(), d.getDocNo(), d.getCreatedAt().toLocalDate(),
+                    route, warehouseName(n, d.getFromWhId()),
+                    info.items().get(d.getId()), info.batches().get(d.getId()), !r.isEmpty(), r.isEmpty() ? null : TransportRule.combine(r).text());
+        }).toList();
+    }
+
     private record Inbound(MoOutput out, MfgOrder mo) {
-
-        Long id() {
-            return out.getId();
-        }
-
-        String no() {
-            return out.getSeqNo() == 1 ? mo.getMoNo() : mo.getMoNo() + " 第 " + out.getSeqNo() + " 批";
-        }
-
-        LocalDate date() {
-            return out.getCreatedAt().toLocalDate();
-        }
+        Long id() { return out.getId(); }
+        String no() { return out.getSeqNo() == 1 ? mo.getMoNo() : mo.getMoNo() + " 第 " + out.getSeqNo() + " 批"; }
+        LocalDate date() { return out.getCreatedAt().toLocalDate(); }
     }
 
     private List<Inbound> inbound(List<MoOutput> list) {
@@ -344,7 +391,6 @@ public class TransportService {
         }).toList();
     }
 
-    /** 单据的产品、批次文字，以及在这张单据日期生效的运输条件。 */
     private record DocInfo(Map<Long, String> items, Map<Long, String> batches, Map<Long, List<TransportRule.Requirement>> reqs, Map<Long, Set<Long>> batchIds) {
     }
 
@@ -368,6 +414,29 @@ public class TransportService {
             batchIds.put(id, b);
             batchText.put(id, b.stream().map(bs::get).filter(Objects::nonNull).map(Batch::getBatchNo).collect(Collectors.joining("、")));
             r.put(id, requirementsOf(ls.stream().map(SoLine::getItemId).distinct().toList(), active, items, dates.get(id)));
+        }
+        return new DocInfo(itemText, batchText, r, batchIds);
+    }
+
+    private DocInfo transferInfo(List<InvDoc> list, Names n) {
+        List<Long> ids = list.stream().map(InvDoc::getId).toList();
+        Map<Long, LocalDate> dates = list.stream().collect(Collectors.toMap(InvDoc::getId, d -> d.getCreatedAt().toLocalDate()));
+        Map<Long, List<InvDocLine>> lines = invDocLines.findByDocIdIn(ids).stream().collect(Collectors.groupingBy(InvDocLine::getDocId));
+        Map<Long, Item> items = n.items();
+        Set<Long> itemIds = lines.values().stream().flatMap(List::stream).map(InvDocLine::getItemId).collect(Collectors.toSet());
+        Map<Long, TransportReq> active = activeReqs(itemIds);
+        Map<Long, Batch> bs = batchMap(lines.values().stream().flatMap(List::stream).map(InvDocLine::getBatchId).collect(Collectors.toSet()));
+        Map<Long, String> itemText = new HashMap<>();
+        Map<Long, String> batchText = new HashMap<>();
+        Map<Long, List<TransportRule.Requirement>> r = new HashMap<>();
+        Map<Long, Set<Long>> batchIds = new HashMap<>();
+        for (Long id : ids) {
+            List<InvDocLine> ls = lines.getOrDefault(id, List.of());
+            itemText.put(id, ls.stream().map(l -> name(items, l.getItemId()) + " ×" + plain(l.getQty())).collect(Collectors.joining("、")));
+            Set<Long> b = ls.stream().map(InvDocLine::getBatchId).collect(Collectors.toCollection(LinkedHashSet::new));
+            batchIds.put(id, b);
+            batchText.put(id, b.stream().map(bs::get).filter(Objects::nonNull).map(Batch::getBatchNo).collect(Collectors.joining("、")));
+            r.put(id, requirementsOf(ls.stream().map(InvDocLine::getItemId).distinct().toList(), active, items, dates.get(id)));
         }
         return new DocInfo(itemText, batchText, r, batchIds);
     }
@@ -410,38 +479,70 @@ public class TransportService {
         return ids.isEmpty() ? Map.of() : batches.findAllById(ids).stream().collect(Collectors.toMap(Batch::getId, Function.identity()));
     }
 
-    // ---------- 登记 ----------
+    /** 校验运输使用的监测设备台账状态与校准有效期。 */
+    private String checkEquipment(Long equipmentId) {
+        if (equipmentId == null) {
+            return null;
+        }
+        Equipment eq = equipmentRepo.findById(equipmentId).orElseThrow(() -> BizException.notFound("温湿度记录设备"));
+        if (eq.getStatus() != EquipmentStatus.IN_USE) {
+            throw new BizException("监测设备 " + eq.getCode() + "（" + eq.getName() + "）当前状态为"
+                    + eq.getStatus().getLabel() + "，不能用于运输温度记录");
+        }
+        if (eq.isNeedsCalibration() && eq.getNextDue() != null && eq.getNextDue().isBefore(time.today())) {
+            throw new BizException("监测设备 " + eq.getCode() + "（" + eq.getName() + "）已过校准有效期（"
+                    + eq.getNextDue() + "），请先完成校准");
+        }
+        return eq.getCode();
+    }
+
+    // ---------- 登记与在途签收 ----------
 
     @LocksFirst
     @Transactional
     public RecordView create(CreateReq req) {
-        boolean outbound = req.direction() == TransportDirection.OUTBOUND;
-        TransportDocType type = outbound ? TransportDocType.SO : TransportDocType.MO;
+        TransportDirection dir = req.direction();
+        TransportDocType type = switch (dir) {
+            case OUTBOUND -> TransportDocType.SO;
+            case INBOUND -> TransportDocType.MO;
+            case TRANSFER -> TransportDocType.TRANSFER;
+        };
         List<Long> ids = req.docIds().stream().filter(Objects::nonNull).distinct().sorted().toList();
         if (ids.isEmpty()) {
             throw new BizException("请至少选一张单据");
         }
-        // 先按 id 顺序锁住这些单据（事务第一句），再查它们是不是已经在别的运输记录里
         List<SalesOrder> sos = new ArrayList<>();
         List<MoOutput> outs = new ArrayList<>();
+        List<InvDoc> trs = new ArrayList<>();
         for (Long id : ids) {
-            if (outbound) {
-                sos.add(salesOrders.lockById(id).orElseThrow(() -> BizException.notFound("出库单")));
-            } else {
-                outs.add(moOutputs.lockById(id).orElseThrow(() -> BizException.notFound("完工入库的批次")));
+            switch (dir) {
+                case OUTBOUND -> sos.add(salesOrders.lockById(id).orElseThrow(() -> BizException.notFound("出库单")));
+                case INBOUND -> outs.add(moOutputs.lockById(id).orElseThrow(() -> BizException.notFound("完工入库的批次")));
+                case TRANSFER -> trs.add(invDocs.lockById(id).orElseThrow(() -> BizException.notFound("调拨单")));
             }
         }
         List<Inbound> mos = inbound(outs);
         Map<Long, String> docNos = new LinkedHashMap<>();
         sos.forEach(s -> docNos.put(s.getId(), s.getSoNo()));
         mos.forEach(m -> docNos.put(m.id(), m.no()));
-        if (!outbound) {
+        trs.forEach(t -> docNos.put(t.getId(), t.getDocNo()));
+        if (dir == TransportDirection.INBOUND) {
             if (req.mode() == TransportMode.PICKUP) {
                 throw new BizException("客户自提只用于销售发运；受托厂送货请选专车、物流、快递或冷链");
             }
             for (Inbound m : mos) {
                 if (m.mo().getMoType() != MoType.OEM) {
                     throw new BizException(m.no() + " 是自产生产单；到仓运输只登记委托生产的成品");
+                }
+            }
+        }
+        if (dir == TransportDirection.TRANSFER) {
+            if (req.mode() == TransportMode.PICKUP) {
+                throw new BizException("仓间调拨不适用客户自提，请选专车、物流、快递或冷链");
+            }
+            for (InvDoc t : trs) {
+                if (t.getDocType() != InvDocType.TRANSFER) {
+                    throw new BizException(t.getDocNo() + " 不是仓间调拨单");
                 }
             }
         }
@@ -456,9 +557,11 @@ public class TransportService {
         if (carrier == null && req.mode() != TransportMode.PICKUP) {
             throw new BizException("请填写承运单位（客户自提可以不填）");
         }
+        String eqCode = checkEquipment(req.equipmentId());
+        boolean inTransit = Boolean.TRUE.equals(req.inTransit());
         LocalDateTime latest = time.now().plusMinutes(FUTURE_TOLERANCE_MINUTES);
         LocalDateTime shipped = req.shippedAt().truncatedTo(ChronoUnit.MINUTES);
-        LocalDateTime delivered = req.deliveredAt() == null ? null : req.deliveredAt().truncatedTo(ChronoUnit.MINUTES);
+        LocalDateTime delivered = inTransit ? null : (req.deliveredAt() == null ? null : req.deliveredAt().truncatedTo(ChronoUnit.MINUTES));
         if (shipped.isAfter(latest)) {
             throw new BizException("发运时间不能晚于现在");
         }
@@ -470,46 +573,55 @@ public class TransportService {
                 throw new BizException(s.getSoNo() + " 的出库日期是 " + s.getOrderDate() + "，发运时间不能早于出库日期");
             }
         }
-        String bad = TransportRule.checkReading(req.tempMonitored(), req.tempLow(), req.tempHigh());
-        if (bad != null) {
-            throw new BizException(bad);
-        }
-        if (!req.damaged() && blankToNull(req.damageNote()) != null) {
-            throw new BizException("没有勾选“到货异常”时，请不要填写异常情况");
-        }
-        if (req.damaged() && blankToNull(req.damageNote()) == null) {
-            throw new BizException("请写明到货异常的情况（破损、受潮、污染等）");
+        if (!inTransit) {
+            String bad = TransportRule.checkReading(req.tempMonitored(), req.tempLow(), req.tempHigh());
+            if (bad != null) {
+                throw new BizException(bad);
+            }
+            if (!req.damaged() && blankToNull(req.damageNote()) != null) {
+                throw new BizException("没有勾选“到货异常”时，请不要填写异常情况");
+            }
+            if (req.damaged() && blankToNull(req.damageNote()) == null) {
+                throw new BizException("请写明到货异常的情况（破损、受潮、污染等）");
+            }
         }
 
         Names n = names();
-        DocInfo info = outbound ? soInfo(sos, n) : moInfo(mos, n);
+        DocInfo info = switch (dir) {
+            case OUTBOUND -> soInfo(sos, n);
+            case INBOUND -> moInfo(mos, n);
+            case TRANSFER -> transferInfo(trs, n);
+        };
         List<TransportRule.Requirement> all = new ArrayList<>();
-        // 同名成品可能有不同的温控要求。
         for (Long id : ids) {
             all.addAll(info.reqs().getOrDefault(id, List.of()));
         }
         TransportRule.Combined c = TransportRule.combine(all);
         boolean pickup = req.mode() == TransportMode.PICKUP;
-        List<String> problems = TransportRule.problems(c, pickup, req.tempMonitored(), req.tempLow(), req.tempHigh(), req.damaged(), req.damageNote());
+        List<String> problems = inTransit ? List.of()
+                : TransportRule.problems(c, pickup, req.tempMonitored(), req.tempLow(), req.tempHigh(), req.damaged(), req.damageNote());
 
         TransportRecord r = new TransportRecord();
         r.setRecordNo(docNo.next("YS", time.today()));
-        r.setDirection(req.direction());
+        r.setDirection(dir);
+        r.setStatus(inTransit ? TransportStatus.IN_TRANSIT : TransportStatus.DELIVERED);
         r.setMode(req.mode());
         r.setCarrier(carrier);
         r.setWaybillNo(blankToNull(req.waybillNo()));
         r.setShippedAt(shipped);
         r.setDeliveredAt(delivered);
+        r.setDeliveredBy(inTransit ? null : (delivered != null ? currentUser.usernameOrSystem() : null));
         r.setReqTempMin(c.tempMin());
         r.setReqTempMax(c.tempMax());
         r.setReqMonitor(c.monitor() && !pickup);
         r.setReqText(cut(c.text(), 600));
-        r.setTempMonitored(req.tempMonitored());
-        r.setTempLow(req.tempMonitored() ? req.tempLow() : null);
-        r.setTempHigh(req.tempMonitored() ? req.tempHigh() : null);
-        r.setDevice(blankToNull(req.device()));
-        r.setDamaged(req.damaged());
-        r.setDamageNote(req.damaged() ? blankToNull(req.damageNote()) : null);
+        r.setTempMonitored(!inTransit && req.tempMonitored());
+        r.setTempLow(!inTransit && req.tempMonitored() ? req.tempLow() : null);
+        r.setTempHigh(!inTransit && req.tempMonitored() ? req.tempHigh() : null);
+        r.setEquipmentId(req.equipmentId());
+        r.setDevice(blankToNull(req.device()) != null ? blankToNull(req.device()) : eqCode);
+        r.setDamaged(!inTransit && req.damaged());
+        r.setDamageNote(!inTransit && req.damaged() ? blankToNull(req.damageNote()) : null);
         r.setConforming(problems.isEmpty());
         r.setProblem(problems.isEmpty() ? null : cut(String.join("；", problems), 600));
         r.setNote(blankToNull(req.note()));
@@ -517,6 +629,7 @@ public class TransportService {
         r.setCreatedBy(currentUser.usernameOrSystem());
         r.setCreatedAt(time.now());
         records.save(r);
+
         List<TransportDoc> links = new ArrayList<>();
         for (Long id : ids) {
             TransportDoc d = new TransportDoc();
@@ -532,23 +645,135 @@ public class TransportService {
         Set<Long> batchIds = ids.stream().flatMap(id -> info.batchIds().getOrDefault(id, Set.of()).stream()).collect(Collectors.toCollection(LinkedHashSet::new));
         String batchText = ids.stream().map(id -> info.batches().get(id)).filter(t -> t != null && !t.isBlank()).distinct().collect(Collectors.joining("、"));
         String extra = "";
-        if (!problems.isEmpty()) {
-            String title = cut("运输条件不符合：" + req.direction().getLabel() + " " + docsText, 200);
-            String desc = cut(r.getRecordNo() + "，" + req.mode().getLabel() + (carrier == null ? "" : " " + carrier) + (r.getWaybillNo() == null ? "" : " 运单 " + r.getWaybillNo())
-                    + "，" + fmt(shipped) + " 发运" + (delivered == null ? "" : "、" + fmt(delivered) + " 到达") + "。运输条件：" + c.text() + "；途中温度："
-                    + TransportRule.reading(req.tempMonitored(), req.tempLow(), req.tempHigh()) + "。不符合：" + String.join("；", problems)
-                    + "。单据：" + String.join("、", docNos.values()) + (batchText.isEmpty() ? "" : "；批次：" + batchText)
-                    + "。请评估对产品质量的影响，必要时通知收货方并处置这些批次。", 1000);
-            Deviation dv = deviationService.createForTransport(r.getRecordNo(), deviationLevel, shipped.toLocalDate(), batchIds.size() == 1 ? batchIds.iterator().next() : null,
-                    title, desc);
+        if (!inTransit && !problems.isEmpty()) {
+            Deviation dv = createTransportDeviation(r, c.text(), problems, docNos.values(), docsText, batchIds, batchText);
             r.setDeviationId(dv.getId());
             records.save(r);
             extra = "，不符合：" + String.join("；", problems) + "，生成偏差 " + dv.getDeviationNo();
         }
-        audit.log("登记运输记录", r.getRecordNo(), req.direction().getLabel() + " " + docsText + "，" + req.mode().getLabel() + (carrier == null ? "" : " " + carrier)
-                + "，" + fmt(shipped) + " 发运，条件 " + c.text() + "，途中温度 " + TransportRule.reading(req.tempMonitored(), req.tempLow(), req.tempHigh())
+        audit.log(inTransit ? "登记发运（在途）" : "登记运输记录", r.getRecordNo(), dir.getLabel() + " " + docsText + "，" + req.mode().getLabel()
+                + (carrier == null ? "" : " " + carrier) + "，" + fmt(shipped) + " 发运"
+                + (inTransit ? "（在途待签收）" : "，条件 " + c.text() + "，途中温度 "
+                + TransportRule.reading(req.tempMonitored(), req.tempLow(), req.tempHigh()) + (problems.isEmpty() ? "，符合" : extra)));
+        return views(List.of(r)).get(0);
+    }
+
+    /** 在途运输到达签收：补录到达时间、途中温度、到货破损情况并执行合规判定与偏差立项。 */
+    @LocksFirst
+    @Transactional
+    public RecordView deliver(Long id, DeliverReq req) {
+        TransportRecord r = records.lockById(id).orElseThrow(() -> BizException.notFound("运输记录"));
+        if (r.isVoided()) {
+            throw new BizException("这条运输记录已作废，不能签收");
+        }
+        if (r.getStatus() != TransportStatus.IN_TRANSIT) {
+            throw new BizException("运输记录 " + r.getRecordNo() + " 已签收完成，不能重复签收");
+        }
+        LocalDateTime latest = time.now().plusMinutes(FUTURE_TOLERANCE_MINUTES);
+        LocalDateTime delivered = req.deliveredAt().truncatedTo(ChronoUnit.MINUTES);
+        if (delivered.isBefore(r.getShippedAt())) {
+            throw new BizException("到达签收时间不能早于发运时间 " + fmt(r.getShippedAt()));
+        }
+        if (delivered.isAfter(latest)) {
+            throw new BizException("到达签收时间不能晚于现在");
+        }
+        String bad = TransportRule.checkReading(req.tempMonitored(), req.tempLow(), req.tempHigh());
+        if (bad != null) {
+            throw new BizException(bad);
+        }
+        if (!req.damaged() && blankToNull(req.damageNote()) != null) {
+            throw new BizException("没有勾选“到货异常”时，请不要填写异常情况");
+        }
+        if (req.damaged() && blankToNull(req.damageNote()) == null) {
+            throw new BizException("请写明到货异常的情况（破损、受潮、污染等）");
+        }
+        Long eqId = req.equipmentId() != null ? req.equipmentId() : r.getEquipmentId();
+        String eqCode = checkEquipment(eqId);
+
+        TransportRule.Combined combined = new TransportRule.Combined(
+                r.getReqTempMin(), r.getReqTempMax(), r.isReqMonitor(),
+                r.getReqText() == null ? "无特殊温控要求" : r.getReqText(), null);
+        boolean pickup = r.getMode() == TransportMode.PICKUP;
+        List<String> problems = TransportRule.problems(combined, pickup, req.tempMonitored(), req.tempLow(), req.tempHigh(), req.damaged(), req.damageNote());
+
+        r.setStatus(TransportStatus.DELIVERED);
+        r.setDeliveredAt(delivered);
+        r.setDeliveredBy(currentUser.usernameOrSystem());
+        r.setTempMonitored(req.tempMonitored());
+        r.setTempLow(req.tempMonitored() ? req.tempLow() : null);
+        r.setTempHigh(req.tempMonitored() ? req.tempHigh() : null);
+        r.setEquipmentId(eqId);
+        if (blankToNull(req.device()) != null) {
+            r.setDevice(blankToNull(req.device()));
+        } else if (r.getDevice() == null && eqCode != null) {
+            r.setDevice(eqCode);
+        }
+        r.setDamaged(req.damaged());
+        r.setDamageNote(req.damaged() ? blankToNull(req.damageNote()) : null);
+        r.setConforming(problems.isEmpty());
+        r.setProblem(problems.isEmpty() ? null : cut(String.join("；", problems), 600));
+        if (blankToNull(req.note()) != null) {
+            r.setNote(r.getNote() == null ? blankToNull(req.note()) : cut(r.getNote() + "；签收：" + blankToNull(req.note()), 300));
+        }
+
+        RecordView pre = views(List.of(r)).get(0);
+        String extra = "";
+        if (!problems.isEmpty()) {
+            List<String> dnos = pre.docs().stream().map(DocView::docNo).toList();
+            String docsText = shortList(dnos, 5);
+            String batchText = pre.docs().stream().map(DocView::batchesText).filter(t -> t != null && !t.isBlank()).distinct().collect(Collectors.joining("、"));
+            Deviation dv = createTransportDeviation(r, combined.text(), problems, dnos, docsText, Set.of(), batchText);
+            r.setDeviationId(dv.getId());
+            extra = "，不符合：" + String.join("；", problems) + "，生成偏差 " + dv.getDeviationNo();
+        }
+        records.save(r);
+        audit.log("运输到货签收", r.getRecordNo(), r.getDirection().getLabel() + "，" + fmt(delivered) + " 签收，途中温度 "
+                + TransportRule.reading(r.isTempMonitored(), r.getTempLow(), r.getTempHigh())
                 + (problems.isEmpty() ? "，符合" : extra));
         return views(List.of(r)).get(0);
+    }
+
+    private Deviation createTransportDeviation(TransportRecord r, String reqText, List<String> problems,
+                                               Collection<String> docNos, String docsText,
+                                               Set<Long> batchIds, String batchText) {
+        String title = cut("运输条件不符合：" + r.getDirection().getLabel() + " " + docsText, 200);
+        String desc = cut(r.getRecordNo() + "，" + r.getMode().getLabel()
+                + (r.getCarrier() == null ? "" : " " + r.getCarrier())
+                + (r.getWaybillNo() == null ? "" : " 运单 " + r.getWaybillNo())
+                + "，" + fmt(r.getShippedAt()) + " 发运" + (r.getDeliveredAt() == null ? "" : "、" + fmt(r.getDeliveredAt()) + " 到达")
+                + "。运输条件：" + reqText + "；途中温度："
+                + TransportRule.reading(r.isTempMonitored(), r.getTempLow(), r.getTempHigh())
+                + "。不符合：" + String.join("；", problems)
+                + "。单据：" + String.join("、", docNos) + (batchText.isEmpty() ? "" : "；批次：" + batchText)
+                + "。请评估对产品质量的影响，必要时通知收货方并处置这些批次。", 1000);
+        return deviationService.createForTransport(r.getRecordNo(), deviationLevel, r.getShippedAt().toLocalDate(),
+                batchIds.size() == 1 ? batchIds.iterator().next() : null, title, desc);
+    }
+
+    // ---------- 承运商统计 ----------
+
+    @Transactional(readOnly = true)
+    public List<CarrierStat> carrierStats(LocalDate from, LocalDate to) {
+        LocalDate t = to == null ? time.today() : to;
+        LocalDate f = from == null ? t.minusDays(89) : from;
+        List<TransportRecord> rows = records.findByShippedAtGreaterThanEqualAndShippedAtLessThanOrderByShippedAtAscIdAsc(
+                f.atStartOfDay(), t.plusDays(1).atStartOfDay()).stream()
+                .filter(r -> !r.isVoided()).toList();
+        Map<String, List<TransportRecord>> byCarrier = rows.stream()
+                .collect(Collectors.groupingBy(r -> r.getCarrier() == null || r.getCarrier().isBlank() ? "客户自提/未填" : r.getCarrier()));
+        List<CarrierStat> out = new ArrayList<>();
+        for (Map.Entry<String, List<TransportRecord>> e : byCarrier.entrySet()) {
+            List<TransportRecord> list = e.getValue();
+            long inTransit = list.stream().filter(r -> r.getStatus() == TransportStatus.IN_TRANSIT).count();
+            long delivered = list.size() - inTransit;
+            long conforming = list.stream().filter(r -> r.getStatus() != TransportStatus.IN_TRANSIT && r.isConforming()).count();
+            long nonConforming = delivered - conforming;
+            long damaged = list.stream().filter(TransportRecord::isDamaged).count();
+            double rate = delivered == 0 ? 100.0 : Math.round(conforming * 1000.0 / delivered) / 10.0;
+            out.add(new CarrierStat(e.getKey(), list.size(), delivered, inTransit, conforming, nonConforming, damaged, rate));
+        }
+        out.sort(Comparator.comparingLong(CarrierStat::totalCount).reversed().thenComparing(CarrierStat::carrier));
+        return out;
     }
 
     // ---------- 作废 ----------
@@ -598,13 +823,11 @@ public class TransportService {
         return views(List.of(records.findById(id).orElseThrow(() -> BizException.notFound("运输记录")))).get(0);
     }
 
-    /** 导出：期间内按发运时间的全部记录。 */
     @Transactional(readOnly = true)
     public List<RecordView> exportRows(LocalDate from, LocalDate to) {
         return views(records.findByShippedAtGreaterThanEqualAndShippedAtLessThanOrderByShippedAtAscIdAsc(from.atStartOfDay(), to.plusDays(1).atStartOfDay()));
     }
 
-    /** 要登记、还没登记的单据（全部，不按最近 N 条）：出库单按仓库和日期分组，委托单逐张。 */
     @Transactional(readOnly = true)
     public Missing missing() {
         long active = reqs.countByActiveTrue();
@@ -650,7 +873,6 @@ public class TransportService {
         return out;
     }
 
-    /** 总览待办：超过登记期限还没登记的单据；不符合、偏差还没关闭的记录。 */
     @Transactional(readOnly = true)
     public List<TodoRow> todos() {
         List<TodoRow> out = new ArrayList<>();
@@ -686,7 +908,12 @@ public class TransportService {
                 .collect(Collectors.groupingBy(TransportDoc::getRecordId));
         Set<Long> soIds = new LinkedHashSet<>();
         Set<Long> moIds = new LinkedHashSet<>();
-        byRecord.values().forEach(ds -> ds.forEach(d -> (d.getDocType() == TransportDocType.SO ? soIds : moIds).add(d.getDocId())));
+        Set<Long> trIds = new LinkedHashSet<>();
+        byRecord.values().forEach(ds -> ds.forEach(d -> {
+            if (d.getDocType() == TransportDocType.SO) soIds.add(d.getDocId());
+            else if (d.getDocType() == TransportDocType.MO) moIds.add(d.getDocId());
+            else trIds.add(d.getDocId());
+        }));
         Map<Long, DocView> soViews = new HashMap<>();
         if (!soIds.isEmpty()) {
             List<SalesOrder> sos = salesOrders.findAllById(soIds);
@@ -701,15 +928,36 @@ public class TransportService {
             mos.forEach(m -> moViews.put(m.id(), new DocView(TransportDocType.MO, TransportDocType.MO.getLabel(), m.id(), m.no(), m.date(),
                     partyName(n, m.mo().getFactoryId()), null, info.items().get(m.id()), info.batches().get(m.id()))));
         }
+        Map<Long, DocView> trViews = new HashMap<>();
+        if (!trIds.isEmpty()) {
+            List<InvDoc> trs = invDocs.findAllById(trIds);
+            DocInfo info = transferInfo(trs, n);
+            trs.forEach(t -> trViews.put(t.getId(), new DocView(TransportDocType.TRANSFER, TransportDocType.TRANSFER.getLabel(), t.getId(), t.getDocNo(),
+                    t.getCreatedAt().toLocalDate(), warehouseName(n, t.getFromWhId()) + " → " + warehouseName(n, t.getToWhId()),
+                    warehouseName(n, t.getFromWhId()), info.items().get(t.getId()), info.batches().get(t.getId()))));
+        }
         Map<Long, Deviation> ds = deviationRepo.findAllById(list.stream().map(TransportRecord::getDeviationId).filter(Objects::nonNull).distinct().toList()).stream()
                 .collect(Collectors.toMap(Deviation::getId, Function.identity()));
+        List<Long> eqIds = list.stream().map(TransportRecord::getEquipmentId).filter(Objects::nonNull).distinct().toList();
+        Map<Long, String> eqCodes = eqIds.isEmpty() ? Map.of()
+                : equipmentRepo.findAllById(eqIds).stream().collect(Collectors.toMap(Equipment::getId, Equipment::getCode));
         return list.stream().map(r -> {
             List<DocView> dv = byRecord.getOrDefault(r.getId(), List.of()).stream()
-                    .map(d -> (d.getDocType() == TransportDocType.SO ? soViews : moViews).get(d.getDocId())).filter(Objects::nonNull).toList();
+                    .map(d -> switch (d.getDocType()) {
+                        case SO -> soViews.get(d.getDocId());
+                        case MO -> moViews.get(d.getDocId());
+                        case TRANSFER -> trViews.get(d.getDocId());
+                    }).filter(Objects::nonNull).toList();
             Deviation d = r.getDeviationId() == null ? null : ds.get(r.getDeviationId());
-            return new RecordView(r.getId(), r.getRecordNo(), r.getDirection(), r.getDirection().getLabel(), r.getMode(), r.getMode().getLabel(), r.getCarrier(),
-                    r.getWaybillNo(), r.getShippedAt(), r.getDeliveredAt(), r.getReqText(), r.isReqMonitor(), r.isTempMonitored(), r.getTempLow(), r.getTempHigh(),
-                    TransportRule.reading(r.isTempMonitored(), r.getTempLow(), r.getTempHigh()), r.getDevice(), r.isDamaged(), r.getDamageNote(), r.isConforming(),
+            TransportStatus st = r.getStatus() == null ? TransportStatus.DELIVERED : r.getStatus();
+            return new RecordView(r.getId(), r.getRecordNo(), r.getDirection(), r.getDirection().getLabel(),
+                    st, st.getLabel(),
+                    r.getMode(), r.getMode().getLabel(), r.getCarrier(),
+                    r.getWaybillNo(), r.getShippedAt(), r.getDeliveredAt(), r.getDeliveredBy(),
+                    r.getReqText(), r.isReqMonitor(), r.isTempMonitored(), r.getTempLow(), r.getTempHigh(),
+                    TransportRule.reading(r.isTempMonitored(), r.getTempLow(), r.getTempHigh()),
+                    r.getDevice(), r.getEquipmentId(), r.getEquipmentId() == null ? null : eqCodes.get(r.getEquipmentId()),
+                    r.isDamaged(), r.getDamageNote(), r.isConforming(),
                     r.getProblem(), r.getDeviationId(), d == null ? null : d.getDeviationNo(), d == null ? null : d.getStatus(),
                     d == null ? null : d.getStatus().getLabel(), r.getNote(), r.isVoided(), r.getVoidReason(), r.getVoidedBy(), r.getVoidedAt(), r.getCreatedBy(),
                     r.getCreatedAt(), dv, docsText(dv));
@@ -727,7 +975,6 @@ public class TransportService {
 
     // ---------- 工具 ----------
 
-    /** 主数据一次载入（列表视图不逐条查往来单位和仓库）。 */
     private record Names(Map<Long, Partner> partners, Map<Long, Warehouse> warehouses, Map<Long, Item> items) {
     }
 

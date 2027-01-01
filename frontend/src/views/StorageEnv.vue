@@ -23,6 +23,10 @@
                 <b>{{ row.name }}</b> <el-tag size="small" :type="row.kind === 'RETAIN' ? 'warning' : 'info'" disable-transitions>{{ row.kindLabel }}</el-tag>
                 <el-tag v-if="!row.active" size="small" type="info" disable-transitions>已停用</el-tag>
                 <div class="muted small"><span class="mono">{{ row.code }}</span><template v-if="row.warehouseName"> · {{ row.warehouseName }}</template></div>
+                <div v-if="row.equipmentCode" class="muted small">
+                  设备 <span class="mono">{{ row.equipmentCode }}</span>
+                  <el-tag v-if="row.equipmentOverdue" type="danger" size="small" disable-transitions>校准过期/停用</el-tag>
+                </div>
                 <div v-if="narrow" class="small">{{ row.limitText }}</div>
               </template>
             </el-table-column>
@@ -39,11 +43,12 @@
                 <span v-else class="muted small">还没有记录</span>
               </template>
             </el-table-column>
-            <el-table-column label="今天 / 昨天" width="120">
+            <el-table-column label="今天 / 漏记" width="135">
               <template #default="{ row }">
                 {{ row.todayCount }} 条
                 <div v-if="row.missing"><el-tag type="warning" size="small" disable-transitions>昨天漏记</el-tag></div>
                 <div v-else-if="row.dailyRequired" class="muted small">{{ row.recordedYesterday ? '昨天已记' : '还没开始' }}</div>
+                <div v-if="row.missingDays7 > 0" class="muted small">近 7 天漏记 {{ row.missingDays7 }} 天</div>
               </template>
             </el-table-column>
             <el-table-column label="" width="200" :fixed="narrow ? false : 'right'">
@@ -172,6 +177,11 @@
             </el-select>
           </el-form-item>
         </div>
+        <el-form-item label="绑定温湿度监测设备（选填，录入时校验校准有效期）">
+          <el-select id="sa-eq" v-model="ar.equipmentId" clearable filterable placeholder="从设备台账选择温湿度记录仪" style="width:100%">
+            <el-option v-for="eq in equipments" :key="eq.id" :value="eq.id" :label="`${eq.code} ${eq.name}${eq.nextDue ? `（校准至 ${eq.nextDue}）` : ''}`" />
+          </el-select>
+        </el-form-item>
         <p v-if="ar.kind === 'RETAIN'" class="muted small hint">留样区超限时，按留样台账的“留样地点”列出受影响的留样：地点以区域名称开头（如区域“品质部留样室”，地点“品质部留样室 B-01”）或等于区域编码。</p>
         <div class="form-row">
           <el-form-item label="温度范围（℃）">
@@ -252,6 +262,8 @@
           <el-table-column prop="qty" label="数量" width="110" />
           <el-table-column prop="status" label="状态" width="120" />
         </el-table>
+        <h4>超限调查与凭证附件</h4>
+        <AttachmentList owner-type="ENV_EXCURSION" :owner-id="ex.data.excursion.id" :can-upload="canRecord" title="记录仪原始曲线 / 现场整改照片" />
       </template>
       <template #footer><el-button @click="ex.visible = false">关闭</el-button></template>
     </el-dialog>
@@ -263,6 +275,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../api'
+import AttachmentList from '../components/AttachmentList.vue'
 import EnvTrendChart from '../components/EnvTrendChart.vue'
 import ExportButton from '../components/ExportButton.vue'
 import ImportDialog from '../components/ImportDialog.vue'
@@ -287,8 +300,8 @@ const canVoid = computed(() => auth.hasAny('QA', 'QSO'))
 const endOfToday = new Date(`${today()}T23:59:59`)
 const narrow = ref(window.innerWidth <= 768)
 const onResize = () => { narrow.value = window.innerWidth <= 768 }
-// 合并窗口在后端配置（scm.storage-env.excursion-merge-hours），这里只用来显示说明
-const mergeHours = 24
+const mergeHours = ref(24)
+const equipments = ref([])
 
 const tab = ref(TABS.includes(route.query.tab) ? route.query.tab : 'areas')
 const areas = ref([])
@@ -297,9 +310,16 @@ const missingCount = computed(() => areas.value.filter((a) => a.missing).length)
 const openExcursions = computed(() => excursions.value.filter((e) => !e.voided && e.deviationStatus === 'OPEN').length)
 
 const loader = useLoader(async () => {
-  const [a, e] = await Promise.all([http.get('/storage-env/areas'), http.get('/storage-env/excursions')])
+  const [a, e, cfg, eqs] = await Promise.all([
+    http.get('/storage-env/areas'),
+    http.get('/storage-env/excursions'),
+    http.get('/storage-env/config', { silent: true }).catch(() => null),
+    http.get('/equipment', { silent: true }).catch(() => [])
+  ])
   areas.value = a
   excursions.value = e
+  if (cfg?.mergeHours) mergeHours.value = cfg.mergeHours
+  equipments.value = eqs || []
 })
 const transportPane = ref(null)
 const stockCheckPane = ref(null)
@@ -374,15 +394,15 @@ async function voidRecord(row) {
 }
 
 // ---------- 区域 ----------
-const ar = reactive({ visible: false, saving: false, id: null, code: '', name: '', kind: 'WAREHOUSE', warehouseId: null, tempMin: null, tempMax: null, rhMin: null, rhMax: null,
+const ar = reactive({ visible: false, saving: false, id: null, code: '', name: '', kind: 'WAREHOUSE', warehouseId: null, equipmentId: null, tempMin: null, tempMax: null, rhMin: null, rhMax: null,
   dailyRequired: true, monitorFrom: '', active: true, note: '' })
 async function openArea(row) {
   await rd.ready()
   if (row) {
-    Object.assign(ar, { visible: true, saving: false, id: row.id, code: row.code, name: row.name, kind: row.kind, warehouseId: row.warehouseId, tempMin: row.tempMin, tempMax: row.tempMax,
+    Object.assign(ar, { visible: true, saving: false, id: row.id, code: row.code, name: row.name, kind: row.kind, warehouseId: row.warehouseId, equipmentId: row.equipmentId || null, tempMin: row.tempMin, tempMax: row.tempMax,
       rhMin: row.rhMin, rhMax: row.rhMax, dailyRequired: row.dailyRequired, monitorFrom: row.monitorFrom, active: row.active, note: row.note || '' })
   } else {
-    Object.assign(ar, { visible: true, saving: false, id: null, code: '', name: '', kind: 'WAREHOUSE', warehouseId: null, tempMin: null, tempMax: null, rhMin: null, rhMax: null,
+    Object.assign(ar, { visible: true, saving: false, id: null, code: '', name: '', kind: 'WAREHOUSE', warehouseId: null, equipmentId: null, tempMin: null, tempMax: null, rhMin: null, rhMax: null,
       dailyRequired: true, monitorFrom: today(), active: true, note: '' })
   }
 }
@@ -392,7 +412,7 @@ async function saveArea() {
   if ([ar.tempMin, ar.tempMax, ar.rhMin, ar.rhMax].every((v) => num(v) === null)) return ElMessage.warning('请至少设定温度或湿度的一个上限或下限')
   if (!ar.monitorFrom) return ElMessage.warning('请选择开始记录的日期')
   ar.saving = true
-  const body = { code: ar.code, name: ar.name, kind: ar.kind, warehouseId: ar.warehouseId, tempMin: num(ar.tempMin), tempMax: num(ar.tempMax), rhMin: num(ar.rhMin), rhMax: num(ar.rhMax),
+  const body = { code: ar.code, name: ar.name, kind: ar.kind, warehouseId: ar.warehouseId, equipmentId: ar.equipmentId, tempMin: num(ar.tempMin), tempMax: num(ar.tempMax), rhMin: num(ar.rhMin), rhMax: num(ar.rhMax),
     dailyRequired: ar.dailyRequired, monitorFrom: ar.monitorFrom, active: ar.active, note: ar.note }
   try {
     const r = ar.id ? await http.put(`/storage-env/areas/${ar.id}`, body) : await http.post('/storage-env/areas', body)

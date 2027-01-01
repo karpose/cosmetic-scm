@@ -89,11 +89,27 @@ public class StockCheckFacts {
 
     /** 这个仓库现在在库的成品批次，按有效期从近到远。 */
     public List<InStock> inStock(Long warehouseId) {
+        return inStock(warehouseId, com.cosmetic.scm.domain.StockCheckScope.FG);
+    }
+
+    /** 这个仓库按检查范围（成品 / 原包材与半成品 / 全部）在库批次，按有效期从近到远。 */
+    public List<InStock> inStock(Long warehouseId, com.cosmetic.scm.domain.StockCheckScope scope) {
+        com.cosmetic.scm.domain.StockCheckScope sc = scope == null ? com.cosmetic.scm.domain.StockCheckScope.FG : scope;
         Map<Long, Item> items = lookup.itemMap();
-        List<Stock> list = stocks.findByWarehouseIdAndQtyGreaterThan(warehouseId, BigDecimal.ZERO).stream().filter(s -> isFg(items.get(s.getItemId()))).toList();
+        List<Stock> list = stocks.findByWarehouseIdAndQtyGreaterThan(warehouseId, BigDecimal.ZERO).stream()
+                .filter(s -> matchesScope(items.get(s.getItemId()), sc)).toList();
         Map<Long, Batch> bm = batchMap(list.stream().map(Stock::getBatchId).collect(Collectors.toSet()));
         return list.stream().map(s -> new InStock(bm.get(s.getBatchId()), items.get(s.getItemId()), s.getQty()))
                 .sorted(Comparator.comparing((InStock s) -> s.batch().getExpDate(), Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(s -> s.batch().getBatchNo())).toList();
+    }
+
+    static boolean matchesScope(Item i, com.cosmetic.scm.domain.StockCheckScope scope) {
+        if (i == null) return false;
+        return switch (scope) {
+            case FG -> i.getItemType() == ItemType.FG;
+            case MATERIAL -> i.getItemType() == ItemType.RM || i.getItemType() == ItemType.PK || i.getItemType() == ItemType.SF;
+            case ALL -> true;
+        };
     }
 
     /** 查出异常、偏差还没关，批次仍是已放行状态而且还有库存的（还能出库）。 */

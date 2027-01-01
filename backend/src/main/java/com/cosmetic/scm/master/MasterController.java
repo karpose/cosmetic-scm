@@ -88,6 +88,12 @@ public class MasterController {
         return master.createWarehouse(req);
     }
 
+    @PutMapping("/warehouses/{id}")
+    @PreAuthorize(CAN_EDIT)
+    public WarehouseView updateWarehouse(@PathVariable Long id, @Valid @RequestBody WarehouseReq req) {
+        return master.updateWarehouse(id, req);
+    }
+
     @GetMapping("/boms")
     public List<BomView> boms() {
         return FormulaAccess.hidden() ? master.listBoms().stream().map(BomView::withoutFormula).toList() : master.listBoms();

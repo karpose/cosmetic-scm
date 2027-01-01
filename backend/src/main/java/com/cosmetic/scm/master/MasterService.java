@@ -65,6 +65,7 @@ public class MasterService {
     private final TimeProvider time;
     private final CurrentUser currentUser;
     private final com.cosmetic.scm.production.MfgOrderRepository orders;
+    private final com.cosmetic.scm.inventory.StockRepository stocks;
 
     public record MasterSummary(
             int totalItems, int activeItems, int activeRm, int activePk, int activeFg, int bannedRm,
@@ -530,15 +531,55 @@ public class MasterService {
         w.setName(req.name().trim());
         w.setKind(req.kind());
         w.setPartnerId(req.partnerId());
+        w.setActive(req.active() == null || req.active());
+        w.setAddress(blankToNull(req.address()));
+        w.setContact(blankToNull(req.contact()));
         warehouses.save(w);
         audit.log("新增仓库", w.getCode(), w.getName() + "（" + w.getKind().getLabel() + "）");
         return toView(w, lookup.partnerMap());
     }
 
+    @Transactional
+    public WarehouseView updateWarehouse(Long id, WarehouseReq req) {
+        Warehouse w = lookup.warehouse(id);
+        if (!w.getCode().equals(req.code().trim())) {
+            throw new BizException("仓库编码创建后不能修改");
+        }
+        if (req.partnerId() != null) {
+            lookup.partner(req.partnerId());
+        }
+        boolean nextActive = req.active() == null ? w.isActive() : req.active();
+        if (!nextActive && w.isActive() && stocks.existsByWarehouseIdAndQtyGreaterThan(id, BigDecimal.ZERO)) {
+            throw new BizException(w.getName() + " 还有现存库存，请先调拨或清空后再停用");
+        }
+        Map<String, Object> before = warehouseFields(w);
+        w.setName(req.name().trim());
+        w.setKind(req.kind());
+        w.setPartnerId(req.partnerId());
+        w.setActive(nextActive);
+        w.setAddress(blankToNull(req.address()));
+        w.setContact(blankToNull(req.contact()));
+        String changes = FieldDiff.of(before, warehouseFields(w));
+        audit.log("修改仓库", w.getCode(), w.getName() + "：" + (changes.isEmpty() ? "内容没有变化" : changes));
+        return toView(w, lookup.partnerMap());
+    }
+
+    private static Map<String, Object> warehouseFields(Warehouse w) {
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("名称", w.getName());
+        m.put("类型", w.getKind().getLabel());
+        m.put("所属单位", w.getPartnerId());
+        m.put("启用", w.isActive());
+        m.put("地址", w.getAddress());
+        m.put("联系人", w.getContact());
+        return m;
+    }
+
     private static WarehouseView toView(Warehouse w, Map<Long, Partner> pm) {
         Partner p = w.getPartnerId() == null ? null : pm.get(w.getPartnerId());
         return new WarehouseView(w.getId(), w.getCode(), w.getName(), w.getKind(), w.getKind().getLabel(),
-                w.getPartnerId(), p == null ? null : p.getName());
+                w.getPartnerId(), p == null ? null : p.getName(),
+                w.isActive(), w.getAddress(), w.getContact());
     }
 
     // ---------- BOM ----------

@@ -17,7 +17,7 @@
     <el-card shadow="never" body-style="padding:0 0 8px">
       <template #header><div class="head"><b>检查记录</b><ExportButton report="stock-checks" label="导出最近一年" /></div></template>
       <el-table :data="pg.paged.value" row-key="id" empty-text="还没有检查记录" scrollbar-tabindex="0">
-        <el-table-column label="检查" min-width="160"><template #default="{ row }"><span class="mono">{{ row.checkNo }}</span><div class="muted small">{{ row.warehouseName }} · {{ row.checkedOn }}</div></template></el-table-column>
+        <el-table-column label="检查" min-width="170"><template #default="{ row }"><span class="mono">{{ row.checkNo }}</span> <el-tag v-if="row.scopeLabel" size="small" type="info" disable-transitions>{{ row.scopeLabel }}</el-tag><div class="muted small">{{ row.warehouseName }} · {{ row.checkedOn }}</div></template></el-table-column>
         <el-table-column label="结果" min-width="180">
           <template #default="{ row }">
             <el-tag v-if="row.voided" type="info" size="small" disable-transitions>已作废</el-tag>
@@ -35,6 +35,13 @@
     <el-dialog v-model="ck.visible" :title="`登记在库检查：${ck.warehouseName}`" width="820px" :close-on-click-modal="false">
       <el-form label-position="top" @submit.prevent>
         <div class="form-row">
+          <el-form-item label="检查范围">
+            <el-radio-group v-model="ck.scope" @change="loadBatches">
+              <el-radio-button value="FG">仅成品</el-radio-button>
+              <el-radio-button value="MATERIAL">原包材与半成品</el-radio-button>
+              <el-radio-button value="ALL">全品类</el-radio-button>
+            </el-radio-group>
+          </el-form-item>
           <el-form-item label="检查日期"><el-date-picker id="sc-date" v-model="ck.checkedOn" value-format="YYYY-MM-DD" :disabled-date="(d) => d > endOfToday || d < earliest" style="width:100%" /></el-form-item>
           <el-form-item label="检查了哪些方面（选填）"><el-input id="sc-note" v-model="ck.note" maxlength="300" placeholder="如：外观、包装密封、标签、堆放和离墙离地" /></el-form-item>
         </div>
@@ -62,10 +69,11 @@
       <template v-if="dt.row">
         <p>{{ dt.row.warehouseName }}，{{ dt.row.checkedOn }} 检查，{{ dt.row.createdBy }} 于 {{ fmtTime(dt.row.createdAt) }} 登记<template v-if="dt.row.note">。{{ dt.row.note }}</template></p>
         <p v-if="dt.row.voided"><b>已作废：</b>{{ dt.row.voidedBy }} {{ fmtTime(dt.row.voidedAt) }}，{{ dt.row.voidReason }}</p>
-        <el-table :data="dt.row.lines || []" max-height="420" scrollbar-tabindex="0">
+        <el-table :data="dt.row.lines || []" max-height="360" scrollbar-tabindex="0">
           <el-table-column label="批次" min-width="180"><template #default="{ row }">{{ row.itemName }}<div class="muted small"><span class="mono">{{ row.batchNo }}</span> · {{ fmtQty(row.qty) }} {{ row.unit }} · 有效期至 {{ row.expDate || '—' }}</div></template></el-table-column>
           <el-table-column label="结果" min-width="200"><template #default="{ row }"><el-tag :type="row.result === 'NORMAL' ? 'success' : 'danger'" size="small" disable-transitions>{{ row.resultLabel }}</el-tag><div v-if="row.note" class="small">{{ row.note }}</div><div v-if="row.deviationNo" class="muted small">偏差 {{ row.deviationNo }} {{ row.deviationStatusLabel }}</div></template></el-table-column>
         </el-table>
+        <AttachmentList style="margin-top:14px" owner-type="STOCK_CHECK" :owner-id="dt.row.id" :can-upload="canRecord" title="检查现场照片 / 签字表" />
       </template>
       <template #footer>
         <el-button v-if="dt.row && canVoid && !dt.row.voided" type="danger" plain @click="invalidate">作废这次检查</el-button>
@@ -84,13 +92,14 @@ import { daysFromToday, fmtQty, fmtTime, today } from '../utils/format'
 import { latestOnly } from '../utils/latest'
 import { useLoader } from '../utils/loader'
 import { usePaged } from '../utils/table'
+import AttachmentList from './AttachmentList.vue'
 import ExportButton from './ExportButton.vue'
 import ListCapHint from './ListCapHint.vue'
 import ListPager from './ListPager.vue'
 import LoadError from './LoadError.vue'
 
 const auth = useAuth()
-const canRecord = computed(() => auth.hasAny('WAREHOUSE', 'QA', 'QSO'))
+const canRecord = computed(() => auth.hasAny('ADMIN', 'WAREHOUSE', 'QA', 'QSO'))
 const canVoid = computed(() => auth.hasAny('QA', 'QSO'))
 const endOfToday = new Date(`${today()}T23:59:59`)
 const earliest = new Date(`${daysFromToday(-7)}T00:00:00`)
@@ -104,18 +113,23 @@ onMounted(() => { load(); window.addEventListener('resize', onResize) })
 onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 defineExpose({ load })
 
-const ck = reactive({ visible: false, loading: false, saving: false, warehouseId: null, warehouseName: '', checkedOn: '', note: '', rows: [] })
+const ck = reactive({ visible: false, loading: false, saving: false, warehouseId: null, warehouseName: '', scope: 'FG', checkedOn: '', note: '', rows: [] })
 const isExpired = (r) => !!r.expDate && !!ck.checkedOn && ck.checkedOn > r.expDate
 const batchesReq = latestOnly()
-async function openCheck(w) {
+async function loadBatches() {
   const current = batchesReq()
-  Object.assign(ck, { visible: true, loading: true, saving: false, warehouseId: w.warehouseId, warehouseName: w.warehouseName, checkedOn: today(), note: '', rows: [] })
+  ck.loading = true
+  ck.rows = []
   try {
-    const rows = await http.get(`/stock-checks/warehouses/${w.warehouseId}/batches`)
+    const rows = await http.get(`/stock-checks/warehouses/${ck.warehouseId}/batches`, { params: { scope: ck.scope } })
     if (current()) ck.rows = rows.map((r) => ({ ...r, abnormal: false, note: '' }))
   } finally {
     if (current()) ck.loading = false
   }
+}
+async function openCheck(w) {
+  Object.assign(ck, { visible: true, loading: true, saving: false, warehouseId: w.warehouseId, warehouseName: w.warehouseName, scope: 'FG', checkedOn: today(), note: '', rows: [] })
+  await loadBatches()
 }
 async function saveCheck() {
   if (ck.saving) return
@@ -123,7 +137,7 @@ async function saveCheck() {
   if (blank) return ElMessage.warning(`请写明 ${blank.batchNo} 的情况和处理安排`)
   ck.saving = true
   try {
-    const r = await http.post('/stock-checks', { warehouseId: ck.warehouseId, checkedOn: ck.checkedOn, note: ck.note,
+    const r = await http.post('/stock-checks', { warehouseId: ck.warehouseId, checkedOn: ck.checkedOn, note: ck.note, scope: ck.scope,
       lines: ck.rows.map((x) => ({ batchId: x.batchId, abnormal: x.abnormal && !isExpired(x), note: x.abnormal || isExpired(x) ? x.note : null })) })
     ElMessage.success(r.deviationNos.length ? `已登记，异常批次生成偏差 ${r.deviationNos.join('、')}` : '已登记在库检查')
     ck.visible = false

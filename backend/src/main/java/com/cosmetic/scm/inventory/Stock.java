@@ -33,6 +33,10 @@ public class Stock {
 
     private BigDecimal qty;
 
+    private Long storageAreaId;
+
+    private String binCode;
+
     @Version
     @Column(name = "row_version")
     private Long rowVersion;

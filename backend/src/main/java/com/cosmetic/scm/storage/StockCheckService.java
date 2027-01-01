@@ -22,6 +22,7 @@ import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.CaseStatus;
 import com.cosmetic.scm.domain.StockCheckResult;
+import com.cosmetic.scm.domain.StockCheckScope;
 import com.cosmetic.scm.domain.WarehouseKind;
 import com.cosmetic.scm.domain.rules.StockCheckRule;
 import com.cosmetic.scm.inventory.Batch;
@@ -40,12 +41,9 @@ import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 
 /**
- * 在库产品定期检查（《化妆品生产质量管理规范》第五十九条；检查要点委托生产版第 20 项第 3 点）：按仓库逐批检查在库成品，
+ * 在库定期检查（《化妆品生产质量管理规范》第五十九条；检查要点委托生产版第 20 项第 3 点）：
+ * 支持按仓库逐批检查在库成品（FG）、原包材与半成品（MATERIAL）或全部在库（ALL），
  * 异常的（疑似变质、破损、受污染）生成重大偏差挂到批次，超过使用期限的由系统判定、写明处理安排。
- * 系统不自动冻结、不自动报废，也不拦出库；过期批次本来就不参与分配。
- * <p>
- * 登记时先取单号锁住当天的流水行（事务第一句），同一天的登记互相排队，再查重、并入偏差；不锁仓库行：
- * 出入库在持有批次锁时要引用仓库，锁仓库会和它死锁。明细按批次 id 顺序写，和其它持有批次锁的事务顺序一致。
  */
 @Service
 @RequiredArgsConstructor
@@ -72,13 +70,18 @@ public class StockCheckService {
 
     public record CreateReq(@NotNull(message = "请选择仓库") Long warehouseId, @NotNull(message = "请选择检查日期") LocalDate checkedOn,
                             @Size(max = 300, message = "备注最多 300 个字") String note,
-                            @NotEmpty(message = "请逐批登记检查结果") @Size(max = MAX_LINES, message = "一次最多登记 2000 批") List<@Valid @NotNull(message = "请逐批登记检查结果") LineReq> lines) {
+                            @NotEmpty(message = "请逐批登记检查结果") @Size(max = MAX_LINES, message = "一次最多登记 2000 批") List<@Valid @NotNull(message = "请逐批登记检查结果") LineReq> lines,
+                            StockCheckScope scope) {
+        public CreateReq(Long warehouseId, LocalDate checkedOn, String note, List<LineReq> lines) {
+            this(warehouseId, checkedOn, note, lines, StockCheckScope.FG);
+        }
     }
 
     public record VoidReq(@NotBlank(message = "请写明作废原因") @Size(max = 300, message = "作废原因最多 300 个字") String reason) {
     }
 
-    public record BatchRow(Long batchId, String batchNo, String itemCode, String itemName, String unit, BigDecimal qty, LocalDate expDate, String statusLabel) {
+    public record BatchRow(Long batchId, String batchNo, String itemCode, String itemName, String itemType, String unit,
+                           BigDecimal qty, LocalDate expDate, String statusLabel) {
     }
 
     public record LineView(Long batchId, String batchNo, String itemCode, String itemName, String unit, BigDecimal qty, LocalDate expDate, StockCheckResult result,
@@ -86,7 +89,9 @@ public class StockCheckService {
     }
 
     /** lines 只在详情里给，列表里为空。 */
-    public record CheckView(Long id, String checkNo, Long warehouseId, String warehouseName, LocalDate checkedOn, String note, int batchCount, int abnormal, int expired,
+    public record CheckView(Long id, String checkNo, Long warehouseId, String warehouseName,
+                            StockCheckScope scope, String scopeLabel,
+                            LocalDate checkedOn, String note, int batchCount, int abnormal, int expired,
                             List<String> deviationNos, boolean voided, String voidReason, String voidedBy, LocalDateTime voidedAt, String createdBy, LocalDateTime createdAt,
                             List<LineView> lines) {
     }
@@ -101,8 +106,16 @@ public class StockCheckService {
 
     @Transactional(readOnly = true)
     public List<BatchRow> batches(Long warehouseId) {
-        requireWarehouse(warehouseId);
-        return facts.inStock(warehouseId).stream().map(s -> new BatchRow(s.batch().getId(), s.batch().getBatchNo(), s.item().getCode(), s.item().getName(), s.item().getUnit(),
+        return batches(warehouseId, StockCheckScope.FG);
+    }
+
+    @Transactional(readOnly = true)
+    public List<BatchRow> batches(Long warehouseId, StockCheckScope scope) {
+        StockCheckScope sc = scope == null ? StockCheckScope.FG : scope;
+        requireWarehouse(warehouseId, sc);
+        return facts.inStock(warehouseId, sc).stream().map(s -> new BatchRow(
+                s.batch().getId(), s.batch().getBatchNo(), s.item().getCode(), s.item().getName(),
+                s.item().getItemType().name(), s.item().getUnit(),
                 s.qty(), s.batch().getExpDate(), s.batch().getStatus().getLabel())).toList();
     }
 
@@ -116,7 +129,7 @@ public class StockCheckService {
         return views(checks.findByCheckedOnBetweenOrderByCheckedOnAscIdAsc(from, to), true);
     }
 
-    /** 登记一个仓库的一次检查，要包含这个仓库现在在库的全部成品批次。 */
+    /** 登记一个仓库的一次检查，要包含这个仓库现在在库该范围的全部批次。 */
     @LocksFirst
     @Transactional
     public CheckView create(CreateReq req) {
@@ -129,10 +142,11 @@ public class StockCheckService {
         if (on.isBefore(today.minusDays(MAX_BACKDATE_DAYS))) {
             throw new BizException("只能补登最近 " + MAX_BACKDATE_DAYS + " 天的检查：批次和数量按现在的在库情况记录，隔太久对不上");
         }
-        Warehouse w = requireWarehouse(req.warehouseId());
-        String dup = w.getId() + "/" + on;
+        StockCheckScope sc = req.scope() == null ? StockCheckScope.FG : req.scope();
+        Warehouse w = requireWarehouse(req.warehouseId(), sc);
+        String dup = sc == StockCheckScope.FG ? (w.getId() + "/" + on) : (w.getId() + "/" + on + "/" + sc.name());
         if (checks.existsByDupKey(dup)) {
-            throw new BizException(w.getName() + " 在 " + on + " 已经登记过在库检查；录错的请先作废那条再重新登记");
+            throw new BizException(w.getName() + " 在 " + on + " 已经登记过" + sc.getLabel() + "检查；录错的请先作废那条再重新登记");
         }
         Map<Long, LineReq> filled = new HashMap<>();
         for (LineReq l : req.lines()) {
@@ -140,7 +154,7 @@ public class StockCheckService {
                 throw new BizException("同一批次只能填一行");
             }
         }
-        List<StockCheckFacts.InStock> stock = facts.inStock(w.getId());
+        List<StockCheckFacts.InStock> stock = facts.inStock(w.getId(), sc);
         List<String> missing = stock.stream().filter(s -> !filled.containsKey(s.batch().getId())).map(s -> s.batch().getBatchNo()).toList();
         long gone = filled.keySet().stream().filter(id -> stock.stream().noneMatch(s -> s.batch().getId().equals(id))).count();
         if (!missing.isEmpty() || gone > 0) {
@@ -150,6 +164,7 @@ public class StockCheckService {
         StockCheck c = new StockCheck();
         c.setCheckNo(no);
         c.setWarehouseId(w.getId());
+        c.setScope(sc);
         c.setCheckedOn(on);
         c.setNote(blankToNull(req.note()));
         c.setDupKey(dup);
@@ -186,7 +201,7 @@ public class StockCheckService {
             Deviation d = openDeviationOf(line.getBatchId());
             if (d == null) {
                 d = deviations.createForStockCheck(no, line.getBatchId(), on, "在库检查异常：" + s.batch().getBatchNo() + " " + s.item().getName(),
-                        w.getName() + " 在库检查发现异常：批号 " + s.batch().getBatchNo() + "（" + s.item().getName() + "），在库 " + s.qty().stripTrailingZeros().toPlainString()
+                        w.getName() + " 在库检查（" + sc.getLabel() + "）发现异常：批号 " + s.batch().getBatchNo() + "（" + s.item().getName() + "），在库 " + s.qty().stripTrailingZeros().toPlainString()
                                 + " " + s.item().getUnit() + "。情况：" + line.getNote() + "。请评估是否冻结批次、报废或召回。");
             }
             line.setDeviationId(d.getId());
@@ -194,7 +209,7 @@ public class StockCheckService {
             devNos.add(d.getDeviationNo());
         }
         long expired = saved.stream().filter(l -> l.getResult() == StockCheckResult.EXPIRED).count();
-        audit.log("登记在库检查", no, w.getName() + "，" + on + " 检查，" + saved.size() + " 批" + (expired > 0 ? "，过期 " + expired + " 批" : "")
+        audit.log("登记在库检查", no, w.getName() + "（" + sc.getLabel() + "），" + on + " 检查，" + saved.size() + " 批" + (expired > 0 ? "，过期 " + expired + " 批" : "")
                 + (devNos.isEmpty() ? "" : "，异常 " + devNos.size() + " 批，偏差 " + String.join("、", devNos)), c.getNote());
         return detail(c.getId());
     }
@@ -227,10 +242,10 @@ public class StockCheckService {
         return v;
     }
 
-    private Warehouse requireWarehouse(Long id) {
+    private Warehouse requireWarehouse(Long id, StockCheckScope scope) {
         Warehouse w = lookup.warehouse(id);
-        if (w.getKind() == WarehouseKind.OEM) {
-            throw new BizException(w.getName() + " 是受托厂寄存仓，存放物料，不做在库成品检查");
+        if (scope == StockCheckScope.FG && w.getKind() == WarehouseKind.OEM) {
+            throw new BizException(w.getName() + " 是受托厂寄存仓，存放物料，不做在库成品检查；如需检查寄存物料请选择“原包材/半成品”范围");
         }
         return w;
     }
@@ -246,7 +261,9 @@ public class StockCheckService {
         Map<Long, Batch> bm = withLines ? facts.batchMap(lm.values().stream().flatMap(List::stream).map(StockCheckLine::getBatchId).collect(Collectors.toSet())) : Map.of();
         return list.stream().map(c -> {
             List<StockCheckLine> ls = lm.getOrDefault(c.getId(), List.of());
-            return new CheckView(c.getId(), c.getCheckNo(), c.getWarehouseId(), lookup.warehouse(c.getWarehouseId()).getName(), c.getCheckedOn(), c.getNote(), ls.size(),
+            StockCheckScope sc = c.getScope() == null ? StockCheckScope.FG : c.getScope();
+            return new CheckView(c.getId(), c.getCheckNo(), c.getWarehouseId(), lookup.warehouse(c.getWarehouseId()).getName(),
+                    sc, sc.getLabel(), c.getCheckedOn(), c.getNote(), ls.size(),
                     (int) ls.stream().filter(l -> l.getResult() == StockCheckResult.ABNORMAL).count(),
                     (int) ls.stream().filter(l -> l.getResult() == StockCheckResult.EXPIRED).count(),
                     ls.stream().filter(l -> l.getDeviationId() != null).map(l -> dm.get(l.getDeviationId()).getDeviationNo()).distinct().toList(),

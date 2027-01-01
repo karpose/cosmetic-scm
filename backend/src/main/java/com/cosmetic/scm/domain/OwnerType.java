@@ -55,7 +55,10 @@ public enum OwnerType {
     PURCHASE_REQUEST("采购申请"),
     RFQ("询价单"),
     OEM_FIRST_ARTICLE("委外首件确认"),
-    BATCH_RECORD_STEP("批记录工序");
+    BATCH_RECORD_STEP("批记录工序"),
+    INV_DOC("库存作业单"),
+    ENV_EXCURSION("温湿度超限"),
+    STOCK_CHECK("在库检查");
 
     private final String label;
 

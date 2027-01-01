@@ -31,6 +31,7 @@ import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.CaseStatus;
 import com.cosmetic.scm.domain.DeviationLevel;
 import com.cosmetic.scm.domain.EnvSource;
+import com.cosmetic.scm.domain.EquipmentStatus;
 import com.cosmetic.scm.domain.RetainStatus;
 import com.cosmetic.scm.domain.StorageAreaKind;
 import com.cosmetic.scm.domain.rules.StorageCondition;
@@ -42,6 +43,8 @@ import com.cosmetic.scm.master.Item;
 import com.cosmetic.scm.master.MasterLookup;
 import com.cosmetic.scm.master.Warehouse;
 import com.cosmetic.scm.master.WarehouseRepository;
+import com.cosmetic.scm.mes.Equipment;
+import com.cosmetic.scm.mes.EquipmentRepository;
 import com.cosmetic.scm.qms.Deviation;
 import com.cosmetic.scm.qms.DeviationRepository;
 import com.cosmetic.scm.qms.DeviationService;
@@ -62,10 +65,9 @@ import lombok.RequiredArgsConstructor;
 
 /**
  * 贮存区域和温湿度记录（《化妆品生产质量管理规范》第五十六条留样贮存条件、第五十九条贮存和运输；检查要点委托生产版第 16、20 项）。
- * 质量部门给每个区域（仓库的某个区、留样室）设温湿度范围，仓库手工录入或导入记录仪数据；超出范围的记录按次归并，每次自动生成一份偏差：
- * 同一区域、偏差还没关闭、和这次第一条或最后一条超限记录相隔不超过 scm.storage-env.excursion-merge-hours（默认 24）小时的算同一次。
- * 记录只增不改，录错的由质量部门作废（写明原因）。录入、导入、作废、修改区域都先锁区域行（事务第一句）。
- * 规则见 docs/PLM-默认规则.md 的“贮存环境”。
+ * 质量部门给每个区域（仓库的某个区、留样室）设温湿度范围并可绑定温湿度监测设备（校验启用及校准有效期），仓库手工录入或导入记录仪数据；
+ * 超出范围的记录按次归并，每次自动生成一份偏差：同一区域、偏差还没关闭、和这次第一条或最后一条超限记录相隔不超过
+ * scm.storage-env.excursion-merge-hours（默认 24）小时的算同一次。
  */
 @Service
 @RequiredArgsConstructor
@@ -88,6 +90,7 @@ public class StorageMonitorService {
     private final DeviationRepository deviationRepo;
     private final DeviationService deviationService;
     private final WarehouseRepository warehouses;
+    private final EquipmentRepository equipmentRepo;
     private final StockRepository stocks;
     private final BatchRepository batches;
     private final RetainSampleRepository retains;
@@ -122,7 +125,13 @@ public class StorageMonitorService {
                           boolean dailyRequired,
                           @NotNull(message = "请选择开始记录的日期") LocalDate monitorFrom,
                           Boolean active,
-                          @Size(max = 300, message = "备注最多 300 个字") String note) {
+                          @Size(max = 300, message = "备注最多 300 个字") String note,
+                          Long equipmentId) {
+        public AreaReq(String code, String name, StorageAreaKind kind, Long warehouseId,
+                       BigDecimal tempMin, BigDecimal tempMax, BigDecimal rhMin, BigDecimal rhMax,
+                       boolean dailyRequired, LocalDate monitorFrom, Boolean active, String note) {
+            this(code, name, kind, warehouseId, tempMin, tempMax, rhMin, rhMax, dailyRequired, monitorFrom, active, note, null);
+        }
     }
 
     public record RecordReq(@NotNull(message = "请选择记录时间") LocalDateTime recordedAt,
@@ -160,12 +169,13 @@ public class StorageMonitorService {
     }
 
     /**
-     * missing：要求每天记录、昨天没有记录；stillOut：最近一条有效记录超限。todayCount：今天的有效记录条数。
+     * missing：要求每天记录、昨天没有记录；missingDays7：近 7 天（含昨天）漏记天数；stillOut：最近一条有效记录超限。
      */
     public record AreaView(Long id, String code, String name, StorageAreaKind kind, String kindLabel, Long warehouseId, String warehouseName,
+                           Long equipmentId, String equipmentCode, String equipmentName, boolean equipmentOverdue,
                            BigDecimal tempMin, BigDecimal tempMax, BigDecimal rhMin, BigDecimal rhMax, String limitText, boolean dailyRequired,
                            LocalDate monitorFrom, boolean active, String note, LocalDateTime lastAt, BigDecimal lastTemp, BigDecimal lastRh,
-                           Boolean lastInRange, long todayCount, boolean recordedYesterday, boolean missing, boolean stillOut, String createdBy,
+                           Boolean lastInRange, long todayCount, boolean recordedYesterday, boolean missing, int missingDays7, boolean stillOut, String createdBy,
                            LocalDateTime createdAt, String updatedBy, LocalDateTime updatedAt) {
     }
 
@@ -192,7 +202,7 @@ public class StorageMonitorService {
                                 String createdBy, LocalDateTime createdAt) {
     }
 
-    /** 超限详情：超限记录，以及现在还在这个区域的批次（仓储区按关联仓库的库存，留样区按留样地点和区域名称或编码相同的在库留样）。 */
+    /** 超限详情：超限记录，以及现在还在这个区域的批次。 */
     public record AffectedRow(String batchNo, String itemCode, String itemName, String qty, String status) {
     }
 
@@ -264,9 +274,13 @@ public class StorageMonitorService {
         if (req.warehouseId() != null && !warehouses.existsById(req.warehouseId())) {
             throw BizException.notFound("仓库");
         }
+        if (req.equipmentId() != null && !equipmentRepo.existsById(req.equipmentId())) {
+            throw BizException.notFound("监测设备");
+        }
         a.setName(req.name().trim());
         a.setKind(req.kind());
         a.setWarehouseId(req.warehouseId());
+        a.setEquipmentId(req.equipmentId());
         a.setTempMin(req.tempMin());
         a.setTempMax(req.tempMax());
         a.setRhMin(req.rhMin());
@@ -283,6 +297,8 @@ public class StorageMonitorService {
         m.put("类型", a.getKind() == null ? null : a.getKind().getLabel());
         Warehouse w = a.getWarehouseId() == null ? null : lookup.warehouse(a.getWarehouseId());
         m.put("所在仓库", w == null ? null : w.getName());
+        Equipment eq = a.getEquipmentId() == null ? null : equipmentRepo.findById(a.getEquipmentId()).orElse(null);
+        m.put("监测设备", eq == null ? null : eq.getCode() + " " + eq.getName());
         m.put("温度下限", a.getTempMin());
         m.put("温度上限", a.getTempMax());
         m.put("湿度下限", a.getRhMin());
@@ -300,22 +316,51 @@ public class StorageMonitorService {
         }
         LocalDate today = time.today();
         LocalDate yesterday = today.minusDays(1);
-        Map<Long, Map<LocalDate, long[]>> stats = dayStats(yesterday, today);
+        LocalDate sevenDaysAgo = today.minusDays(7);
+        Map<Long, Map<LocalDate, long[]>> stats = dayStats(sevenDaysAgo, today);
         Map<Long, Warehouse> whs = lookup.warehouseMap();
+        List<Long> areaIds = list.stream().map(StorageArea::getId).toList();
+        Map<Long, EnvRecord> latestByArea = latestRecordMap(areaIds);
+        List<Long> eqIds = list.stream().map(StorageArea::getEquipmentId).filter(Objects::nonNull).distinct().toList();
+        Map<Long, Equipment> eqMap = eqIds.isEmpty() ? Map.of()
+                : equipmentRepo.findAllById(eqIds).stream().collect(Collectors.toMap(Equipment::getId, Function.identity()));
         List<AreaView> out = new ArrayList<>();
         for (StorageArea a : list) {
-            EnvRecord last = records.findFirstByAreaIdAndVoidedFalseOrderByRecordedAtDescIdDesc(a.getId()).orElse(null);
+            EnvRecord last = latestByArea.get(a.getId());
             Map<LocalDate, long[]> byDay = stats.getOrDefault(a.getId(), Map.of());
             boolean yes = byDay.containsKey(yesterday);
             boolean missing = a.isActive() && a.isDailyRequired() && !a.getMonitorFrom().isAfter(yesterday) && !yes;
+            int missingDays7 = 0;
+            if (a.isActive() && a.isDailyRequired()) {
+                for (LocalDate d = sevenDaysAgo; !d.isAfter(yesterday); d = d.plusDays(1)) {
+                    if (!a.getMonitorFrom().isAfter(d) && !byDay.containsKey(d)) {
+                        missingDays7++;
+                    }
+                }
+            }
             Warehouse w = a.getWarehouseId() == null ? null : whs.get(a.getWarehouseId());
+            Equipment eq = a.getEquipmentId() == null ? null : eqMap.get(a.getEquipmentId());
+            boolean eqOverdue = eq != null && (eq.getStatus() != EquipmentStatus.IN_USE
+                    || (eq.isNeedsCalibration() && eq.getNextDue() != null && eq.getNextDue().isBefore(today)));
             out.add(new AreaView(a.getId(), a.getCode(), a.getName(), a.getKind(), a.getKind().getLabel(), a.getWarehouseId(), w == null ? null : w.getName(),
+                    a.getEquipmentId(), eq == null ? null : eq.getCode(), eq == null ? null : eq.getName(), eqOverdue,
                     a.getTempMin(), a.getTempMax(), a.getRhMin(), a.getRhMax(), a.limits().text(), a.isDailyRequired(), a.getMonitorFrom(), a.isActive(),
                     a.getNote(), last == null ? null : last.getRecordedAt(), last == null ? null : last.getTemp(), last == null ? null : last.getRh(),
-                    last == null ? null : last.isInRange(), byDay.containsKey(today) ? byDay.get(today)[0] : 0, yes, missing,
+                    last == null ? null : last.isInRange(), byDay.containsKey(today) ? byDay.get(today)[0] : 0, yes, missing, missingDays7,
                     a.isActive() && last != null && !last.isInRange(), a.getCreatedBy(), a.getCreatedAt(), a.getUpdatedBy(), a.getUpdatedAt()));
         }
         return out;
+    }
+
+    private Map<Long, EnvRecord> latestRecordMap(List<Long> areaIds) {
+        if (areaIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, EnvRecord> map = new HashMap<>();
+        for (EnvRecord r : records.findLatestByAreaIds(areaIds)) {
+            map.put(r.getAreaId(), r);
+        }
+        return map;
     }
 
     /** 区域 id → 日期 → {有效记录数, 超限数}。 */
@@ -328,6 +373,23 @@ public class StorageMonitorService {
         return out;
     }
 
+    /** 若区域绑定了监测设备，校验其启用且校准未过期，并返回设备编号用于默认回填。 */
+    private String checkBoundEquipment(StorageArea a) {
+        if (a.getEquipmentId() == null) {
+            return null;
+        }
+        Equipment eq = equipmentRepo.findById(a.getEquipmentId()).orElseThrow(() -> BizException.notFound("绑定的监测设备"));
+        if (eq.getStatus() != EquipmentStatus.IN_USE) {
+            throw new BizException("监测设备 " + eq.getCode() + "（" + eq.getName() + "）当前状态为"
+                    + eq.getStatus().getLabel() + "，不能用于温湿度记录");
+        }
+        if (eq.isNeedsCalibration() && eq.getNextDue() != null && eq.getNextDue().isBefore(time.today())) {
+            throw new BizException("监测设备 " + eq.getCode() + "（" + eq.getName() + "）已过校准有效期（"
+                    + eq.getNextDue() + "），请先在设备台账完成校准后再录入");
+        }
+        return eq.getCode();
+    }
+
     // ---------- 录入和导入 ----------
 
     @LocksFirst
@@ -337,6 +399,7 @@ public class StorageMonitorService {
         if (!a.isActive()) {
             throw new BizException("区域 " + a.getName() + " 已停用，不能再录入");
         }
+        String boundDevice = checkBoundEquipment(a);
         LocalDateTime at = req.recordedAt().truncatedTo(ChronoUnit.MINUTES);
         if (at.isAfter(time.now().plusMinutes(FUTURE_TOLERANCE_MINUTES))) {
             throw new BizException("记录时间不能晚于现在");
@@ -348,7 +411,8 @@ public class StorageMonitorService {
         if (records.existsByDupKey(dupKey(a.getId(), at))) {
             throw new BizException(a.getName() + " " + fmt(at) + " 已有记录；录错了请让质量部门作废后重录");
         }
-        EnvRecord r = newRecord(a, at, req.temp(), req.rh(), EnvSource.MANUAL, req.device(), req.note());
+        String device = blankToNull(req.device()) != null ? req.device() : boundDevice;
+        EnvRecord r = newRecord(a, at, req.temp(), req.rh(), EnvSource.MANUAL, device, req.note());
         List<EnvExcursion> created = group(a, List.of(r));
         records.save(r);
         List<String> problems = StorageCondition.violations(r.limits(), r.getTemp(), r.getRh());
@@ -366,6 +430,7 @@ public class StorageMonitorService {
         if (!a.isActive()) {
             throw new BizException("区域 " + a.getName() + " 已停用，不能再导入");
         }
+        String boundDevice = checkBoundEquipment(a);
         LocalDateTime latest = time.now().plusMinutes(FUTURE_TOLERANCE_MINUTES);
         List<RowError> errors = new ArrayList<>();
         Map<LocalDateTime, Integer> seen = new HashMap<>();
@@ -402,7 +467,8 @@ public class StorageMonitorService {
                 errors.add(new RowError(line, code, "和第 " + dup + " 行是同一分钟，文件里重复"));
                 continue;
             }
-            valid.add(new ImportRow(at, temp, rh, blankToNull(row.device()), blankToNull(row.note())));
+            String dev = blankToNull(row.device()) != null ? blankToNull(row.device()) : boundDevice;
+            valid.add(new ImportRow(at, temp, rh, dev, blankToNull(row.note())));
             times.add(at);
         }
         if (!errors.isEmpty()) {
@@ -426,7 +492,6 @@ public class StorageMonitorService {
         if (fresh.isEmpty()) {
             return new ImportResult(req.rows().size(), 0, skipped, 0, 0, true, List.of());
         }
-        // 先建超限和偏差（持久化上下文里实体还少），最后一次写入记录；循环里不查库
         List<EnvExcursion> created = group(a, fresh);
         records.saveAll(fresh);
         audit.log("导入温湿度记录", a.getCode(), a.getName() + "：" + fresh.size() + " 条，" + fmt(fresh.get(0).getRecordedAt()) + " 至 "
@@ -460,7 +525,6 @@ public class StorageMonitorService {
 
     // ---------- 超限归并 ----------
 
-    /** windows：前 existing.size() 个是库里已有、偏差还没关闭的超限，后面是这批新建的；assignment：每条超限记录对应的下标。 */
     private record Simulation(List<EnvExcursion> existing, List<StorageCondition.Window> windows, List<EnvRecord> outs, List<Integer> assignment) {
 
         int newCount() {
@@ -468,7 +532,6 @@ public class StorageMonitorService {
         }
     }
 
-    /** lock：写入时锁住候选超限的偏差行，等别人关闭偏差提交后再判断状态（关闭偏差也锁这一行）。 */
     private Simulation simulate(StorageArea a, List<EnvRecord> fresh, boolean lock) {
         List<EnvRecord> outs = fresh.stream().filter(r -> !r.isInRange()).sorted(Comparator.comparing(EnvRecord::getRecordedAt)).toList();
         if (outs.isEmpty()) {
@@ -493,7 +556,6 @@ public class StorageMonitorService {
         return new Simulation(open, windows, outs, assignment);
     }
 
-    /** 把超限记录并进已有的超限或新建（每次新建一份偏差），给记录填上 excursionId。返回新建的超限。 */
     private List<EnvExcursion> group(StorageArea a, List<EnvRecord> fresh) {
         Simulation s = simulate(a, fresh, true);
         if (s.outs().isEmpty()) {
@@ -546,7 +608,6 @@ public class StorageMonitorService {
             if (e.getLastAt() == null || r.getRecordedAt().isAfter(e.getLastAt())) {
                 e.setLastAt(r.getRecordedAt());
             }
-            // 只记超出范围的那一项（温度超了、湿度正常的，湿度不算进超限读数）
             if (StorageCondition.tempOut(r.limits(), r.getTemp())) {
                 e.setTempLow(min(e.getTempLow(), r.getTemp()));
                 e.setTempHigh(max(e.getTempHigh(), r.getTemp()));
@@ -631,7 +692,6 @@ public class StorageMonitorService {
         return new Trend(a.getId(), a.getName(), a.limits().text(), a.getTempMin(), a.getTempMax(), a.getRhMin(), a.getRhMax(), f, t, points);
     }
 
-    /** 全部记录（含作废的），导出用：按日期范围，超过上限由导出报错。 */
     @Transactional(readOnly = true)
     public List<RecordView> exportRows(LocalDate from, LocalDate to) {
         return recordViews(records.findByRecordedOnBetweenOrderByAreaIdAscRecordedAtAscIdAsc(from, to));
@@ -674,23 +734,33 @@ public class StorageMonitorService {
                         s.getRemainingQty().stripTrailingZeros().toPlainString() + " " + i.getUnit() + " 原料留样", "保存至 " + s.getRetainUntil()));
             }
             note = "留样地点和存放位置（如“品质部留样室 B-01”）以“" + a.getName() + "”开头或存放位置等于“" + a.getCode() + "”、现在还在库的留样。";
-        } else if (a.getWarehouseId() != null) {
-            List<Stock> on = stocks.findByWarehouseIdAndQtyGreaterThan(a.getWarehouseId(), BigDecimal.ZERO);
-            Map<Long, Batch> bs = batches.findAllById(on.stream().map(Stock::getBatchId).distinct().toList()).stream()
-                    .collect(Collectors.toMap(Batch::getId, Function.identity()));
-            Map<Long, Item> items = lookup.itemMap();
-            for (Stock s : on) {
-                Batch b = bs.get(s.getBatchId());
-                Item i = items.get(s.getItemId());
-                affected.add(new AffectedRow(b == null ? "—" : b.getBatchNo(), i == null ? "" : i.getCode(), i == null ? "" : i.getName(),
-                        s.getQty().stripTrailingZeros().toPlainString() + (i == null || i.getUnit() == null ? "" : " " + i.getUnit()),
-                        b == null ? "" : b.getStatus().getLabel()));
-            }
-            affected.sort(Comparator.comparing(AffectedRow::itemCode).thenComparing(AffectedRow::batchNo));
-            Warehouse w = lookup.warehouse(a.getWarehouseId());
-            note = "仓库“" + (w == null ? "" : w.getName()) + "”现在的库存（不是超限当时的），整个仓库的批次都列出来，请按实际存放位置评估。";
         } else {
-            note = "这个区域没有关联仓库，请按实际存放的产品评估。";
+            List<Stock> areaStocks = stocks.findByStorageAreaIdAndQtyGreaterThan(a.getId(), BigDecimal.ZERO);
+            List<Stock> on = !areaStocks.isEmpty() ? areaStocks
+                    : (a.getWarehouseId() != null ? stocks.findByWarehouseIdAndQtyGreaterThan(a.getWarehouseId(), BigDecimal.ZERO) : List.of());
+            if (!on.isEmpty()) {
+                Map<Long, Batch> bs = batches.findAllById(on.stream().map(Stock::getBatchId).distinct().toList()).stream()
+                        .collect(Collectors.toMap(Batch::getId, Function.identity()));
+                Map<Long, Item> items = lookup.itemMap();
+                for (Stock s : on) {
+                    Batch b = bs.get(s.getBatchId());
+                    Item i = items.get(s.getItemId());
+                    String statusStr = (b == null ? "" : b.getStatus().getLabel())
+                            + (s.getBinCode() == null ? "" : " · 货位 " + s.getBinCode());
+                    affected.add(new AffectedRow(b == null ? "—" : b.getBatchNo(), i == null ? "" : i.getCode(), i == null ? "" : i.getName(),
+                            s.getQty().stripTrailingZeros().toPlainString() + (i == null || i.getUnit() == null ? "" : " " + i.getUnit()),
+                            statusStr));
+                }
+                affected.sort(Comparator.comparing(AffectedRow::itemCode).thenComparing(AffectedRow::batchNo));
+            }
+            if (!areaStocks.isEmpty()) {
+                note = "已按货位/贮存区域精准定位：仅列出当前存放在“" + a.getName() + "”的在库批次（共 " + areaStocks.size() + " 条）。";
+            } else if (a.getWarehouseId() != null) {
+                Warehouse w = lookup.warehouse(a.getWarehouseId());
+                note = "仓库“" + (w == null ? "" : w.getName()) + "”现在的库存（该区域尚未指派货位/库区，先列出整仓库存；可在库存页指派贮存区域以精准缩小范围）。";
+            } else {
+                note = "这个区域没有关联仓库，请按实际存放的产品评估。";
+            }
         }
         return new ExcursionDetail(excursionViews(List.of(e)).get(0), recordViews(records.findByExcursionIdAndVoidedFalseOrderByRecordedAtAsc(id)),
                 affected, note);
@@ -718,8 +788,9 @@ public class StorageMonitorService {
             out.add(new TodoRow("MISSING", a.getName(), a.getCode(), "昨天（" + yesterday + "）没有温湿度记录，"
                     + (last == null ? "还没有记录过" : "最近一条是 " + fmt(last))));
         }
+        Map<Long, EnvRecord> latestByArea = latestRecordMap(active.stream().map(StorageArea::getId).toList());
         for (StorageArea a : active) {
-            EnvRecord last = records.findFirstByAreaIdAndVoidedFalseOrderByRecordedAtDescIdDesc(a.getId()).orElse(null);
+            EnvRecord last = latestByArea.get(a.getId());
             if (last != null && !last.isInRange()) {
                 out.add(new TodoRow("OUT", a.getName(), a.getCode(), fmt(last.getRecordedAt()) + " "
                         + String.join("；", StorageCondition.violations(last.limits(), last.getTemp(), last.getRh())) + "，之后还没有恢复正常的记录"));
@@ -760,10 +831,7 @@ public class StorageMonitorService {
                 .collect(Collectors.toMap(StorageArea::getId, Function.identity()));
         Map<Long, Deviation> ds = deviationRepo.findAllById(list.stream().map(EnvExcursion::getDeviationId).filter(Objects::nonNull).distinct().toList())
                 .stream().collect(Collectors.toMap(Deviation::getId, Function.identity()));
-        Map<Long, EnvRecord> latest = new HashMap<>();
-        for (Long areaId : as.keySet()) {
-            records.findFirstByAreaIdAndVoidedFalseOrderByRecordedAtDescIdDesc(areaId).ifPresent(r -> latest.put(areaId, r));
-        }
+        Map<Long, EnvRecord> latest = latestRecordMap(new ArrayList<>(as.keySet()));
         return list.stream().map(e -> {
             StorageArea a = as.get(e.getAreaId());
             Deviation d = e.getDeviationId() == null ? null : ds.get(e.getDeviationId());
@@ -810,7 +878,6 @@ public class StorageMonitorService {
         return t.toLocalDate() + " " + String.format("%02d:%02d", t.getHour(), t.getMinute());
     }
 
-    /** like 的通配符按字面匹配（区域名称里可能有 % 或 _）。 */
     private static String likeEscape(String s) {
         return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }

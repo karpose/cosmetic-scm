@@ -2,6 +2,7 @@ package com.cosmetic.scm.inventory;
 
 import java.time.LocalDateTime;
 
+import com.cosmetic.scm.domain.InvDocStatus;
 import com.cosmetic.scm.domain.InvDocType;
 
 import jakarta.persistence.Entity;
@@ -32,6 +33,9 @@ public class InvDoc {
     @Enumerated(EnumType.STRING)
     private InvDocType docType;
 
+    @Enumerated(EnumType.STRING)
+    private InvDocStatus status = InvDocStatus.COMPLETED;
+
     private Long fromWhId;
 
     private Long toWhId;
@@ -39,6 +43,18 @@ public class InvDoc {
     private String reason;
 
     private String signedByName;
+
+    private String approvedBy;
+
+    private LocalDateTime approvedAt;
+
+    private String approveNote;
+
+    private String disposalMethod;
+
+    private String witnessName;
+
+    private Long deviationId;
 
     private String createdBy;
 

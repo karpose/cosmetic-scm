@@ -12,6 +12,7 @@
       </el-radio-group>
       <label class="small">每批 <el-input-number v-model="copies" :min="1" :max="50" size="small" :controls="false" style="width:56px" /> 张</label>
       <el-checkbox v-model="showSource" size="small">印来源/外部批号</el-checkbox>
+      <el-checkbox v-model="gmpcCard" size="small">GMPC 四色状态卡</el-checkbox>
       <el-button type="primary" :icon="Printer" :disabled="!cards.length" @click="print">打印（共 {{ totalLabels }} 张）</el-button>
       <el-button v-if="cards.length" size="small" text @click="cards = []; error = ''">清空</el-button>
     </div>
@@ -20,15 +21,18 @@
 
     <div class="sheet">
       <template v-for="c in cards" :key="c.batch.batchNo">
-        <div v-for="n in copies" :key="n" class="label">
-          <div class="qr" v-html="c.svg" />
-          <div class="info">
-            <div class="name">{{ c.batch.itemName }}</div>
-            <div class="code">{{ c.batch.itemCode }}</div>
-            <div class="bno">{{ c.batch.batchNo }}</div>
-            <div class="dates">生产 {{ c.batch.mfgDate || '—' }}</div>
-            <div class="dates">效期 {{ c.batch.expDate || '—' }}</div>
-            <div v-if="showSource" class="src">{{ [c.batch.partnerName, c.batch.extBatchNo].filter(Boolean).join(' · ') }}</div>
+        <div v-for="n in copies" :key="n" class="label" :class="gmpcCard ? ['gmpc', `st-${(c.batch.status || '').toLowerCase()}`] : ''">
+          <div v-if="gmpcCard" class="gmpc-band">{{ gmpcLabel(c.batch.status, c.batch.statusLabel) }}</div>
+          <div class="label-body">
+            <div class="qr" v-html="c.svg" />
+            <div class="info">
+              <div class="name">{{ c.batch.itemName }}</div>
+              <div class="code">{{ c.batch.itemCode }}</div>
+              <div class="bno">{{ c.batch.batchNo }}</div>
+              <div class="dates">生产 {{ c.batch.mfgDate || '—' }}</div>
+              <div class="dates">效期 {{ c.batch.expDate || '—' }}</div>
+              <div v-if="showSource" class="src">{{ [c.batch.partnerName, c.batch.extBatchNo].filter(Boolean).join(' · ') }}</div>
+            </div>
           </div>
         </div>
       </template>
@@ -48,6 +52,9 @@ const route = useRoute()
 const layout = ref('roll')
 const copies = ref(1)
 const showSource = ref(true)
+const gmpcCard = ref(false)
+const GMPC_MAP = { QUARANTINE: '待验 · QUARANTINE', RELEASED: '合格 · RELEASED', FROZEN: '冻结隔离 · FROZEN', REJECTED: '不合格 · REJECTED' }
+const gmpcLabel = (st, fallback) => GMPC_MAP[st] || fallback || '状态未定'
 const batchInput = ref('')
 const adding = ref(false)
 const cards = ref([])
@@ -103,7 +110,16 @@ const print = () => window.print()
 .add-form { display: inline-flex; gap: 6px; align-items: center; }
 .err { color: var(--el-color-danger); }
 .sheet { display: flex; flex-wrap: wrap; gap: 8px; }
-.label { width: 60mm; height: 40mm; box-sizing: border-box; padding: 2.5mm; background: #fff; color: #111; border: 1px dashed #bbb; display: grid; grid-template-columns: 22mm 1fr; gap: 2.5mm; align-items: center; overflow: hidden; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+.label { width: 60mm; height: 40mm; box-sizing: border-box; padding: 2.5mm; background: #fff; color: #111; border: 1px dashed #bbb; display: flex; flex-direction: column; justify-content: center; overflow: hidden; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+.label-body { display: grid; grid-template-columns: 22mm 1fr; gap: 2.5mm; align-items: center; }
+.label.gmpc { padding: 0; border-style: solid; border-width: 1.5px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.label.gmpc .label-body { padding: 1.8mm 2.2mm; grid-template-columns: 18mm 1fr; gap: 2mm; }
+.label.gmpc .qr :deep(svg) { width: 18mm; height: 18mm; }
+.gmpc-band { font-size: 8pt; font-weight: 700; text-align: center; padding: 1.2mm 2mm; letter-spacing: 0.04em; color: #fff; background: #64748b; }
+.st-quarantine { border-color: #d97706; } .st-quarantine .gmpc-band { background: #f59e0b; color: #111; }
+.st-released { border-color: #15803d; } .st-released .gmpc-band { background: #16a34a; }
+.st-frozen { border-color: #1d4ed8; } .st-frozen .gmpc-band { background: #2563eb; }
+.st-rejected { border-color: #b91c1c; } .st-rejected .gmpc-band { background: #dc2626; }
 .qr :deep(svg) { width: 22mm; height: 22mm; display: block; }
 .info { min-width: 0; line-height: 1.25; }
 .name { font-size: 9pt; font-weight: 700; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }

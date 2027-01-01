@@ -1,5 +1,8 @@
 package com.cosmetic.scm.inventory;
 
+import java.util.List;
+import java.util.Map;
+
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
@@ -13,6 +16,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** 仓库扫码作业：查批次卡片；记录发料 / 出库的扫码核对结果。 */
@@ -29,8 +33,14 @@ public class ScanController {
     }
 
     @GetMapping("/recent")
-    public java.util.List<ScanService.RecentCheck> recent() {
+    public List<ScanService.RecentCheck> recent() {
         return scan.recentChecks();
+    }
+
+    @GetMapping("/status")
+    public Map<String, ScanService.RefScanStatus> status(@RequestParam String refType,
+                                                         @RequestParam List<String> refNos) {
+        return scan.statusOfRefs(refType, refNos);
     }
 
     @PostMapping("/checks")
