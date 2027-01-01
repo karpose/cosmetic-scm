@@ -27,7 +27,6 @@ import com.cosmetic.scm.common.DocNoService;
 import com.cosmetic.scm.common.LocksFirst;
 import com.cosmetic.scm.common.TimeProvider;
 import com.cosmetic.scm.domain.BatchStatus;
-import com.cosmetic.scm.domain.DeviationLevel;
 import com.cosmetic.scm.domain.InvDocStatus;
 import com.cosmetic.scm.domain.InvDocType;
 import com.cosmetic.scm.domain.Role;
@@ -39,7 +38,6 @@ import com.cosmetic.scm.master.MasterLookup;
 import com.cosmetic.scm.master.Warehouse;
 import com.cosmetic.scm.qms.Deviation;
 import com.cosmetic.scm.qms.DeviationRepository;
-import com.cosmetic.scm.qms.DeviationService;
 import com.cosmetic.scm.security.AppUser;
 import com.cosmetic.scm.security.CurrentUser;
 import com.cosmetic.scm.security.UserRepository;
@@ -66,7 +64,7 @@ public class StockOpsService {
     private final AuditService audit;
     private final TimeProvider time;
     private final CurrentUser currentUser;
-    private final DeviationService deviations;
+    private final StockLossReporter stockLossReporter;
     private final DeviationRepository deviationRepo;
     private final UserRepository users;
 
@@ -211,10 +209,8 @@ public class StockOpsService {
             throw new BizException("实盘数量与账面一致，无需调整");
         }
         if (!losses.isEmpty() && Boolean.TRUE.equals(req.createDeviationOnLoss())) {
-            Deviation dv = deviations.createForStorage(doc.getDocNo(), DeviationLevel.MINOR, time.today(),
-                    "盘点盘亏：" + wh.getName() + "（" + doc.getDocNo() + "）",
-                    "盘点调整发现盘亏：" + String.join("，", losses) + "；说明：" + doc.getReason());
-            doc.setDeviationId(dv.getId());
+            doc.setDeviationId(stockLossReporter.reportStockLoss(doc.getDocNo(), wh.getName(),
+                    "盘点调整发现盘亏：" + String.join("，", losses) + "；说明：" + doc.getReason()));
             docs.save(doc);
         }
         audit.log("盘点调整", doc.getDocNo(), wh.getName() + "：" + String.join("，", detail), doc.getReason());
@@ -279,10 +275,8 @@ public class StockOpsService {
         doc.setApprovedAt(time.now());
         doc.setApproveNote(blankToNull(req == null ? null : req.note()));
         if (!losses.isEmpty() && req != null && Boolean.TRUE.equals(req.createDeviationOnLoss())) {
-            Deviation dv = deviations.createForStorage(doc.getDocNo(), DeviationLevel.MINOR, time.today(),
-                    "盘点盘亏：" + wh.getName() + "（" + doc.getDocNo() + "）",
-                    "盘点复核确认盘亏：" + String.join("，", losses) + "；说明：" + doc.getReason());
-            doc.setDeviationId(dv.getId());
+            doc.setDeviationId(stockLossReporter.reportStockLoss(doc.getDocNo(), wh.getName(),
+                    "盘点复核确认盘亏：" + String.join("，", losses) + "；说明：" + doc.getReason()));
         }
         docs.save(doc);
         audit.log("盘点复核通过", doc.getDocNo(), wh.getName() + "：" + String.join("，", detail), doc.getApproveNote());

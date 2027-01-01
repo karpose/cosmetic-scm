@@ -26,6 +26,7 @@ import com.cosmetic.scm.domain.Role;
 import com.cosmetic.scm.inventory.Batch;
 import com.cosmetic.scm.inventory.BatchRepository;
 import com.cosmetic.scm.inventory.InventoryService;
+import com.cosmetic.scm.inventory.StockLossReporter;
 import com.cosmetic.scm.master.MasterLookup;
 import com.cosmetic.scm.production.MfgOrder;
 import com.cosmetic.scm.production.MfgOrderRepository;
@@ -41,7 +42,7 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 @RequiredArgsConstructor
-public class DeviationService {
+public class DeviationService implements StockLossReporter {
 
     private final DeviationRepository deviations;
     private final CapaRepository capas;
@@ -226,6 +227,17 @@ public class DeviationService {
         deviations.save(d);
         audit.log("登记偏差", d.getDeviationNo(), "检验不合格自动生成，" + inspectionNo + "：" + title, description);
         return d;
+    }
+
+    @Override
+    @Transactional
+    public Long reportStockLoss(String stockDocNo, String warehouseName, String description) {
+        LocalDate today = time.today();
+        String title = "盘点盘亏：" + warehouseName + "（" + stockDocNo + "）";
+        Deviation d = newDeviation(today, DeviationArea.WAREHOUSE, DeviationLevel.MINOR, title, description, today.plusDays(15));
+        deviations.save(d);
+        audit.log("登记偏差", d.getDeviationNo(), "盘亏自动生成，" + title, description);
+        return d.getId();
     }
 
     /** 贮存区域温湿度超限时自动生成（一次超限一份），不挂批次：区域里的批次由调查时评估。 */

@@ -59,6 +59,7 @@ class V114WmsCompletenessTest {
     private static final String PWD = DemoDataLoader.DEMO_PASSWORD;
 
     @Autowired MockMvc mvc;
+    @Autowired com.cosmetic.scm.audit.AuditRepository auditLogs;
     @Autowired ObjectMapper json;
     @Autowired WarehouseRepository warehouses;
     @Autowired ItemRepository items;
@@ -229,13 +230,17 @@ class V114WmsCompletenessTest {
                 .andExpect(status().isBadRequest());
 
         // 3. QA 复核通过并勾选盘亏自动立偏差 → 库存扣减至 90 且生成 deviationId
-        mvc.perform(post("/api/inventory-docs/" + docId + "/approve").header("Authorization", "Bearer " + qa)
+        JsonNode approved = json.readTree(mvc.perform(post("/api/inventory-docs/" + docId + "/approve").header("Authorization", "Bearer " + qa)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("note", "已核实盘点表", "createDeviationOnLoss", true))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("COMPLETED"))
                 .andExpect(jsonPath("$.deviationId").isNumber())
-                .andExpect(jsonPath("$.deviationNo").isNotEmpty());
+                .andExpect(jsonPath("$.deviationNo").isNotEmpty())
+                .andReturn().getResponse().getContentAsString());
+        var audit = auditLogs.findFirstByActionOrderByIdDesc("登记偏差").orElseThrow();
+        assertThat(audit.getTarget()).isEqualTo(approved.get("deviationNo").asText());
+        assertThat(audit.getDetail()).contains("盘亏", pending.get("docNo").asText()).doesNotContain("温湿度超限");
         assertThat(stocks.findByBatchId(b.getId()).stream().filter(s -> s.getWarehouseId().equals(whAdj.getId())).findFirst().orElseThrow().getQty())
                 .isEqualByComparingTo("90");
 
