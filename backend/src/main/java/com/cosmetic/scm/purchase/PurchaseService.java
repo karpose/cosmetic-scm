@@ -57,7 +57,7 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 @RequiredArgsConstructor
-public class PurchaseService {
+public class PurchaseService implements PurchaseOrderCreator {
 
     private final PurchaseOrderRepository orders;
     private final PoLineRepository lines;
@@ -342,6 +342,7 @@ public class PurchaseService {
         return toView(po, lines.findByPoIdOrderByLineNo(id), lookup.itemMap(), lookup.partnerMap());
     }
 
+    @Override
     @Transactional
     public PoView create(CreatePoReq req) {
         return create(req, false);

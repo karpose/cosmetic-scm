@@ -47,7 +47,9 @@ import com.cosmetic.scm.mes.WorkArea;
 import com.cosmetic.scm.mes.WorkAreaRepository;
 import com.cosmetic.scm.production.MfgOrder;
 import com.cosmetic.scm.production.MfgOrderRepository;
+import com.cosmetic.scm.production.ProductionOrderCreator;
 import com.cosmetic.scm.production.ProductionService;
+import com.cosmetic.scm.purchase.PurchaseOrderCreator;
 import com.cosmetic.scm.purchase.PurchaseService;
 import com.cosmetic.scm.security.CurrentUser;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -68,8 +70,8 @@ public class PlanningGovernanceService {
 
     private static final Pattern MONTH_PATTERN = Pattern.compile("^\\d{4}-(0[1-9]|1[0-2])$");
 
-    private final ProductionService production;
-    private final PurchaseService purchase;
+    private final ProductionOrderCreator production;
+    private final PurchaseOrderCreator purchase;
     private final PlanningService planning;
     private final DemandForecastOverrideRepository forecastOverrides;
     private final PlanSnapshotRepository snapshots;
