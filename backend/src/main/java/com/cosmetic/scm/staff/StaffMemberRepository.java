@@ -29,6 +29,8 @@ public interface StaffMemberRepository extends JpaRepository<StaffMember, Long> 
 
     boolean existsByUsernameAndIdNot(String username, Long id);
 
+    Optional<StaffMember> findFirstByUsername(String username);
+
     /** 只在写事务里用。 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select x from StaffMember x where x.id = :id")

@@ -51,6 +51,7 @@ public class EquipmentService {
     private final CalibrationRecordRepository calibrations;
     private final EquipmentMaintenanceRepository maintenance;
     private final BatchRecordStepRepository steps;
+    private final BatchRecordStepEquipmentRepository stepEquipment;
     private final MfgOrderRepository orders;
     private final com.cosmetic.scm.inventory.BatchRepository batches;
     private final com.cosmetic.scm.master.MasterLookup lookup;
@@ -64,6 +65,12 @@ public class EquipmentService {
                                @Size(max = 100) String location,
                                boolean needsCalibration,
                                @Min(1) Integer cycleMonths) {
+    }
+
+    public record UpdateReq(@NotBlank(message = "请填写设备名称") @Size(max = 100) String name,
+                            @Size(max = 100) String location,
+                            boolean needsCalibration,
+                            @Min(1) Integer cycleMonths) {
     }
 
     public record CalibrationReq(@NotNull(message = "请选择校准日期") LocalDate calibratedDate,
@@ -120,8 +127,9 @@ public class EquipmentService {
     }
 
     @Transactional
+    @LocksFirst
     public MaintenanceView addMaintenance(Long equipmentId, MaintenanceReq req) {
-        Equipment e = equipment.findById(equipmentId).orElseThrow(() -> BizException.notFound("设备"));
+        Equipment e = require(equipmentId);
         String kind = req.kind().trim().toUpperCase();
         if (!List.of("PM", "REPAIR", "CLEAN").contains(kind)) {
             throw new BizException("不支持的记录类型：" + kind + "（可选 PM/REPAIR/CLEAN）");
@@ -145,8 +153,48 @@ public class EquipmentService {
         m.setCreatedBy(currentUser.usernameOrSystem());
         m.setCreatedAt(time.now());
         maintenance.save(m);
-        audit.log("登记设备" + maintenanceTypeLabel(kind), e.getCode(), e.getName() + "，结果：" + ("PASS".equals(res) ? "合格" : "不合格"), m.getContent());
+        String extra = "";
+        if ("FAIL".equals(res)) {
+            boolean alreadyManual = e.getStatus() == EquipmentStatus.STOPPED && e.getStopKind() == EquipmentStopKind.MANUAL;
+            String reason = maintenanceTypeLabel(kind) + "不合格（" + req.recordDate() + "）";
+            if (alreadyManual && e.getStopReason() != null) {
+                reason = reason + "；原停用原因：" + e.getStopReason();
+            }
+            e.setStopReason(reason.length() > 300 ? reason.substring(0, 300) : reason);
+            e.setStopKind(alreadyManual ? EquipmentStopKind.MANUAL : EquipmentStopKind.MAINTENANCE);
+            e.setStatus(EquipmentStatus.STOPPED);
+            equipment.save(e);
+            deviations.create(new DeviationService.DeviationReq(req.recordDate(), DeviationArea.PRODUCTION, DeviationLevel.MAJOR, null,
+                    e.getName() + "（" + e.getCode() + "）" + maintenanceTypeLabel(kind) + "不合格",
+                    "实施人：" + m.getPerformer() + "。情况说明：" + m.getContent(),
+                    "设备已自动停用，待维修/复检合格并由质量部门启用后方可重新投入生产", time.today().plusDays(15)));
+            extra = "，设备已自动停用并生成重大偏差";
+        }
+        audit.log("登记设备" + maintenanceTypeLabel(kind), e.getCode(), e.getName() + "，结果：" + ("PASS".equals(res) ? "合格" : "不合格") + extra, m.getContent());
         return toMaintenanceView(m);
+    }
+
+    @Transactional
+    @LocksFirst
+    public EquipmentView update(Long id, UpdateReq req) {
+        Equipment e = require(id);
+        if (req.needsCalibration() && req.cycleMonths() == null) {
+            throw new BizException("需要校准的设备请填写校准周期");
+        }
+        String oldSummary = e.getName() + (e.getLocation() == null ? "" : "@" + e.getLocation())
+                + (e.isNeedsCalibration() ? "（校准周期 " + e.getCycleMonths() + " 月）" : "（不需校准）");
+        e.setName(req.name().trim());
+        e.setLocation(req.location() == null || req.location().isBlank() ? null : req.location().trim());
+        e.setNeedsCalibration(req.needsCalibration());
+        e.setCycleMonths(req.needsCalibration() ? req.cycleMonths() : null);
+        if (!req.needsCalibration()) {
+            e.setNextDue(null);
+        }
+        equipment.save(e);
+        String newSummary = e.getName() + (e.getLocation() == null ? "" : "@" + e.getLocation())
+                + (e.isNeedsCalibration() ? "（校准周期 " + e.getCycleMonths() + " 月）" : "（不需校准）");
+        audit.log("修改设备档案", e.getCode(), oldSummary + " → " + newSummary);
+        return toView(e);
     }
 
     @Transactional
@@ -312,7 +360,16 @@ public class EquipmentService {
     }
 
     private List<AffectedOrder> usedIn(Long equipmentId, CalibrationRule.Range range) {
-        Map<Long, List<BatchRecordStep>> byOrder = steps.findByEquipmentId(equipmentId).stream()
+        java.util.Set<Long> stepIds = new java.util.LinkedHashSet<>();
+        List<BatchRecordStep> matched = new java.util.ArrayList<>();
+        for (BatchRecordStep s : steps.findByEquipmentId(equipmentId)) {
+            if (stepIds.add(s.getId())) matched.add(s);
+        }
+        List<Long> extraIds = stepEquipment.findByEquipmentId(equipmentId).stream().map(BatchRecordStepEquipment::getStepId).filter(id -> !stepIds.contains(id)).toList();
+        if (!extraIds.isEmpty()) {
+            matched.addAll(steps.findAllById(extraIds));
+        }
+        Map<Long, List<BatchRecordStep>> byOrder = matched.stream()
                 .filter(s -> s.getDoneAt() != null && range.covers(s.getDoneAt().toLocalDate()))
                 .collect(Collectors.groupingBy(BatchRecordStep::getMoId, java.util.TreeMap::new, Collectors.toList()));
         Map<Long, MfgOrder> found = orders.findAllById(byOrder.keySet()).stream().collect(Collectors.toMap(MfgOrder::getId, m -> m));

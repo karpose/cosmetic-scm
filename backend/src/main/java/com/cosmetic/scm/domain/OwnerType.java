@@ -54,7 +54,8 @@ public enum OwnerType {
     PURCHASE_FEE("杂费"),
     PURCHASE_REQUEST("采购申请"),
     RFQ("询价单"),
-    OEM_FIRST_ARTICLE("委外首件确认");
+    OEM_FIRST_ARTICLE("委外首件确认"),
+    BATCH_RECORD_STEP("批记录工序");
 
     private final String label;
 

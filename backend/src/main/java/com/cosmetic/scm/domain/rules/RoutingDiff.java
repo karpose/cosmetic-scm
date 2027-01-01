@@ -15,7 +15,12 @@ public final class RoutingDiff {
     }
 
     public record Step(String name, String instruction, boolean critical, String ipcName, BigDecimal ipcMin, BigDecimal ipcMax, String ipcUnit,
-                       boolean requiresEquipment, boolean bulkStep) {
+                       boolean requiresEquipment, boolean bulkStep, String ipcSummary) {
+
+        public Step(String name, String instruction, boolean critical, String ipcName, BigDecimal ipcMin, BigDecimal ipcMax, String ipcUnit,
+                    boolean requiresEquipment, boolean bulkStep) {
+            this(name, instruction, critical, ipcName, ipcMin, ipcMax, ipcUnit, requiresEquipment, bulkStep, null);
+        }
     }
 
     /** 没有差别返回空。before 为空是首版。 */
@@ -34,7 +39,8 @@ public final class RoutingDiff {
             Step a = old.get(e.getKey());
             Step b = e.getValue();
             if (a == null) {
-                out.add("新增第 " + no + " 道“" + b.name() + "”" + (b.critical() ? "（关键）" : "") + (b.ipcName() == null ? "" : "，" + limits(b)));
+                String lim = limits(b);
+                out.add("新增第 " + no + " 道“" + b.name() + "”" + (b.critical() ? "（关键）" : "") + ("无".equals(lim) ? "" : "，" + lim));
                 continue;
             }
             List<String> changed = new ArrayList<>();
@@ -60,6 +66,9 @@ public final class RoutingDiff {
 
     /** 过程检验的项目和限度；不检的写“无”。 */
     public static String limits(Step s) {
+        if (s.ipcSummary() != null && !s.ipcSummary().isBlank()) {
+            return s.ipcSummary();
+        }
         if (s.ipcName() == null) {
             return "无";
         }

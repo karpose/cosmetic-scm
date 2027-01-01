@@ -60,6 +60,7 @@ public class ReworkService {
 
     private final MfgOrderRepository orders;
     private final ProductionService production;
+    private final OwnProductionRepository own;
     private final BatchRepository batches;
     private final StockRepository stocks;
     private final WarehouseRepository warehouses;
@@ -121,12 +122,16 @@ public class ReworkService {
             throw new BizException("计划日期不能早于今天");
         }
         Partner factory = lookup.partner(b.getPartnerId());
+        boolean isOwn = factory.getKind() == PartnerKind.OWN_FACTORY;
+        if (isOwn) {
+            OwnProductionService.requireOn(own.current(), "下自产返工单");
+        }
         Item fg = lookup.item(b.getItemId());
-        MfgOrder source = orders.findByMoNo(b.getSourceNo()).orElseThrow(() -> BizException.notFound("委托单"));
+        MfgOrder source = orders.findByMoNo(b.getSourceNo()).orElseThrow(() -> BizException.notFound("原生产单"));
         String note = production.requireOrderable(factory, fg, source.getStage(), "下返工单") + production.contractNote(factory, fg, source.getStage(), "下返工单");
         MfgOrder mo = new MfgOrder();
         mo.setMoNo(docNo.next("MO", today));
-        mo.setMoType(MoType.OEM);
+        mo.setMoType(isOwn ? MoType.OWN : MoType.OEM);
         mo.setFactoryId(factory.getId());
         mo.setFgItemId(fg.getId());
         mo.setPlannedQty(req.qty());
@@ -139,10 +144,12 @@ public class ReworkService {
         mo.setCreatedAt(com.cosmetic.scm.oemcontract.OemContractTerms.stamp(time.now()));
         mo.setApprovalStatus(PoApproval.PENDING);
         mo.setApprovalReason(APPROVAL_REASON);
-        // 原批次没结算过加工费的，返工合格后按原来的加工费结算；结算过的，对账时不再算一次
-        mo.setProcessingUnitFee(source.getProcessingUnitFee());
-        mo.setProcessingBaseFee(source.getProcessingBaseFee());
-        mo.setProcessingTaxRate(source.getProcessingTaxRate());
+        if (!isOwn) {
+            // 原批次没结算过加工费的，返工合格后按原来的加工费结算；结算过的，对账时不再算一次
+            mo.setProcessingUnitFee(source.getProcessingUnitFee());
+            mo.setProcessingBaseFee(source.getProcessingBaseFee());
+            mo.setProcessingTaxRate(source.getProcessingTaxRate());
+        }
         mo.setReworkOfBatchId(b.getId());
         mo.setReworkReason(req.reason().trim());
         mo.setReworkAssessment(req.assessment().trim());
@@ -205,8 +212,8 @@ public class ReworkService {
         if (lookup.item(b.getItemId()).getItemType() == com.cosmetic.scm.domain.ItemType.SF) {
             return "批次 " + b.getBatchNo() + " 是半成品，不能下返工单，请退回受托厂或报废";
         }
-        if (b.getSourceType() != SourceType.MO || f == null || f.getKind() != PartnerKind.OEM) {
-            return "批次 " + b.getBatchNo() + " 不是委托生产的成品，不能下返工单";
+        if (b.getSourceType() != SourceType.MO || f == null || (f.getKind() != PartnerKind.OEM && f.getKind() != PartnerKind.OWN_FACTORY)) {
+            return "批次 " + b.getBatchNo() + " 不是自产或委托生产的成品，不能下返工单";
         }
         if (b.getStatus() != BatchStatus.REJECTED) {
             return "批次 " + b.getBatchNo() + " 当前为" + b.getStatus().getLabel() + "，判定不合格以后才能返工";

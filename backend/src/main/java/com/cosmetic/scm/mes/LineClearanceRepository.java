@@ -1,5 +1,6 @@
 package com.cosmetic.scm.mes;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -14,6 +15,8 @@ public interface LineClearanceRepository extends JpaRepository<LineClearance, Lo
     /** 含作废的，给批记录显示用。 */
     List<LineClearance> findByMoIdOrderById(Long moId);
 
+    List<LineClearance> findByMoIdInAndVoidedAtIsNull(Collection<Long> moIds);
+
     boolean existsByMoIdAndPhaseAndVoidedAtIsNull(Long moId, ClearancePhase phase);
 
     Optional<LineClearance> findFirstByMoIdAndPhaseAndVoidedAtIsNull(Long moId, ClearancePhase phase);
@@ -27,6 +30,16 @@ public interface LineClearanceRepository extends JpaRepository<LineClearance, Lo
             order by m.id
             """)
     List<String> occupiedBy(@Param("areaId") Long areaId, @Param("moId") Long moId);
+
+    /** 整批报废但还没做完工后清场、仍占着生产区域的清场记录。 */
+    @Query("""
+            select c from LineClearance c join MfgOrder m on m.id = c.moId
+            where c.phase = com.cosmetic.scm.domain.ClearancePhase.BEFORE and c.voidedAt is null
+              and m.status = com.cosmetic.scm.domain.MoStatus.SCRAPPED
+              and not exists (select a.id from LineClearance a where a.moId = c.moId and a.phase = com.cosmetic.scm.domain.ClearancePhase.AFTER and a.voidedAt is null)
+            order by m.id
+            """)
+    List<LineClearance> findScrappedUncleared();
 
     /** 这个区域最近一次开工的是哪张单。 */
     Optional<LineClearance> findFirstByAreaIdAndPhaseAndVoidedAtIsNullOrderByIdDesc(Long areaId, ClearancePhase phase);

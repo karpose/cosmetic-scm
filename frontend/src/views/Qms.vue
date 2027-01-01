@@ -8,6 +8,7 @@
       <div class="toolbar">
         <ExportButton v-if="EXPORTS[tab]" :report="EXPORTS[tab]" />
         <ExportButton v-if="tab === 'audits'" report="partner-compliance" label="导出合规预警" />
+        <ExportButton v-if="tab === 'equipment'" report="equipment-maintenance" label="导出维护记录" />
         <ExportButton report="qms-summary" label="导出健康度" />
         <el-button v-if="tab === 'deviations' && canReport" type="primary" @click="openDeviation">登记偏差</el-button>
         <el-button v-if="tab === 'capas' && isQa" type="primary" @click="openCapa(null)">新建 CAPA</el-button>
@@ -379,8 +380,9 @@
               </template>
             </el-table-column>
             <el-table-column label="状态" width="90"><template #default="{ row }"><StatusTag :status="row.status === 'IN_USE' ? 'RELEASED' : 'REJECTED'" :label="row.statusLabel" /></template></el-table-column>
-            <el-table-column v-if="canEquip" label="" width="240" fixed="right">
+            <el-table-column v-if="canEquip" label="" width="290" fixed="right">
               <template #default="{ row }">
+                <el-button size="small" text @click="editEquip(row)">编辑</el-button>
                 <el-button v-if="row.needsCalibration" size="small" @click="openCal(row)">登记校准</el-button>
                 <el-button size="small" @click="openMaint(row)">维护</el-button>
                 <el-button v-if="row.status === 'IN_USE'" size="small" text @click="stopEquip(row)">停用</el-button>
@@ -437,11 +439,11 @@
       </el-table>
     </el-dialog>
 
-    <!-- 新增设备 -->
-    <el-dialog v-model="eq.visible" title="新增设备" width="520px">
+    <!-- 新增 / 编辑设备 -->
+    <el-dialog v-model="eq.visible" :title="eq.id ? `编辑设备：${eq.code}` : '新增设备'" width="520px">
       <el-form label-position="top" @submit.prevent>
         <div class="grid2">
-          <el-form-item label="设备编号"><el-input id="eq-code" v-model="eq.code" class="mono" maxlength="40" /></el-form-item>
+          <el-form-item label="设备编号"><el-input id="eq-code" v-model="eq.code" :disabled="!!eq.id" class="mono" maxlength="40" /></el-form-item>
           <el-form-item label="名称"><el-input id="eq-name" v-model="eq.name" maxlength="100" /></el-form-item>
         </div>
         <el-form-item label="位置（选填）"><el-input v-model="eq.location" maxlength="100" /></el-form-item>
@@ -449,11 +451,11 @@
         <div v-if="eq.needsCalibration" class="grid2">
           <el-form-item label="校准周期（月）"><el-input-number id="eq-cycle" v-model="eq.cycleMonths" :min="1" :max="120" :controls="false" style="width:100%" /></el-form-item>
         </div>
-        <p v-if="eq.needsCalibration" class="muted small" style="margin:0">新增以后登记最近一次校准，合格后才能写进批记录。到期日按校准日期加周期算。</p>
+        <p v-if="eq.needsCalibration && !eq.id" class="muted small" style="margin:0">新增以后登记最近一次校准，合格后才能写进批记录。到期日按校准日期加周期算。</p>
       </el-form>
       <template #footer>
         <el-button @click="eq.visible = false">取消</el-button>
-        <el-button type="primary" :loading="eq.saving" @click="saveEquip">新增设备</el-button>
+        <el-button type="primary" :loading="eq.saving" @click="saveEquip">{{ eq.id ? '保存修改' : '新增设备' }}</el-button>
       </template>
     </el-dialog>
 
@@ -1029,14 +1031,20 @@ async function destroyRetain() {
 }
 
 // ---------- 设备 ----------
-const eq = reactive({ visible: false, saving: false, code: '', name: '', location: '', needsCalibration: true, cycleMonths: 12 })
-const openEquip = () => Object.assign(eq, { visible: true, code: '', name: '', location: '', needsCalibration: true, cycleMonths: 12 })
+const eq = reactive({ visible: false, saving: false, id: null, code: '', name: '', location: '', needsCalibration: true, cycleMonths: 12 })
+const openEquip = () => Object.assign(eq, { visible: true, id: null, code: '', name: '', location: '', needsCalibration: true, cycleMonths: 12 })
+const editEquip = (row) => Object.assign(eq, { visible: true, id: row.id, code: row.code, name: row.name, location: row.location || '', needsCalibration: !!row.needsCalibration, cycleMonths: row.cycleMonths || 12 })
 async function saveEquip() {
   eq.saving = true
   try {
-    const { visible, saving, ...body } = eq
-    await http.post('/equipment', body)
-    ElMessage.success(eq.needsCalibration ? '设备已新增，登记合格的校准后才能使用' : '设备已新增')
+    if (eq.id) {
+      await http.put(`/equipment/${eq.id}`, { name: eq.name, location: eq.location, needsCalibration: eq.needsCalibration, cycleMonths: eq.cycleMonths })
+      ElMessage.success('设备信息已更新')
+    } else {
+      const { visible, saving, id, ...body } = eq
+      await http.post('/equipment', body)
+      ElMessage.success(eq.needsCalibration ? '设备已新增，登记合格的校准后才能使用' : '设备已新增')
+    }
     eq.visible = false
     load()
   } finally {
@@ -1174,9 +1182,11 @@ async function saveMaint() {
   mt.saving = true
   try {
     await http.post(`/equipment/${mt.row.id}/maintenance`, { kind: mt.kind, recordDate: mt.recordDate, nextDue: mt.nextDue || null, content: mt.content, result: mt.result || null, performer: mt.performer, verifiedBy: mt.verifiedBy || null })
-    ElMessage.success('维护记录已保存')
+    if (mt.result === 'FAIL') ElMessage.warning('维护不合格：设备已自动停用并生成重大偏差')
+    else ElMessage.success('维护记录已保存')
     mt.content = ''
     mt.rows = await http.get(`/equipment/${mt.row.id}/maintenance`)
+    load()
   } finally { mt.saving = false }
 }
 

@@ -3,9 +3,12 @@
     <el-card shadow="never">
       <template #header>
         <div class="ph">
-          <el-select id="rt-fg" v-model="fg" aria-label="选择成品" placeholder="选择成品" filterable style="width:min(320px, 100%)" @change="load">
-            <el-option v-for="f in rd.finished.value" :key="f.id" :value="f.id" :label="`${f.code} ${f.name}`" />
-          </el-select>
+          <div class="srow" style="flex:1 1 320px">
+            <el-select id="rt-fg" v-model="fg" aria-label="选择成品" placeholder="选择成品" filterable style="width:min(320px, 100%)" @change="load">
+              <el-option v-for="f in rd.finished.value" :key="f.id" :value="f.id" :label="`${f.code} ${f.name}`" />
+            </el-select>
+            <ExportButton report="routings" label="导出工艺路线" />
+          </div>
           <span class="muted small">自产工单发料时按现行版本生成批生产记录，没有签批过的不能发料；之后改版不影响已发料的单子。委托生产不用。分段生产的，勾上配制料体的工序，配制单和灌装单各取自己的几道。</span>
         </div>
       </template>
@@ -36,11 +39,26 @@
               <el-checkbox v-model="s.bulkStep" :disabled="!editable">配制料体的工序</el-checkbox>
             </div>
             <el-input v-model="s.instruction" :disabled="!editable" :aria-label="`第 ${i + 1} 道操作要求`" placeholder="操作要求（选填）" maxlength="500" />
-            <div class="srow">
-              <el-input v-model="s.ipcName" :disabled="!editable" :aria-label="`第 ${i + 1} 道过程检验项目`" placeholder="过程检验项目（选填）" style="flex:1 1 160px" maxlength="60" />
-              <el-input-number v-model="s.ipcMin" aria-label="过程检验下限" :disabled="!editable" :controls="false" placeholder="下限" style="width:90px" />
-              <el-input-number v-model="s.ipcMax" aria-label="过程检验上限" :disabled="!editable" :controls="false" placeholder="上限" style="width:90px" />
-              <el-input v-model="s.ipcUnit" aria-label="过程检验单位" :disabled="!editable" placeholder="单位" style="width:70px" maxlength="20" />
+            <div class="ipc-list">
+              <div v-for="(ipc, j) in s.ipcs" :key="j" class="srow ipc-row">
+                <el-select v-model="ipc.valueType" :disabled="!editable" size="small" style="width:92px" aria-label="检验类型">
+                  <el-option value="NUMERIC" label="数值" />
+                  <el-option value="QUALITATIVE" label="定性" />
+                </el-select>
+                <el-input v-model="ipc.name" :disabled="!editable" size="small" placeholder="过程检验项目，如：温度 / 外观" style="flex:1 1 150px" maxlength="60" />
+                <template v-if="ipc.valueType === 'QUALITATIVE'">
+                  <el-input v-model="ipc.expectedText" :disabled="!editable" size="small" placeholder="合格标准，如：细腻均匀无颗粒" style="flex:1 1 180px" maxlength="120" />
+                </template>
+                <template v-else>
+                  <el-input-number v-model="ipc.ipcMin" :disabled="!editable" size="small" :controls="false" placeholder="下限" style="width:82px" />
+                  <el-input-number v-model="ipc.ipcMax" :disabled="!editable" size="small" :controls="false" placeholder="上限" style="width:82px" />
+                  <el-input v-model="ipc.ipcUnit" :disabled="!editable" size="small" placeholder="单位" style="width:64px" maxlength="20" />
+                </template>
+                <el-button v-if="editable" text size="small" type="danger" @click="s.ipcs.splice(j, 1)">删</el-button>
+              </div>
+              <div v-if="editable">
+                <el-button size="small" text type="primary" @click="s.ipcs.push(emptyIpc())">+ 添加过程检验项（支持多参数/定性）</el-button>
+              </div>
             </div>
           </div>
           <div v-if="editable" class="sops">
@@ -63,7 +81,13 @@
               <span class="muted small">{{ v.submittedBy }} · {{ fmtTime(v.submittedAt) }} 提交<template v-if="v.decidedBy">，{{ v.decidedBy }} · {{ fmtTime(v.decidedAt) }} {{ DONE[v.status] }}</template></span></div>
             <div class="small">变更说明：{{ v.changeNote }}<template v-if="v.decideNote">；意见：{{ v.decideNote }}</template></div>
             <ul v-if="v.changes.length" class="small"><li v-for="c in v.changes" :key="c">{{ c }}</li></ul>
-            <ol class="small muted"><li v-for="s in v.steps" :key="s.stepNo">{{ s.name }}<template v-if="s.critical">（关键）</template><template v-if="s.ipcName">，{{ s.ipcName }} {{ s.ipcMin ?? '' }}–{{ s.ipcMax ?? '' }} {{ s.ipcUnit || '' }}</template></li></ol>
+            <ol class="small muted">
+              <li v-for="s in v.steps" :key="s.stepNo">
+                {{ s.name }}<template v-if="s.critical">（关键）</template>
+                <template v-if="s.ipcs && s.ipcs.length">，{{ s.ipcs.map(formatIpcBrief).join('；') }}</template>
+                <template v-else-if="s.ipcName">，{{ s.ipcName }} {{ s.ipcMin ?? '' }}–{{ s.ipcMax ?? '' }} {{ s.ipcUnit || '' }}</template>
+              </li>
+            </ol>
           </div>
         </details>
       </template>
@@ -91,6 +115,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import http from '../api'
+import ExportButton from './ExportButton.vue'
 import WorkAreaPane from './WorkAreaPane.vue'
 import { useAuth } from '../stores/auth'
 import { fmtTime } from '../utils/format'
@@ -115,8 +140,36 @@ const past = computed(() => versions.value.filter((v) => v.status !== 'EFFECTIVE
 // 有一版在等签批时不能再改，先撤回
 const editable = computed(() => canRoute.value && !pending.value)
 
-const emptyStep = () => ({ name: '', instruction: '', critical: false, ipcName: '', ipcMin: undefined, ipcMax: undefined, ipcUnit: '', requiresEquipment: false, bulkStep: false })
-const copy = (s) => ({ ...s, ipcMin: s.ipcMin ?? undefined, ipcMax: s.ipcMax ?? undefined, ipcName: s.ipcName || '', ipcUnit: s.ipcUnit || '', instruction: s.instruction || '' })
+const emptyIpc = () => ({ name: '', valueType: 'NUMERIC', ipcMin: undefined, ipcMax: undefined, ipcUnit: '', expectedText: '' })
+const emptyStep = () => ({ name: '', instruction: '', critical: false, requiresEquipment: false, bulkStep: false, ipcs: [] })
+function copyIpc(x) {
+  return {
+    name: x.name || '',
+    valueType: x.valueType || 'NUMERIC',
+    ipcMin: x.ipcMin ?? undefined,
+    ipcMax: x.ipcMax ?? undefined,
+    ipcUnit: x.ipcUnit || '',
+    expectedText: x.expectedText || ''
+  }
+}
+function copy(s) {
+  let ipcs = (s.ipcs || []).map(copyIpc)
+  if (!ipcs.length && s.ipcName) {
+    ipcs = [{ name: s.ipcName, valueType: 'NUMERIC', ipcMin: s.ipcMin ?? undefined, ipcMax: s.ipcMax ?? undefined, ipcUnit: s.ipcUnit || '', expectedText: '' }]
+  }
+  return {
+    name: s.name || '',
+    instruction: s.instruction || '',
+    critical: !!s.critical,
+    requiresEquipment: !!s.requiresEquipment,
+    bulkStep: !!s.bulkStep,
+    ipcs
+  }
+}
+function formatIpcBrief(x) {
+  if (x.valueType === 'QUALITATIVE') return `${x.name}${x.expectedText ? `（${x.expectedText}）` : '（定性）'}`
+  return `${x.name} ${x.ipcMin ?? ''}–${x.ipcMax ?? ''} ${x.ipcUnit || ''}`.trim()
+}
 const req = latestOnly()
 
 // from：退回、撤回以后接着改那一版，不用从现行版本重填
@@ -145,7 +198,29 @@ async function submit() {
   try {
     show(await http.post(`/mes/routings/${fg.value}/versions`, {
       changeNote: note.value,
-      steps: steps.value.map((s) => ({ name: s.name, instruction: s.instruction, critical: s.critical, ipcName: s.ipcName, ipcMin: s.ipcMin ?? null, ipcMax: s.ipcMax ?? null, ipcUnit: s.ipcUnit, requiresEquipment: s.requiresEquipment, bulkStep: !!s.bulkStep }))
+      steps: steps.value.map((s) => {
+        const cleanIpcs = (s.ipcs || []).filter((x) => x.name && x.name.trim()).map((x) => ({
+          name: x.name.trim(),
+          valueType: x.valueType || 'NUMERIC',
+          ipcMin: x.valueType === 'QUALITATIVE' ? null : (x.ipcMin ?? null),
+          ipcMax: x.valueType === 'QUALITATIVE' ? null : (x.ipcMax ?? null),
+          ipcUnit: x.valueType === 'QUALITATIVE' ? '' : (x.ipcUnit || ''),
+          expectedText: x.valueType === 'QUALITATIVE' ? (x.expectedText || '') : ''
+        }))
+        const firstNum = cleanIpcs.find((x) => x.valueType === 'NUMERIC')
+        return {
+          name: s.name,
+          instruction: s.instruction,
+          critical: s.critical,
+          ipcName: firstNum ? firstNum.name : '',
+          ipcMin: firstNum ? firstNum.ipcMin : null,
+          ipcMax: firstNum ? firstNum.ipcMax : null,
+          ipcUnit: firstNum ? firstNum.ipcUnit : '',
+          requiresEquipment: s.requiresEquipment,
+          bulkStep: !!s.bulkStep,
+          ipcs: cleanIpcs
+        }
+      })
     }))
     note.value = ''
     ElMessage.success('已提交，等质量安全负责人签批后生效')
@@ -193,6 +268,8 @@ onMounted(() => { if (fg.value) load() })
 .sno { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--lg-fill); font-size: 12px; }
 .sbody { display: grid; gap: 6px; min-width: 0; }
 .srow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.ipc-list { display: grid; gap: 6px; }
+.ipc-row { padding: 6px 8px; border-radius: 8px; background: var(--lg-fill); }
 .sops { display: flex; flex-direction: column; align-items: flex-end; }
 .sops .el-button + .el-button { margin-left: 0; }
 @media (max-width: 640px) {
