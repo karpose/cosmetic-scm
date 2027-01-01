@@ -57,6 +57,8 @@ public class BatchRecordStep {
 
     private String operator;
 
+    private LocalDateTime startedAt;
+
     private LocalDateTime doneAt;
 
     private String reviewer;

@@ -43,6 +43,7 @@
 
     <el-tabs v-model="tab" class="seg">
       <el-tab-pane label="生产与委托单" name="orders" />
+      <el-tab-pane v-if="own.enabled" label="车间执行工作台" name="workbench" />
       <el-tab-pane label="投产准备" name="readiness" />
       <el-tab-pane v-if="auth.canSeeFormula()" :label="`受托厂物料（${consignment.length}）`" name="consignment" />
       <el-tab-pane v-if="auth.canSeeFormula()" :label="`物料超耗与平衡（${overuseCount}）`" name="variance" />
@@ -50,7 +51,9 @@
       <el-tab-pane label="委外执行协同" name="execution" />
     </el-tabs>
 
-    <el-card v-if="tab === 'readiness'" shadow="never" body-style="padding:0 0 8px">
+    <MesWorkbenchPane v-if="tab === 'workbench'" ref="workbench" @open-order="openOrderById" />
+
+    <el-card v-else-if="tab === 'readiness'" shadow="never" body-style="padding:0 0 8px">
       <template #header>
         <div class="filters">
           <el-input v-model="rt.keyword.value" aria-label="搜索投产准备" placeholder="搜索单号、生产方、成品" clearable />
@@ -348,7 +351,7 @@
 
         <MaterialReturns v-if="detail.data.returns.length" :rows="detail.data.returns" @decided="onReturnDecided" />
 
-        <BatchRecord v-if="detail.data.mo.moType === 'OWN'" ref="record" :key="detail.data.mo.id" :mo-id="detail.data.mo.id" />
+        <BatchRecord v-if="detail.data.mo.moType === 'OWN'" ref="record" :key="detail.data.mo.id" :mo-id="detail.data.mo.id" :requirements="detail.data.requirements" @changed="onBatchRecordChanged" />
         <h4 class="sec">附件</h4>
         <AttachmentList owner-type="MFG_ORDER" :owner-id="detail.data.mo.id" :can-upload="auth.canAttach()"
                         :notice="detail.data.mo.moType === 'OEM' ? '受托厂能在门户里看到这里的所有附件。内部调查、成本这类文件请不要传到这里，可以传到对应批次上。' : ''"
@@ -527,6 +530,7 @@ import StatusTag from '../components/StatusTag.vue'
 import OemExecutionPane from '../components/OemExecutionPane.vue'
 import AttachmentList from '../components/AttachmentList.vue'
 import BatchRecord from '../components/BatchRecord.vue'
+import MesWorkbenchPane from '../components/MesWorkbenchPane.vue'
 import MaterialReturns from '../components/MaterialReturns.vue'
 import OwnProductionSwitch from '../components/OwnProductionSwitch.vue'
 import ReadinessList from '../components/ReadinessList.vue'
@@ -557,7 +561,7 @@ const route = useRoute()
 const rd = useRefData()
 const { own, load: loadOwn, orderFactories } = useOwnProduction(rd)
 const narrow = window.innerWidth < 640
-const VALID_TABS = new Set(['orders', 'readiness', 'consignment', 'variance', 'efficiency'])
+const VALID_TABS = new Set(['orders', 'workbench', 'readiness', 'consignment', 'variance', 'efficiency'])
 const tab = ref(VALID_TABS.has(route.query.tab) && (!['variance', 'consignment'].includes(route.query.tab) || auth.canSeeFormula()) ? route.query.tab : 'orders')
 const orders = ref([])
 const consignment = ref([])
@@ -1063,6 +1067,14 @@ async function submitFee() {
 }
 
 const record = ref()
+const workbench = ref()
+function openOrderById(moId) {
+  const mo = orders.value.find((x) => x.id === moId)
+  if (mo) openDetail(mo)
+}
+function onBatchRecordChanged() {
+  workbench.value?.load()
+}
 // 退料确认后领料明细和批记录（还差什么）都会变
 function onReturnDecided(d) {
   if (detail.visible && detail.data?.mo.id === d.mo.id) {

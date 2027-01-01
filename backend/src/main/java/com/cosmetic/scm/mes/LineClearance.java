@@ -53,4 +53,10 @@ public class LineClearance {
     private LocalDateTime voidedAt;
 
     private String voidReason;
+
+    private boolean materialsCleared = true;
+
+    private boolean equipmentCleaned = true;
+
+    private boolean documentsCleared = true;
 }

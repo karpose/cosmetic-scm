@@ -125,6 +125,7 @@ public class AttachmentService {
     private final com.cosmetic.scm.sourcing.RfqSupplierRepository rfqSuppliers;
     private final com.cosmetic.scm.production.OemFirstArticleRepository oemFirstArticles;
     private final com.cosmetic.scm.oemcontract.OemContractProductRepository oemContractProducts;
+    private final com.cosmetic.scm.mes.BatchRecordStepRepository batchRecordSteps;
 
     @Value("${scm.storage.max-file-mb:20}")
     private int maxFileMb;
@@ -567,6 +568,7 @@ public class AttachmentService {
             case PURCHASE_REQUEST -> purchaseRequests;
             case RFQ -> rfqs;
             case OEM_FIRST_ARTICLE -> oemFirstArticles;
+            case BATCH_RECORD_STEP -> batchRecordSteps;
         };
     }
 

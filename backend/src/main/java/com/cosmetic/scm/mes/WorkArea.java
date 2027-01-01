@@ -32,4 +32,7 @@ public class WorkArea {
     private String createdBy;
 
     private LocalDateTime createdAt;
+
+    /** 关联的温湿度/环境监测区域（storage_area），用于批记录关联生产期间的环境监测快照。 */
+    private Long storageAreaId;
 }

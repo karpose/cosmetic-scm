@@ -75,8 +75,12 @@ class StaffTrainingTest {
     }
 
     private JsonNode evidence(String qa, int item) throws Exception {
+        return evidence(qa, item, time.today().minusDays(5));
+    }
+
+    private JsonNode evidence(String qa, int item, LocalDate from) throws Exception {
         LocalDate today = time.today();
-        long id = ok(call(qa, "/api/qms/self-checks", Map.of("periodFrom", today.minusDays(5).toString(), "periodTo", today.toString()))).get("check").get("id").asLong();
+        long id = ok(call(qa, "/api/qms/self-checks", Map.of("periodFrom", from.toString(), "periodTo", today.toString()))).get("check").get("id").asLong();
         JsonNode found = null;
         for (JsonNode e : read(qa, "/api/qms/self-checks/" + id + "/evidence")) {
             if (e.get("itemNo").asInt() == item) {
@@ -130,7 +134,8 @@ class StaffTrainingTest {
         assertThat(o.get("healthProblems").asInt()).isZero();
         assertThat(o.get("healthDueSoon").asInt()).isEqualTo(1);
         assertThat(o.get("postMissing").asInt()).isZero();
-        assertThat(evidence(qa, 11).get("summary").asText()).contains("没有发现问题");
+        // 示例只预置当年培训计划。初始自查只看今天，避免年初把上一年纳入检查。
+        assertThat(evidence(qa, 11, today).get("summary").asText()).contains("没有发现问题");
         assertThat(todos(qa)).contains("STAFF_HEALTH").contains("30 天内到期").doesNotContain("打样员");
 
         // 登记：查重、日期、账号
