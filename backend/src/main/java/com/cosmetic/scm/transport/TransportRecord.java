@@ -5,6 +5,7 @@ import java.time.LocalDateTime;
 
 import com.cosmetic.scm.domain.TransportDirection;
 import com.cosmetic.scm.domain.TransportMode;
+import com.cosmetic.scm.domain.TransportStatus;
 
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -35,6 +36,9 @@ public class TransportRecord {
     private TransportDirection direction;
 
     @Enumerated(EnumType.STRING)
+    private TransportStatus status = TransportStatus.DELIVERED;
+
+    @Enumerated(EnumType.STRING)
     private TransportMode mode;
 
     private String carrier;
@@ -44,6 +48,8 @@ public class TransportRecord {
     private LocalDateTime shippedAt;
 
     private LocalDateTime deliveredAt;
+
+    private String deliveredBy;
 
     private BigDecimal reqTempMin;
 
@@ -60,6 +66,8 @@ public class TransportRecord {
     private BigDecimal tempHigh;
 
     private String device;
+
+    private Long equipmentId;
 
     private boolean damaged;
 

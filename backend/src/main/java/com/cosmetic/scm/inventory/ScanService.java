@@ -2,11 +2,14 @@ package com.cosmetic.scm.inventory;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -23,14 +26,16 @@ import com.cosmetic.scm.domain.rules.ShelfLife;
 import com.cosmetic.scm.inventory.InventoryService.BatchView;
 import com.cosmetic.scm.master.MasterLookup;
 import com.cosmetic.scm.master.Warehouse;
+import com.cosmetic.scm.security.CurrentUser;
 import com.cosmetic.scm.security.FormulaAccess;
+import com.cosmetic.scm.security.UserRepository;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 仓库扫码作业：扫批次标签查状态和库位；发料、出库时逐个扫码核对批次，核对结果记入审计日志，
- * 作为“实际发出的批次与系统分配一致”的证据。标签上的二维码内容就是批号。
+ * 仓库扫码作业：扫批次标签查状态和库位；发料、出库时逐个扫码核对批次，核对结果持久化到 scan_check_log
+ * 并记入审计日志，作为“实际发出的批次与系统分配一致”的证据。标签上的二维码内容就是批号。
  */
 @Service
 @RequiredArgsConstructor
@@ -40,6 +45,9 @@ public class ScanService {
     private final MasterLookup lookup;
     private final AuditService audit;
     private final TimeProvider time;
+    private final CurrentUser currentUser;
+    private final ScanCheckLogRepository checkLogs;
+    private final UserRepository users;
 
     public record StockAt(String warehouseName, String warehouseKind, BigDecimal qty) {
     }
@@ -55,6 +63,13 @@ public class ScanService {
     }
 
     public record CheckResult(boolean passed, List<String> missing, List<String> unexpected) {
+    }
+
+    public record RecentCheck(Long id, String action, String refNo, boolean passed, String detail, String reason,
+                              String operator, LocalDateTime checkedAt) {
+    }
+
+    public record RefScanStatus(String refNo, boolean passed, String operator, LocalDateTime checkedAt) {
     }
 
     @Transactional(readOnly = true)
@@ -99,32 +114,81 @@ public class ScanService {
         List<String> missing = expected.stream().filter(x -> !scanned.contains(x)).toList();
         List<String> unexpected = scanned.stream().filter(x -> !expected.contains(x)).toList();
         boolean passed = missing.isEmpty() && unexpected.isEmpty();
-        String what = "MO".equals(req.refType()) ? "发料扫码核对" : "出库扫码核对";
-        audit.log(what, req.refNo(), (passed ? "一致" : "不一致") + "：应扫 " + String.join("、", expected) + "；已扫 "
-                + String.join("、", scanned), passed ? null
-                : (missing.isEmpty() ? "" : "漏扫 " + String.join("、", missing) + "；")
-                + (unexpected.isEmpty() ? "" : "多扫 / 扫错 " + String.join("、", unexpected)));
-        return new CheckResult(passed, missing, unexpected);
-    }
 
-    public record RecentCheck(Long id, String action, String refNo, boolean passed, String detail, String reason,
-                              String operator, java.time.LocalDateTime checkedAt) {
+        ScanCheckLog log = new ScanCheckLog();
+        log.setRefType(req.refType());
+        log.setRefNo(req.refNo().trim());
+        log.setExpectedText(clip(String.join("、", expected), 2000));
+        log.setScannedText(clip(String.join("、", scanned), 2000));
+        log.setMissingText(missing.isEmpty() ? null : clip(String.join("、", missing), 1000));
+        log.setUnexpectedText(unexpected.isEmpty() ? null : clip(String.join("、", unexpected), 1000));
+        log.setPassed(passed);
+        log.setOperator(currentUser.usernameOrSystem());
+        log.setCheckedAt(time.now());
+        checkLogs.save(log);
+
+        String what = "MO".equals(req.refType()) ? "发料扫码核对" : "出库扫码核对";
+        audit.log(what, log.getRefNo(), (passed ? "一致" : "不一致") + "：应扫 " + log.getExpectedText() + "；已扫 "
+                + log.getScannedText(), reasonOf(log));
+        return new CheckResult(passed, missing, unexpected);
     }
 
     @Transactional(readOnly = true)
     public List<RecentCheck> recentChecks() {
-        return audit.list(null, 200).stream()
-                .filter(a -> "发料扫码核对".equals(a.getAction()) || "出库扫码核对".equals(a.getAction()))
-                .limit(20)
-                .map(a -> new RecentCheck(
-                        a.getId(),
-                        a.getAction(),
-                        a.getTarget(),
-                        a.getDetail() != null && a.getDetail().startsWith("一致"),
-                        a.getDetail(),
-                        a.getReason(),
-                        a.getDisplayName() != null ? a.getDisplayName() : a.getUsername(),
-                        a.getCreatedAt()))
-                .toList();
+        List<ScanCheckLog> logs = checkLogs.findTop50ByOrderByIdDesc();
+        Map<String, String> names = displayNames();
+        return logs.stream().limit(20).map(l -> new RecentCheck(
+                l.getId(),
+                "MO".equals(l.getRefType()) ? "发料扫码核对" : "出库扫码核对",
+                l.getRefNo(),
+                l.isPassed(),
+                (l.isPassed() ? "一致" : "不一致") + "：应扫 " + l.getExpectedText() + "；已扫 " + l.getScannedText(),
+                reasonOf(l),
+                names.getOrDefault(l.getOperator(), l.getOperator()),
+                l.getCheckedAt()
+        )).toList();
+    }
+
+    /** 批量查询单据（SO / MO）最近一次扫码核对状态，供出库/生产列表展示核对徽标。 */
+    @Transactional(readOnly = true)
+    public Map<String, RefScanStatus> statusOfRefs(String refType, List<String> refNos) {
+        if (refNos == null || refNos.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, String> names = displayNames();
+        Map<String, RefScanStatus> out = new LinkedHashMap<>();
+        for (ScanCheckLog l : checkLogs.findByRefTypeAndRefNoInOrderByIdDesc(refType, refNos)) {
+            out.putIfAbsent(l.getRefNo(), new RefScanStatus(
+                    l.getRefNo(),
+                    l.isPassed(),
+                    names.getOrDefault(l.getOperator(), l.getOperator()),
+                    l.getCheckedAt()));
+        }
+        return out;
+    }
+
+    private Map<String, String> displayNames() {
+        return users.findAll().stream().collect(Collectors.toMap(
+                u -> u.getUsername(),
+                u -> u.getDisplayName() != null && !u.getDisplayName().isBlank() ? u.getDisplayName() : u.getUsername(),
+                (a, b) -> a));
+    }
+
+    private static String reasonOf(ScanCheckLog l) {
+        if (l.isPassed()) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder();
+        if (l.getMissingText() != null && !l.getMissingText().isBlank()) {
+            sb.append("漏扫 ").append(l.getMissingText()).append("；");
+        }
+        if (l.getUnexpectedText() != null && !l.getUnexpectedText().isBlank()) {
+            sb.append("多扫 / 扫错 ").append(l.getUnexpectedText());
+        }
+        return sb.length() == 0 ? null : sb.toString();
+    }
+
+    private static String clip(String s, int max) {
+        return s.length() <= max ? s : s.substring(0, max);
     }
 }

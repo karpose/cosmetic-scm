@@ -84,6 +84,18 @@ public class TransportController {
         return service.create(req);
     }
 
+    @PostMapping("/records/{id}/deliver")
+    @PreAuthorize(RECORDERS)
+    public TransportService.RecordView deliver(@PathVariable Long id, @Valid @RequestBody TransportService.DeliverReq req) {
+        return service.deliver(id, req);
+    }
+
+    @GetMapping("/carrier-stats")
+    public List<TransportService.CarrierStat> carrierStats(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+                                                           @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return service.carrierStats(from, to);
+    }
+
     @PostMapping("/records/{id}/void")
     @PreAuthorize("hasAnyRole('QA','QSO')")
     public TransportService.RecordView voidRecord(@PathVariable Long id, @Valid @RequestBody TransportService.VoidReq req) {

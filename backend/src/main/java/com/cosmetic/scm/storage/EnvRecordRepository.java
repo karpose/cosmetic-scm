@@ -52,4 +52,15 @@ public interface EnvRecordRepository extends JpaRepository<EnvRecord, Long> {
     /** 各区域最近一条有效记录的时间。 */
     @Query("select r.areaId, max(r.recordedAt) from EnvRecord r where r.voided = false and r.areaId in :ids group by r.areaId")
     List<Object[]> lastRecordedAt(@Param("ids") Collection<Long> ids);
+
+    /** 批量取各区域最近一条有效记录（消除 N+1）。 */
+    @Query("""
+            select r from EnvRecord r
+            where r.voided = false and r.areaId in :ids
+              and r.id = (select max(r2.id) from EnvRecord r2
+                          where r2.voided = false and r2.areaId = r.areaId
+                            and r2.recordedAt = (select max(r3.recordedAt) from EnvRecord r3
+                                                 where r3.voided = false and r3.areaId = r.areaId))
+            """)
+    List<EnvRecord> findLatestByAreaIds(@Param("ids") Collection<Long> ids);
 }

@@ -45,4 +45,7 @@ public class StockCheck {
     private String createdBy;
 
     private LocalDateTime createdAt;
+
+    @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)
+    private com.cosmetic.scm.domain.StockCheckScope scope = com.cosmetic.scm.domain.StockCheckScope.FG;
 }

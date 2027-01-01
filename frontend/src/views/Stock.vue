@@ -7,6 +7,8 @@
       </div>
       <div class="toolbar">
         <ExportButton report="expiry-risk" label="导出效期风险" />
+        <ExportButton report="stock-summary" label="导出汇总" />
+        <ExportButton report="stock-txns" label="导出流水" />
         <ExportButton report="stock" />
       </div>
     </div>
@@ -62,6 +64,16 @@
         <el-table-column label="类型" width="70"><template #default="{ row }">{{ ITEM_TYPE[row.itemType] }}</template></el-table-column>
         <el-table-column label="批号" width="150"><template #default="{ row }"><BatchNo :no="row.batchNo" /></template></el-table-column>
         <el-table-column prop="warehouseName" label="仓库" width="120" />
+        <el-table-column label="贮存区 / 货位" min-width="140">
+          <template #default="{ row }">
+            <div v-if="row.storageAreaName || row.binCode" class="small">
+              <span>{{ row.storageAreaName || '—' }}</span>
+              <span v-if="row.binCode" class="mono muted"> · {{ row.binCode }}</span>
+            </div>
+            <span v-else class="muted small">未指派</span>
+            <el-button v-if="canLocate" size="small" text type="primary" @click="openLocate(row)">货位</el-button>
+          </template>
+        </el-table-column>
         <el-table-column label="数量" width="130" align="right"><template #default="{ row }"><span class="mono">{{ fmtQty(row.qty) }} {{ row.unit }}</span></template></el-table-column>
         <el-table-column label="状态" width="110"><template #default="{ row }"><StatusTag :status="row.status" :label="row.statusLabel" /></template></el-table-column>
         <el-table-column label="有效期至" width="110"><template #default="{ row }"><span class="mono">{{ fmtDate(row.expDate) }}</span></template></el-table-column>
@@ -91,6 +103,24 @@
         <el-button type="danger" :loading="fz.saving" @click="submitFreeze">签批冻结</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="loc.visible" title="指派贮存区域与货位" width="460px" :close-on-click-modal="false">
+      <el-form label-position="top" @submit.prevent>
+        <p class="muted small" style="margin-top:0">{{ loc.row?.itemName }} · <span class="mono">{{ loc.row?.batchNo }}</span>（{{ loc.row?.warehouseName }}）。指派贮存区后，该区温湿度超限时将精准定位到本批次。</p>
+        <el-form-item label="贮存区域（选填）">
+          <el-select v-model="loc.storageAreaId" clearable filterable placeholder="选择该仓库下的贮存区" style="width:100%">
+            <el-option v-for="a in areaOptions" :key="a.id" :value="a.id" :label="`${a.name}（${a.code}）`" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="货位编码（选填）">
+          <el-input v-model="loc.binCode" maxlength="40" placeholder="如：A-02-03" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="loc.visible = false">取消</el-button>
+        <el-button type="primary" :loading="loc.saving" @click="submitLocate">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -113,11 +143,13 @@ import { usePaged } from '../utils/table'
 
 const auth = useAuth()
 const canFreeze = computed(() => auth.hasAny('QA', 'QSO'))
+const canLocate = computed(() => auth.hasAny('ADMIN', 'WAREHOUSE', 'QA', 'QSO'))
 const f = reactive({ type: '', warehouseId: null, q: '', includeZero: false })
 const rows = ref([])
 const risk = ref(null)
 const riskFilter = ref('')
 const warehouses = ref([])
+const areas = ref([])
 const loading = ref(false)
 const error = ref('')
 const riskRowMap = computed(() => {
@@ -147,15 +179,35 @@ async function submitFreeze() {
     const res = await http.post('/quality/freeze', { batchNos: fz.batchNos, reason: fz.reason, password: fz.password })
     ElMessage.success(`已冻结 ${res.frozen.length} 个批次`)
     fz.visible = false
-    load()
+    await Promise.all([load(), loadRisk()])
   } finally {
     fz.saving = false
+  }
+}
+const loc = reactive({ visible: false, saving: false, row: null, storageAreaId: null, binCode: '' })
+const areaOptions = computed(() => areas.value.filter((a) => a.active && (!a.warehouseId || a.warehouseId === loc.row?.warehouseId)))
+function openLocate(row) {
+  Object.assign(loc, { visible: true, saving: false, row, storageAreaId: row.storageAreaId || null, binCode: row.binCode || '' })
+}
+async function submitLocate() {
+  loc.saving = true
+  try {
+    await http.put(`/stock/${loc.row.stockId}/location`, { storageAreaId: loc.storageAreaId, binCode: loc.binCode })
+    ElMessage.success('已更新货位')
+    loc.visible = false
+    load()
+  } finally {
+    loc.saving = false
   }
 }
 const toggleRisk = (level) => { riskFilter.value = riskFilter.value === level ? '' : level }
 const fmtAmt = (v) => (v == null ? '0.00' : Number(v).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
 
 const listReq = latestOnly()
+
+async function loadRisk() {
+  risk.value = await http.get('/analytics/expiry-risk', { silent: true }).catch(() => risk.value)
+}
 
 async function load() {
   const current = listReq()
@@ -166,14 +218,8 @@ async function load() {
     if (f.type) params.type = f.type
     if (f.warehouseId) params.warehouseId = f.warehouseId
     if (f.q) params.q = f.q
-    const [res, rk] = await Promise.all([
-      http.get('/stock', { params }),
-      http.get('/analytics/expiry-risk')
-    ])
-    if (current()) {
-      rows.value = res
-      risk.value = rk
-    }
+    const res = await http.get('/stock', { params })
+    if (current()) rows.value = res
   } catch (e) {
     if (current()) error.value = e.message
   } finally {
@@ -182,8 +228,14 @@ async function load() {
 }
 
 onMounted(async () => {
-  warehouses.value = await http.get('/warehouses')
+  const [whs, ars] = await Promise.all([
+    http.get('/warehouses'),
+    http.get('/storage-env/areas', { silent: true }).catch(() => [])
+  ])
+  warehouses.value = whs
+  areas.value = ars
   load()
+  loadRisk()
 })
 </script>
 

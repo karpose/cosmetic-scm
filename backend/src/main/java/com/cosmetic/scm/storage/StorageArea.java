@@ -39,6 +39,8 @@ public class StorageArea {
 
     private Long warehouseId;
 
+    private Long equipmentId;
+
     private BigDecimal tempMin;
 
     private BigDecimal tempMax;

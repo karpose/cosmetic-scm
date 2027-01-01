@@ -10,6 +10,7 @@
       <div class="toolbar-row">
         <el-button v-if="canRecord" type="primary" @click="openCreate()">登记运输记录</el-button>
         <el-button v-if="canReq" @click="openReq()">设定运输条件</el-button>
+        <el-button @click="openCarrierStats">承运商统计</el-button>
         <ExportButton report="transport-records" :params="{ from: range[0], to: range[1] }" :label="`导出 ${range[0]} 至 ${range[1]} 的运输记录`" />
       </div>
 
@@ -78,14 +79,16 @@
           <el-table-column label="结果" min-width="190">
             <template #default="{ row }">
               <el-tag v-if="row.voided" type="info" size="small" disable-transitions>已作废</el-tag>
+              <el-tag v-else-if="row.status === 'IN_TRANSIT'" type="warning" size="small" disable-transitions>在途待签收</el-tag>
               <el-tag v-else :type="row.conforming ? 'success' : 'danger'" size="small" disable-transitions>{{ row.conforming ? '符合' : '不符合' }}</el-tag>
               <span v-if="row.problem" class="small"> {{ row.problem }}</span>
               <div v-if="row.deviationNo" class="small">偏差 <router-link to="/qms?tab=deviations" class="mono">{{ row.deviationNo }}</router-link>（{{ row.deviationStatusLabel }}）</div>
               <div v-if="row.voided" class="muted small">{{ row.voidedBy }} 作废：{{ row.voidReason }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="" width="120" :fixed="narrow ? false : 'right'">
+          <el-table-column label="" width="165" :fixed="narrow ? false : 'right'">
             <template #default="{ row }">
+              <el-button v-if="canRecord && !row.voided && row.status === 'IN_TRANSIT'" size="small" text type="success" @click="openDeliver(row)">签收</el-button>
               <el-button size="small" text @click="openDetail(row)">详情</el-button>
               <el-button v-if="canVoid && !row.voided" size="small" text type="danger" @click="voidRecord(row)">作废</el-button>
             </template>
@@ -131,6 +134,7 @@
           <el-radio-group v-model="cr.direction" @change="onDirection">
             <el-radio-button value="OUTBOUND">销售发运</el-radio-button>
             <el-radio-button value="INBOUND">受托厂成品到仓</el-radio-button>
+            <el-radio-button value="TRANSFER">仓间调拨运输</el-radio-button>
           </el-radio-group>
         </el-form-item>
         <div v-if="cr.direction === 'OUTBOUND'" class="form-row">
@@ -141,6 +145,7 @@
             </el-select>
           </el-form-item>
         </div>
+        <p v-else-if="cr.direction === 'TRANSFER'" class="muted small hint">列出最近 120 天尚未登记运输记录的仓间调拨单。</p>
         <p v-else class="muted small hint">{{ cr.inboundDate ? '列出 ' + cr.inboundDate + ' 完工入库的待登记委托单。' : '列出最近 120 天完工入库、还没有登记到仓运输的委托单。' }}</p>
 
         <div class="cand-head">
@@ -176,24 +181,32 @@
         </div>
         <div class="form-row">
           <el-form-item label="发运时间"><el-date-picker id="tr-shipped" v-model="cr.shippedAt" type="datetime" format="YYYY-MM-DD HH:mm" value-format="YYYY-MM-DDTHH:mm:ss" style="width:100%" /></el-form-item>
-          <el-form-item label="到达时间（选填）"><el-date-picker id="tr-delivered" v-model="cr.deliveredAt" type="datetime" format="YYYY-MM-DD HH:mm" value-format="YYYY-MM-DDTHH:mm:ss" style="width:100%" /></el-form-item>
+          <el-form-item label="仅登记发运（在途）"><el-switch v-model="cr.inTransit" active-text="在途，到货后再签收" inactive-text="已送达" /></el-form-item>
+          <el-form-item v-if="!cr.inTransit" label="到达时间（选填）"><el-date-picker id="tr-delivered" v-model="cr.deliveredAt" type="datetime" format="YYYY-MM-DD HH:mm" value-format="YYYY-MM-DDTHH:mm:ss" style="width:100%" /></el-form-item>
         </div>
-        <div class="form-row">
-          <el-form-item label="途中记录了温度"><el-switch v-model="cr.tempMonitored" aria-label="途中记录了温度" /></el-form-item>
-          <el-form-item v-if="cr.tempMonitored" label="途中最低 / 最高温度（℃）">
-            <div class="pair">
-              <el-input-number id="tr-low" v-model="cr.tempLow" :precision="1" :step="0.5" :min="-80" :max="100" controls-position="right" placeholder="最低" />
-              <span>至</span>
-              <el-input-number v-model="cr.tempHigh" aria-label="途中最高温度" :precision="1" :step="0.5" :min="-80" :max="100" controls-position="right" placeholder="最高"
-                               @keydown.enter.prevent="save" />
-            </div>
-          </el-form-item>
-          <el-form-item v-if="cr.tempMonitored" label="记录仪编号（选填）"><el-input id="tr-device" v-model="cr.device" maxlength="60" /></el-form-item>
-        </div>
-        <div class="form-row">
-          <el-form-item label="到货异常"><el-switch v-model="cr.damaged" aria-label="到货异常" /></el-form-item>
-          <el-form-item v-if="cr.damaged" label="异常情况"><el-input id="tr-damage" v-model="cr.damageNote" maxlength="300" placeholder="如：外箱压坏 2 箱、受潮" /></el-form-item>
-        </div>
+        <template v-if="!cr.inTransit">
+          <div class="form-row">
+            <el-form-item label="途中记录了温度"><el-switch v-model="cr.tempMonitored" aria-label="途中记录了温度" /></el-form-item>
+            <el-form-item v-if="cr.tempMonitored" label="途中最低 / 最高温度（℃）">
+              <div class="pair">
+                <el-input-number id="tr-low" v-model="cr.tempLow" :precision="1" :step="0.5" :min="-80" :max="100" controls-position="right" placeholder="最低" />
+                <span>至</span>
+                <el-input-number v-model="cr.tempHigh" aria-label="途中最高温度" :precision="1" :step="0.5" :min="-80" :max="100" controls-position="right" placeholder="最高"
+                                 @keydown.enter.prevent="save" />
+              </div>
+            </el-form-item>
+            <el-form-item v-if="cr.tempMonitored" label="记录仪设备（选填）">
+              <el-select v-model="cr.equipmentId" clearable filterable placeholder="从台账选（校校准）" style="width:100%">
+                <el-option v-for="eq in equipments" :key="eq.id" :value="eq.id" :label="`${eq.code} ${eq.name}`" />
+              </el-select>
+            </el-form-item>
+            <el-form-item v-if="cr.tempMonitored" label="记录仪编号（选填）"><el-input id="tr-device" v-model="cr.device" maxlength="60" /></el-form-item>
+          </div>
+          <div class="form-row">
+            <el-form-item label="到货异常"><el-switch v-model="cr.damaged" aria-label="到货异常" /></el-form-item>
+            <el-form-item v-if="cr.damaged" label="异常情况"><el-input id="tr-damage" v-model="cr.damageNote" maxlength="300" placeholder="如：外箱压坏 2 箱、受潮" /></el-form-item>
+          </div>
+        </template>
         <el-form-item label="备注（选填）"><el-input id="tr-note" v-model="cr.note" maxlength="300" /></el-form-item>
         <p v-if="crProblem" class="bad small">{{ crProblem }}，保存后会生成偏差。</p>
       </el-form>
@@ -222,6 +235,55 @@
         <AttachmentList owner-type="TRANSPORT_RECORD" :owner-id="dt.row.id" :can-upload="canRecord" />
       </template>
       <template #footer><el-button @click="dt.visible = false">关闭</el-button></template>
+    </el-dialog>
+
+    <!-- 在途到达签收 -->
+    <el-dialog v-model="dlv.visible" :title="`到货签收：${dlv.row?.recordNo || ''}`" width="580px" :close-on-click-modal="false">
+      <el-form label-position="top" @submit.prevent>
+        <p class="muted small" style="margin-top:0">{{ dlv.row?.directionLabel }} · {{ dlv.row?.docsText }}；发运时间 {{ fmtTime(dlv.row?.shippedAt) }}；运输条件：{{ dlv.row?.reqText }}</p>
+        <el-form-item label="到达签收时间"><el-date-picker v-model="dlv.deliveredAt" type="datetime" format="YYYY-MM-DD HH:mm" value-format="YYYY-MM-DDTHH:mm:ss" style="width:100%" /></el-form-item>
+        <div class="form-row">
+          <el-form-item label="途中记录了温度"><el-switch v-model="dlv.tempMonitored" /></el-form-item>
+          <el-form-item v-if="dlv.tempMonitored" label="途中最低 / 最高温度（℃）">
+            <div class="pair">
+              <el-input-number v-model="dlv.tempLow" :precision="1" :step="0.5" :min="-80" :max="100" controls-position="right" placeholder="最低" />
+              <span>至</span>
+              <el-input-number v-model="dlv.tempHigh" :precision="1" :step="0.5" :min="-80" :max="100" controls-position="right" placeholder="最高" />
+            </div>
+          </el-form-item>
+        </div>
+        <div v-if="dlv.tempMonitored" class="form-row">
+          <el-form-item label="记录仪设备（选填）">
+            <el-select v-model="dlv.equipmentId" clearable filterable placeholder="从台账选（校校准）" style="width:100%">
+              <el-option v-for="eq in equipments" :key="eq.id" :value="eq.id" :label="`${eq.code} ${eq.name}`" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="记录仪编号（选填）"><el-input v-model="dlv.device" maxlength="60" /></el-form-item>
+        </div>
+        <div class="form-row">
+          <el-form-item label="到货异常"><el-switch v-model="dlv.damaged" /></el-form-item>
+          <el-form-item v-if="dlv.damaged" label="异常情况"><el-input v-model="dlv.damageNote" maxlength="300" placeholder="如：外箱破损、受潮" /></el-form-item>
+        </div>
+        <el-form-item label="签收备注（选填）"><el-input v-model="dlv.note" maxlength="300" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="dlv.visible = false">取消</el-button>
+        <el-button type="primary" :loading="dlv.saving" @click="submitDeliver">确认签收</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 承运商统计 -->
+    <el-dialog v-model="cs.visible" title="承运商运输质量统计" width="720px">
+      <el-table :data="cs.rows" v-loading="cs.loading" size="small" empty-text="暂无运输统计数据">
+        <el-table-column prop="carrier" label="承运单位" min-width="140" />
+        <el-table-column prop="totalCount" label="总运次" width="80" align="right" />
+        <el-table-column prop="deliveredCount" label="已签收" width="80" align="right" />
+        <el-table-column prop="inTransitCount" label="在途" width="70" align="right" />
+        <el-table-column prop="nonConformingCount" label="不符合" width="80" align="right" />
+        <el-table-column prop="damagedCount" label="破损异常" width="85" align="right" />
+        <el-table-column label="合格率" width="90" align="right"><template #default="{ row }"><span class="mono">{{ row.passRatePct }}%</span></template></el-table-column>
+      </el-table>
+      <template #footer><el-button @click="cs.visible = false">关闭</el-button></template>
     </el-dialog>
   </div>
 </template>
@@ -252,11 +314,18 @@ const onResize = () => { narrow.value = window.innerWidth <= 768 }
 const reqs = ref([])
 const missing = ref({ rows: [], graceDays: 3, activeReqs: 0 })
 const modeOptions = ref([])
+const equipments = ref([])
 const loader = useLoader(async () => {
-  const [q, m, modes] = await Promise.all([http.get('/transport/requirements'), http.get('/transport/missing'), http.get('/transport/modes')])
+  const [q, m, modes, eqs] = await Promise.all([
+    http.get('/transport/requirements'),
+    http.get('/transport/missing'),
+    http.get('/transport/modes'),
+    http.get('/equipment', { silent: true }).catch(() => [])
+  ])
   reqs.value = q
   missing.value = m
   modeOptions.value = modes
+  equipments.value = eqs || []
 })
 async function load() {
   await loader.run()
@@ -317,19 +386,19 @@ async function saveReq() {
 // ---------- 登记 ----------
 const nowText = () => new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).slice(0, 16).replace(' ', 'T') + ':00'
 const cr = reactive({ visible: false, saving: false, direction: 'OUTBOUND', date: '', inboundDate: null, warehouseId: null, candidates: [], candLoading: false, picked: [], mode: 'EXPRESS',
-  carrier: '', waybillNo: '', shippedAt: '', deliveredAt: '', tempMonitored: false, tempLow: null, tempHigh: null, device: '', damaged: false, damageNote: '', note: '' })
+  carrier: '', waybillNo: '', shippedAt: '', deliveredAt: '', inTransit: false, tempMonitored: false, tempLow: null, tempHigh: null, device: '', equipmentId: null, damaged: false, damageNote: '', note: '' })
 const candReq = latestOnly()
 async function openCreate(row) {
   await rd.ready()
   const inbound = row?.direction === 'INBOUND'
   Object.assign(cr, { visible: true, saving: false, direction: inbound ? 'INBOUND' : 'OUTBOUND', date: row && !inbound ? row.date : today(),
     inboundDate: inbound ? row.date : null, warehouseId: row && !inbound ? row.warehouseId : null, candidates: [], picked: [], mode: inbound ? 'VEHICLE' : 'EXPRESS', carrier: '', waybillNo: '',
-    shippedAt: nowText(), deliveredAt: '', tempMonitored: false, tempLow: null, tempHigh: null, device: '', damaged: false, damageNote: '', note: '' })
+    shippedAt: nowText(), deliveredAt: '', inTransit: false, tempMonitored: false, tempLow: null, tempHigh: null, device: '', equipmentId: null, damaged: false, damageNote: '', note: '' })
   await loadCandidates(row)
 }
 function onDirection() {
   cr.inboundDate = null
-  cr.mode = cr.direction === 'INBOUND' ? 'VEHICLE' : 'EXPRESS'
+  cr.mode = cr.direction === 'OUTBOUND' ? 'EXPRESS' : 'VEHICLE'
   loadCandidates()
 }
 async function loadCandidates(row) {
@@ -338,7 +407,9 @@ async function loadCandidates(row) {
   cr.candidates = []
   cr.picked = []
   try {
-    const params = cr.direction === 'OUTBOUND' ? { direction: 'OUTBOUND', date: cr.date, warehouseId: cr.warehouseId || undefined } : { direction: 'INBOUND', date: cr.inboundDate || undefined }
+    const params = cr.direction === 'OUTBOUND'
+      ? { direction: 'OUTBOUND', date: cr.date, warehouseId: cr.warehouseId || undefined }
+      : { direction: cr.direction, date: cr.inboundDate || undefined }
     const list = await http.get('/transport/candidates', { params })
     if (!current()) return
     cr.candidates = list
@@ -358,6 +429,7 @@ function toggle(id, v) {
 const pickedReqs = computed(() => [...new Set(cr.candidates.filter((c) => cr.picked.includes(c.docId) && c.reqText).map((c) => c.reqText))])
 // 保存前先提示会不会不符合（判定以后端为准）：只能看出“要求记录却没记录”和到货异常，温度范围以保存结果为准
 const crProblem = computed(() => {
+  if (cr.inTransit) return ''
   const out = []
   const needMonitor = cr.candidates.some((c) => cr.picked.includes(c.docId) && c.reqText?.includes('记录途中温度'))
   if (needMonitor && !cr.tempMonitored && cr.mode !== 'PICKUP') out.push('选中的产品要求记录途中温度')
@@ -369,20 +441,64 @@ async function save() {
   if (!cr.picked.length) return ElMessage.warning('请至少选一张单据')
   if (cr.mode !== 'PICKUP' && !cr.carrier.trim()) return ElMessage.warning('请填写承运单位')
   if (!cr.shippedAt) return ElMessage.warning('请选择发运时间')
-  if (cr.tempMonitored && (num(cr.tempLow) === null || num(cr.tempHigh) === null)) return ElMessage.warning('请填写途中的最低和最高温度')
-  if (cr.damaged && !cr.damageNote.trim()) return ElMessage.warning('请写明到货异常的情况')
+  if (!cr.inTransit && cr.tempMonitored && (num(cr.tempLow) === null || num(cr.tempHigh) === null)) return ElMessage.warning('请填写途中的最低和最高温度')
+  if (!cr.inTransit && cr.damaged && !cr.damageNote.trim()) return ElMessage.warning('请写明到货异常的情况')
   cr.saving = true
   try {
     const r = await http.post('/transport/records', { direction: cr.direction, docIds: cr.picked, mode: cr.mode, carrier: cr.carrier, waybillNo: cr.waybillNo,
-      shippedAt: cr.shippedAt, deliveredAt: cr.deliveredAt || null, tempMonitored: cr.tempMonitored, tempLow: cr.tempMonitored ? num(cr.tempLow) : null,
-      tempHigh: cr.tempMonitored ? num(cr.tempHigh) : null, device: cr.tempMonitored ? cr.device : null, damaged: cr.damaged, damageNote: cr.damaged ? cr.damageNote : null, note: cr.note })
-    if (r.conforming) ElMessage.success(`已登记 ${r.recordNo}，符合运输条件`)
+      shippedAt: cr.shippedAt, deliveredAt: cr.inTransit ? null : (cr.deliveredAt || null), inTransit: cr.inTransit,
+      tempMonitored: !cr.inTransit && cr.tempMonitored, tempLow: !cr.inTransit && cr.tempMonitored ? num(cr.tempLow) : null,
+      tempHigh: !cr.inTransit && cr.tempMonitored ? num(cr.tempHigh) : null, device: !cr.inTransit && cr.tempMonitored ? cr.device : null,
+      equipmentId: !cr.inTransit && cr.tempMonitored ? cr.equipmentId : null,
+      damaged: !cr.inTransit && cr.damaged, damageNote: !cr.inTransit && cr.damaged ? cr.damageNote : null, note: cr.note })
+    if (r.status === 'IN_TRANSIT') ElMessage.success(`已登记发运 ${r.recordNo}（在途，到货后请点签收）`)
+    else if (r.conforming) ElMessage.success(`已登记 ${r.recordNo}，符合运输条件`)
     else ElMessage.warning(`已登记 ${r.recordNo}。不符合：${r.problem}，偏差 ${r.deviationNo}`)
     cr.visible = false
     load()
     emit('changed')
   } finally {
     cr.saving = false
+  }
+}
+
+// ---------- 在途签收 ----------
+const dlv = reactive({ visible: false, saving: false, row: null, deliveredAt: '', tempMonitored: false, tempLow: null, tempHigh: null, device: '', equipmentId: null, damaged: false, damageNote: '', note: '' })
+function openDeliver(row) {
+  Object.assign(dlv, { visible: true, saving: false, row, deliveredAt: nowText(), tempMonitored: !!row.reqMonitor, tempLow: null, tempHigh: null, device: row.device || '', equipmentId: row.equipmentId || null, damaged: false, damageNote: '', note: '' })
+}
+async function submitDeliver() {
+  if (dlv.saving) return
+  if (!dlv.deliveredAt) return ElMessage.warning('请选择到达签收时间')
+  if (dlv.tempMonitored && (num(dlv.tempLow) === null || num(dlv.tempHigh) === null)) return ElMessage.warning('请填写途中最低和最高温度')
+  if (dlv.damaged && !dlv.damageNote.trim()) return ElMessage.warning('请写明到货异常情况')
+  dlv.saving = true
+  try {
+    const r = await http.post(`/transport/records/${dlv.row.id}/deliver`, {
+      deliveredAt: dlv.deliveredAt, tempMonitored: dlv.tempMonitored,
+      tempLow: dlv.tempMonitored ? num(dlv.tempLow) : null, tempHigh: dlv.tempMonitored ? num(dlv.tempHigh) : null,
+      device: dlv.tempMonitored ? dlv.device : null, equipmentId: dlv.tempMonitored ? dlv.equipmentId : null,
+      damaged: dlv.damaged, damageNote: dlv.damaged ? dlv.damageNote : null, note: dlv.note
+    })
+    if (r.conforming) ElMessage.success(`${r.recordNo} 已签收，符合运输条件`)
+    else ElMessage.warning(`${r.recordNo} 已签收。不符合：${r.problem}，偏差 ${r.deviationNo}`)
+    dlv.visible = false
+    load()
+    emit('changed')
+  } finally {
+    dlv.saving = false
+  }
+}
+
+// ---------- 承运商统计 ----------
+const cs = reactive({ visible: false, loading: false, rows: [] })
+async function openCarrierStats() {
+  cs.visible = true
+  cs.loading = true
+  try {
+    cs.rows = await http.get('/transport/carrier-stats', { params: { from: range.value[0], to: range.value[1] } })
+  } finally {
+    cs.loading = false
   }
 }
 

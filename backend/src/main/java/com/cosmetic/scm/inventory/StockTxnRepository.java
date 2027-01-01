@@ -31,4 +31,7 @@ public interface StockTxnRepository extends JpaRepository<StockTxn, Long> {
 
     /** 某时间之后的出库类流水（数量为负），用来判断呆滞。 */
     List<StockTxn> findByCreatedAtGreaterThanEqualAndQtyDeltaLessThan(LocalDateTime from, BigDecimal below);
+
+    /** 按时间区间查询全部库存流水（用于台账与进销存报表导出）。 */
+    List<StockTxn> findByCreatedAtGreaterThanEqualAndCreatedAtLessThanOrderByIdDesc(LocalDateTime from, LocalDateTime to);
 }

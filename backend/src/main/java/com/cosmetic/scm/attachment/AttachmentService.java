@@ -126,6 +126,9 @@ public class AttachmentService {
     private final com.cosmetic.scm.production.OemFirstArticleRepository oemFirstArticles;
     private final com.cosmetic.scm.oemcontract.OemContractProductRepository oemContractProducts;
     private final com.cosmetic.scm.mes.BatchRecordStepRepository batchRecordSteps;
+    private final com.cosmetic.scm.inventory.InvDocRepository invDocs;
+    private final com.cosmetic.scm.storage.EnvExcursionRepository envExcursions;
+    private final com.cosmetic.scm.storage.StockCheckRepository stockChecks;
 
     @Value("${scm.storage.max-file-mb:20}")
     private int maxFileMb;
@@ -569,6 +572,9 @@ public class AttachmentService {
             case RFQ -> rfqs;
             case OEM_FIRST_ARTICLE -> oemFirstArticles;
             case BATCH_RECORD_STEP -> batchRecordSteps;
+            case INV_DOC -> invDocs;
+            case ENV_EXCURSION -> envExcursions;
+            case STOCK_CHECK -> stockChecks;
         };
     }
 

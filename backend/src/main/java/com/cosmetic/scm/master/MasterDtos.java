@@ -151,11 +151,18 @@ public final class MasterDtos {
             @NotBlank @Pattern(regexp = CODE_REGEX, message = CODE_MSG) String code,
             @NotBlank @Size(max = 100) String name,
             @NotNull WarehouseKind kind,
-            Long partnerId) {
+            Long partnerId,
+            Boolean active,
+            @Size(max = 200) String address,
+            @Size(max = 100) String contact) {
+        public WarehouseReq(String code, String name, WarehouseKind kind, Long partnerId) {
+            this(code, name, kind, partnerId, null, null, null);
+        }
     }
 
     public record WarehouseView(Long id, String code, String name, WarehouseKind kind, String kindLabel,
-                                Long partnerId, String partnerName) {
+                                Long partnerId, String partnerName,
+                                boolean active, String address, String contact) {
     }
 
     public record BomLineReq(@NotNull Long itemId,

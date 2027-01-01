@@ -10,8 +10,12 @@ import com.cosmetic.scm.inventory.InventoryService.BatchView;
 import com.cosmetic.scm.inventory.InventoryService.StockRow;
 import com.cosmetic.scm.inventory.InventoryService.TxnView;
 
+import jakarta.validation.Valid;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -32,6 +36,12 @@ public class InventoryController {
         // 页面列表设上限：不筛选时可能有几万行，全部发给浏览器会卡死。完整数据用导出
         List<StockRow> all = inventory.listVisibleStock(type, warehouseId, q, includeZero);
         return all.size() <= limit ? all : all.subList(0, Math.max(0, limit));
+    }
+
+    @PutMapping("/stock/{stockId}/location")
+    @PreAuthorize("hasAnyRole('ADMIN','WAREHOUSE')")
+    public StockRow updateLocation(@PathVariable Long stockId, @Valid @RequestBody InventoryService.StockLocationReq req) {
+        return inventory.updateStockLocation(stockId, req);
     }
 
     @GetMapping("/batches")

@@ -125,10 +125,21 @@
 
         <el-tab-pane label="仓库" name="warehouses">
           <el-table :data="rd.s.warehouses" empty-text="还没有仓库">
-            <el-table-column label="编码" width="140"><template #default="{ row }"><span class="mono">{{ row.code }}</span></template></el-table-column>
-            <el-table-column prop="name" label="名称" min-width="160" />
-            <el-table-column prop="kindLabel" label="类型" width="140" />
-            <el-table-column prop="partnerName" label="关联单位" min-width="160" />
+            <el-table-column label="编码" width="130"><template #default="{ row }"><span class="mono">{{ row.code }}</span></template></el-table-column>
+            <el-table-column prop="name" label="名称" min-width="150" />
+            <el-table-column prop="kindLabel" label="类型" width="120" />
+            <el-table-column prop="partnerName" label="关联单位" min-width="140" />
+            <el-table-column label="地址 / 联系人" min-width="180">
+              <template #default="{ row }">
+                <div v-if="row.address" class="small">{{ row.address }}</div>
+                <div v-if="row.contact" class="muted small">{{ row.contact }}</div>
+                <span v-if="!row.address && !row.contact" class="muted">—</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="状态" width="90">
+              <template #default="{ row }"><el-tag :type="row.active === false ? 'info' : 'success'" size="small" disable-transitions>{{ row.active === false ? '已停用' : '启用' }}</el-tag></template>
+            </el-table-column>
+            <el-table-column v-if="canEdit" label="" width="80" fixed="right"><template #default="{ row }"><el-button size="small" text @click="openWh(row)">编辑</el-button></template></el-table-column>
           </el-table>
         </el-tab-pane>
 
@@ -289,10 +300,10 @@
     </el-dialog>
 
     <!-- 仓库 -->
-    <el-dialog v-model="wh.visible" title="新增仓库" width="560px">
+    <el-dialog v-model="wh.visible" :title="wh.id ? '编辑仓库' : '新增仓库'" width="560px">
       <el-form label-position="top" @submit.prevent>
         <div class="form-grid">
-          <el-form-item label="编码"><el-input id="wh-code" v-model="wh.code" /></el-form-item>
+          <el-form-item label="编码"><el-input id="wh-code" v-model="wh.code" :disabled="!!wh.id" /></el-form-item>
           <el-form-item label="名称"><el-input id="wh-name" v-model="wh.name" /></el-form-item>
           <el-form-item label="类型">
             <el-select id="wh-kind" v-model="wh.kind" style="width:100%">
@@ -304,7 +315,10 @@
               <el-option v-for="p in rd.s.partners.filter((x) => x.kind === 'OEM' || x.kind === 'CUSTOMER')" :key="p.id" :value="p.id" :label="p.name" />
             </el-select>
           </el-form-item>
+          <el-form-item label="仓库地址（选填）"><el-input id="wh-addr" v-model="wh.address" maxlength="200" placeholder="如：广州市白云区太和镇物流园 3 号库" /></el-form-item>
+          <el-form-item label="联系人与电话（选填）"><el-input id="wh-contact" v-model="wh.contact" maxlength="100" placeholder="如：陈仓管 13800138000" /></el-form-item>
         </div>
+        <el-checkbox v-if="wh.id" id="wh-active" v-model="wh.active">启用（库存清零后才允许停用）</el-checkbox>
       </el-form>
       <template #footer>
         <el-button @click="wh.visible = false">取消</el-button>
@@ -385,7 +399,7 @@ const emptyItem = () => ({ id: null, code: '', name: '', itemType: 'RM', unit: '
 const emptyPartner = () => ({ id: null, code: '', name: '', kind: 'SUPPLIER', licenseNo: '', licenseExpiry: null, licenseScope: '', batchPrefix: '', channel: '', minShelfPct: 0, contact: '', address: '', qualified: true, criticalSupplier: false, taxId: '', bankName: '', bankAccount: '', defaultCreditDays: null, defaultTaxRate: null, financeCode: '', creditLimit: null, licenseEyeCare: false, licenseChildCare: false })
 const item = reactive({ visible: false, saving: false, ...emptyItem() })
 const partner = reactive({ visible: false, saving: false, ...emptyPartner() })
-const wh = reactive({ visible: false, saving: false, code: '', name: '', kind: 'OWN', partnerId: null })
+const wh = reactive({ visible: false, saving: false, id: null, code: '', name: '', kind: 'OWN', partnerId: null, active: true, address: '', contact: '' })
 const bom = reactive({ visible: false, saving: false, spec: false, fgItemId: null, fgName: '', lines: [], checks: [] })
 // 供应商和受托厂在不在名录由审核结论决定
 const audited = computed(() => partner.kind === 'SUPPLIER' || partner.kind === 'OEM')
@@ -423,9 +437,18 @@ async function load() {
 function onAdd() {
   if (tab.value === 'items') openItem()
   else if (tab.value === 'partners') openPartner()
-  else if (tab.value === 'warehouses') Object.assign(wh, { visible: true, code: '', name: '', kind: 'OWN', partnerId: null })
+  else if (tab.value === 'warehouses') openWh()
   else if (boms.value.length) openBom(boms.value[0])
   else ElMessage.warning('请先新增成品物料')
+}
+
+function openWh(row) {
+  Object.assign(wh, {
+    visible: true, saving: false, id: row?.id || null,
+    code: row?.code || '', name: row?.name || '', kind: row?.kind || 'OWN',
+    partnerId: row?.partnerId || null, active: row ? row.active !== false : true,
+    address: row?.address || '', contact: row?.contact || ''
+  })
 }
 
 // 停用的成品也要能显示出已有半成品属于谁
@@ -476,8 +499,10 @@ async function savePartner() {
 
 async function saveWh() {
   wh.saving = true
+  const body = { code: wh.code, name: wh.name, kind: wh.kind, partnerId: wh.partnerId, active: wh.active, address: wh.address, contact: wh.contact }
   try {
-    await http.post('/warehouses', { code: wh.code, name: wh.name, kind: wh.kind, partnerId: wh.partnerId })
+    if (wh.id) await http.put(`/warehouses/${wh.id}`, body)
+    else await http.post('/warehouses', body)
     ElMessage.success('已保存')
     wh.visible = false
     load()
