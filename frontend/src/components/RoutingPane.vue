@@ -45,14 +45,14 @@
                   <el-option value="NUMERIC" label="数值" />
                   <el-option value="QUALITATIVE" label="定性" />
                 </el-select>
-                <el-input v-model="ipc.name" :disabled="!editable" size="small" placeholder="过程检验项目，如：温度 / 外观" style="flex:1 1 150px" maxlength="60" />
+                <el-input v-model="ipc.name" :aria-label="`第 ${i + 1} 道工序第 ${j + 1} 项过程检验项目`" :disabled="!editable" size="small" placeholder="过程检验项目，如：温度 / 外观" style="flex:1 1 150px" maxlength="60" />
                 <template v-if="ipc.valueType === 'QUALITATIVE'">
-                  <el-input v-model="ipc.expectedText" :disabled="!editable" size="small" placeholder="合格标准，如：细腻均匀无颗粒" style="flex:1 1 180px" maxlength="120" />
+                  <el-input v-model="ipc.expectedText" :aria-label="`第 ${i + 1} 道工序第 ${j + 1} 项过程检验合格标准`" :disabled="!editable" size="small" placeholder="合格标准，如：细腻均匀无颗粒" style="flex:1 1 180px" maxlength="120" />
                 </template>
                 <template v-else>
-                  <el-input-number v-model="ipc.ipcMin" :disabled="!editable" size="small" :controls="false" placeholder="下限" style="width:82px" />
-                  <el-input-number v-model="ipc.ipcMax" :disabled="!editable" size="small" :controls="false" placeholder="上限" style="width:82px" />
-                  <el-input v-model="ipc.ipcUnit" :disabled="!editable" size="small" placeholder="单位" style="width:64px" maxlength="20" />
+                  <el-input-number v-model="ipc.ipcMin" :aria-label="`第 ${i + 1} 道工序第 ${j + 1} 项过程检验下限`" :disabled="!editable" size="small" :controls="false" placeholder="下限" style="width:82px" />
+                  <el-input-number v-model="ipc.ipcMax" :aria-label="`第 ${i + 1} 道工序第 ${j + 1} 项过程检验上限`" :disabled="!editable" size="small" :controls="false" placeholder="上限" style="width:82px" />
+                  <el-input v-model="ipc.ipcUnit" :aria-label="`第 ${i + 1} 道工序第 ${j + 1} 项过程检验单位`" :disabled="!editable" size="small" placeholder="单位" style="width:64px" maxlength="20" />
                 </template>
                 <el-button v-if="editable" text size="small" type="danger" @click="s.ipcs.splice(j, 1)">删</el-button>
               </div>
