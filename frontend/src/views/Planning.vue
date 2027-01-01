@@ -53,7 +53,7 @@
           <label>默认周期 <el-input-number v-model="p.leadDays" :min="0" :max="180" :controls="false" size="small" /> 天</label>
           <label>安全库存 <el-input-number v-model="p.safetyDays" :min="0" :max="180" :controls="false" size="small" /> 天</label>
           <label>每次补够 <el-input-number v-model="p.coverDays" :min="0" :max="365" :controls="false" size="small" /> 天</label>
-          <label><el-switch id="pl-forecast" v-model="p.useForecast" @change="load" /> 按未来 3 月预测（含修正）</label>
+          <label><el-switch id="pl-forecast" v-model="p.useForecast" @change="load" /> 按未来 3 个月预测（含修正）</label>
           <label><el-switch id="pl-excl-near" v-model="p.excludeNearExpiry" @change="load" /> 剔除临期库存</label>
           <el-button :loading="loader.loading.value" @click="load">重新计算</el-button>
           <el-button v-if="canMo || canPo" type="success" plain size="small" @click="openSnapshotDialog">保存计划快照</el-button>
@@ -79,7 +79,7 @@
           <el-table-column label="近 3 月净出库" width="205">
             <template #default="{ row }"><span v-for="mq in row.monthly" :key="mq.month" class="mq"><span class="muted small">{{ mq.month.slice(5) }}月</span> <span class="mono">{{ fmtQty(mq.qty) }}</span></span></template>
           </el-table-column>
-          <el-table-column label="未来 3 月预测" width="210">
+          <el-table-column label="未来 3 个月预测" width="210">
             <template #default="{ row }">
               <template v-if="row.forecastMethod !== '无历史'"><span v-for="mq in row.forecast" :key="mq.month" class="mq"><span class="muted small">{{ mq.month.slice(5) }}月</span> <span class="mono">{{ fmtQty(mq.qty) }}</span></span></template>
               <div class="small" :class="row.hasForecastOverride ? 'primary-txt' : 'muted'">{{ row.forecastMethod }}</div>
@@ -98,7 +98,12 @@
           <el-table-column label="再订货点 / 周期" width="155" align="right">
             <template #default="{ row }">
               <span class="mono">{{ fmtQty(row.reorderPoint) }}</span>
-              <div class="muted small">{{ row.leadDays }}天{{ row.qcLeadDays > 0 ? `(含检${row.qcLeadDays})` : '' }}</div>
+              <div class="muted small">{{ row.leadDays }} 天</div>
+              <div class="muted small">
+                {{ row.factoryLeadDays == null ? '默认周期' : `生产 ${row.factoryLeadDays} 天` }}
+                <template v-if="row.factoryLeadDays != null && row.materialLeadDays"> + 备料 {{ row.materialLeadDays }} 天</template>
+                <template v-if="row.qcLeadDays"> + 检验 {{ row.qcLeadDays }} 天</template>
+              </div>
             </template>
           </el-table-column>
           <el-table-column label="判断" width="100">
@@ -372,7 +377,7 @@
       <el-card shadow="never" style="margin-bottom:12px" body-style="padding:12px 16px">
         <template #header>
           <div class="card-h">
-            <span><b>S&OP 人工月度需求预测修正</b> <span class="muted small">用于大促峰值叠加或 NPD 新品首批备货（开启「按未来 3 月预测」即生效）</span></span>
+            <span><b>S&OP 人工月度需求预测修正</b> <span class="muted small">用于大促峰值叠加或 NPD 新品首批备货（开启「按未来 3 个月预测」即生效）</span></span>
           </div>
         </template>
         <div v-if="canForecastEdit" class="params" style="margin-bottom:12px">
