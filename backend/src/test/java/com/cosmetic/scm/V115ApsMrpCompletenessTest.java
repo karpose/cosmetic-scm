@@ -192,6 +192,11 @@ class V115ApsMrpCompletenessTest {
                                 "planLines", List.of(Map.of("itemId", ctx[2], "plannedQty", 1000, "factoryId", ctx[0]))))))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
 
+        JsonNode initial = json.readTree(mvc.perform(get("/api/planning/snapshots/" + snap.get("id").asLong())
+                        .header("Authorization", "Bearer " + prodToken))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        assertThat(initial.get("totalOrdered").decimalValue()).isZero();
+
         JsonNode batchRes = json.readTree(mvc.perform(post("/api/planning/batch-mos")
                         .header("Authorization", "Bearer " + prodToken)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -204,7 +209,7 @@ class V115ApsMrpCompletenessTest {
         JsonNode snapDetail = json.readTree(mvc.perform(get("/api/planning/snapshots/" + snap.get("id").asLong())
                         .header("Authorization", "Bearer " + prodToken))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
-        assertThat(snapDetail.get("totalOrdered").decimalValue()).isGreaterThanOrEqualTo(new BigDecimal("1000"));
+        assertThat(snapDetail.get("totalOrdered").decimalValue()).isEqualByComparingTo("1000");
 
         // 5. 分时段 MRP、APS 排程看板、自动重排、ATP 试算、报表导出与 TodoProvider 均可正常执行
         JsonNode tp = json.readTree(mvc.perform(post("/api/planning/time-phased-mrp")

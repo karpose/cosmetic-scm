@@ -265,6 +265,7 @@ public class PlanningGovernanceService {
         s.setNote(req.note() == null || req.note().isBlank() ? null : req.note().trim());
         s.setCreatedBy(currentUser.usernameOrSystem());
         s.setCreatedAt(now);
+        s.setLastOrderId(mfgOrders.maxOrderId());
         snapshots.save(s);
 
         for (PlanningService.FgRow r : rows) {
@@ -299,9 +300,14 @@ public class PlanningGovernanceService {
         Map<Long, Partner> pm = lookup.partnerMap();
 
         // 统计快照创建后新下的生产单（排除取消/驳回/返工/配制料体）
-        List<MfgOrder> createdAfter = mfgOrders.findAll().stream()
-                .filter(m -> m.getCreatedAt() != null && !m.getCreatedAt().isBefore(s.getCreatedAt())
-                        && m.getStatus() != MoStatus.CANCELLED && m.getApprovalStatus() != PoApproval.REJECTED
+        // 委托单按整秒记时，同秒内的先后不能靠时间戳区分。仅历史快照沿用时间判断。
+        List<MfgOrder> candidates = s.getLastOrderId() == null
+                ? mfgOrders.findAll().stream()
+                        .filter(m -> m.getCreatedAt() != null && !m.getCreatedAt().isBefore(s.getCreatedAt()))
+                        .toList()
+                : mfgOrders.findByIdGreaterThan(s.getLastOrderId());
+        List<MfgOrder> createdAfter = candidates.stream()
+                .filter(m -> m.getStatus() != MoStatus.CANCELLED && m.getApprovalStatus() != PoApproval.REJECTED
                         && !m.rework() && !m.bulk())
                 .toList();
         Map<Long, BigDecimal> orderedByItem = new HashMap<>();

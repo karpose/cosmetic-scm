@@ -41,4 +41,7 @@ public class PlanSnapshot {
     private String createdBy;
 
     private LocalDateTime createdAt;
+
+    /** 冻结时已存在的最大生产单 ID。旧快照未记录此值。 */
+    private Long lastOrderId;
 }

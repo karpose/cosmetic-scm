@@ -15,6 +15,11 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface MfgOrderRepository extends JpaRepository<MfgOrder, Long> {
 
+    @Query("select coalesce(max(m.id), 0L) from MfgOrder m")
+    long maxOrderId();
+
+    List<MfgOrder> findByIdGreaterThan(Long id);
+
     interface OemOrderSummary {
         Long getFactoryId();
         Long getFgItemId();
