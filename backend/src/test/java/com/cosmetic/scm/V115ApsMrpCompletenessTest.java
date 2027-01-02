@@ -218,6 +218,12 @@ class V115ApsMrpCompletenessTest {
                         .content(json.writeValueAsString(Map.of("weeks", 8))))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         assertThat(tp.toString()).contains("RM-V115");
+        // 没登记采购周期的：有检验周期的只算检验天数，两样都没有的留空，不能报错
+        assertThat((Iterable<JsonNode>) tp).anySatisfy(row -> {
+            assertThat(row.path("code").asText()).isEqualTo("RM-V115");
+            assertThat(row.path("leadDays").asInt()).isEqualTo(2);
+        });
+        assertThat((Iterable<JsonNode>) tp).anySatisfy(row -> assertThat(row.path("leadDays").isNull()).isTrue());
 
         JsonNode board = json.readTree(mvc.perform(get("/api/planning/aps/board?days=14")
                         .header("Authorization", "Bearer " + prodToken))
