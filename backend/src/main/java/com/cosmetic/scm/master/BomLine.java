@@ -36,4 +36,7 @@ public class BomLine {
 
     @Enumerated(EnumType.STRING)
     private SupplyMode supplyMode;
+
+    /** 工艺损耗率（%），默认 0。MRP 与齐套计算按 1 + scrapPct/100 放大需求。 */
+    private BigDecimal scrapPct = BigDecimal.ZERO;
 }

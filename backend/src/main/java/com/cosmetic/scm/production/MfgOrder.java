@@ -162,6 +162,18 @@ public class MfgOrder {
 
     private String reworkDocNo;
 
+    /** APS 计划开工日期（选填；未填时按 plannedDate 推算）。 */
+    private LocalDate plannedStartDate;
+
+    /** APS 排产生产区域（自有工厂排产产线/车间）。 */
+    private Long workAreaId;
+
+    /** APS 排程优先级（1-100，数值越小越优先，默认 50）。 */
+    private int priority = 50;
+
+    /** APS 排程冻结锁（锁定后自动重排不移动该工单）。 */
+    private boolean scheduleLocked = false;
+
     @PrePersist
     void fillProduct() {
         if (productId == null) {

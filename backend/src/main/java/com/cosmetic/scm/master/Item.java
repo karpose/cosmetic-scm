@@ -103,6 +103,14 @@ public class Item {
     @Column(name = "std_cn_name")
     private String stdCnName;
 
+    /** 物料安全库存（主要用于原包材 MRP 净需求兜底），默认 0。 */
+    @Column(name = "safety_stock")
+    private BigDecimal safetyStock = BigDecimal.ZERO;
+
+    /** 到货或完工后的标准质量检验/放行周期（天），默认 0。 */
+    @Column(name = "qc_lead_days")
+    private int qcLeadDays = 0;
+
     /** 注册备案、合规资料、执行的标准登记在哪个成品上：有主规格的看主规格，半成品看它所属的成品。 */
     public Long productItemId() {
         return bulkOfItemId != null ? bulkOfItemId : mainItemId == null ? id : mainItemId;

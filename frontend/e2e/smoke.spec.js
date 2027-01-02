@@ -1203,7 +1203,9 @@ test('审计日志按日期查询，补货建议显示预测', async ({ page }) 
   await login(page, 'prod1')
   await page.goto('/planning')
   await expect(page.getByText('未来 3 个月预测', { exact: true })).toBeVisible()
-  await page.locator('.params .el-switch').click()
+  const forecast = page.locator('.params label').filter({ hasText: '按未来 3 个月预测' }).locator('.el-switch')
+  await forecast.click()
+  await expect(forecast.locator('input')).toBeChecked()
   await expect(page.locator('.el-table__row').first()).toBeVisible()
 
   // 审计日志只给管理员、质量检验和质量安全负责人：生产计划看不到入口，直接打开也回到总览，总览不显示最近操作

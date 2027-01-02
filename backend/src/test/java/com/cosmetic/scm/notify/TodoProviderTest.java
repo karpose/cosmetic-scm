@@ -66,7 +66,7 @@ class TodoProviderTest {
         assertThat(providers).extracting(p -> p.getClass().getSimpleName()).containsExactly(
                 "RegulatoryTodoProvider", "RawMaterialTodoProvider", "PlmReviewTodoProvider", "FilingTodoProvider", "ConsistencyTodoProvider", "ProductTodoProvider", "SalesRecordTodoProvider", "OrgTodoProvider", "StaffTodoProvider", "QsoTodoProvider",
                 "OemContractTodoProvider", "OemSupervisionTodoProvider", "OemSupplyTodoProvider", "OemMaterialTodoProvider",
-                "InventoryTodoProvider", "StorageTodoProvider", "TransportTodoProvider", "BatchCorrectionTodoProvider", "RetainSiteTodoProvider", "RetainObservationTodoProvider",
+                "PlanningTodoProvider", "InventoryTodoProvider", "StorageTodoProvider", "TransportTodoProvider", "BatchCorrectionTodoProvider", "RetainSiteTodoProvider", "RetainObservationTodoProvider",
                 "RecordTodoProvider", "RecallReportTodoProvider", "RecallDrillTodoProvider", "ComplaintTodoProvider", "CauseCheckTodoProvider", "SelfCheckTodoProvider", "PlmControlTodoProvider", "QualitySpecTodoProvider",
                 "SupplierPriceTodoProvider", "PurchaseRequestTodoProvider", "PoPriceTodoProvider", "ReplacementTodoProvider", "ReceiptCheckTodoProvider", "SupplierFileTodoProvider", "SupplierAuditTodoProvider", "FeeChangeTodoProvider", "OemOrderTodoProvider", "MesTodoProvider", "OemChargeTodoProvider", "PrepaymentTodoProvider", "ApprovedMaterialTodoProvider", "PurchaseFeeTodoProvider", "KeyMaterialTodoProvider", "StabilityTodoProvider");
         // 示例数据里有的类型：主线的发货在前，各模块的在中间，缺单价和退货等在后

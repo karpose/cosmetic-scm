@@ -76,7 +76,7 @@ import org.springframework.transaction.annotation.Transactional;
  */
 @Service
 @RequiredArgsConstructor
-public class ProductionService {
+public class ProductionService implements ProductionOrderCreator {
 
     /** 实际产量 / 计划产量 超出此区间时，必须填写物料平衡说明（GMP 第四十一条）。 */
     public static final BigDecimal YIELD_MIN = new BigDecimal("0.95");
@@ -585,6 +585,7 @@ public class ProductionService {
 
     // ---------- 写操作 ----------
 
+    @Override
     @Transactional
     public MoView create(CreateMoReq req) {
         LocalDate today = time.today();

@@ -40,4 +40,7 @@ public class FormulaLine {
 
     /** 可选：指定该配方行采用的已签批原料生产商资料（raw_material_profile.id），用于全成分表精准展开。 */
     private Long rawProfileId;
+
+    /** 工艺损耗率（%），默认 0。 */
+    private BigDecimal scrapPct = BigDecimal.ZERO;
 }

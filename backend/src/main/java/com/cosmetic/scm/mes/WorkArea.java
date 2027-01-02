@@ -1,5 +1,6 @@
 package com.cosmetic.scm.mes;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 import jakarta.persistence.Entity;
@@ -35,4 +36,10 @@ public class WorkArea {
 
     /** 关联的温湿度/环境监测区域（storage_area），用于批记录关联生产期间的环境监测快照。 */
     private Long storageAreaId;
+
+    /** 日标准产能（件或 kg/天），用于 APS 有限产能负荷核算。 */
+    private BigDecimal dailyCapacity;
+
+    /** 换产清场耗时（小时），用于 APS 排产切换评估。 */
+    private BigDecimal changeoverHours = BigDecimal.ZERO;
 }
