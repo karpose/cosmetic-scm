@@ -79,18 +79,18 @@ class V115ApsMrpCompletenessTest {
 
     private String login(String u) throws Exception {
         return json.readTree(mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("username", u, "password", PWD))))
+                        .content(json.writeValueAsString(Map.of("username", u, "password", "admin".equals(u) ? "Admin@123456" : PWD))))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("token").asText();
     }
 
     @Test
     void priceMaskingAndCustomFgExportWork() throws Exception {
-        String whToken = login("wh1");
+        String prodToken = login("prod1");
         String adminToken = login("admin");
 
-        // 仓库岗位无价格权限，finished-goods 返回的 unitCost / listPrice 必须脱敏为 null
+        // 生产计划兼仓库岗位无价格权限，finished-goods 返回的 unitCost / listPrice 必须脱敏为 null
         JsonNode whRows = json.readTree(mvc.perform(get("/api/planning/finished-goods?fresh=true")
-                        .header("Authorization", "Bearer " + whToken))
+                        .header("Authorization", "Bearer " + prodToken))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         assertThat(whRows.size()).isGreaterThan(0);
         for (JsonNode r : whRows) {
@@ -98,11 +98,14 @@ class V115ApsMrpCompletenessTest {
             assertThat(r.get("listPrice").isNull()).isTrue();
         }
 
-        // 管理员有价格权限，能看到成本与指导价（且不被前面仓库用户的缓存污染）
+        // 管理员有价格权限，能看到成本与指导价（且不被前面生产计划用户的缓存污染）
         JsonNode adminRows = json.readTree(mvc.perform(get("/api/planning/finished-goods")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
-        assertThat(adminRows.toString()).contains("199");
+        assertThat((Iterable<JsonNode>) adminRows).anySatisfy(row -> {
+            assertThat(row.path("code").asText()).isEqualTo("FG-SER-001");
+            assertThat(row.path("listPrice").decimalValue()).isEqualByComparingTo("199");
+        });
 
         // 自定义参数导出 Excel
         byte[] xlsx = mvc.perform(get("/api/planning/export/fg?useForecast=true&excludeNearExpiry=true")
