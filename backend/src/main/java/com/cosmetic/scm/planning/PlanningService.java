@@ -582,8 +582,12 @@ public class PlanningService {
             Long sid = picks.supplierOf().get(id);
             Partner sup = sid == null ? null : pm.get(sid);
             Integer baseLead = sid == null ? null : terms.lead(sid, id);
-            Integer totalLead = baseLead == null ? (m.getQcLeadDays() > 0 ? m.getQcLeadDays() : null)
-                    : baseLead + Math.max(0, m.getQcLeadDays());
+            // 没登记采购周期也没有检验周期的留空。不要写成嵌套三元：另一支是 int，null 会被拆箱报空指针
+            int qcLead = Math.max(0, m.getQcLeadDays());
+            Integer totalLead = null;
+            if (baseLead != null || qcLead > 0) {
+                totalLead = (baseLead == null ? 0 : baseLead) + qcLead;
+            }
 
             BigDecimal running = opening;
             BigDecimal totalGross = BigDecimal.ZERO;
